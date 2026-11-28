@@ -170,8 +170,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="ForkJoinPoolDetector" data-type="HAS" x="5371.1" y="255.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">forkJoinPoolDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="ThreadFactoryDetector" data-type="HAS" d="M3548.0 344.0 Q5472.2 269.7 7392.0 119.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="ThreadFactoryDetector" data-type="HAS" x="5471.1" y="244.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadFactoryDetector</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="ThreadLeakDetector" data-type="HAS" d="M3548.0 344.0 Q5571.8 288.5 7592.0 156.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestContext" data-target="ThreadLeakDetector" data-type="HAS" x="5570.9" y="263.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadLeakDetector</text>
+<path class="edge-line" data-source="AsyncTestContext" data-target="ThreadLeakDetector" data-type="HAS" d="M3548.0 344.0 Q5571.7 292.3 7592.0 164.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestContext" data-target="ThreadLeakDetector" data-type="HAS" x="5570.9" y="267.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadLeakDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="SleepInLockDetector" data-type="HAS" d="M3458.0 484.0 Q5189.9 4204.9 6992.0 7892.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="SleepInLockDetector" data-type="HAS" x="5207.5" y="4190.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sleepInLockDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="UnboundedQueueDetector" data-type="HAS" d="M3458.0 484.0 Q4877.1 2885.1 6362.0 5246.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -482,8 +482,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="DetectorRegistry" data-target="AtomicityValidator" data-type="HAS" x="3333.8" y="4734.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">atomicityValidator</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="InterruptMonitor" data-type="HAS" d="M428.0 209.0 Q3322.3 3133.0 6272.0 6001.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="InterruptMonitor" data-type="HAS" x="3336.1" y="3113.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">interruptMonitor</text>
-<path class="edge-line" data-source="DetectorRegistry" data-target="ThreadLeakDetector" data-type="HAS" d="M428.0 209.0 Q4010.3 221.8 7592.0 156.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorRegistry" data-target="ThreadLeakDetector" data-type="HAS" x="4010.1" y="196.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadLeakDetector</text>
+<path class="edge-line" data-source="DetectorRegistry" data-target="ThreadLeakDetector" data-type="HAS" d="M428.0 209.0 Q4010.2 225.5 7592.0 164.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorRegistry" data-target="ThreadLeakDetector" data-type="HAS" x="4010.1" y="200.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadLeakDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="SleepInLockDetector" data-type="HAS" d="M338.0 304.0 Q3635.4 4124.1 6992.0 7892.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="SleepInLockDetector" data-type="HAS" x="3650.2" y="4105.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sleepInLockDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="UnboundedQueueDetector" data-type="HAS" d="M428.0 209.0 Q3324.0 2812.0 6272.0 5356.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1302,7 +1302,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3376.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+252 more)</text>
+  <text x="3376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+253 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -1992,7 +1992,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="ThreadLeakDetector">
   <title>ThreadLeakDetector [CLASS]</title>
-  <rect class="node-rect" x="7592.0" y="24.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="7592.0" y="24.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="7682.0" y="46.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ThreadLeakDetector</text>
   <line x1="7592.0" y1="68.0" x2="7772.0" y2="68.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="7600.0" y="81.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THREAD_COUNT_VARIANCE_ALLO…</text>
@@ -2001,14 +2001,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="7600.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">maxThreadCount: int</text>
   <text x="7600.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enabled: boolean</text>
   <text x="7600.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">autoMode: boolean</text>
-  <line x1="7592.0" y1="170.0" x2="7772.0" y2="170.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7600.0" y="183.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enableAutoMode(): void</text>
-  <text x="7600.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThreadStart(Thread, …</text>
-  <text x="7600.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThreadEnd(Thread): v…</text>
-  <text x="7600.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeLeaks(): ThreadLeak…</text>
-  <text x="7600.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyze(): ThreadLeakReport</text>
-  <text x="7600.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
-  <text x="7600.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <text x="7600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <line x1="7592.0" y1="185.0" x2="7772.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7600.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enableAutoMode(): void</text>
+  <text x="7600.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThreadStart(Thread, …</text>
+  <text x="7600.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThreadEnd(Thread): v…</text>
+  <text x="7600.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holdAliveUntilTeardown(): …</text>
+  <text x="7600.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeAfterTeardown(): Th…</text>
+  <text x="7600.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitEnd(Thread, long): bo…</text>
+  <text x="7600.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="SleepInLockDetector">
   <title>SleepInLockDetector [CLASS]</title>
@@ -4646,7 +4647,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1928.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newBenchmarkRecorder(Refle…</text>
   <text x="1928.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceBlindSpots(AsyncTe…</text>
   <text x="1928.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">validateMemoryModelIfReque…</text>
-  <text x="1928.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+36 more)</text>
+  <text x="1928.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+37 more)</text>
 </g>
 <g id="LicenseGuard">
   <title>LicenseGuard [CLASS]</title>

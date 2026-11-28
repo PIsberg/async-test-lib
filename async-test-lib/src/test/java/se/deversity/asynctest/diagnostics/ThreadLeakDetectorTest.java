@@ -1,6 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -243,5 +244,70 @@ class ThreadLeakDetectorTest {
 
         assertEquals(java.util.List.of(), gradesOf(detector.analyzeLeaks()),
                 "a thread that terminated is the correct twin and grades nothing");
+    }
+
+    @Test
+    @DisplayName("#1576: held until teardown, a live thread is judged after it, and one that ended is not reported")
+    void aHeldThreadIsJudgedAfterTeardown() throws Exception {
+        ThreadLeakDetector detector = new ThreadLeakDetector();
+        java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch forgotten = new java.util.concurrent.CountDownLatch(1);
+        Thread stoppedInTeardown = parked(stopped, "stopped-in-teardown");
+        Thread neverStopped = parked(forgotten, "never-stopped");
+        detector.recordThreadStart(stoppedInTeardown, "stopped-in-teardown");
+        detector.recordThreadStart(neverStopped, "never-stopped");
+        try {
+            detector.holdAliveUntilTeardown();
+            assertFalse(detector.analyzeLeaks().hasIssues(), "the verdict waits for teardown");
+
+            stopped.countDown();      // what the test's @AfterEach does
+            stoppedInTeardown.join(5_000);
+            ThreadLeakDetector.ThreadLeakReport report = detector.analyzeAfterTeardown();
+
+            assertEquals(1, report.getLeaks().size(), report.toString());
+            assertEquals("never-stopped", report.getLeaks().get(0).threadName);
+            assertTrue(report.getLeaks().get(0).reason.contains("@AfterEach"), report.toString());
+            assertEquals(TrustTier.VERDICT, report.grades().get(0).tier(), "an observed live thread stays a verdict");
+            assertTrue(detector.analyzeLeaks().hasIssues(), "the hold is released: the next analysis judges at once");
+        } finally {
+            forgotten.countDown();
+            neverStopped.join(5_000);
+        }
+    }
+
+    @Test
+    @DisplayName("#1576: a thread teardown only signalled is given a moment to finish before it is judged")
+    void aSignalledThreadGetsAGrace() throws Exception {
+        ThreadLeakDetector detector = new ThreadLeakDetector();
+        java.util.concurrent.CountDownLatch stop = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            try {
+                stop.await();
+                Thread.sleep(20);     // still winding down when teardown returns
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "winding-down");
+        worker.start();
+        detector.recordThreadStart(worker, "winding-down");
+        detector.holdAliveUntilTeardown();
+        assertFalse(detector.analyzeLeaks().hasIssues());
+
+        stop.countDown();             // signalled in @AfterEach, not joined
+        assertFalse(detector.analyzeAfterTeardown().hasIssues(), "it ended within the grace");
+        worker.join(5_000);
+    }
+
+    private static Thread parked(java.util.concurrent.CountDownLatch release, String name) {
+        Thread thread = new Thread(() -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
     }
 }

@@ -82,7 +82,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 49. Thread Leak Detector
 * **Severity**: `MEDIUM`
-* **Description**: Tracks thread creation and termination, then reports threads that were started but never joined or interrupted by test completion, or unexplained `Thread.activeCount()` growth across invocations. With the agent attached it needs no recording call: every `Thread.start` in woven code is recorded, and a started thread still alive when the run is analysed is reported (#1056).
+* **Description**: Tracks thread creation and termination, then reports threads that were started but never joined or interrupted by test completion, or unexplained `Thread.activeCount()` growth across invocations. With the agent attached it needs no recording call: every `Thread.start` in woven code is recorded, and a started thread still alive when the run is analysed is reported (#1056). Analysis runs before the test class's `@AfterEach`, so a thread still alive then is judged again once `@AfterEach` has run, after up to 200 ms for it to finish, and reported only if it is still alive: a worker of a fixture-owned pool that teardown stops is not a leak (#1576), as an executor closed there is not (#996). `AsyncTestRunner.run` has no teardown and judges at analysis.
 * **Buggy Code**:
   ```java
   void startWorker() {

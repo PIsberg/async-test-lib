@@ -25,6 +25,7 @@ import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
 import se.deversity.asynctest.diagnostics.Phase1DetectorSet;
+import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadStressConfig;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -113,9 +114,12 @@ public class ConcurrencyRunner {
 
     /**
      * What {@link #afterTeardown} needs: the run's executor detector, holding its "never shut
-     * down" verdicts, and whether the run reached the failOn gate, which only then applies to them.
+     * down" verdicts (#996), and its thread-leak detector, holding its "still alive" ones (#1576),
+     * either absent when disabled, and whether the run reached the failOn gate, which only then
+     * applies to them.
      */
-    private record PendingTeardown(ExecutorShutdownDetector detector, AsyncTestConfig config,
+    private record PendingTeardown(@Nullable ExecutorShutdownDetector detector,
+                                   @Nullable ThreadLeakDetector threads, AsyncTestConfig config,
                                    Method testMethod, boolean gate) { }
 
     /**
@@ -306,13 +310,23 @@ public class ConcurrencyRunner {
         testMethod.setAccessible(true);
 
         // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
-        // down" verdict waits for afterTeardown when JUnit will call it (#996). Left on this thread
-        // ungated now, so a failed run still reports it, and gated once the run passes the gate.
-        @Nullable ExecutorShutdownDetector heldShutdowns = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get())
-                ? phase2Context.sharedExecutorShutdownDetector() : null;
+        // down" verdict waits for afterTeardown when JUnit will call it (#996), and so does the
+        // "still alive" verdict on a thread teardown stops (#1576). Left on this thread ungated
+        // now, so a failed run still reports them, and gated once the run passes the gate.
+        boolean teardownFollows = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get());
+        @Nullable ExecutorShutdownDetector heldShutdowns =
+                teardownFollows ? phase2Context.sharedExecutorShutdownDetector() : null;
+        @Nullable ThreadLeakDetector heldThreads =
+                teardownFollows ? phase2Context.sharedThreadLeakDetector() : null;
         if (heldShutdowns != null) {
             heldShutdowns.holdUnclosedUntilTeardown();
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, false));
+        }
+        if (heldThreads != null) {
+            heldThreads.holdAliveUntilTeardown();
+        }
+        boolean heldForTeardown = heldShutdowns != null || heldThreads != null;
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, config, testMethod, false));
         }
 
         // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
@@ -551,8 +565,8 @@ public class ConcurrencyRunner {
         // gate is intentionally success-path-only; failure/timeout paths above are
         // report-only (see reportFailure and timeoutError).
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
-        if (heldShutdowns != null) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, true));
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, config, testMethod, true));
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
@@ -892,8 +906,9 @@ public class ConcurrencyRunner {
 
     /**
      * Reports the executors the last {@link #executeBeforeTeardown} on this thread declared and the
-     * test's {@code @AfterEach} methods did not shut down either, and applies the failOn gate to
-     * them when the run itself passed it (#996). Does nothing when there was no such run.
+     * test's {@code @AfterEach} methods did not shut down either (#996), and the threads its body
+     * started that those methods did not stop either (#1576), and applies the failOn gate to them
+     * when the run itself passed it. Does nothing when there was no such run.
      *
      * @since 1.13.2
      */
@@ -903,20 +918,49 @@ public class ConcurrencyRunner {
         if (pending == null) {
             return;
         }
-        ExecutorShutdownDetector.ExecutorShutdownReport report = pending.detector().analyzeAfterTeardown();
-        if (!report.hasIssues()) {
-            return;
+        Map<String, String> reports = new LinkedHashMap<>();
+        Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
+        Map<String, IssueSeverity> severities = new LinkedHashMap<>();
+        Map<String, List<String>> messages = new LinkedHashMap<>();
+        ExecutorShutdownDetector executors = pending.detector();
+        if (executors != null) {
+            ExecutorShutdownDetector.ExecutorShutdownReport report = executors.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ExecutorShutdownDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
         }
-        String name = ExecutorShutdownDetector.class.getSimpleName();
-        // The most severe finding, as DetectorRegistry.ifIssue gates a run's (#1419).
-        IssueSeverity severity = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::severity)
-                .min(java.util.Comparator.naturalOrder())
-                .orElse(IssueSeverity.MEDIUM);
-        List<String> messages = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::message).toList();
-        RunReporter.reportAndGate(pending.config(), pending.testMethod(), Map.of(name, "\n" + report),
-                Map.of(), Map.of(name, severity), Map.of(name, messages), pending.gate());
+        ThreadLeakDetector threads = pending.threads();
+        if (threads != null) {
+            ThreadLeakDetector.ThreadLeakReport report = threads.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ThreadLeakDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, report.grades(), reports, grades, severities, messages);
+            }
+        }
+        if (!reports.isEmpty()) {
+            RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
+                    messages, pending.gate());
+        }
+    }
+
+    /**
+     * Adds one detector's held findings to the maps {@link RunReporter#reportAndGate} reads, as
+     * {@code DetectorRegistry.ifIssue} adds a run's: the most severe structured finding is the
+     * report's severity (#1419), and grades are clamped to the detector's evidence cap.
+     */
+    private static void held(String name, String report, List<se.deversity.asynctest.report.Violation> findings,
+                             @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> graded,
+                             Map<String, String> reports,
+                             Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades,
+                             Map<String, IssueSeverity> severities, Map<String, List<String>> messages) {
+        reports.put(name, "\n" + report);
+        if (graded != null) {
+            grades.put(name, se.deversity.asynctest.diagnostics.DetectorTrust.clampToCap(name, graded));
+        }
+        severities.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::severity)
+                .min(java.util.Comparator.naturalOrder()).orElse(IssueSeverity.MEDIUM));
+        messages.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::message).toList());
     }
 
     /**

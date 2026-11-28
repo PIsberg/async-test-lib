@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 
@@ -49,6 +51,12 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Automatic detection mode also monitors {@code Thread.activeCount()}
  * growth across invocations to detect leaked threads.
+ *
+ * <p>Analysis runs before the test's {@code @AfterEach} methods, so in a class that declares one the
+ * runner holds the "still alive" verdict ({@link #holdAliveUntilTeardown()}) and asks again once
+ * they have run ({@link #analyzeAfterTeardown()}): a thread the test's own teardown stops, such as a
+ * worker of a fixture-owned pool, is not reported (#1576), as an executor closed there is not
+ * (#996).
  */
 public class ThreadLeakDetector {
 
@@ -89,6 +97,18 @@ public class ThreadLeakDetector {
     private volatile int maxThreadCount = 0;
     private volatile boolean enabled = true;
     private volatile boolean autoMode = false;
+
+    /** Whether {@link #analyzeLeaks()} holds "still alive" verdicts until teardown has run. */
+    private volatile boolean holdUntilTeardown;
+
+    /** The tracked threads {@link #analyzeLeaks()} found alive while holding. */
+    private final List<ThreadState> heldUntilTeardown = new CopyOnWriteArrayList<>();
+
+    /**
+     * How long {@link #analyzeAfterTeardown()} waits, in all, for the held threads to finish: a
+     * teardown that signals its workers to stop without joining them leaves each a moment to exit.
+     */
+    private static final long TEARDOWN_GRACE_MILLIS = 200;
 
     /**
      * Enable automatic thread counting mode.
@@ -136,6 +156,58 @@ public class ThreadLeakDetector {
     }
 
     /**
+     * Internal: makes {@link #analyzeLeaks()} hold back the "still alive" verdict for
+     * {@link #analyzeAfterTeardown()}, because a test class may stop the thread in
+     * {@code @AfterEach}, which JUnit runs after the test method and so after analysis (#1576). The
+     * runner calls it only where something will call {@link #analyzeAfterTeardown()}.
+     *
+     * @since 1.14.5
+     */
+    public void holdAliveUntilTeardown() {
+        holdUntilTeardown = true;
+    }
+
+    /**
+     * Internal: the "still alive" findings {@link #analyzeLeaks()} held back, for the threads still
+     * alive now that the test's {@code @AfterEach} methods have run (#1576). Waits up to
+     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
+     *
+     * @return report of the threads that teardown did not stop either
+     * @since 1.14.5
+     */
+    public ThreadLeakReport analyzeAfterTeardown() {
+        List<ThreadLeakEvent> leaks = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
+        for (ThreadState state : heldUntilTeardown) {
+            Thread trackedThread = state.thread;
+            if (state.terminated || trackedThread == null || !awaitEnd(trackedThread, deadline)) {
+                continue;
+            }
+            leaks.add(new ThreadLeakEvent(state.name, trackedThread, state.startTime, state.creationStack,
+                    "Thread started but never terminated (still alive after the test's @AfterEach)"));
+        }
+        heldUntilTeardown.clear();
+        holdUntilTeardown = false;
+        ThreadLeakReport report = new ThreadLeakReport(leaks, trackedThreads.size(),
+                (int) trackedThreads.values().stream().filter(s -> s.terminated).count(), maxThreadCount, autoMode);
+        report.fillStructuredViolations();
+        return DetectorFailurePolicy.checkedReport(this, report);
+    }
+
+    /** {@return whether {@code thread} is still alive once the shared grace up to {@code deadline} is spent} */
+    private static boolean awaitEnd(Thread thread, long deadline) {
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+        if (remaining > 0 && thread.isAlive()) {
+            try {
+                thread.join(remaining);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return thread.isAlive();
+    }
+
+    /**
      * Analyze thread usage and detect leaks.
      *
      * @return a report of thread leaks detected
@@ -155,7 +227,10 @@ public class ThreadLeakDetector {
                 // Snapshot the volatile reference once: a concurrent recordThreadEnd()
                 // could otherwise null it out between the terminated check and this read.
                 Thread trackedThread = state.thread;
-                if (trackedThread != null && trackedThread.isAlive()) {
+                if (trackedThread != null && trackedThread.isAlive() && holdUntilTeardown) {
+                    // Teardown may still stop it; analyzeAfterTeardown() asks again (#1576).
+                    heldUntilTeardown.add(state);
+                } else if (trackedThread != null && trackedThread.isAlive()) {
                     leaks.add(new ThreadLeakEvent(
                         state.name,
                         trackedThread,
