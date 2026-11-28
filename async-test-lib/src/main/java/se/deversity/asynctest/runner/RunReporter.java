@@ -114,7 +114,7 @@ final class RunReporter {
             for (Map.Entry<String, String> e : reports.entrySet()) {
                 List<GradedFindings.Grade> grades = graded.getOrDefault(e.getKey(), List.of());
                 List<String> fingerprints = fingerprinting
-                        ? Baseline.fingerprints(e.getValue(), grades) : List.of();
+                        ? baseline.fingerprintsOf(e.getValue(), grades) : List.of();
                 List<String> uncovered = new ArrayList<>();
                 for (String fingerprint : fingerprints) {
                     if (!baseline.covers(testId, e.getKey(), fingerprint)) {
@@ -138,7 +138,7 @@ final class RunReporter {
                 // Gate only on what the baseline does not already accept: a covered verdict must not
                 // fail the run because a new prompt beside it made the block print.
                 List<GradedFindings.Grade> gated = grades.isEmpty() || !fingerprinting ? grades
-                        : grades.stream().filter(g -> uncovered.contains(Baseline.fingerprint(g.summary()))).toList();
+                        : grades.stream().filter(g -> uncovered.contains(baseline.fingerprintOf(g.summary()))).toList();
                 IssueSeverity structuredSeverity = structured.get(e.getKey());
                 boolean trips = gate && trips(config, e.getKey(), e.getValue(), structuredSeverity, gated);
                 // A block that fails the run always prints in full: the assertion says "full reports above".

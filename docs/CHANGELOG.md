@@ -177,6 +177,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Baseline files can tell `slot1` from `slot2`: format version 3 is read (#1580, expand step).**
+  A baseline fingerprint turns every run of digits into `#`, the ones inside a name too, so an entry
+  recorded for a race on `slot1` also accepted a new race on `slot2` (`lock1`/`lock2`,
+  `field1`/`field2`). Version 3 keeps the line shape and changes only the fingerprint: a digit
+  run directly after a letter, a digit, `_` or `$` is kept, and counts, ids and line numbers
+  (`Thread-7`, `Foo.java:42`, `# threads`) still become `#`. This release reads version 3
+  (`Baseline.fingerprintsOf`, `fingerprintOf`, new) and still writes version 2, as the
+  expand-contract rule in docs/SUPPORT_POLICY.md asks; update mode appends to a version-3 file in
+  version 3. A version-2 file means what it meant, so upgrading changes no verdict. The writer
+  moves to version 3 in a later release, which #1580 stays open for.
+  `BaselineTest.aVersionThreeEntryForSlot1DoesNotAcceptSlot2` (red before: a version-3 file was
+  refused) and `aVersionTwoFileKeepsItsMeaning` pin both versions.
+
 - **`StrictModeListener` no longer cuts report delivery short or replaces a run's own failure
   (#1579).** Its `AssertionError` left the loop that delivers a run's reports, so listeners
   registered after it got nothing, and only the first detector's report reached anyone: with the
