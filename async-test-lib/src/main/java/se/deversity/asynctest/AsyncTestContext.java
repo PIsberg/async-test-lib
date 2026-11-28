@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.RoundScoped;
@@ -763,6 +764,21 @@ public final class AsyncTestContext {
      */
     public @Nullable ExecutorShutdownDetector sharedExecutorShutdownDetector() {
         return executorShutdownDetector;
+    }
+
+    /**
+     * Internal: registry-backed {@link ThreadLeakDetector} for this context, or {@code null} when
+     * {@link DetectorType#THREAD_LEAKS} is not enabled. Public only so {@code ConcurrencyRunner}, in
+     * another package, can hold its "still alive" verdict until the test's {@code @AfterEach}
+     * methods have run (#1576); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP",
+            justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
+    public @Nullable ThreadLeakDetector sharedThreadLeakDetector() {
+        return threadLeakDetector;
     }
 
     /**

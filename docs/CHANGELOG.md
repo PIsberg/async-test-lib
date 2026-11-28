@@ -177,6 +177,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread the test stops in `@AfterEach` is no longer reported as a leak (#1576).** With the
+  agent attached every woven `Thread.start` in a body is recorded, and `ThreadLeakDetector`
+  reported each thread still alive at analysis, which runs before the test class's `@AfterEach`.
+  A worker of a fixture-owned pool started from the body and stopped in teardown was therefore a
+  VERDICT leak at HIGH and failed a correct test under `failOn = HIGH` (`THREAD_LEAKS` is in
+  the default ESSENTIALS preset); the issue measured it on Jetty's `QueuedThreadPool` too. The
+  "still alive" verdict now waits for `@AfterEach` on the path #996 built for executors
+  (`ConcurrencyRunner.afterTeardown`), is judged again after up to 200 ms for the thread to
+  finish, keeps its VERDICT grade, and is gated then when the run passed its own gate.
+  `ThreadStoppedInTeardownTest` pins both directions and the gate,
+  `ThreadStoppedInTeardownWeavingTest` the woven path, and both went red with the hold disabled.
+  `AsyncTestRunner.run` has no teardown and keeps today's timing.
+
 - **The coroutine lost-update rule no longer reports kotlinx's own event-loop clock (#1574).**
   With `fields=true` and kotlinx in `includes=`, two coroutines that only `delay` drew a
   PROMPT lost update on `EventLoopImplBase$DelayedTaskQueue.timeNow`: kotlinx reads and stores
