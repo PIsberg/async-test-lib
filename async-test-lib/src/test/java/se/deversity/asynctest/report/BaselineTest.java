@@ -141,17 +141,87 @@ class BaselineTest {
 
         // A file from a release that knows a newer shape is refused, loudly, naming the fix.
         Path newer = tempDir.resolve("newer.txt");
-        Files.writeString(newer, "# format-version: " + (Baseline.FORMAT_VERSION + 1)
+        Files.writeString(newer, "# format-version: " + (Baseline.READABLE_FORMAT_VERSION + 1)
                 + System.lineSeparator() + "com.example.FooTest#bar | RaceConditionDetector"
                 + System.lineSeparator(), StandardCharsets.UTF_8);
         IllegalStateException refused = org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class, () -> Baseline.load(newer),
                 "a baseline from a newer format must not be silently misread");
-        assertTrue(refused.getMessage().contains("format-version " + (Baseline.FORMAT_VERSION + 1)),
+        assertTrue(refused.getMessage().contains("format-version " + (Baseline.READABLE_FORMAT_VERSION + 1)),
                 "the refusal names the version it met; was: " + refused.getMessage());
     }
 
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1580: a version-3 fingerprint keeps digits inside a name and still drops counts, ids and line numbers")
+    void aVersionThreeFingerprintKeepsDigitsInsideNames() throws Exception {
+        Path v3 = tempDir.resolve("v3.txt");
+        Files.writeString(v3, "# format-version: 3" + System.lineSeparator(), StandardCharsets.UTF_8);
+        Path v2 = tempDir.resolve("v2.txt");
+        Files.writeString(v2, "# format-version: 2" + System.lineSeparator(), StandardCharsets.UTF_8);
+        String finding = "- SlotFixture@1b6d3586.slot12: written by 4 threads, 40 writes in all, "
+                + "first at Slot.java:57 on Thread-7 (pool-3-thread-1), lock2 held";
+
+        assertEquals(List.of("- SlotFixture@#.slot12: written by # threads, # writes in all, "
+                        + "first at Slot.java:# on Thread-# (pool-#-thread-#), lock2 held"),
+                Baseline.load(v3).fingerprintsOf(finding, List.of()),
+                "a digit after a letter, _ or $ is part of a name and is kept");
+        assertEquals(List.of(Baseline.fingerprint(finding)), Baseline.load(v2).fingerprintsOf(finding, List.of()),
+                "a version-2 file keeps the fingerprint it was recorded with");
+    }
+
     // ---- Integration: baseline suppresses the failOn gate ----
+
+    /**
+     * #1580: a version-3 file accepts the field it recorded and no other whose name differs in a
+     * digit. Version 2 turned every digit run into {@code #}, so an entry for {@code slot1} accepted
+     * a new race on {@code slot2}.
+     */
+    @Test
+    void aVersionThreeEntryForSlot1DoesNotAcceptSlot2() throws Exception {
+        Path file = tempDir.resolve("v3-baseline.txt");
+        Files.writeString(file, "# format-version: 3" + System.lineSeparator(), StandardCharsets.UTF_8);
+        System.setProperty(Baseline.PATH_PROPERTY, file.toString());
+        try {
+            SlotFixture.fields = new String[] {"slot1"};
+            System.setProperty(Baseline.UPDATE_PROPERTY, "true");
+            runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
+            System.clearProperty(Baseline.UPDATE_PROPERTY);
+            assertTrue(Files.readAllLines(file, StandardCharsets.UTF_8).contains("# format-version: 3"),
+                    "recording into a version-3 file keeps it version 3");
+
+            runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
+
+            SlotFixture.fields = new String[] {"slot1", "slot2"};
+            runFixture(SlotFixture.class).assertStatistics(s -> s.failed(1));
+        } finally {
+            SlotFixture.fields = new String[] {"slot1"};
+        }
+    }
+
+    /**
+     * #1580, the other direction: a version-2 file, which this release still writes, keeps meaning
+     * what it meant, so upgrading cannot turn a green build red. Its entry for {@code slot1} still
+     * accepts {@code slot2} until the writer moves to version 3 (expand-contract,
+     * docs/SUPPORT_POLICY.md).
+     */
+    @Test
+    void aVersionTwoFileKeepsItsMeaning() throws Exception {
+        Path file = tempDir.resolve("v2-baseline.txt");
+        System.setProperty(Baseline.PATH_PROPERTY, file.toString());
+        try {
+            SlotFixture.fields = new String[] {"slot1"};
+            System.setProperty(Baseline.UPDATE_PROPERTY, "true");
+            runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
+            System.clearProperty(Baseline.UPDATE_PROPERTY);
+            assertTrue(Files.readAllLines(file, StandardCharsets.UTF_8).contains("# format-version: 2"),
+                    "this release still writes version 2");
+
+            SlotFixture.fields = new String[] {"slot1", "slot2"};
+            runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
+        } finally {
+            SlotFixture.fields = new String[] {"slot1"};
+        }
+    }
 
     @Test
     void updateModeRecordsFindingsInsteadOfFailing_thenBaselineSuppressesThem() throws Exception {
@@ -274,6 +344,19 @@ class BaselineTest {
             if (secondFinding) {
                 AsyncTestContext.sharedMessageDigestDetector()
                         .recordAccess(second, "session-token-hash", Thread.currentThread());
+            }
+        }
+    }
+
+    /** Races each field in {@link #fields} with no lock. */
+    static class SlotFixture {
+        static volatile String[] fields = {"slot1"};
+
+        @AsyncTest(threads = 4, invocations = 10, timeoutMs = 10_000,
+                includes = DetectorType.RACE_CONDITIONS, failOn = FailOn.LOW, licenseMockMode = true)
+        void race() {
+            for (String field : fields) {
+                AsyncTestContext.get().sharedRaceConditionDetector().recordFieldWrite(this, field);
             }
         }
     }

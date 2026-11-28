@@ -171,6 +171,14 @@ com.example.OrderServiceTest#checksum | SharedMessageDigestDetector | - 'order-c
 com.example.OrderServiceTest#checksum | SharedMessageDigestDetector | Why & Fix Guide:
 ```
 
+**Digits inside names.** A file this release writes is `# format-version: 2`, which turns every run
+of digits into `#`, the ones inside a name too: an entry for a race on `slot1` also accepts a later
+race on `slot2`, and one for `lock1` accepts `lock2`
+([#1580](https://github.com/PIsberg/async-test-lib/issues/1580)). Version 3 keeps a digit that
+follows a letter, a digit, `_` or `$`, and still drops counts, ids and line numbers (`Thread-7`,
+`Foo.java:42`). This release reads version 3 and keeps writing version 2, so a file a later release
+writes in version 3 already loads here; update mode appends to a version-3 file in version 3.
+
 Commit it. Reviewing it in the pull request is the point: each line is a known problem the team has
 decided not to fix yet, and a diff that adds lines is visible rather than silent.
 
