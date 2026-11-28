@@ -532,14 +532,15 @@ public class ConcurrencyRunner {
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress));
             }
-            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis);
+            // A listener's error from the reports rides on the run's own failure (#1579).
+            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
             throw e;
         } catch (TestAbortedException aborted) {
             // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
             // a @Test (#1578): no failure event and no replay seed, since nothing failed. What the
             // rounds before it found is still printed, report-only, as on any run that stops early.
             quiesceWorkers(executor, testMethod);
-            RunReporter.printPhase2Reports(phase2Analysis);
+            RunReporter.printPhase2Reports(phase2Analysis).forEach(aborted::addSuppressed);
             throw aborted;
         } catch (Throwable t) {
             // Same quiescence rule as the AssertionError branch: this path is reachable
@@ -547,8 +548,9 @@ public class ConcurrencyRunner {
             // interrupted out of latch.await by a JUnit-level timeout), and the reports
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod);
-            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis);
-            throw unwrap(t);
+            Throwable thrown = unwrap(t);
+            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
+            throw thrown;
         } finally {
             BodyThreadFailures.uninstall();
             overlap.exit();

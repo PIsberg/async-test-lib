@@ -177,6 +177,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`StrictModeListener` no longer cuts report delivery short or replaces a run's own failure
+  (#1579).** Its `AssertionError` left the loop that delivers a run's reports, so listeners
+  registered after it got nothing, and only the first detector's report reached anyone: with the
+  documented `JUnitXmlReportListener` beside it, the XML held 1 finding of 2, or none in the other
+  order. On a failed run the strict error replaced the body's own exception, and on a timed-out run
+  the timeout error. The runner now holds a listener's `AssertionError` while it delivers a run's
+  reports (`AsyncTestListenerRegistry.holdListenerAssertions`, internal), then throws it once:
+  the first with the rest suppressed on a passing run, suppressed on the `failOn` gate's error when
+  the gate trips, and suppressed on the run's own failure, timeout or abort otherwise. A direct
+  `fireDetectorReport` call outside a run still throws at once. `StrictModeDeliveryTest` pins
+  delivery with a listener on each side, a failing body and a timed-out body, all three red before;
+  `AsyncTestListenerRegistryTest` pins the hold, its absence and nesting.
+
 - **A failed assumption in an `@AsyncTest` aborts the test instead of failing it (#1578).**
   `Assumptions.assumeTrue(false)` in a body made each worker's `TestAbortedException` one more
   failure, wrapped in `AssertionError: 2 concurrent thread(s) failed`, so a test guarded by
