@@ -177,6 +177,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`JUnitXmlReportListener` writes a file an XML parser accepts (#1577).** A severity marker is
+  printed in ANSI colour, and its ESC character is not legal XML 1.0 anywhere, CDATA included, so
+  any report carrying one (`RaceConditionDetector`'s among 18 detectors) made the whole file
+  unparseable: `An invalid XML character (Unicode: 0x1b) was found in the CDATA section`. The
+  listener now strips ANSI SGR sequences and writes every character XML does not allow, in the
+  report text and in the attributes, as U+FFFD; tab, newline and characters outside the BMP are
+  kept. `JUnitXmlRealReportTest` runs a real race finding through the listener and parses the
+  file, and failed with that message before the change; `JUnitXmlReportListenerTest` adds a
+  coloured marker with a control character, and a control character in a detector name.
+
 - **A thread the test stops in `@AfterEach` is no longer reported as a leak (#1576).** With the
   agent attached every woven `Thread.start` in a body is recorded, and `ThreadLeakDetector`
   reported each thread still alive at analysis, which runs before the test class's `@AfterEach`.

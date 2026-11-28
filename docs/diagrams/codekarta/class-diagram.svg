@@ -1004,10 +1004,10 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="JsonReportListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="2839.2" y="523.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="JsonReportListener" data-target="ReportSink" data-type="HAS" d="M2324.0 291.5 Q2344.1 267.2 2344.0 235.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="JsonReportListener" data-target="ReportSink" data-type="HAS" x="2339.0" y="259.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sink</text>
-<path class="edge-line" data-source="JUnitXmlReportListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" d="M2324.0 209.0 Q2830.2 503.3 3368.0 735.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
-<text class="edge-label" data-source="JUnitXmlReportListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="2838.1" y="481.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
-<path class="edge-line" data-source="JUnitXmlReportListener" data-target="ReportSink" data-type="HAS" d="M2324.0 209.0 Q2329.2 225.9 2344.0 235.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="JUnitXmlReportListener" data-target="ReportSink" data-type="HAS" x="2331.6" y="218.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sink</text>
+<path class="edge-line" data-source="JUnitXmlReportListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" d="M2324.0 231.5 Q2830.8 514.8 3368.0 735.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
+<text class="edge-label" data-source="JUnitXmlReportListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="2838.4" y="493.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
+<path class="edge-line" data-source="JUnitXmlReportListener" data-target="ReportSink" data-type="HAS" d="M2324.0 231.5 Q2333.3 237.2 2344.0 235.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="JUnitXmlReportListener" data-target="ReportSink" data-type="HAS" x="2333.6" y="229.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sink</text>
 <path class="edge-line" data-source="MarkdownFormatter" data-target="Formatter" data-type="IMPLEMENTS" d="M2324.0 427.0 Q2334.0 430.6 2344.0 427.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
 <text class="edge-label" data-source="MarkdownFormatter" data-target="Formatter" data-type="IMPLEMENTS" x="2334.0" y="422.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="ReportSink" data-target="DetectorFinding" data-type="HAS" d="M2524.0 235.7 Q2543.3 213.5 2544.0 184.2" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -4559,18 +4559,21 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="JUnitXmlReportListener">
   <title>JUnitXmlReportListener [CLASS]</title>
-  <rect class="node-rect" x="2144.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="2144.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="2234.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">JUnitXmlReportListener</text>
   <line x1="2144.0" y1="158.0" x2="2324.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="2152.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPORT_FILENAME: String</text>
-  <text x="2152.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sink: ReportSink</text>
-  <line x1="2144.0" y1="200.0" x2="2324.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="2152.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">onStructuredReport(String,…</text>
-  <text x="2152.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">flush(): Path</text>
-  <text x="2152.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getFindingCount(): int</text>
-  <text x="2152.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeXml(Path, List&lt;Detect…</text>
-  <text x="2152.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">xmlEscape(String): String</text>
-  <text x="2152.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cdataEscape(String): String</text>
+  <text x="2152.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ANSI_SGR: Pattern</text>
+  <text x="2152.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPLACEMENT: char</text>
+  <text x="2152.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sink: ReportSink</text>
+  <line x1="2144.0" y1="230.0" x2="2324.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="2152.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">onStructuredReport(String,…</text>
+  <text x="2152.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">flush(): Path</text>
+  <text x="2152.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getFindingCount(): int</text>
+  <text x="2152.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeXml(Path, List&lt;Detect…</text>
+  <text x="2152.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">xmlText(String): String</text>
+  <text x="2152.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">xmlEscape(String): String</text>
+  <text x="2152.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
 </g>
 <g id="MarkdownFormatter">
   <title>MarkdownFormatter [CLASS]</title>

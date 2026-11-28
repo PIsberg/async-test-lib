@@ -195,4 +195,38 @@ class JUnitXmlReportListenerTest {
         assertTrue(xml.contains("[CRITICAL]"),
             "Severity should appear in the failure message attribute");
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1577: a coloured severity marker and a control character in a report still parse")
+    void flush_reportWithAnsiMarkerAndControlChars_isWellFormed() throws Exception {
+        JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
+        char bell = (char) 7;
+        String report = IssueSeverity.HIGH.format() + ": Potential race conditions detected on thread 'w"
+                + bell + "rker'";
+        listener.onStructuredReport("RaceConditionDetector", IssueSeverity.HIGH, report);
+
+        String xml = Files.readString(listener.flush(), StandardCharsets.UTF_8);
+        assertFalse(xml.indexOf((char) 27) >= 0, "the ANSI escape must not reach the file");
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+        String text = doc.getElementsByTagName("failure").item(0).getTextContent();
+        assertTrue(text.contains("HIGH") && text.contains("Potential race conditions detected"), text);
+        assertTrue(text.contains(new String(Character.toChars(0x1F7E0))),
+                "a character outside the BMP is legal XML and is kept: " + text);
+        assertFalse(text.indexOf(bell) >= 0, "a control character is replaced, not written: " + text);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1577: a control character in a detector name, an attribute, still parses")
+    void flush_controlCharInDetectorName_isWellFormed() throws Exception {
+        JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
+        listener.onStructuredReport("Custom" + (char) 27 + "Detector", IssueSeverity.MEDIUM, "found");
+
+        String xml = Files.readString(listener.flush(), StandardCharsets.UTF_8);
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(doc.getElementsByTagName("testcase").item(0).getAttributes()
+                .getNamedItem("name").getNodeValue().startsWith("Custom"));
+    }
 }
