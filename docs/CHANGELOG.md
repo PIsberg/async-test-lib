@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Report listeners in several test classes write one complete file (#1581).** Each
+  `JUnitXmlReportListener` and `JsonReportListener` had its own findings list and shutdown hook, and
+  all of them wrote the same path, so with the documented `@BeforeAll` registration in two classes
+  the last hook to run won: the issue measured a file with 1 finding where the first listener held 3.
+  Every listener for one file now shares one sink, JVM-wide, with one shutdown hook; a finding the
+  registry delivers to two listeners for the file is written once, and the same text handed twice to
+  one listener is still two findings. `flush()` still writes once, now for every listener of the
+  file, so with listeners in several classes the docs say to leave it to the shutdown hook.
+  `JUnitXmlReportListenerTest` pins the shared report, the repeated finding and separate
+  directories, and `JUnitXmlRealReportTest` the dedup through the real registry; the shared-report
+  case was red before, and removing the dedup turned it red again (4 findings for 3).
+
 - **Baseline files can tell `slot1` from `slot2`: format version 3 is read (#1580, expand step).**
   A baseline fingerprint turns every run of digits into `#`, the ones inside a name too, so an entry
   recorded for a race on `slot1` also accepted a new race on `slot2` (`lock1`/`lock2`,

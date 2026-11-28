@@ -86,7 +86,7 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
      * @param registerShutdownHook whether to register a JVM shutdown hook for auto-flush
      */
     public JUnitXmlReportListener(String outputDir, boolean registerShutdownHook) {
-        this.sink = new ReportSink(outputDir, REPORT_FILENAME, "JUnit XML",
+        this.sink = ReportSink.forFile(outputDir, REPORT_FILENAME, "JUnit XML",
                 JUnitXmlReportListener::writeXml);
         if (registerShutdownHook) {
             sink.flushOnShutdown("async-test-xml-report-flush");
@@ -96,12 +96,16 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
     @Override
     public void onStructuredReport(String detectorName, IssueSeverity severity,
             @AIInputSanitized(SanitizerType.XSS) String report) {
-        sink.add(detectorName, severity, report);
+        sink.add(this, detectorName, severity, report);
     }
 
     /**
      * Writes the accumulated findings to a JUnit XML file.
-     * Safe to call multiple times; the report is written only once.
+     * Safe to call multiple times; the report is written only once. Every listener for the same
+     * file shares one report (#1581), so this writes the findings all of them were handed, and a
+     * later flush, by any of them or by the shutdown hook, writes nothing more: with listeners in
+     * several test classes, leave the flush to the shutdown hook rather than one class's
+     * {@code @AfterAll}.
      *
      * @return the path of the written report file, or {@code null} if there were no findings
      */
@@ -110,7 +114,8 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
     }
 
     /**
-     * Returns the number of accumulated findings (useful for assertions in tests of this listener).
+     * Returns the number of accumulated findings in this listener's file, shared by every listener
+     * for it (#1581); useful for assertions in tests of this listener.
      *
      * @return the number of findings written so far
      */

@@ -38,7 +38,13 @@ the ANSI colour of its severity marker. A character XML 1.0 does not allow, such
 character in a thread name, is written as U+FFFD, so the file is well-formed whatever a report
 carries ([#1577](https://github.com/PIsberg/async-test-lib/issues/1577)).
 
-To write immediately (e.g., in `@AfterAll`):
+Every listener for the same file shares one report, so registering one in the `@BeforeAll` of
+several test classes writes one file holding every finding of the JVM, each once
+([#1581](https://github.com/PIsberg/async-test-lib/issues/1581)). The file is written once: an explicit
+`flush()` writes what every listener for it has been handed so far, and nothing after it is
+written. With listeners in several classes, leave the write to the shutdown hook.
+
+To write immediately (e.g., in `@AfterAll` of the only class that registers one):
 
 ```java
 JUnitXmlReportListener reporter = new JUnitXmlReportListener();

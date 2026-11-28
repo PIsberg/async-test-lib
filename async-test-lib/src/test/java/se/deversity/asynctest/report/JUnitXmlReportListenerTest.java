@@ -229,4 +229,49 @@ class JUnitXmlReportListenerTest {
         assertTrue(doc.getElementsByTagName("testcase").item(0).getAttributes()
                 .getNamedItem("name").getNodeValue().startsWith("Custom"));
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: two listeners for one file write one report holding every finding once")
+    void twoListenersForOneFileShareOneReport() throws Exception {
+        // As two test classes each registering one in @BeforeAll: the first sees every finding, the
+        // second only those after it was registered, and a finding delivered to both is one finding.
+        JUnitXmlReportListener first = new JUnitXmlReportListener(tempDir.toString(), false);
+        first.onStructuredReport("RaceConditionDetector", IssueSeverity.HIGH, "race on counter");
+        first.onStructuredReport("SharedCollectionDetector", IssueSeverity.HIGH, "shared list");
+        JUnitXmlReportListener second = new JUnitXmlReportListener(tempDir.toString(), false);
+        first.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+        second.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+
+        Path written = first.flush();
+        assertNotNull(written);
+        assertNull(second.flush(), "the file is written once, for every listener that shares it");
+
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(written.toFile());
+        assertEquals(3, doc.getElementsByTagName("testcase").getLength(),
+                "every finding of the JVM, the one delivered to both listeners written once");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: one listener handed the same finding twice keeps both")
+    void aRepeatedFindingToOneListenerIsKept() throws Exception {
+        JUnitXmlReportListener only = new JUnitXmlReportListener(tempDir.toString(), false);
+        only.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+        only.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+
+        assertEquals(2, only.getFindingCount(), "two runs that found the same thing are two findings");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: listeners for different directories keep separate reports")
+    void listenersForDifferentFilesStayApart() throws Exception {
+        JUnitXmlReportListener a = new JUnitXmlReportListener(tempDir.resolve("a").toString(), false);
+        JUnitXmlReportListener b = new JUnitXmlReportListener(tempDir.resolve("b").toString(), false);
+        a.onStructuredReport("DetectorA", IssueSeverity.HIGH, "a");
+        b.onStructuredReport("DetectorB", IssueSeverity.HIGH, "b");
+
+        assertEquals(1, a.getFindingCount());
+        assertEquals(1, b.getFindingCount());
+        assertNotNull(a.flush());
+        assertNotNull(b.flush(), "a different file has a sink of its own");
+    }
 }
