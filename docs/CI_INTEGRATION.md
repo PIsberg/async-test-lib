@@ -33,6 +33,11 @@ The report is written automatically when the JVM shuts down. The default output 
 - Maven: `target/async-test-reports/TEST-AsyncTestConcurrencyReport.xml`
 - Gradle: `build/async-test-reports/TEST-AsyncTestConcurrencyReport.xml`
 
+Each finding's report text goes into the `<failure>` element as written to the console, without
+the ANSI colour of its severity marker. A character XML 1.0 does not allow, such as a control
+character in a thread name, is written as U+FFFD, so the file is well-formed whatever a report
+carries ([#1577](https://github.com/PIsberg/async-test-lib/issues/1577)).
+
 To write immediately (e.g., in `@AfterAll`):
 
 ```java
