@@ -416,7 +416,7 @@ final class RunReporter {
      * here the test has already failed on its own evidence, so a prompt-grade finding is no longer
      * noise but a candidate cause, and only failing tests reach this path, which bounds the output.
      */
-    private static void printPhase2Reports(Phase2Analysis phase2Analysis) {
+    static void printPhase2Reports(Phase2Analysis phase2Analysis) {
         Map<String, List<GradedFindings.Grade>> graded = phase2Analysis.grades();
         Map<String, IssueSeverity> structured = phase2Analysis.severities();
         for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {

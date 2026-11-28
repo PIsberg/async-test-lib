@@ -1,6 +1,7 @@
 package se.deversity.asynctest.runner;
 
 import org.jspecify.annotations.Nullable;
+import org.opentest4j.TestAbortedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.deversity.vibetags.annotations.AIAudit;
@@ -533,6 +534,13 @@ public class ConcurrencyRunner {
             }
             RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis);
             throw e;
+        } catch (TestAbortedException aborted) {
+            // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
+            // a @Test (#1578): no failure event and no replay seed, since nothing failed. What the
+            // rounds before it found is still printed, report-only, as on any run that stops early.
+            quiesceWorkers(executor, testMethod);
+            RunReporter.printPhase2Reports(phase2Analysis);
+            throw aborted;
         } catch (Throwable t) {
             // Same quiescence rule as the AssertionError branch: this path is reachable
             // with every worker of the round still alive (e.g. the runner thread itself
@@ -1210,6 +1218,11 @@ public class ConcurrencyRunner {
                 throw timedOut(round, workers);
             }
             if (!round.failures.isEmpty()) {
+                // A round whose every failure is a failed assumption aborts, as a @Test does (#1578).
+                TestAbortedException aborted = abortedOnly(round.failures);
+                if (aborted != null) {
+                    throw aborted;
+                }
                 throw buildMultiFailureError(round.failures);
             }
         }
@@ -1445,6 +1458,21 @@ public class ConcurrencyRunner {
             long averageRoundMs = (timeoutMs - lastRoundBudgetMs) / roundsCompleted;
             return lastRoundBudgetMs < ROOMY_ROUNDS * averageRoundMs;
         }
+    }
+
+    /**
+     * {@return the first failure when every one is a failed assumption, or {@code null}} (#1578)
+     *
+     * <p>Thrown unwrapped, it reaches JUnit as the abort it is, and the test is reported skipped
+     * rather than failed. A round that mixes an abort with any other failure stays a failure.
+     */
+    private static @Nullable TestAbortedException abortedOnly(List<Throwable> failures) {
+        for (Throwable failure : failures) {
+            if (!(failure instanceof TestAbortedException)) {
+                return null;
+            }
+        }
+        return failures.isEmpty() ? null : (TestAbortedException) failures.get(0);
     }
 
     private static AssertionError buildMultiFailureError(List<Throwable> failures) {
@@ -1962,6 +1990,11 @@ public class ConcurrencyRunner {
                 m.invoke(target);   // made accessible once, by findLifecycleMethods
             } catch (InvocationTargetException e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
+                if (cause instanceof TestAbortedException aborted) {
+                    // An assumption in a per-invocation hook aborts, as one in @BeforeEach does (#1578).
+                    throw aborted; // NOPMD - PreserveStackTrace: the hook's own abort, with its own stack; only the reflection wrapper is dropped
+
+                }
                 throw new RuntimeException("@" + (m.isAnnotationPresent(BeforeEachInvocation.class)
                     ? "BeforeEachInvocation" : "AfterEachInvocation")
                     + " method '" + m.getName() + "' threw: " + cause.getMessage(), cause);
