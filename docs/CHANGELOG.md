@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed assumption in an `@AsyncTest` aborts the test instead of failing it (#1578).**
+  `Assumptions.assumeTrue(false)` in a body made each worker's `TestAbortedException` one more
+  failure, wrapped in `AssertionError: 2 concurrent thread(s) failed`, so a test guarded by
+  `assumeTrue(isLinux())` went red on the machines the assumption was written for. A round whose
+  every failure is an abort now rethrows it unwrapped and JUnit reports the test as aborted; one
+  that mixes an abort with a real failure still fails. An assumption in a
+  `@BeforeEachInvocation` or `@AfterEachInvocation` hook, which the runner wrapped in a
+  `RuntimeException`, aborts too. An aborted run prints no replay seed and fires no
+  `onTestFailed`; findings from earlier rounds are printed report-only. `AsyncTestRunner.run`
+  throws the same `TestAbortedException`. `AssumptionAbortsTest` pins the body, the hook, the
+  mixed round, the listener and the programmatic runner; three of its cases were red before.
+
 - **`JUnitXmlReportListener` writes a file an XML parser accepts (#1577).** A severity marker is
   printed in ANSI colour, and its ESC character is not legal XML 1.0 anywhere, CDATA included, so
   any report carrying one (`RaceConditionDetector`'s among 18 detectors) made the whole file

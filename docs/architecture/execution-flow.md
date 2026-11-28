@@ -141,3 +141,10 @@ rounds run on platform workers: on JDK 21 a virtual worker parked by the schedul
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
 `failOn` gate runs only on the success path — see
 [configuration-resolution.md](configuration-resolution.md).
+
+**Failed assumptions.** A round whose every failure is a `TestAbortedException`, from a JUnit
+`Assumptions.assume*` call in the body or in a `@BeforeEachInvocation` or `@AfterEachInvocation`
+hook, ends the run with that exception, unwrapped, so JUnit reports the test as aborted (skipped), as
+for a `@Test` (#1578). Nothing failed, so no replay seed is printed and no listener hears
+`onTestFailed`; what earlier rounds found is still printed, report-only. A round that mixes an
+abort with any other failure stays a failure. `AsyncTestRunner.run` throws the same abort.
