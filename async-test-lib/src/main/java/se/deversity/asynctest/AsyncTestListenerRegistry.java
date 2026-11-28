@@ -134,6 +134,34 @@ public final class AsyncTestListenerRegistry {
     }
 
     /**
+     * Internal: makes an {@code AssertionError} a listener throws on this thread be held rather than
+     * thrown, until {@link #releaseListenerAssertions}. The runner holds them while it delivers a
+     * run's reports, so a listener that fails the test on purpose, such as
+     * {@link se.deversity.asynctest.report.StrictModeListener}, no longer cuts delivery short for
+     * the listeners and reports after it, or replaces a failure the run already had (#1579).
+     *
+     * @return what was being held before, to hand back to {@link #releaseListenerAssertions}
+     * @since 1.14.5
+     */
+    @API(status = Status.INTERNAL, since = "1.14.5")
+    public static @Nullable List<AssertionError> holdListenerAssertions() {
+        return ListenerRegistryCore.hold();
+    }
+
+    /**
+     * Internal: stops holding listener {@code AssertionError}s on this thread and puts back what
+     * {@link #holdListenerAssertions} returned.
+     *
+     * @param outer what {@link #holdListenerAssertions} returned
+     * @return the errors held since then, in the order the listeners threw them
+     * @since 1.14.5
+     */
+    @API(status = Status.INTERNAL, since = "1.14.5")
+    public static List<AssertionError> releaseListenerAssertions(@Nullable List<AssertionError> outer) {
+        return ListenerRegistryCore.release(outer);
+    }
+
+    /**
      * Fires the same events as {@link #fireDetectorReport(String, String)}, with the severity the
      * detector put in its structured findings taking precedence over the one read from the text.
      *

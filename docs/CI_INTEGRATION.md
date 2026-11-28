@@ -130,6 +130,11 @@ static void setup() {
 }
 ```
 
+The registration order does not matter. The strict failure is thrown once every report has reached
+every listener, so the XML report holds every finding, and on a test that already failed or timed
+out, that failure stays the one reported, with the strict error attached to it as suppressed
+([#1579](https://github.com/PIsberg/async-test-lib/issues/1579)).
+
 ---
 
 ## Adopting into a codebase that already has findings

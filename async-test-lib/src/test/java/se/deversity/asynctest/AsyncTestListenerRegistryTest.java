@@ -391,4 +391,68 @@ class AsyncTestListenerRegistryTest {
             executor.shutdown();
         }
     }
+
+    // ---- Held listener assertions (#1579) ----
+
+    /** A listener failing the test on purpose, as StrictModeListener does. */
+    private static final class Failing implements AsyncTestListener {
+        @Override
+        public void onDetectorReport(String detectorName, String report) {
+            throw new AssertionError("strict: " + detectorName);
+        }
+    }
+
+    /** Records the detectors whose reports it is handed. */
+    private static final class Recording implements AsyncTestListener {
+        final List<String> seen = new ArrayList<>();
+
+        @Override
+        public void onDetectorReport(String detectorName, String report) {
+            seen.add(detectorName);
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("#1579: outside a hold, a listener's AssertionError leaves fireDetectorReport as it always did")
+    void listenerAssertionPropagatesWhenNotHeld() {
+        AsyncTestListenerRegistry.register(new Failing());
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> AsyncTestListenerRegistry.fireDetectorReport("SomeDetector", "report"));
+        assertEquals("strict: SomeDetector", thrown.getMessage());
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("#1579: while held, a listener's AssertionError reaches the caller later and its peers still get the report")
+    void listenerAssertionIsHeldAndPeersStillNotified() {
+        Recording after = new Recording();
+        AsyncTestListenerRegistry.register(new Failing());
+        AsyncTestListenerRegistry.register(after);
+
+        List<AssertionError> outer = AsyncTestListenerRegistry.holdListenerAssertions();
+        AsyncTestListenerRegistry.fireDetectorReport("First", "report");
+        AsyncTestListenerRegistry.fireDetectorReport("Second", "report");
+        List<AssertionError> held = AsyncTestListenerRegistry.releaseListenerAssertions(outer);
+
+        assertEquals(List.of("First", "Second"), after.seen);
+        assertEquals(List.of("strict: First", "strict: Second"),
+                held.stream().map(Throwable::getMessage).toList());
+        assertThrows(AssertionError.class, () -> AsyncTestListenerRegistry.fireDetectorReport("Third", "report"),
+                "released, the hold is gone");
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("#1579: a nested hold keeps its errors apart and puts the outer one back")
+    void nestedHoldRestoresTheOuter() {
+        AsyncTestListenerRegistry.register(new Failing());
+
+        List<AssertionError> none = AsyncTestListenerRegistry.holdListenerAssertions();
+        AsyncTestListenerRegistry.fireDetectorReport("Outer", "report");
+        List<AssertionError> outer = AsyncTestListenerRegistry.holdListenerAssertions();
+        AsyncTestListenerRegistry.fireDetectorReport("Inner", "report");
+        List<AssertionError> inner = AsyncTestListenerRegistry.releaseListenerAssertions(outer);
+        List<AssertionError> outerHeld = AsyncTestListenerRegistry.releaseListenerAssertions(none);
+
+        assertEquals(List.of("strict: Inner"), inner.stream().map(Throwable::getMessage).toList());
+        assertEquals(List.of("strict: Outer"), outerHeld.stream().map(Throwable::getMessage).toList());
+    }
 }

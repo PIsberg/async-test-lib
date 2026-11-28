@@ -106,50 +106,58 @@ final class RunReporter {
         int suppressed = 0;
         List<String> failing = new ArrayList<>();
         Map<String, List<String>> failingFingerprints = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : reports.entrySet()) {
-            List<GradedFindings.Grade> grades = graded.getOrDefault(e.getKey(), List.of());
-            List<String> fingerprints = fingerprinting
-                    ? Baseline.fingerprints(e.getValue(), grades) : List.of();
-            List<String> uncovered = new ArrayList<>();
-            for (String fingerprint : fingerprints) {
-                if (!baseline.covers(testId, e.getKey(), fingerprint)) {
-                    uncovered.add(fingerprint);
+        // A listener that fails the test on purpose (StrictModeListener) is held until every report
+        // has reached every listener, then thrown once below (#1579).
+        List<AssertionError> strict;
+        @Nullable List<AssertionError> outerStrict = AsyncTestListenerRegistry.holdListenerAssertions();
+        try {
+            for (Map.Entry<String, String> e : reports.entrySet()) {
+                List<GradedFindings.Grade> grades = graded.getOrDefault(e.getKey(), List.of());
+                List<String> fingerprints = fingerprinting
+                        ? Baseline.fingerprints(e.getValue(), grades) : List.of();
+                List<String> uncovered = new ArrayList<>();
+                for (String fingerprint : fingerprints) {
+                    if (!baseline.covers(testId, e.getKey(), fingerprint)) {
+                        uncovered.add(fingerprint);
+                    }
+                }
+                if (fingerprinting && uncovered.isEmpty()) {
+                    suppressed++;
+                    continue;
+                }
+                if (baseline.contains(testId, e.getKey())) {
+                    // An entry from before findings had fingerprints: it still accepts the whole
+                    // detector, but the user is told it is now hiding something it was not recorded for.
+                    suppressed++;
+                    log.info("baseline.detector-wide.suppressed test={} detector={} uncovered={} "
+                            + "hint=\"a detector-wide baseline entry hides findings it was not recorded for; "
+                            + "delete that line and rerun with -D{}=true to accept only the current ones\"",
+                        testId, e.getKey(), uncovered.size(), Baseline.UPDATE_PROPERTY);
+                    continue;
+                }
+                // Gate only on what the baseline does not already accept: a covered verdict must not
+                // fail the run because a new prompt beside it made the block print.
+                List<GradedFindings.Grade> gated = grades.isEmpty() || !fingerprinting ? grades
+                        : grades.stream().filter(g -> uncovered.contains(Baseline.fingerprint(g.summary()))).toList();
+                IssueSeverity structuredSeverity = structured.get(e.getKey());
+                boolean trips = gate && trips(config, e.getKey(), e.getValue(), structuredSeverity, gated);
+                // A block that fails the run always prints in full: the assertion says "full reports above".
+                if (!fullReports && !trips && foldsOnConsole(e.getKey(), grades)) {
+                    System.err.println(foldedLine(e.getKey(), e.getValue(), grades,
+                            findingMessages.getOrDefault(e.getKey(), List.of())));
+                    folded++;
+                } else {
+                    System.err.println(trustBanner(e.getKey(), grades));
+                    System.err.println(e.getValue());
+                }
+                AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
+                if (trips) {
+                    failing.add(e.getKey());
+                    failingFingerprints.put(e.getKey(), fingerprints);
                 }
             }
-            if (fingerprinting && uncovered.isEmpty()) {
-                suppressed++;
-                continue;
-            }
-            if (baseline.contains(testId, e.getKey())) {
-                // An entry from before findings had fingerprints: it still accepts the whole
-                // detector, but the user is told it is now hiding something it was not recorded for.
-                suppressed++;
-                log.info("baseline.detector-wide.suppressed test={} detector={} uncovered={} "
-                        + "hint=\"a detector-wide baseline entry hides findings it was not recorded for; "
-                        + "delete that line and rerun with -D{}=true to accept only the current ones\"",
-                    testId, e.getKey(), uncovered.size(), Baseline.UPDATE_PROPERTY);
-                continue;
-            }
-            // Gate only on what the baseline does not already accept: a covered verdict must not
-            // fail the run because a new prompt beside it made the block print.
-            List<GradedFindings.Grade> gated = grades.isEmpty() || !fingerprinting ? grades
-                    : grades.stream().filter(g -> uncovered.contains(Baseline.fingerprint(g.summary()))).toList();
-            IssueSeverity structuredSeverity = structured.get(e.getKey());
-            boolean trips = gate && trips(config, e.getKey(), e.getValue(), structuredSeverity, gated);
-            // A block that fails the run always prints in full: the assertion says "full reports above".
-            if (!fullReports && !trips && foldsOnConsole(e.getKey(), grades)) {
-                System.err.println(foldedLine(e.getKey(), e.getValue(), grades,
-                        findingMessages.getOrDefault(e.getKey(), List.of())));
-                folded++;
-            } else {
-                System.err.println(trustBanner(e.getKey(), grades));
-                System.err.println(e.getValue());
-            }
-            AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
-            if (trips) {
-                failing.add(e.getKey());
-                failingFingerprints.put(e.getKey(), fingerprints);
-            }
+        } finally {
+            strict = AsyncTestListenerRegistry.releaseListenerAssertions(outerStrict);
         }
         if (folded > 0) {
             System.err.println("[AsyncTest] " + folded + " PROMPT/ADVISORY report(s) shown as one line each;"
@@ -159,6 +167,7 @@ final class RunReporter {
             log.info("[AsyncTest] {} baselined finding(s) suppressed for {}", suppressed, testId);
         }
         if (failing.isEmpty()) {
+            throwHeld(strict);
             return;
         }
 
@@ -166,6 +175,7 @@ final class RunReporter {
             int added = Baseline.record(testId, failingFingerprints);
             log.warn("[AsyncTest] Baseline update mode: recorded {} finding(s) for {} instead of failing",
                     added, testId);
+            throwHeld(strict);
             return;
         }
 
@@ -174,8 +184,22 @@ final class RunReporter {
             + " for " + testId + ": " + String.join(", ", failing)
             + ". Full reports above. To accept known findings, run with -D" + Baseline.PATH_PROPERTY
             + "=<file> (add -D" + Baseline.UPDATE_PROPERTY + "=true once to record them).");
+        // The gate is the run's own verdict, so it is the failure; a listener's comes with it.
+        strict.forEach(error::addSuppressed);
         AsyncTestListenerRegistry.fireTestFailed(error);
         throw error;
+    }
+
+    /** Throws the first of the listener errors held during delivery, the rest suppressed on it (#1579). */
+    private static void throwHeld(List<AssertionError> held) {
+        if (held.isEmpty()) {
+            return;
+        }
+        AssertionError first = held.get(0);
+        for (int i = 1; i < held.size(); i++) {
+            first.addSuppressed(held.get(i));
+        }
+        throw first;
     }
 
     /**
@@ -185,8 +209,11 @@ final class RunReporter {
      * <p>Report-only. The {@code failOn} gate ({@link #analyzeAndGate}) intentionally runs only
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
+     *
+     * @return what listeners threw while the reports were delivered, for the caller to attach to
+     *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */
-    static void reportFailure(Throwable failure, long seed,
+    static List<AssertionError> reportFailure(Throwable failure, long seed,
                                       ControlledSchedule.@Nullable Summary schedule,
                                       Phase2Analysis phase2Analysis) {
         // Surface the seed of the failing round, and say what pasting it into
@@ -194,7 +221,7 @@ final class RunReporter {
         // controlled schedule the interleaving too, unless a worker escaped the schedule.
         System.err.println(replayHint(seed, schedule));
         AsyncTestListenerRegistry.fireTestFailed(failure);
-        printPhase2Reports(phase2Analysis);
+        return printPhase2Reports(phase2Analysis);
     }
 
     /**
@@ -242,11 +269,13 @@ final class RunReporter {
         }
         // Report-only: this is a failure/timeout path, so the failOn gate in
         // analyzeAndGate (success-path-only) is never reached for this run.
-        printPhase2Reports(phase2Analysis);
+        List<AssertionError> strict = printPhase2Reports(phase2Analysis);
         AssertionError error = new ConcurrencyRunner.RoundTimeoutError(progress.headline(timeoutMs) + findingSummary(phase2Analysis));
         if (cause != null) {
             error.initCause(cause);
         }
+        // The timeout is the failure; a listener's error from the reports rides on it (#1579).
+        strict.forEach(error::addSuppressed);
         return error;
     }
 
@@ -415,17 +444,28 @@ final class RunReporter {
      * <p>Deliberately not folded the way {@link #analyzeAndGate} folds PROMPT and ADVISORY blocks:
      * here the test has already failed on its own evidence, so a prompt-grade finding is no longer
      * noise but a candidate cause, and only failing tests reach this path, which bounds the output.
+     *
+     * @return what listeners threw while the reports were delivered, which every report still
+     *         reached; the caller attaches them to the failure it throws as suppressed (#1579)
      */
-    static void printPhase2Reports(Phase2Analysis phase2Analysis) {
+    static List<AssertionError> printPhase2Reports(Phase2Analysis phase2Analysis) {
         Map<String, List<GradedFindings.Grade>> graded = phase2Analysis.grades();
         Map<String, IssueSeverity> structured = phase2Analysis.severities();
-        for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
-            List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
-            System.err.println("\n" + trustBanner(finding.getKey(), grades));
-            System.err.println(finding.getValue());
-            AsyncTestListenerRegistry.fireDetectorReport(finding.getKey(), finding.getValue(),
-                    structured.get(finding.getKey()), grades);
+        List<AssertionError> held;
+        @Nullable List<AssertionError> outer = AsyncTestListenerRegistry.holdListenerAssertions();
+        try {
+            for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
+                List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
+                System.err.println("\n" + trustBanner(finding.getKey(), grades));
+                System.err.println(finding.getValue());
+                AsyncTestListenerRegistry.fireDetectorReport(finding.getKey(), finding.getValue(),
+                        structured.get(finding.getKey()), grades);
+            }
+        } finally {
+            // Released in a finally, so a throwing report cannot leave the thread holding.
+            held = AsyncTestListenerRegistry.releaseListenerAssertions(outer);
         }
+        return held;
     }
 
     /**

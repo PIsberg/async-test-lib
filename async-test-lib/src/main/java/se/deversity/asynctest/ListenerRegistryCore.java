@@ -47,6 +47,35 @@ final class ListenerRegistryCore {
     /** ANSI SGR sequences, as {@link IssueSeverity#format()} renders severity markers. */
     private static final Pattern ANSI = Pattern.compile("\\e\\[[;\\d]*m");
 
+    /**
+     * The {@code AssertionError}s listeners threw while the runner was delivering a run's reports on
+     * this thread (#1579), or {@code null} when nothing is collecting them and such an error leaves
+     * the hook as it always did.
+     */
+    private static final ThreadLocal<@Nullable List<AssertionError>> HELD = new ThreadLocal<>();
+
+    /**
+     * Starts holding the {@code AssertionError}s listeners throw on this thread instead of letting
+     * them leave the hook, and {@return what was held before, for {@link #release}}: a nested run
+     * reporting inside an outer one's delivery keeps the outer's errors apart from its own.
+     */
+    static @Nullable List<AssertionError> hold() {
+        List<AssertionError> outer = HELD.get();
+        HELD.set(new ArrayList<>());
+        return outer;
+    }
+
+    /** Stops holding, puts {@code outer} back, and {@return what was held since {@link #hold}} */
+    static List<AssertionError> release(@Nullable List<AssertionError> outer) {
+        List<AssertionError> held = HELD.get();
+        if (outer == null) {
+            HELD.remove();
+        } else {
+            HELD.set(outer);
+        }
+        return held == null ? List.of() : held;
+    }
+
     /** Guards the writes below. Readers never take it. */
     private final Object writeLock = new Object();
 
@@ -180,6 +209,15 @@ final class ListenerRegistryCore {
             call.run();
         } catch (RuntimeException e) {
             log.warn("AsyncTestListener.{} threw: {}", hook, e.toString(), e);
+        } catch (AssertionError e) {
+            // A listener failing the test on purpose, as StrictModeListener does. While the runner
+            // delivers reports it is held, so the listeners after this one and the reports after
+            // this one still arrive, and the runner throws it once delivery is done (#1579).
+            List<AssertionError> held = HELD.get();
+            if (held == null) {
+                throw e;
+            }
+            held.add(e);
         }
     }
 
