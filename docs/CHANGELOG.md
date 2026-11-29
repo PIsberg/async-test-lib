@@ -229,6 +229,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A field managed by an atomic updater or a `VarHandle` is forgotten once, not on every access
+  (#1630).** The H2 2.5.252 probe ran about 330 ms per body under the agent and did not finish its
+  200 rounds in 300 s. JFR put 73% of the samples in `TelemetryEventBuffer.publish`, producers
+  spinning on a full buffer, because the one drain thread spent its time in
+  `AtomicityValidator.forgetField`: the telemetry bridge drops every access of such a field and
+  forgets the field each time, and each forget scanned the per-instance lock map. A field already
+  forgotten, with nothing recorded about it since, now returns at once. The probe runs its 200
+  rounds in 24 s. The remaining cost, happens-before clock joins, is
+  [#1643](https://github.com/PIsberg/async-test-lib/issues/1643). `ForgetFieldCostTest` pins one
+  scan for a thousand repeat forgets (1,001 before) and a field recorded again being forgotten again.
+
 - **A swallowed interrupt on a thread a library started for itself is a prompt, not a fact
   (#1612).** Netty 4.2.21's `HashedWheelTimer$Worker.waitForNextTick` and OkHttp 5.5.1's
   `TaskRunner.awaitTaskToRun` take an interrupt on their own thread as the command to stop, and

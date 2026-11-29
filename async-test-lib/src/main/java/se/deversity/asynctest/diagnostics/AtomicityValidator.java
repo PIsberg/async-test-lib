@@ -1335,11 +1335,31 @@ public class AtomicityValidator implements RoundScoped {
         if (fieldName == null || fieldName.isBlank()) {
             return;
         }
+        // Every later access of a field under a lock-free protocol is dropped before it reaches
+        // this validator, and the bridge forgets the field on each one: a million accesses were a
+        // million scans of the lock state below, on the one drain thread, which held the event
+        // buffer full and the producers spinning (#1630). Once forgotten, there is nothing left to
+        // clear unless something recorded the field since, and a record always adds history.
+        if (!forgottenFields.add(fieldName) && !fieldHistory.containsKey(fieldName)) {
+            return;
+        }
+        forgetScans.incrementAndGet();
         fieldHistory.remove(fieldName);
         // Lock state is keyed per instance as "field@identity", so the field's own key is not the
         // only one to clear.
         fieldLocks.keySet().removeIf(key ->
                 key.equals(fieldName) || key.startsWith(fieldName + '@'));
+    }
+
+    /** Fields {@link #forgetField} has cleared, so a repeat finds nothing to do (#1630). */
+    private final Set<String> forgottenFields = ConcurrentHashMap.newKeySet();
+
+    /** How many times {@link #forgetField} scanned the lock state, for its cost test (#1630). */
+    private final java.util.concurrent.atomic.AtomicLong forgetScans = new java.util.concurrent.atomic.AtomicLong();
+
+    /** {@return how many times {@link #forgetField} scanned the lock state} Test-only. */
+    long forgetScans() {
+        return forgetScans.get();
     }
 
     /**
@@ -2725,6 +2745,7 @@ public class AtomicityValidator implements RoundScoped {
         activeOperations.clear();
         fieldHistory.clear();
         fieldLocks.clear();
+        forgottenFields.clear();
         // Per run, like everything else here. A stale entry would answer "this object was still
         // being written" about an object from a previous invocation, denying a settle excuse the
         // current run earned.
