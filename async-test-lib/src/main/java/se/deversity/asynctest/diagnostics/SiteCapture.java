@@ -242,6 +242,11 @@ public final class SiteCapture {
         }
     }
 
+    /** Test-only: forgets every remembered short name, for a test that fills the map to its cap. */
+    static void forgetShortenedNames() {
+        SHORTENED.clear();
+    }
+
     /**
      * {@return the fully qualified class a report rendered as {@code shortClass} from
      * {@code fileName}, or {@code null} when this JVM rendered no such site or two classes share
