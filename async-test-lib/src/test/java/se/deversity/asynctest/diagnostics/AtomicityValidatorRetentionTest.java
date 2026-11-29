@@ -1,0 +1,149 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.lang.ref.WeakReference;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@link AtomicityValidator} lets go of the accesses of objects that died on one thread (#1595).
+ *
+ * <p>Every access to every owner was kept to the end of the run, so a body that makes objects and
+ * drops them, a parser's nodes or a file system's buffers, ran the test JVM out of heap under the
+ * agent: 19.9 million records in the issue's histogram. A collected owner that no round saw two
+ * threads on cannot be part of a finding, so its records go at the next round's start; a raced one
+ * keeps them, and its finding survives it.
+ */
+class AtomicityValidatorRetentionTest {
+
+    private static final String FIELD = "com.example.Holder.value";
+
+    /** A plain owner for the recorded accesses. */
+    static final class Holder {
+        int value;
+    }
+
+    @Test
+    @DisplayName("owners one thread used and dropped are let go at the next round's start")
+    void confinedOwnersAreLetGo() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        WeakReference<Holder> last = recordConfined(validator, 1000);
+        for (int i = 0; i < 50 && (last.get() != null || validator.retainedAccessRecords() > 4); i++) {
+            System.gc();
+            Thread.sleep(20);
+            validator.markInvocationStart();
+        }
+        assertNull(last.get(), "the owners were not collected");
+        assertTrue(validator.retainedAccessRecords() <= 4,
+                "records kept for owners no other thread touched: " + validator.retainedAccessRecords());
+        assertFalse(validator.analyzeAtomicity().hasIssues());
+    }
+
+    @Test
+    @DisplayName("an owner two threads raced in one round keeps its records, and its finding, after it dies")
+    void aRacedOwnerKeepsItsFinding() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        WeakReference<Holder> raced = raceOnOneOwner(validator);
+        for (int i = 0; i < 50 && raced.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull(raced.get(), "the owner was not collected");
+        validator.markInvocationStart();
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "the evidence must outlive the owner");
+    }
+
+    /** Records a write then a read on each of {@code n} fresh owners from one fresh thread. */
+    private static WeakReference<Holder> recordConfined(AtomicityValidator validator, int n) throws InterruptedException {
+        AtomicReference<WeakReference<Holder>> last = new AtomicReference<>();
+        Thread t = new Thread(() -> {
+            for (int i = 0; i < n; i++) {
+                Holder h = new Holder();
+                validator.recordFieldAccessOn(h, FIELD, i, true);
+                h.value = i;
+                validator.recordFieldAccessOn(h, FIELD, h.value, false);
+                last.set(new WeakReference<>(h));
+            }
+        });
+        t.start();
+        t.join();
+        return last.get();
+    }
+
+    /** Two threads read then write one owner with no lock, in one round; {@return a weak reference to it} */
+    private static WeakReference<Holder> raceOnOneOwner(AtomicityValidator validator) throws Exception {
+        AtomicReference<Holder> shared = new AtomicReference<>(new Holder());
+        WeakReference<Holder> ref = new WeakReference<>(shared.get());
+        CyclicBarrier both = new CyclicBarrier(2);
+        Thread[] workers = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            workers[i] = new Thread(() -> {
+                try {
+                    both.await();
+                    Holder h = shared.get();
+                    validator.recordFieldAccessOn(h, FIELD, h.value, false);
+                    both.await();
+                    validator.recordFieldAccessOn(h, FIELD, h.value + 1, true);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            workers[i].start();
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+        shared.set(null);
+        return ref;
+    }
+
+    @Test
+    @DisplayName("enough collected owners are let go within the round, from the record path")
+    void manyCollectedOwnersAreLetGoWithinTheRound() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        WeakReference<Holder> last = recordConfined(validator, 9000);
+        for (int i = 0; i < 50 && (last.get() != null || validator.retainedAccessRecords() > 4); i++) {
+            System.gc();
+            Thread.sleep(20);
+            recordConfined(validator, 1); // an access, not a round start, polls the collected owners
+        }
+        assertNull(last.get(), "the owners were not collected");
+        assertTrue(validator.retainedAccessRecords() <= 4,
+                "records kept within the round: " + validator.retainedAccessRecords());
+    }
+
+    @Test
+    @DisplayName("a let-go owner's takes are still counted")
+    void takesOfLetGoOwnersAreStillCounted() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        AtomicReference<WeakReference<Holder>> ref = new AtomicReference<>();
+        Thread t = new Thread(() -> {
+            Holder h = new Holder();
+            validator.recordFieldAccessOn(h, FIELD, 1, true);
+            validator.recordOwnershipTaken(System.identityHashCode(h), Thread.currentThread().threadId());
+            validator.recordFieldAccessOn(h, FIELD, 1, false);
+            ref.set(new WeakReference<>(h));
+        });
+        t.start();
+        t.join();
+        int before = validator.ownershipTakes();
+        for (int i = 0; i < 50 && (ref.get().get() != null || validator.retainedAccessRecords() > 0); i++) {
+            System.gc();
+            Thread.sleep(20);
+            validator.markInvocationStart();
+        }
+        assertTrue(validator.retainedAccessRecords() == 0, "the owner's records were not let go");
+        assertTrue(before >= 1 && validator.ownershipTakes() == before,
+                "takes counted before " + before + ", after " + validator.ownershipTakes());
+    }
+}

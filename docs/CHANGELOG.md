@@ -177,6 +177,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Objects a body makes and drops on one thread no longer stay in the detectors (#1595).** Under
+  the agent, every woven access to a fresh object kept a record, a per-instance state and, through
+  `SelfGuard`'s hand-off counters, the object itself, to the end of the run. The issue's body (2,000
+  short-lived holders and `StringBuilder`s per call, 6 threads, 300 rounds) ran the test JVM out of
+  heap at `-Xmx512m` and at `-Xmx3g`; the same shape hits parsers, file systems and ORMs under
+  test (Commons VFS, H2). A histogram at round 140 showed 4.3 million access records, 2.15 million
+  `BuilderState`s and 2.15 million live `StringBuilder`s. Now `SelfGuard`'s hand-off counters
+  hold their instances weakly; `AbstractInstanceDetector` lets go of a collected instance's state
+  when the detector says nothing is left in it (`StringBuilderDetector`: one writer, no error, no
+  finding, counted on one activity line); and `AtomicityValidator` lets go of a collected owner's
+  records, per-instance lock state, publication state and takers when no round saw two threads on
+  it, at the next round's start or once 8,192 are pending. Anything that could still be part of a
+  finding stays, and a finding outlives its object. `ConfinedChurnRetentionTest` runs the issue's
+  body for 150 rounds in a child JVM at `-Xmx256m`: it finishes in about 20 s, and with the
+  releases disabled it dies with `OutOfMemoryError: Java heap space`. `AtomicityValidatorRetentionTest`
+  and `StringBuilderDetectorTest` pin each release and that a raced object keeps its finding.
+
 - **The agent no longer calls `peek()` on a queue whose `isEmpty()` it weaves, unless the queue is
   the JDK's (#1598).** With `collections=true`, on by default under the runtime self-attach, a woven
   `Queue.isEmpty()` on a non-empty `BlockingQueue` also called `peek()` to note the head for the
