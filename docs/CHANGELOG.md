@@ -229,6 +229,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The JSON report and the strict-mode assertion carry no ANSI colour codes (#1586).** #1577
+  stripped a severity marker's colour from the JUnit XML file; `JsonReportListener` still kept it in
+  each finding's `report` text, which a dashboard shows as escape noise, and `StrictModeListener`
+  in its `AssertionError` message, which IDE and CI annotation views show raw. Both now strip it
+  with the one helper the XML listener uses. `JsonReportListenerTest` and `StrictModeListenerTest`
+  each check a real coloured marker (red before).
+
 - **A detector name in a JUnit XML failure message is escaped once (#1587).**
   `JUnitXmlReportListener` escaped the name into the message and then escaped the whole message
   into the attribute, so `Detector<A>` read `Detector&lt;A&gt;` in a CI dashboard. Only an SPI

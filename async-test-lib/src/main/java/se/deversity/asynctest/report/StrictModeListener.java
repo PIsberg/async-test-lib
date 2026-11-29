@@ -37,8 +37,9 @@ public final class StrictModeListener implements AsyncTestListener {
 
     @Override
     public void onDetectorReport(String detectorName, String report) {
+        // IDE and CI annotation views show an assertion message without rendering colour (#1586).
         throw new AssertionError(
             "[async-test strict mode] Concurrency issue detected by " + detectorName
-            + ":\n" + report);
+            + ":\n" + JUnitXmlReportListener.withoutColour(report));
     }
 }
