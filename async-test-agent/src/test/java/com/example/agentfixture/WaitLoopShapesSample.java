@@ -194,6 +194,42 @@ public class WaitLoopShapesSample {
         }
     }
 
+    private Object item;
+
+    /** The return guard on a null test: lands on the loop on IFNULL, as the back-edge repeats. One mark. */
+    public void nullGuardedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item != null) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (item == null);
+        }
+    }
+
+    /** The wrapping guard on a null test: jumps past the loop on IFNONNULL, the back-edge's opposite. One mark. */
+    public void wrappedNullDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item == null) {
+                do {
+                    monitor.wait(10);
+                } while (item == null);
+            }
+        }
+    }
+
+    /** The same while the item is present: jumps past on IFNULL, the opposite of IFNONNULL. One mark. */
+    public void wrappedNonNullDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item != null) {
+                do {
+                    monitor.wait(10);
+                } while (item != null);
+            }
+        }
+    }
+
     /** An if in front of the do/while that falls into it either way: it guards nothing. No mark. */
     public void unrelatedIfThenDoWhile() throws InterruptedException {
         synchronized (monitor) {

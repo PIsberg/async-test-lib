@@ -3212,13 +3212,10 @@ final class CollectionAccessWeaver {
             if (landsAt != null && landsAt > guardAt && landsAt <= headAt) {
                 // It lands on the loop, or on straight-line code into it, such as the
                 // `boolean interrupted = false` cache2k sets between its guard and its do.
+                // Nothing but labels stands between the guard and the head, so landing there
+                // runs straight into the loop.
                 if (guard != backEdgeOpcode) {
                     return false;
-                }
-                for (int at = landsAt + 1; at < headAt; at++) {
-                    if (!labelPositions.contains(at)) {
-                        return false; // a jump or a call between the landing and the loop
-                    }
                 }
                 for (int at = guardAt + 1; at <= landsAt; at++) {
                     if (exitsAt.contains(at)) {

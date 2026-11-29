@@ -105,7 +105,7 @@ class MissedSignalBackEdgeWeavingTest {
     @DisplayName("a do/while behind an entry guard on its own predicate is marked (#1605)")
     void guardedDoWhilesAreMarked() {
         for (String guarded : new String[] {"guardedDoWhile", "guardedDoWhileCatchingTheInterrupt",
-                "wrappedDoWhile"}) {
+                "wrappedDoWhile", "nullGuardedDoWhile", "wrappedNullDoWhile", "wrappedNonNullDoWhile"}) {
             assertEquals(1, marksByMethod.get(guarded), guarded + " reads the predicate before it "
                     + "first waits, in the guard in front of the loop, and again on every wakeup: "
                     + "cache2k's Entry.waitForProcessing is this shape. Marks were " + marksByMethod);
