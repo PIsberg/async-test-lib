@@ -1135,47 +1135,73 @@ public class AtomicityValidator implements RoundScoped {
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
-    /** How far back {@link #repeatsARecentRead} looks in a field's history. */
+    /** How far back {@link #coalescedIntoARun} looks in a field's history. */
     private static final int REPEAT_LOOKBACK = 16;
 
     /**
-     * {@return whether a read is the same in every recorded respect as one the same thread made of
-     * the same instance in the same round, with no write to it in between} Caller holds the
-     * history's lock.
+     * {@return whether a read was folded into the run of reads its thread is making of the same
+     * instance in the same round, with no write to it in between} Caller holds the history's lock.
      *
-     * <p>Such a read tells the analysis nothing the earlier one did not: its thread, round, locks,
-     * phase, generation and ordering clock are the same, so it is ordered, guarded or excused
-     * against every write exactly as the earlier read is, and the rules count threads, never
-     * accesses. Keeping it anyway made a shared object that stays alive cost one record per read:
-     * Commons VFS's ram provider read {@code VFS.uriStyle} 2.1 million times in 180 rounds, and
-     * 3.9 of 5.6 million records after 90 rounds were such repeats, which ran the test JVM out of
-     * heap at 3 GB (#1620). Only the last {@value #REPEAT_LOOKBACK} records are looked at, so the
-     * record path stays bounded; a repeat further back is kept, which costs memory, never a finding.
+     * <p>A run is the thread's own reads that agree in every recorded respect but the ordering
+     * clock: locks, monitors, phase, generation. Only its first and its latest read can witness
+     * anything. The thread's clock only grows, so a write before the run that some read of it
+     * does not know of is not known to the first either, and a write after the run that knows
+     * the latest read knows every earlier one; the locks are the same throughout, and the rules
+     * count threads, never accesses. So a read the same in every respect as one already kept,
+     * clock included, is dropped (#1620), and a read that only moved the clock takes the place of
+     * the run's previous latest, which was a middle read once the run had a first (#1629).
+     * Keeping every read made a shared object that stays alive cost one record per read: Commons
+     * VFS's ram provider read {@code VFS.uriStyle} 2.1 million times in 180 rounds, and the heap
+     * ran out at 1 GB.
+     *
+     * <p>The latest is replaced in place only when it is the thread's most recent access of the
+     * instance, so the order of the thread's own records is never changed. Only the last
+     * {@value #REPEAT_LOOKBACK} records are looked at, so the record path stays bounded; a read
+     * further back is kept, which costs memory, never a finding.
      */
-    private static boolean repeatsARecentRead(List<FieldAccessRecord> history, long threadId, long epoch,
-            boolean ownerKnown, int identity, long fingerprint, int ownMonitor, int methodMonitor,
-            boolean exclusivePhase, int generation, int instance, HappensBefore.@Nullable Stamp stamp,
-            int @Nullable [] ownerLocks) {
-        long instanceKey = instance != 0 ? (1L << 32) | (instance & 0xFFFF_FFFFL) : identity & 0xFFFF_FFFFL;
+    private static boolean coalescedIntoARun(List<FieldAccessRecord> history, FieldAccessRecord read) {
         int stop = Math.max(0, history.size() - REPEAT_LOOKBACK);
+        boolean ownRunUnbroken = true;
+        int latest = -1;
         for (int i = history.size() - 1; i >= stop; i--) {
             FieldAccessRecord earlier = history.get(i);
-            if (earlier.instanceKey != instanceKey) {
+            if (earlier.instanceKey != read.instanceKey) {
                 continue;
             }
-            if (earlier.write || earlier.epoch != epoch) {
+            if (earlier.write || earlier.epoch != read.epoch) {
                 return false;
             }
+            if (earlier.threadId != read.threadId) {
+                continue;
+            }
+            if (!sameButForTheClock(earlier, read)) {
+                ownRunUnbroken = false;
+                continue;
+            }
             // The same clock snapshot, not an equal one: it changes only at a synchronization event.
-            if (earlier.threadId == threadId && earlier.stamp == stamp && earlier.identity == identity // NOPMD CompareObjectsWithEquals - identity is the point
-                    && earlier.ownerKnown == ownerKnown && earlier.fingerprint == fingerprint
-                    && earlier.ownMonitor == ownMonitor && earlier.methodMonitor == methodMonitor
-                    && earlier.exclusivePhase == exclusivePhase && earlier.generation == generation
-                    && java.util.Arrays.equals(earlier.ownerLocks, ownerLocks)) {
+            if (earlier.stamp == read.stamp) { // NOPMD CompareObjectsWithEquals - identity is the point
                 return true;
             }
+            if (!ownRunUnbroken) {
+                continue;
+            }
+            if (latest < 0) {
+                latest = i;
+                continue;
+            }
+            history.set(latest, read);
+            return true;
         }
         return false;
+    }
+
+    /** {@return whether two reads of one instance agree in everything a rule reads but the clock} */
+    private static boolean sameButForTheClock(FieldAccessRecord one, FieldAccessRecord other) {
+        return one.identity == other.identity && one.ownerKnown == other.ownerKnown
+                && one.fingerprint == other.fingerprint && one.ownMonitor == other.ownMonitor
+                && one.methodMonitor == other.methodMonitor && one.exclusivePhase == other.exclusivePhase
+                && one.generation == other.generation && one.storedIdentity == other.storedIdentity
+                && java.util.Arrays.equals(one.ownerLocks, other.ownerLocks);
     }
 
     /**
@@ -1236,12 +1262,12 @@ public class AtomicityValidator implements RoundScoped {
 
         List<FieldAccessRecord> history = fieldHistory.computeIfAbsent(fieldName, ignored -> new ArrayList<>());
         synchronized (history) {
-            if (isWrite || !repeatsARecentRead(history, threadId, epoch, ownerKnown, identity, lockFingerprint,
-                    ownMonitor, methodMonitor, exclusivePhase, generation, instance, stamp, ownerLocks)) {
-                history.add(new FieldAccessRecord(threadId, isWrite, epoch,
-                        ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
-                        exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
-                        ownerLocks));
+            FieldAccessRecord access = new FieldAccessRecord(threadId, isWrite, epoch,
+                    ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
+                    exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
+                    ownerLocks);
+            if (isWrite || !coalescedIntoARun(history, access)) {
+                history.add(access);
             }
             // Index the owner's own writes as they arrive, so asking "did this published object
             // then go quiet" later costs a map lookup rather than a scan of every history.

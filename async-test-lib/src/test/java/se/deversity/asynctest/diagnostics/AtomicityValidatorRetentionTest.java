@@ -126,6 +126,59 @@ class AtomicityValidatorRetentionTest {
         assertTrue(validator.analyzeAtomicity().hasIssues(), "the race must survive the repeats being dropped");
     }
 
+    @Test
+    @DisplayName("reads that differ only in their clock keep the first and the latest of each run (#1629)")
+    void aRunOfReadsKeepsItsFirstAndLatest() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        Holder shared = new Holder();
+        Object elsewhere = new Object();
+        validator.recordFieldAccessOn(shared, FIELD, 1, true);
+        for (int i = 0; i < 1000; i++) {
+            validator.recordFieldAccessOn(shared, FIELD, shared.value, false);
+            HappensBefore.release(elsewhere); // the next read carries a newer clock
+        }
+        assertEquals(3, validator.retainedAccessRecords(), "the write, the run's first read and its latest");
+        assertFalse(validator.analyzeAtomicity().hasIssues());
+    }
+
+    @Test
+    @DisplayName("an unguarded write still races a thread's run of reads whose clock keeps moving (#1629)")
+    void aRunOfReadsStillRacesAWrite() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        Holder shared = new Holder();
+        CyclicBarrier both = new CyclicBarrier(2);
+        Thread reader = new Thread(() -> {
+            Object elsewhere = new Object();
+            try {
+                both.await();
+                for (int i = 0; i < 500; i++) {
+                    validator.recordFieldAccessOn(shared, FIELD, shared.value, false);
+                    HappensBefore.release(elsewhere);
+                }
+                both.await();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread writer = new Thread(() -> {
+            try {
+                both.await();
+                validator.recordFieldAccessOn(shared, FIELD, 7, true);
+                both.await();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        reader.start();
+        writer.start();
+        reader.join();
+        writer.join();
+        assertTrue(validator.retainedAccessRecords() < 50, "a run kept whole: " + validator.retainedAccessRecords());
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "the race must survive the run being shortened");
+    }
+
     /** Records a write then a read on each of {@code n} fresh owners from one fresh thread. */
     private static WeakReference<Holder> recordConfined(AtomicityValidator validator, int n) throws InterruptedException {
         AtomicReference<WeakReference<Holder>> last = new AtomicReference<>();
