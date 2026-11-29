@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ABAProblemDetector` no longer reports a VERDICT on an enum state machine whose constants have
+  bodies (#1600).** ConcurrentLinkedHashMap 1.4.2's `drainStatus`, an `AtomicReference` holding an
+  enum whose constants override a method, drew `CAS succeeded despite ABA (expected PROCESSING, set to
+  IDLE)` at HIGH under the agent on correct code. Two defects had to meet. Such a constant's class is an
+  anonymous subclass, for which `Class.isEnum()` is false, so it was judged able to carry state; it is
+  now a value like any enum constant. And a worker's own `set`, `lazySet`, `setRelease` or
+  `getAndSet` left its earlier read standing, so its later `compareAndSet` was judged against a read
+  its own stores had superseded; a thread's own store now retires its read. `AbaEnumDrainStatusWeavingTest`
+  runs the state machine woven on 6 threads: silent now, and with both fixes reverted it reports the
+  issue's exact finding. A real A-B-A through the same woven calls is still reported
+  (`AbaAgentFeedWeavingTest`, `AbaSlotFeedWeavingTest`).
+
 - **Objects a body makes and drops on one thread no longer stay in the detectors (#1595).** Under
   the agent, every woven access to a fresh object kept a record, a per-instance state and, through
   `SelfGuard`'s hand-off counters, the object itself, to the end of the run. The issue's body (2,000
