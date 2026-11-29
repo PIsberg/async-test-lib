@@ -213,6 +213,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread's run of reads of one object keeps only its first and its latest read (#1629).** After
+  #1620 the Commons VFS `ram://` probe still ran out of heap at `-Xmx1g`, after 5:07: reads that
+  differed only in their ordering clock were all kept (9.1 million records at 262 s).
+  `AtomicityValidator` now lets a read that agrees with its thread's previous reads of the same
+  object in that round, in everything but the clock and with no write between, take the place of
+  the run's previous latest read once the run has a first. The clock only grows, so a write before
+  the run that a middle read does not know of is unknown to the first too, and a write after it
+  that knows the latest knows the middle ones. The probe no longer runs out of memory (6.5 million
+  records at 220 s); it ends on its 300 s budget instead, at 233 of 300 rounds. What still grows is
+  one record per thread, round and object read, which
+  [#1637](https://github.com/PIsberg/async-test-lib/issues/1637) tracks.
+  `AtomicityValidatorRetentionTest` pins a 1,000-read run kept as two reads (1,001 before) and a race
+  between a moving-clock run and a write still reported.
+
 - **A handler that keeps an `InterruptedException` and restores or rethrows it after cleanup is no
   longer reported as swallowing it (#1606).** tomcat-jdbc 11.0.29's `FairBlockingQueue.poll` stores
   the exception in a local, finishes under its lock, and then calls `interrupt()` or throws it
