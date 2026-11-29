@@ -139,6 +139,10 @@ public final class AgentCollectionHooks {
             if (iterations != null) {
                 iterations.agentTouched(receiver);
             }
+            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
+            if (synchronizedWrapper(receiver)) {
+                SharedCollectionDetector.wrapperCallStarting(receiver);
+            }
         }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
         // its implementor has to keep, wherever it lives: Guava's cache implements ConcurrentMap

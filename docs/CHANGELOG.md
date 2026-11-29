@@ -183,6 +183,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A map behind `Collections.synchronizedMap` that forwards to a map of its own is guarded by the
+  wrapper's mutex (#1610).** XStream 1.4.21's `StringConverter` caches in
+  `Collections.synchronizedMap(new WeakCache())`, and `WeakCache` forwards to its own
+  `WeakHashMap`. The wrapper enters its mutex inside `java.util`, where nothing is woven, so the
+  inner map's writes looked unguarded: "WeakHashMap: write operations from 6 threads ... DATA
+  CORRUPTION RISK". A woven call on a `Collections.synchronized*` wrapper now tells
+  `SharedCollectionDetector` which mutex its thread is about to enter, and an access recorded while
+  the thread really holds that mutex (`Thread.holdsLock`) is recorded with it as a held lock; a
+  stale one changes nothing. `SynchronizedWrapperForwardingTest` pins the wrapped map (silent, red
+  before) and the same map unwrapped (reported); the probe hunt's E17 control is silent and E18
+  stays silent.
+
 - **Guarded writes beside lock-free reads are a visibility risk, not concurrent writes (#1609).**
   OGNL 3.4.17's `HashMapCache` writes its `HashMap` only under `synchronized (cache)` and reads it
   first without the lock. `SharedCollectionDetector` reported "write operations from 5 threads ...
