@@ -492,6 +492,17 @@ gave 0 marks where helpers first gave 1. Since #715 a call the weaver cannot res
 against the signature it named, and a later class registering that signature has the callers
 retransformed, which runs the weaver over them again with the helper now in the index.
 
+A helper a class inherits and calls under its own name is a third case (#1607): commons-pool2's
+`GenericObjectPool.create` calls `BaseGenericObjectPool.wait(Object, Duration)`, and the bytecode
+names `GenericObjectPool` as the owner. Such a call is resolved through the class's supertypes like
+any other, and a method that waits only through it counts as waiting for the loops around it. The
+order cannot be left to a retransformation here: the JVM loads a superclass while it defines the
+subclass, so the subclass is always woven first, and under `-javaagent` the transformer is installed
+without retransformation and never sees it again. The weaver therefore reads the declaring
+superclass's class file through the woven class's loader, as Byte Buddy's own type pool does inside
+a transform, and registers its waiting methods before it weaves the subclass. Only the
+superclass's own waits and its calls to them count; platform and library types are never read.
+
 The window is narrowed, not closed. The retransformation is handed to a daemon thread rather than
 run inside the transform that triggers it, because a transform runs while a class is being defined
 and calling back into `retransformClasses` from there re-enters the transformer chain under the
