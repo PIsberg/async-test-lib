@@ -2434,8 +2434,10 @@ final class Corpus {
                     "five offers into a queue registered with capacity five and nothing taken "
                             + "out, so the observed peak reaches the 90% saturation threshold. "
                             + "Nothing drains it, which is what makes the peak monotone and the "
-                            + "outcome independent of how the threads interleaved",
-                    IssueSeverity.MEDIUM),
+                            + "outcome independent of how the threads interleaved. HIGH, the "
+                            + "severity the failOn gate judges the grade at, which listeners now "
+                            + "see too (#1583)",
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("recorded_blockingQueue_drainedAsItFilled", JDK,
                     "java.util.concurrent.ArrayBlockingQueue",
@@ -4151,8 +4153,9 @@ final class Corpus {
                     "a thread is started and its end is never recorded, so it is still running "
                             + "when the run is analysed. A test that leaks a thread per "
                             + "execution leaks them by the hundred, and each one holds "
-                            + "everything it referenced",
-                    IssueSeverity.MEDIUM),
+                            + "everything it referenced. HIGH, the severity the failOn gate judges "
+                            + "the grade at, which listeners now see too (#1583)",
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("recorded_thread_startedAndJoined", JDK,
                     "java.lang.Thread",
