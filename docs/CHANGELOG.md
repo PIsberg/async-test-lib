@@ -183,6 +183,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Guarded writes beside lock-free reads are a visibility risk, not concurrent writes (#1609).**
+  OGNL 3.4.17's `HashMapCache` writes its `HashMap` only under `synchronized (cache)` and reads it
+  first without the lock. `SharedCollectionDetector` reported "write operations from 5 threads ...
+  DATA CORRUPTION RISK", because any unguarded access, a read included, put more than one writer
+  in that category. It now keeps the locks every write of a round held, and reports concurrent
+  writes only when some round's writers shared none; guarded writers beside unguarded readers get
+  the visibility finding whatever their number. `SharedCollectionDetectorTest` pins OGNL's shape
+  (red before), the unguarded-writers twin (still concurrent writes) and the all-locked shape
+  (silent); the probe hunt's E15 control now reads "VISIBILITY RISK" and E16 stays silent.
+
 - **A thread's run of reads of one object keeps only its first and its latest read (#1629).** After
   #1620 the Commons VFS `ram://` probe still ran out of heap at `-Xmx1g`, after 5:07: reads that
   differed only in their ordering clock were all kept (9.1 million records at 262 s).

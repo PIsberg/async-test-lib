@@ -304,6 +304,62 @@ public class SharedCollectionDetectorTest {
         assertEquals(1, detector.analyze().mixedAccessViolations.size());
     }
 
+    // #1609: OGNL's HashMapCache reads its HashMap with no lock, then writes it under
+    // synchronized (cache). Every write held the lock, so the finding is the readers' visibility,
+    // not "write operations from N threads - DATA CORRUPTION RISK".
+    @Test
+    void guardedWritersBesideUnguardedReadersAreAVisibilityRisk() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            detector.recordRead(cache, "cache", "get");
+            synchronized (cache) {
+                detector.recordWrite(cache, "cache", "put");
+            }
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        SharedCollectionDetector.SharedCollectionReport report = detector.analyze();
+        assertTrue(report.concurrentWriteViolations.isEmpty(),
+                "every write held synchronized (cache): " + report.concurrentWriteViolations);
+        assertEquals(1, report.mixedAccessViolations.size(), "the lock-free reads are the race: " + report);
+    }
+
+    @Test
+    void unguardedWritersBesideUnguardedReadersAreStillConcurrentWrites() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            detector.recordRead(cache, "cache", "get");
+            detector.recordWrite(cache, "cache", "put");
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        assertEquals(1, detector.analyze().concurrentWriteViolations.size(),
+                "writes from three threads with no lock: " + detector.analyze());
+    }
+
+    @Test
+    void everyAccessUnderTheLockStaysSilent() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            synchronized (cache) {
+                detector.recordRead(cache, "cache", "get");
+                detector.recordWrite(cache, "cache", "put");
+            }
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        assertFalse(detector.analyze().hasIssues(), "E16: " + detector.analyze());
+    }
+
     /**
      * Starts the next round on both clocks, the detector's own and the {@link SelfGuard.Scope}
      * its verdict reads, and runs each body on a fresh thread with the scope bound, released
