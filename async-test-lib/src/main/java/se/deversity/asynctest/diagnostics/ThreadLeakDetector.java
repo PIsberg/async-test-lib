@@ -220,6 +220,9 @@ public class ThreadLeakDetector {
         }
 
         List<ThreadLeakEvent> leaks = new ArrayList<>();
+        // What this call holds replaces what an earlier one held, so analyzeLeaks() stays
+        // idempotent while holding (#1601).
+        heldUntilTeardown.clear();
 
         // Check tracked threads
         for (ThreadState state : trackedThreads.values()) {

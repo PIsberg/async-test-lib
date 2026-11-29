@@ -782,6 +782,19 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: registry-backed {@link DaemonThreadHygieneDetector} for this context, or
+     * {@code null} when {@link DetectorType#DAEMON_THREAD_HYGIENE} is not enabled. Public only so
+     * {@code ConcurrencyRunner}, in another package, can hold its "still alive" findings until the
+     * test's {@code @AfterEach} methods have run (#1601); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    public @Nullable DaemonThreadHygieneDetector sharedDaemonThreadHygieneDetector() {
+        return daemonThreadHygieneDetector;
+    }
+
+    /**
      * Internal: registry-backed {@link VirtualThreadPinningDetector} for this context, or
      * {@code null} when {@link DetectorType#VIRTUAL_THREAD_PINNING} is not enabled.
      *

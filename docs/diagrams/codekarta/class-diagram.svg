@@ -266,8 +266,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="SharedTimeZoneDetector" data-type="HAS" x="4894.9" y="2286.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedTimeZoneDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="UncaughtExceptionHandlerDetector" data-type="HAS" d="M3548.0 344.0 Q3877.9 292.2 4192.0 179.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="UncaughtExceptionHandlerDetector" data-type="HAS" x="3873.9" y="270.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">uncaughtExceptionHandlerDetector</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="DaemonThreadHygieneDetector" data-type="HAS" d="M3548.0 344.0 Q3975.8 301.6 4392.0 194.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestContext" data-target="DaemonThreadHygieneDetector" data-type="HAS" x="3972.9" y="279.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">daemonThreadHygieneDetector</text>
+<path class="edge-line" data-source="AsyncTestContext" data-target="DaemonThreadHygieneDetector" data-type="HAS" d="M3548.0 344.0 Q3974.4 320.5 4392.0 231.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestContext" data-target="DaemonThreadHygieneDetector" data-type="HAS" x="3972.2" y="298.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">daemonThreadHygieneDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="NotifyWithoutMonitorDetector" data-type="HAS" d="M3458.0 484.0 Q5190.4 3890.7 6992.0 7261.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="NotifyWithoutMonitorDetector" data-type="HAS" x="5207.7" y="3875.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">notifyWithoutMonitorDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="SharedSecureRandomDetector" data-type="HAS" d="M3458.0 484.0 Q4874.9 3556.7 6362.0 6596.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -578,8 +578,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="DetectorRegistry" data-target="SharedTimeZoneDetector" data-type="HAS" x="3339.1" y="2178.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedTimeZoneDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="UncaughtExceptionHandlerDetector" data-type="HAS" d="M428.0 209.0 Q2310.3 232.2 4192.0 179.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="UncaughtExceptionHandlerDetector" data-type="HAS" x="2310.2" y="207.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">uncaughtExceptionHandlerDetector</text>
-<path class="edge-line" data-source="DetectorRegistry" data-target="DaemonThreadHygieneDetector" data-type="HAS" d="M428.0 209.0 Q2410.1 239.8 4392.0 194.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorRegistry" data-target="DaemonThreadHygieneDetector" data-type="HAS" x="2410.1" y="214.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">daemonThreadHygieneDetector</text>
+<path class="edge-line" data-source="DetectorRegistry" data-target="DaemonThreadHygieneDetector" data-type="HAS" d="M428.0 209.0 Q2409.8 258.5 4392.0 231.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorRegistry" data-target="DaemonThreadHygieneDetector" data-type="HAS" x="2409.9" y="233.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">daemonThreadHygieneDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="NotifyWithoutMonitorDetector" data-type="HAS" d="M338.0 304.0 Q3636.4 3810.0 6992.0 7261.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="NotifyWithoutMonitorDetector" data-type="HAS" x="3650.7" y="3790.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">notifyWithoutMonitorDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="SharedSecureRandomDetector" data-type="HAS" d="M338.0 304.0 Q3321.5 3477.2 6362.0 6596.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1304,7 +1304,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3376.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+253 more)</text>
+  <text x="3376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+254 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -2694,16 +2694,21 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="DaemonThreadHygieneDetector">
   <title>DaemonThreadHygieneDetector [CLASS]</title>
-  <rect class="node-rect" x="4392.0" y="114.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="4392.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10.0" font-weight="bold" fill="#1f2937">DaemonThreadHygieneDetector</text>
   <line x1="4392.0" y1="158.0" x2="4572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="4400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tracked: Map&lt;Long,ThreadSt…</text>
-  <line x1="4392.0" y1="185.0" x2="4572.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4400.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedStart(Thread…</text>
-  <text x="4400.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThread(Thread, Strin…</text>
-  <text x="4400.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThread(Thread, Strin…</text>
-  <text x="4400.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyze(): Report</text>
-  <text x="4400.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">findLiveThread(long): Thre…</text>
+  <text x="4400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holdUntilTeardown: boolean</text>
+  <text x="4400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldUntilTeardown: List&lt;He…</text>
+  <text x="4400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TEARDOWN_GRACE_MILLIS: long</text>
+  <line x1="4392.0" y1="230.0" x2="4572.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4400.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedStart(Thread…</text>
+  <text x="4400.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThread(Thread, Strin…</text>
+  <text x="4400.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordThread(Thread, Strin…</text>
+  <text x="4400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holdAliveUntilTeardown(): …</text>
+  <text x="4400.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeAfterTeardown(): Re…</text>
+  <text x="4400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stillAliveAfter(Thread, lo…</text>
+  <text x="4400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="NotifyWithoutMonitorDetector">
   <title>NotifyWithoutMonitorDetector [CLASS]</title>
