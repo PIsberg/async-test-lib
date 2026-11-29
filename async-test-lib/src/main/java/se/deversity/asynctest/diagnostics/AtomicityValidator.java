@@ -398,10 +398,7 @@ public class AtomicityValidator implements RoundScoped {
         if (receiver == null) {
             return 0;
         }
-        for (java.lang.ref.Reference<?> gone = collectedInstances.poll(); gone != null;
-                gone = collectedInstances.poll()) {
-            instances.remove(gone);
-        }
+        pollCollected();
         Integer known = instances.get(new IdentityKey.Weak(receiver, null));
         if (known != null) {
             return known;
@@ -409,6 +406,124 @@ public class AtomicityValidator implements RoundScoped {
         return instances.computeIfAbsent(new IdentityKey.Weak(receiver, collectedInstances),
                 ignored -> lastInstance.incrementAndGet());
     }
+
+    /** The instance numbers of collected receivers whose records have not been looked at yet (#1595). */
+    private final Set<Integer> collectedOwners = ConcurrentHashMap.newKeySet();
+
+    /**
+     * How many collected owners may wait for the next round's start before the record path lets
+     * them go itself: a round that makes and drops many objects would otherwise hold them all.
+     */
+    private static final int RELEASE_BATCH = 8192;
+
+    /** Held while one thread lets collected owners go, so two do not scan the histories at once. */
+    private final Object releaseLock = new Object();
+
+    /** Moves the receivers the queue reports collected out of {@link #instances} and into {@link #collectedOwners}. */
+    private void pollCollected() {
+        for (java.lang.ref.Reference<?> gone = collectedInstances.poll(); gone != null;
+                gone = collectedInstances.poll()) {
+            Integer number = instances.remove(gone);
+            if (number != null) {
+                collectedOwners.add(number);
+            }
+        }
+        if (collectedOwners.size() >= RELEASE_BATCH) {
+            // A collected owner records nothing more, so its records are final and may go now.
+            releaseConfinedOwners();
+        }
+    }
+
+    /**
+     * Lets go of the records of collected owners that no round saw two threads on (#1595).
+     *
+     * <p>A collected owner records nothing more, and each field's analysis groups its accesses by
+     * round and instance, a finding needing two threads in one group. An owner that had one
+     * thread in every round of a field cannot be part of a finding on it, and every rule that
+     * reads earlier rounds reads them for the instance it judges, so nothing else changes. Its
+     * per-instance lock state goes with it, unless another live record of the field carries the
+     * same identity hash, and its own-write index entry, unless a remaining record names that
+     * identity as an owner or a stored value, and so do its publication state, its offers and its
+     * takers, whose takes stay counted. Empty histories
+     * stay in the map: a recorder that
+     * fetched one just before would otherwise add to a list nothing reads.
+     */
+    private void releaseConfinedOwners() {
+        if (collectedOwners.isEmpty()) {
+            return;
+        }
+        synchronized (releaseLock) {
+            releaseConfinedOwnersLocked();
+        }
+    }
+
+    private void releaseConfinedOwnersLocked() {
+        if (collectedOwners.isEmpty()) {
+            return;
+        }
+        Set<Integer> dead = new HashSet<>(collectedOwners);
+        collectedOwners.removeAll(dead);
+        Set<Integer> removedIdentities = new HashSet<>();
+        for (Map.Entry<String, List<FieldAccessRecord>> entry : fieldHistory.entrySet()) {
+            List<FieldAccessRecord> history = entry.getValue();
+            synchronized (history) {
+                Map<Integer, Map<Long, Long>> threadByRound = new HashMap<>();
+                Set<Integer> raced = new HashSet<>();
+                for (FieldAccessRecord access : history) {
+                    if (!dead.contains(access.instance)) {
+                        continue;
+                    }
+                    Long first = threadByRound.computeIfAbsent(access.instance, ignored -> new HashMap<>())
+                            .putIfAbsent(access.epoch, access.threadId);
+                    if (first != null && first != access.threadId) {
+                        raced.add(access.instance);
+                    }
+                }
+                if (threadByRound.isEmpty()) {
+                    continue;
+                }
+                Set<Integer> fieldRemoved = new HashSet<>();
+                for (java.util.Iterator<FieldAccessRecord> each = history.iterator(); each.hasNext(); ) {
+                    FieldAccessRecord access = each.next();
+                    if (dead.contains(access.instance) && !raced.contains(access.instance)) {
+                        fieldRemoved.add(access.identity);
+                        each.remove();
+                    }
+                }
+                for (FieldAccessRecord access : history) {
+                    fieldRemoved.remove(access.identity);
+                }
+                for (int identity : fieldRemoved) {
+                    fieldLocks.remove(guardKey(entry.getKey(), identity));
+                }
+                removedIdentities.addAll(fieldRemoved);
+            }
+        }
+        if (removedIdentities.isEmpty()) {
+            return;
+        }
+        for (List<FieldAccessRecord> history : fieldHistory.values()) {
+            synchronized (history) {
+                for (FieldAccessRecord access : history) {
+                    removedIdentities.remove(access.identity);
+                    removedIdentities.remove(access.storedIdentity);
+                }
+            }
+        }
+        for (int identity : removedIdentities) {
+            lastOwnWriteEpoch.remove(identity);
+            receiverStates.remove(identity);
+            offers.remove(identity);
+            lockedOffers.remove(identity);
+            Map<Integer, Long> takers = generationTakers.remove(identity);
+            if (takers != null) {
+                releasedTakes.addAndGet(takers.containsKey(0) ? takers.size() - 1 : takers.size());
+            }
+        }
+    }
+
+    /** Takes of owners {@link #releaseConfinedOwners} let go, still counted by {@link #ownershipTakes()}. */
+    private final java.util.concurrent.atomic.AtomicInteger releasedTakes = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Publication state per receiver identity; identity 0 (no receiver known) is not tracked. A
@@ -453,7 +568,7 @@ public class AtomicityValidator implements RoundScoped {
      */
     @API(status = Status.INTERNAL)
     public int ownershipTakes() {
-        int takes = 0;
+        int takes = releasedTakes.get();
         for (Map<Integer, Long> takers : generationTakers.values()) {
             takes += takers.containsKey(0) ? takers.size() - 1 : takers.size();
         }
@@ -646,6 +761,10 @@ public class AtomicityValidator implements RoundScoped {
         next[started.length] = HappensBefore.nextRound();
         roundTokens = next;
         invocationEpoch.incrementAndGet();
+        // Between rounds, on the runner thread: the round's accesses are in, so the owners it
+        // dropped can be looked at once (#1595).
+        pollCollected();
+        releaseConfinedOwners();
     }
 
     /**
@@ -2515,6 +2634,17 @@ public class AtomicityValidator implements RoundScoped {
         }
     }
 
+    /** {@return how many access records the validator holds now, for its retention test (#1595)} */
+    int retainedAccessRecords() {
+        int n = 0;
+        for (List<FieldAccessRecord> history : fieldHistory.values()) {
+            synchronized (history) {
+                n += history.size();
+            }
+        }
+        return n;
+    }
+
     /**
      * Clears recorded the observation so this instance can be reused for the next run.
      */
@@ -2530,6 +2660,7 @@ public class AtomicityValidator implements RoundScoped {
         atomicityViolations.clear();
         receiverStates.clear();
         generationTakers.clear();
+        releasedTakes.set(0);
         offers.clear();
         lockedOffers.clear();
         instances.clear();

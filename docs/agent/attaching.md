@@ -223,7 +223,12 @@ passes `null`, which the analysis reads as "not known" rather than as evidence. 
 leaves the call as an identity hash only. The receiver also travels as itself, because two live
 objects can share an identity hash and the atomicity model groups accesses per object: the ring
 buffer lends it to the drain for one callback and then clears the slot, and the model keeps it
-only weakly, so neither is retained by the telemetry path.
+only weakly, so neither is retained by the telemetry path. What the detectors learned about an
+object outlives the object only when it could still say something: once a receiver is collected,
+the atomicity model lets go of its accesses if no round saw two threads on it, and a per-instance
+detector of its state if it holds nothing to report, so a body that makes and drops many objects,
+a parser's or a file system's, runs in bounded memory
+([#1595](https://github.com/PIsberg/async-test-lib/issues/1595)).
 
 It is off by default because the cost scales with the instrumented surface, not with the number of
 accessors: every field read and write in every matched class emits an event. Pair it with

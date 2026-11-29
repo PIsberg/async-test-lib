@@ -310,8 +310,16 @@ public final class SelfGuard {
          * How many times each tracked instance has been taken, by identity. An entry exists only
          * for an instance some detector tracks, created on its first access, so a queue full of
          * untracked elements adds nothing here.
+         *
+         * <p>Keyed weakly (#1595). A strong key kept every instance a detector had seen alive for
+         * the whole run, so a body that makes objects and drops them, a parser's or a file
+         * system's, ran the test JVM out of heap. A collected instance cannot be taken again, so
+         * its entry is removed when {@link #collected} reports it.
          */
-        private final Map<IdentityKey, AtomicInteger> handOffs = new ConcurrentHashMap<>();
+        private final Map<Object, AtomicInteger> handOffs = new ConcurrentHashMap<>();
+
+        /** Where the keys of {@link #handOffs} are enqueued once their instance is collected. */
+        private final java.lang.ref.ReferenceQueue<Object> collected = new java.lang.ref.ReferenceQueue<>();
 
         /** Creates a scope in its first round; the context creates one per run. */
         public Scope() {
@@ -437,7 +445,14 @@ public final class SelfGuard {
 
         /** {@return the take counter for {@code instance}, registering it on first use} */
         AtomicInteger handOffsOf(Object instance) {
-            return handOffs.computeIfAbsent(new IdentityKey(instance), ignored -> new AtomicInteger());
+            for (java.lang.ref.Reference<?> gone = collected.poll(); gone != null; gone = collected.poll()) {
+                handOffs.remove(gone);
+            }
+            AtomicInteger known = handOffs.get(IdentityKey.lookup(instance));
+            if (known != null) {
+                return known;
+            }
+            return handOffs.computeIfAbsent(new IdentityKey.Weak(instance, collected), ignored -> new AtomicInteger());
         }
     }
 
