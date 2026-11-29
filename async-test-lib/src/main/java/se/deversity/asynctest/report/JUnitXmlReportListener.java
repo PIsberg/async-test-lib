@@ -135,7 +135,8 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
 
         for (DetectorFinding f : snapshot) {
             String detector = xmlText(f.detectorName);
-            String message = "[" + f.severity.name() + "] " + xmlEscape(detector)
+            // Escaped once, where the attribute is written (#1587).
+            String message = "[" + f.severity.name() + "] " + detector
                            + " detected a concurrency issue";
             sb.append("  <testcase name=\"").append(xmlEscape(detector))
               .append("\" classname=\"se.deversity.asynctest.detectors\"")
