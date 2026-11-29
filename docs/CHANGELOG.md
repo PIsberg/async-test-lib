@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `do`/`while` wait behind an entry guard is a predicate loop (#1605).** cache2k 2.6.1.Final's
+  `Entry.waitForProcessing` returns when the entry is not processing and then waits in
+  `do { wait(); } while (isProcessing())`, reading the predicate before the first wait and after
+  every wakeup. The agent marks a `do`/`while` only when an exit test stands between its head and
+  the wait (#707, #1551), so this drew a `SpuriousWakeupDetector` FACT at HIGH naming every worker.
+  `CollectionAccessWeaver` now also marks a conditional back-edge when the conditional jump right in
+  front of the loop is a guard on the loop's own predicate: it lands on the loop, through
+  straight-line code only, on the same condition the back-edge repeats, with a return or throw on
+  the path that falls through it (`if (ready) return;`), or it jumps past the whole loop on the
+  opposite condition (`if (!ready) { do ... }`). An `if` that falls into the loop either way, a
+  guard on another condition, and the unguarded `do`/`while` (#707) stay unmarked and reported.
+  `SpuriousWakeupDetector`'s message also names five threads and counts the rest: 1,500 virtual
+  workers made one 35,000-character line; the structured finding keeps them all.
+  `MissedSignalBackEdgeWeavingTest` pins the three guarded shapes marked, red before, and both
+  unguarded twins unmarked; `SpuriousWakeupDetectorTest` pins the cap.
+
 - **A memoizing cache filled on a miss is a prompt, not a verdict (#1604).** With
   `collections=true`, `NonAtomicConcurrentMapUpdateDetector` graded every woven `get`-then-`put` or
   `containsKey`-then-`put` race VERDICT at HIGH ("concurrent callers lose updates"), and the probe

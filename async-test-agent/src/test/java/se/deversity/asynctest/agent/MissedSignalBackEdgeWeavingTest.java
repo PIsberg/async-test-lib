@@ -102,6 +102,28 @@ class MissedSignalBackEdgeWeavingTest {
     }
 
     @Test
+    @DisplayName("a do/while behind an entry guard on its own predicate is marked (#1605)")
+    void guardedDoWhilesAreMarked() {
+        for (String guarded : new String[] {"guardedDoWhile", "guardedDoWhileCatchingTheInterrupt",
+                "wrappedDoWhile"}) {
+            assertEquals(1, marksByMethod.get(guarded), guarded + " reads the predicate before it "
+                    + "first waits, in the guard in front of the loop, and again on every wakeup: "
+                    + "cache2k's Entry.waitForProcessing is this shape. Marks were " + marksByMethod);
+        }
+    }
+
+    @Test
+    @DisplayName("an if in front of a do/while that does not guard its predicate is not marked (#1605)")
+    void unrelatedGuardsDoNotMark() {
+        assertEquals(0, marksByMethod.get("unrelatedIfThenDoWhile"),
+                "the if in front falls into the loop whichever way it goes, so the wait still "
+                        + "comes before any read of ready. Marks were " + marksByMethod);
+        assertEquals(0, marksByMethod.get("otherGuardThenDoWhile"),
+                "the guard returns on bail, not on ready, so it says nothing about the predicate "
+                        + "the loop waits for. Marks were " + marksByMethod);
+    }
+
+    @Test
     @DisplayName("a wait entered before the predicate is read is not marked, in any shape")
     void waitsAheadOfTheirPredicateAreNotMarked() {
         assertEquals(0, marksByMethod.get("doWhileLoop"),

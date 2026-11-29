@@ -189,7 +189,7 @@ public final class SpuriousWakeupDetector extends AbstractInstanceDetector<Spuri
             
             String msg = String.format(
                 "Monitor '%s' wait() called outside a condition-checking loop by threads %s. This exposes the application to spurious wakeups where a thread wakes up and proceeds without the target condition being satisfied.",
-                s.monitorName, String.join(", ", s.threadsOutsideLoop)
+                s.monitorName, namedThreads(s.threadsOutsideLoop)
             );
             r.violations.add(msg);
             r.structuredViolations.add(new Violation(
@@ -205,6 +205,20 @@ public final class SpuriousWakeupDetector extends AbstractInstanceDetector<Spuri
             ));
         }
         return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /** How many thread names a finding prints before it counts the rest (#1605). */
+    private static final int NAMED_THREADS = 5;
+
+    /**
+     * {@return the first {@value #NAMED_THREADS} names, and how many more there were}: a run of
+     * virtual workers names a fresh thread per body, and 1,500 of them made one 35,000-character
+     * line (#1605). The structured finding keeps them all.
+     */
+    private static String namedThreads(java.util.Collection<String> threads) {
+        List<String> named = threads.stream().limit(NAMED_THREADS).toList();
+        String list = String.join(", ", named);
+        return threads.size() > NAMED_THREADS ? list + " and " + (threads.size() - NAMED_THREADS) + " more" : list;
     }
 
     public static final class Report {

@@ -499,7 +499,15 @@ A jump counts as closing the loop when it is an unconditional `goto` and somethi
 between the loop's head and the wait, which is how javac and kotlinc close a `while`.
 `do { wait(); } while (!ready)` closes with the predicate test itself,
 and a loop closed by `continue` reads nothing before it blocks; both enter `wait` before they have
-read the predicate, and both are reported.
+read the predicate, and both are reported. A `do`/`while` behind an entry guard on its own
+predicate is the exception (#1605): `if (ready) return; do { wait(); } while (!ready);`, which is
+cache2k's `Entry.waitForProcessing`, and `if (!ready) { do { wait(); } while (!ready); }` read the
+predicate before the first wait. The weaver recognises the conditional jump right in front of the
+loop's head: one that lands on the loop, through straight-line code only, on the same condition
+the back-edge repeats it on, with a return or throw on the way that falls through it, or one that
+jumps past the whole loop on the opposite condition. The opcodes stand in for the predicate, so an
+`if` that falls into the loop either way, and a guard on another condition, still leave the wait
+reported.
 
 Two ways out of a correct loop never reach its back-edge, and neither is reported (#1501). A
 `wait` or `await` that ends in `InterruptedException` was cancelled, not woken, so it is dropped

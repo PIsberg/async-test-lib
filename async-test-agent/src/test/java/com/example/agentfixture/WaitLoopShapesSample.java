@@ -148,6 +148,76 @@ public class WaitLoopShapesSample {
         }
     }
 
+    /**
+     * A do/while behind an entry guard that returns when the predicate already holds: the thread
+     * reads the predicate before it ever waits, and again on every wakeup (#1605). One mark.
+     */
+    public void guardedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
+        }
+    }
+
+    /** cache2k's {@code Entry.waitForProcessing}: the same guard, the wait in a try (#1605). One mark. */
+    public void guardedDoWhileCatchingTheInterrupt() {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            boolean interrupted = false;
+            do {
+                try {
+                    monitor.wait(10);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            } while (!ready);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** The guard as an if that wraps the do/while: entered only while the predicate fails. One mark. */
+    public void wrappedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (!ready) {
+                do {
+                    monitor.wait(10);
+                } while (!ready);
+            }
+        }
+    }
+
+    /** An if in front of the do/while that falls into it either way: it guards nothing. No mark. */
+    public void unrelatedIfThenDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (bail) {
+                bail = false;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
+        }
+    }
+
+    /** A return guard on another condition than the loop's: the wait still comes first. No mark. */
+    public void otherGuardThenDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (!bail) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
+        }
+    }
+
     /** The loop is here and the wait is in {@link #awaitOnce}. One mark, on this method. */
     public void crossMethodLoop() throws InterruptedException {
         synchronized (monitor) {
