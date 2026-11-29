@@ -774,7 +774,8 @@ final class FieldAccessWeaver {
 
         /**
          * Whether a {@code MONITORENTER} has been visited in this method, so a plain reference
-         * load from here on may be made under a monitor and gets the guarded-load call (#1247).
+         * load from here on may be made under a monitor and gets the guarded-load call (#1247), and
+         * a reference array element store or load the guarded-element calls (#1596).
          * Instruction order, not control flow: a load a loop branches back to from inside a block
          * is missed, which loses an edge and never adds one.
          */
@@ -960,6 +961,30 @@ final class FieldAccessWeaver {
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                         "(Ljava/lang/Object;)V", false);
+            }
+            boolean guardedElement = weaveFieldInstructions && (methodSynchronized || monitorEnteredInThisMethod);
+            if (opcode == Opcodes.AASTORE && guardedElement) {
+                // The release half of a hand-off through an array slot under a monitor (#1596):
+                // array, index, value -> array, index, array, value, which the hook consumes and
+                // gives the value back, so the store finds what it would have.
+                super.visitInsn(Opcodes.DUP_X2);   // a, i, v -> v, a, i, v
+                super.visitInsn(Opcodes.POP);      //         -> v, a, i
+                super.visitInsn(Opcodes.DUP2_X1);  //         -> a, i, v, a, i
+                super.visitInsn(Opcodes.POP);      //         -> a, i, v, a
+                super.visitInsn(Opcodes.SWAP);     //         -> a, i, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementStore",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
+            } else if (opcode == Opcodes.AALOAD && guardedElement) {
+                // The acquire half: array, index -> array, value, with a copy of the array under
+                // the load for the call after it, which leaves the value as the load left it.
+                super.visitInsn(Opcodes.SWAP);     // a, i -> i, a
+                super.visitInsn(Opcodes.DUP_X1);   //      -> a, i, a
+                super.visitInsn(Opcodes.SWAP);     //      -> a, a, i
+                super.visitInsn(Opcodes.AALOAD);   //      -> a, v
+                super.visitInsn(Opcodes.DUP_X1);   //      -> v, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementLoad",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                return;
             }
             if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN && methodMonitorLoadable()) {
                 // The release half of visitCode's entry: the monitor, then a call consuming it,

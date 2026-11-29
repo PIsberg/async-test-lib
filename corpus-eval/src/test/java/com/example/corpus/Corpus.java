@@ -7243,6 +7243,22 @@ final class Corpus {
                             + "that write comes after what the takers acquired",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread takes a scratch object from a pool array under the array's "
+                            + "monitor, fills it, and puts it back under the same monitor: the "
+                            + "next owner has it only because the last one put it there (#1596)"),
+
+            new RecordingSubject("idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same pool with each owner writing the scratch again after putting it "
+                            + "back: that write comes after what the next owner acquired",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_futureTask_runByAThreadInheritingNothing", JDK,
                     "java.util.concurrent.FutureTask",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,

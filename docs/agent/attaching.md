@@ -149,8 +149,14 @@ a load ([#742](https://github.com/PIsberg/async-test-lib/issues/742)). A plain r
 call too: an object stored into a field under a lock and loaded from the same field of the same
 object under the same lock is a hand-off, ordered like a queue element, because the reader has the
 object only because the store put it there
-([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). A method that takes no monitor
-pays nothing for it.
+([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). The same holds for an array:
+a reference element store (`AASTORE`) and load (`AALOAD`) in such a method get a call around
+them, so an object put into an array under a lock and taken from the same array under the same
+lock is ordered after everything its last owner did. That is how an object pool kept in an array
+hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
+and any element of the array counts, since a pool puts an object back in whichever slot is free
+([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). A method that takes no monitor
+pays nothing for either.
 
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,

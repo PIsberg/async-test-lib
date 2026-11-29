@@ -414,7 +414,7 @@ public class AtomicityValidator implements RoundScoped {
      * How many collected owners may wait for the next round's start before the record path lets
      * them go itself: a round that makes and drops many objects would otherwise hold them all.
      */
-    private static final int RELEASE_BATCH = 8192;
+    static final int RELEASE_BATCH = 8192;
 
     /** Held while one thread lets collected owners go, so two do not scan the histories at once. */
     private final Object releaseLock = new Object();
