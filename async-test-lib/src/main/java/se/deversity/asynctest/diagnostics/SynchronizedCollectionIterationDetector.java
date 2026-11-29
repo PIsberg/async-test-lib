@@ -52,8 +52,34 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         /** Per element, the locks every such pair of this round held throughout. */
         final Map<ElementKey, int[]> roundPairLocks = new ConcurrentHashMap<>();
         final AtomicInteger checkThenAdds = new AtomicInteger();
+        /** Every thread the run saw use this object: iterate it, check it, add to it, or call it (#1608). */
+        final Set<Long> threads = ConcurrentHashMap.newKeySet();
+        /**
+         * Whether a test declared the wrapper with {@link #recordWrapperCreated}: the test then
+         * asserts it is shared, and its unguarded iterations are reported whoever was seen (#1608).
+         */
+        volatile boolean declared;
+        /** The state of the object whose monitor guards this one's iteration, when that is another object. */
+        volatile @Nullable WrapperInfo monitorState;
 
         WrapperInfo(String name) { this.name = name; }
+
+        /**
+         * {@return whether a thread other than one that iterated could have changed it} Some thread
+         * other than the first used this object or the object whose monitor guards it. An unguarded
+         * iteration of a wrapper one thread made and used alone, a private copy of a
+         * {@code Properties}, has no one to race with (#1608).
+         */
+        boolean usedByMoreThanOneThread() {
+            WrapperInfo monitor = monitorState;
+            if (threads.size() > 1 || (monitor != null && monitor.threads.size() > 1)) {
+                return true;
+            }
+            if (monitor == null || monitor.threads.isEmpty() || threads.isEmpty()) {
+                return false;
+            }
+            return !threads.containsAll(monitor.threads);
+        }
     }
 
     /** What a thread saw when {@code contains} said an element was absent. */
@@ -111,7 +137,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         // again for a wrapper already being tracked. Installing fresh state there discarded
         // every unsafe iteration counted so far. The first label wins, which is the right way
         // round - a name is cosmetic and the observations are the finding.
-        stateFor(wrapper, name, "collection");
+        stateFor(wrapper, name, "collection").declared = true;
     }
 
     /**
@@ -124,7 +150,9 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
     public void recordIterationStarted(Object wrapper, Thread thread, boolean holdingLock) {
         if (wrapper == null || thread == null) return;
         WrapperInfo info = trackedState(wrapper);
-        if (info == null || holdingLock) return;
+        if (info == null) return;
+        SelfGuard.addThreadId(info.threads, thread.threadId());
+        if (holdingLock) return;
         // Counted every time, described the first few: an iteration in a loop would otherwise grow
         // the copy-on-write list, and copy it, once per pass on the threads being watched.
         if (info.unsafeIterations.incrementAndGet() > MAX_DETAILS) return;
@@ -168,6 +196,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      * @param thread     the iterating thread
      * @since 1.13.2
      */
+    @SuppressWarnings("ReferenceEquality") // the monitor is the wrapper itself, or another object
     public void agentIteration(Object collection, Thread thread) {
         if (collection == null || thread == null) return;
         Object owner = viewOwners.get(IdentityKey.lookup(collection));
@@ -191,7 +220,10 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
             monitor = collection;
             label = "SynchronizedList";
         }
-        stateFor(collection, null, label);
+        WrapperInfo state = stateFor(collection, null, label);
+        if (monitor != collection && state.monitorState == null) { // NOPMD CompareObjectsWithEquals - another object, not an unequal one
+            state.monitorState = stateFor(monitor, null, monitor.getClass().getSimpleName());
+        }
         recordIterationStarted(collection, thread, Thread.holdsLock(monitor));
     }
 
@@ -209,6 +241,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         if (list == null) return;
         WrapperInfo state = stateFor(list, null, "SynchronizedList");
         long thread = Thread.currentThread().threadId();
+        SelfGuard.addThreadId(state.threads, thread);
         ElementKey key = found ? null : ElementKey.of(element);
         if (key == null) {
             state.absentChecks.remove(thread);
@@ -232,6 +265,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         WrapperInfo state = trackedState(list);
         if (state == null) return;
         long thread = Thread.currentThread().threadId();
+        SelfGuard.addThreadId(state.threads, thread);
         AbsentCheck check = state.absentChecks.remove(thread);
         if (check == null) return;
         ElementKey key = ElementKey.of(element);
@@ -242,6 +276,25 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         adders.add(thread);
         if (adders.size() >= 2 && common.length == 0) {
             state.checkThenAdds.incrementAndGet();
+        }
+    }
+
+    /**
+     * Records a woven call on a {@code Collections.synchronized*} wrapper or a {@code Hashtable}
+     * this detector already tracks, as a wrapper or as the monitor a wrapper's iteration needs
+     * (#1608). Only which threads used it is kept: an iteration without the lock is reported only
+     * when some other thread was seen using the wrapper or its monitor. A thread that used it only
+     * before the first iteration of it is not seen, which can hide a race in a one-round run,
+     * never invent one.
+     *
+     * @param receiver the wrapper or map the call was made on
+     * @since 1.14.5
+     */
+    public void agentTouched(Object receiver) {
+        if (receiver == null) return;
+        WrapperInfo state = trackedState(receiver);
+        if (state != null) {
+            SelfGuard.addThreadId(state.threads, Thread.currentThread().threadId());
         }
     }
 
@@ -266,7 +319,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
     public SynchronizedCollectionIterationReport analyze() {
         SynchronizedCollectionIterationReport r = new SynchronizedCollectionIterationReport();
         for (WrapperInfo w : states()) {
-            if (w.unsafeIterations.get() > 0) {
+            if (w.unsafeIterations.get() > 0 && (w.declared || w.usedByMoreThanOneThread())) {
                 r.violations.add(String.format("'%s': %d unsafe iteration(s) detected",
                     w.name, w.unsafeIterations.get()));
                 r.details.addAll(w.details);

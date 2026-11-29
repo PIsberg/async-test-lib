@@ -237,7 +237,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 74. Synchronized Collection Iteration Detector
 * **Severity**: `HIGH`
-* **Description**: Detects iteration over `Collections.synchronizedList`/`synchronizedMap`/`synchronizedSet` wrappers without holding the wrapper's own intrinsic lock, as the JDK Javadoc requires. Unsynchronized iteration allows a concurrent modification to throw `ConcurrentModificationException` or silently skip elements.
+* **Description**: Detects iteration over `Collections.synchronizedList`/`synchronizedMap`/`synchronizedSet` wrappers without holding the wrapper's own intrinsic lock, as the JDK Javadoc requires. Unsynchronized iteration allows a concurrent modification to throw `ConcurrentModificationException` or silently skip elements. Under the agent, an unguarded iteration is reported only when another thread was seen using the wrapper or the map its view locks, so a private copy one thread fills and walks stays silent (#1608).
 * **Buggy Code**:
   ```java
   List<String> list = Collections.synchronizedList(new ArrayList<>());
