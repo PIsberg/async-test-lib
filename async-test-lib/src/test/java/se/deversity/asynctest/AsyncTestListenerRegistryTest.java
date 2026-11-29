@@ -455,4 +455,48 @@ class AsyncTestListenerRegistryTest {
         assertEquals(List.of("strict: Inner"), inner.stream().map(Throwable::getMessage).toList());
         assertEquals(List.of("strict: Outer"), outerHeld.stream().map(Throwable::getMessage).toList());
     }
+
+    // ---- Sites from report frames (#1582) ----
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("#1582: a Violation carries the user code frames its report printed, not the library's or the JDK's")
+    void violationCarriesThePrintedSites() {
+        List<se.deversity.asynctest.report.Violation> seen = new ArrayList<>();
+        AsyncTestListenerRegistry.register(new AsyncTestListener() {
+            @Override
+            public void onViolation(se.deversity.asynctest.report.Violation violation) {
+                seen.add(violation);
+            }
+        });
+        String report = "RACE CONDITIONS DETECTED:\n"
+                + "  - FooTest@1b6d.counter: written by 2 threads, first at FooTest.recordRace(FooTest.java:233)\n"
+                + "      at com.example.Bar.baz(Bar.java:12)\n"
+                + "      at se.deversity.asynctest.runner.ConcurrencyRunner.execute(ConcurrencyRunner.java:300)\n"
+                + "      at java.base/java.lang.Thread.run(Thread.java:1583)\n"
+                + "  - FooTest@1b6d.other: first at FooTest.recordRace(FooTest.java:233)\n";
+
+        AsyncTestListenerRegistry.fireDetectorReport("RaceConditionDetector", report);
+
+        assertEquals(1, seen.size());
+        assertEquals(List.of(
+                        new se.deversity.asynctest.diagnostics.SiteCapture.Site("FooTest", "recordRace", "FooTest.java", 233),
+                        new se.deversity.asynctest.diagnostics.SiteCapture.Site("com.example.Bar", "baz", "Bar.java", 12)),
+                seen.get(0).sites(), "distinct, in report order, library and JDK frames left out");
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("#1582: a report that printed no frame gives a Violation with no site")
+    void violationWithoutAFrameHasNoSite() {
+        List<se.deversity.asynctest.report.Violation> seen = new ArrayList<>();
+        AsyncTestListenerRegistry.register(new AsyncTestListener() {
+            @Override
+            public void onViolation(se.deversity.asynctest.report.Violation violation) {
+                seen.add(violation);
+            }
+        });
+
+        AsyncTestListenerRegistry.fireDetectorReport("SharedCollectionDetector", "shared list touched by 2 threads");
+
+        assertTrue(seen.get(0).sites().isEmpty());
+    }
 }

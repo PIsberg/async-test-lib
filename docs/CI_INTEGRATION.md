@@ -301,10 +301,12 @@ Register it with `AsyncTestListenerRegistry.register(...)` and call `writeSarif(
 has finished — a JUnit Platform `TestExecutionListener` or a Maven `@AfterSuite`-equivalent hook is
 the usual place.
 
-> **Locations via this route are empty.** `onStructuredReport` hands you the detector name,
-> severity and rendered report, not the captured sites. Findings collected this way become
-> run-level results rather than file annotations. If you want the annotations, build the
-> `Violation` list from a detector's own `structuredViolations` field, which does carry the sites.
+> **Locations via this route.** `onStructuredReport` hands you the detector name, severity and
+> rendered report, not the captured sites, so collect `onViolation` instead: each `Violation`
+> carries the sites its report printed as frames of the code under test (`Class.method(File.java:42)`),
+> distinct, in report order, at most ten, with this library's and the JDK's frames left out
+> ([#1582](https://github.com/PIsberg/async-test-lib/issues/1582)). A report that printed no frame
+> gives a `Violation` with no site.
 
 ```yaml
 - name: Upload async-test findings
@@ -337,8 +339,14 @@ verdict-tier findings gate and the prompt-tier ones inform.
 A concurrency bug's location is genuinely ambiguous — the interleaving involves at least two
 sites. The first captured site becomes the SARIF location and the rest are attached as related
 locations. A finding with no captured site is emitted with an empty `locations` array rather than
-being pinned to an arbitrary file, so you get a run-level finding instead of an annotation on a
-line that is not the problem.
+being pinned to an arbitrary file, which would annotate a line that is not the problem.
+
+GitHub's "SARIF support for code scanning" reference lists `locations` on a result as required.
+What code scanning does with a result whose array is empty (refuses the upload, drops the result,
+or shows it without a file) has not been verified with a real upload
+([#1593](https://github.com/PIsberg/async-test-lib/issues/1593)). A site printed with a short
+class name, as most reports print them, gives a `uri` of the file name alone, which GitHub may not
+resolve to a path in the repository.
 
 ## Choosing a strategy
 

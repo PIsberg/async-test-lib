@@ -161,8 +161,9 @@ public final class SarifFormatter implements Formatter {
 
     /**
      * Emits the first captured site as the result location and the rest as related locations.
-     * A finding with no captured site gets an empty {@code locations} array, which SARIF permits
-     * and which consumers render as a run-level finding rather than a file annotation.
+     * A finding with no captured site gets an empty {@code locations} array, which the SARIF 2.1.0
+     * schema permits; GitHub's code-scanning reference lists the array as required, and what an
+     * upload does with an empty one is not verified (docs/CI_INTEGRATION.md, Locations).
      */
     private void appendLocations(StringBuilder sb, List<SiteCapture.Site> sites) {
         List<SiteCapture.Site> usable = new ArrayList<>();

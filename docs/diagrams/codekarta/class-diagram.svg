@@ -376,8 +376,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="KotlinMutexReentrancyDetector" data-type="HAS" x="4906.6" y="608.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">kotlinMutexReentrancyDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="AtomicityValidator" data-type="HAS" d="M3458.0 484.0 Q4873.1 4832.0 6362.0 9155.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="AtomicityValidator" data-type="HAS" x="4891.6" y="4819.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">atomicityValidator</text>
-<path class="edge-line" data-source="AsyncTestListenerRegistry" data-target="ListenerRegistryCore" data-type="HAS" d="M3148.0 749.0 Q3152.6 767.6 3168.0 779.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestListenerRegistry" data-target="ListenerRegistryCore" data-type="HAS" x="3155.3" y="759.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">GLOBAL</text>
+<path class="edge-line" data-source="AsyncTestListenerRegistry" data-target="ListenerRegistryCore" data-type="HAS" d="M3148.0 749.0 Q3149.9 775.1 3168.0 794.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestListenerRegistry" data-target="ListenerRegistryCore" data-type="HAS" x="3154.0" y="767.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">GLOBAL</text>
 <path class="edge-line" data-source="BenchmarkComparisonResult" data-target="BenchmarkResult" data-type="HAS" d="M1476.0 254.0 Q1486.0 257.6 1496.0 254.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="BenchmarkComparisonResult" data-target="BenchmarkResult" data-type="HAS" x="1486.0" y="249.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">currentResult</text>
 <path class="edge-line" data-source="BenchmarkComparisonResult" data-target="BenchmarkResult" data-type="HAS" d="M1476.0 254.0 Q1486.0 257.6 1496.0 254.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -990,8 +990,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1685.6" y="225.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
 <path class="edge-line" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" d="M3348.0 419.0 Q4372.5 384.9 5392.0 277.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" x="4371.3" y="360.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">severities</text>
-<path class="edge-line" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" d="M3348.0 779.0 Q3365.9 760.6 3368.0 735.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" x="3362.0" y="752.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">listeners</text>
+<path class="edge-line" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" d="M3348.0 794.0 Q3368.6 768.1 3368.0 735.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" x="3363.3" y="760.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">listeners</text>
 <path class="edge-line" data-source="NoopAsyncTestListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" d="M3348.0 630.0 Q3339.4 686.0 3368.0 735.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
 <text class="edge-label" data-source="NoopAsyncTestListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="3348.7" y="678.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="Baseline" data-target="Baseline" data-type="HAS" d="M2434.0 24.0 Q2383.6 164.0 2434.0 304.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -3558,22 +3558,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="ListenerRegistryCore">
   <title>ListenerRegistryCore [CLASS]</title>
-  <rect class="node-rect" x="3168.0" y="654.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3168.0" y="654.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3258.0" y="676.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ListenerRegistryCore</text>
   <line x1="3168.0" y1="698.0" x2="3348.0" y2="698.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3176.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">log: Logger</text>
-  <text x="3176.0" y="726.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ANSI: Pattern</text>
-  <text x="3176.0" y="741.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HELD: ThreadLocal&lt;List&lt;Ass…</text>
-  <text x="3176.0" y="756.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock: Object</text>
-  <text x="3176.0" y="771.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">listeners: List&lt;AsyncTestL…</text>
-  <line x1="3168.0" y1="785.0" x2="3348.0" y2="785.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3176.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">hold(): List&lt;AssertionErro…</text>
-  <text x="3176.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">release(List&lt;AssertionErro…</text>
-  <text x="3176.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">register(AsyncTestListener…</text>
-  <text x="3176.0" y="843.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">unregister(AsyncTestListen…</text>
-  <text x="3176.0" y="858.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clearAll(): void</text>
-  <text x="3176.0" y="873.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">snapshot(): List&lt;AsyncTest…</text>
-  <text x="3176.0" y="888.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+15 more)</text>
+  <text x="3176.0" y="726.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAME_SOURCE: Pattern</text>
+  <text x="3176.0" y="741.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_SITES: int</text>
+  <text x="3176.0" y="756.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ANSI: Pattern</text>
+  <text x="3176.0" y="771.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HELD: ThreadLocal&lt;List&lt;Ass…</text>
+  <text x="3176.0" y="786.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock: Object</text>
+  <text x="3176.0" y="801.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="3168.0" y1="815.0" x2="3348.0" y2="815.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3176.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">hold(): List&lt;AssertionErro…</text>
+  <text x="3176.0" y="843.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">release(List&lt;AssertionErro…</text>
+  <text x="3176.0" y="858.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">register(AsyncTestListener…</text>
+  <text x="3176.0" y="873.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">unregister(AsyncTestListen…</text>
+  <text x="3176.0" y="888.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clearAll(): void</text>
+  <text x="3176.0" y="903.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">snapshot(): List&lt;AsyncTest…</text>
+  <text x="3176.0" y="918.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
 </g>
 <g id="AsyncTestRunner">
   <title>AsyncTestRunner [CLASS]</title>
