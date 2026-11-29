@@ -183,6 +183,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Listeners see a graded report at the severity the `failOn` gate judged it by (#1583).** The gate
+  judges each grade of a graded report on its own severity, while listeners were handed the
+  report's structured severity, which `ThreadLeakDetector` fills with a MEDIUM fallback where its
+  grades say HIGH. A leak that failed the build at `failOn = HIGH` read MEDIUM in the JSON report and
+  as a SARIF warning, and `AsyncFindings.assertReported("ThreadLeak", HIGH)` failed for it. Both
+  report paths of the runner now hand listeners a graded report's most severe grade, for every
+  graded detector. `GradedListenerSeverityTest` runs a leaked thread end to end (MEDIUM before).
+
 - **The JSON report and the strict-mode assertion carry no ANSI colour codes (#1586).** #1577
   stripped a severity marker's colour from the JUnit XML file; `JsonReportListener` still kept it in
   each finding's `report` text, which a dashboard shows as escape noise, and `StrictModeListener`

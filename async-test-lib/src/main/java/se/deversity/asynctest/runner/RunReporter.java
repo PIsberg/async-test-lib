@@ -150,7 +150,11 @@ final class RunReporter {
                     System.err.println(trustBanner(e.getKey(), grades));
                     System.err.println(e.getValue());
                 }
-                AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
+                // A graded report is judged grade by grade, so listeners get the most severe grade's
+                // severity: the structured fallback could say MEDIUM where every grade said HIGH,
+                // and the JSON and SARIF output then disagreed with the gate (#1583).
+                AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(),
+                        grades.isEmpty() ? structuredSeverity : mostSevere(grades), grades);
                 if (trips) {
                     failing.add(e.getKey());
                     failingFingerprints.put(e.getKey(), fingerprints);
@@ -438,6 +442,17 @@ final class RunReporter {
         return "[AsyncTest] " + detectorName + " trust=" + tier + " findings=" + count + ": " + headline;
     }
 
+    /** {@return the most severe severity among {@code grades}, which is not empty} */
+    private static IssueSeverity mostSevere(List<GradedFindings.Grade> grades) {
+        IssueSeverity worst = IssueSeverity.LOW;
+        for (GradedFindings.Grade grade : grades) {
+            if (grade.severity().compareTo(worst) < 0) { // declared from CRITICAL down to LOW
+                worst = grade.severity();
+            }
+        }
+        return worst;
+    }
+
     /**
      * Prints every finding in full on the failure and timeout paths.
      *
@@ -458,8 +473,9 @@ final class RunReporter {
                 List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
                 System.err.println("\n" + trustBanner(finding.getKey(), grades));
                 System.err.println(finding.getValue());
+                // As on the gate path: a graded report is worth its most severe grade (#1583).
                 AsyncTestListenerRegistry.fireDetectorReport(finding.getKey(), finding.getValue(),
-                        structured.get(finding.getKey()), grades);
+                        grades.isEmpty() ? structured.get(finding.getKey()) : mostSevere(grades), grades);
             }
         } finally {
             // Released in a finally, so a throwing report cannot leave the thread holding.
