@@ -232,9 +232,13 @@ buffer lends it to the drain for one callback and then clears the slot, and the 
 only weakly, so neither is retained by the telemetry path. What the detectors learned about an
 object outlives the object only when it could still say something: once a receiver is collected,
 the atomicity model lets go of its accesses if no round saw two threads on it, and a per-instance
-detector of its state if it holds nothing to report, so a body that makes and drops many objects,
-a parser's or a file system's, runs in bounded memory
-([#1595](https://github.com/PIsberg/async-test-lib/issues/1595)).
+detector of its state if it holds nothing to report
+([#1595](https://github.com/PIsberg/async-test-lib/issues/1595)), and a read that repeats one of the
+same thread's on the same object in the same round, with nothing changed between, is not kept again
+([#1620](https://github.com/PIsberg/async-test-lib/issues/1620)). Objects that stay alive and shared
+still cost a record per distinct access: a body that grows a shared structure and walks all of it,
+as the Commons VFS probe does with a folder of 1,800 files, can still exhaust a 1 GB heap
+([#1629](https://github.com/PIsberg/async-test-lib/issues/1629)).
 
 It is off by default because the cost scales with the instrumented surface, not with the number of
 accessors: every field read and write in every matched class emits an event. Pair it with

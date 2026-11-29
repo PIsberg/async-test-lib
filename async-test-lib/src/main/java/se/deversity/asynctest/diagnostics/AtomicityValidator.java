@@ -1135,6 +1135,49 @@ public class AtomicityValidator implements RoundScoped {
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
+    /** How far back {@link #repeatsARecentRead} looks in a field's history. */
+    private static final int REPEAT_LOOKBACK = 16;
+
+    /**
+     * {@return whether a read is the same in every recorded respect as one the same thread made of
+     * the same instance in the same round, with no write to it in between} Caller holds the
+     * history's lock.
+     *
+     * <p>Such a read tells the analysis nothing the earlier one did not: its thread, round, locks,
+     * phase, generation and ordering clock are the same, so it is ordered, guarded or excused
+     * against every write exactly as the earlier read is, and the rules count threads, never
+     * accesses. Keeping it anyway made a shared object that stays alive cost one record per read:
+     * Commons VFS's ram provider read {@code VFS.uriStyle} 2.1 million times in 180 rounds, and
+     * 3.9 of 5.6 million records after 90 rounds were such repeats, which ran the test JVM out of
+     * heap at 3 GB (#1620). Only the last {@value #REPEAT_LOOKBACK} records are looked at, so the
+     * record path stays bounded; a repeat further back is kept, which costs memory, never a finding.
+     */
+    private static boolean repeatsARecentRead(List<FieldAccessRecord> history, long threadId, long epoch,
+            boolean ownerKnown, int identity, long fingerprint, int ownMonitor, int methodMonitor,
+            boolean exclusivePhase, int generation, int instance, HappensBefore.@Nullable Stamp stamp,
+            int @Nullable [] ownerLocks) {
+        long instanceKey = instance != 0 ? (1L << 32) | (instance & 0xFFFF_FFFFL) : identity & 0xFFFF_FFFFL;
+        int stop = Math.max(0, history.size() - REPEAT_LOOKBACK);
+        for (int i = history.size() - 1; i >= stop; i--) {
+            FieldAccessRecord earlier = history.get(i);
+            if (earlier.instanceKey != instanceKey) {
+                continue;
+            }
+            if (earlier.write || earlier.epoch != epoch) {
+                return false;
+            }
+            // The same clock snapshot, not an equal one: it changes only at a synchronization event.
+            if (earlier.threadId == threadId && earlier.stamp == stamp && earlier.identity == identity // NOPMD CompareObjectsWithEquals - identity is the point
+                    && earlier.ownerKnown == ownerKnown && earlier.fingerprint == fingerprint
+                    && earlier.ownMonitor == ownMonitor && earlier.methodMonitor == methodMonitor
+                    && earlier.exclusivePhase == exclusivePhase && earlier.generation == generation
+                    && java.util.Arrays.equals(earlier.ownerLocks, ownerLocks)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * {@return the calling thread's clock when {@code threadId} is its own, else {@code null}}
      *
@@ -1193,10 +1236,13 @@ public class AtomicityValidator implements RoundScoped {
 
         List<FieldAccessRecord> history = fieldHistory.computeIfAbsent(fieldName, ignored -> new ArrayList<>());
         synchronized (history) {
-            history.add(new FieldAccessRecord(threadId, isWrite, epoch,
-                    ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
-                    exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
-                    ownerLocks));
+            if (isWrite || !repeatsARecentRead(history, threadId, epoch, ownerKnown, identity, lockFingerprint,
+                    ownMonitor, methodMonitor, exclusivePhase, generation, instance, stamp, ownerLocks)) {
+                history.add(new FieldAccessRecord(threadId, isWrite, epoch,
+                        ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
+                        exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
+                        ownerLocks));
+            }
             // Index the owner's own writes as they arrive, so asking "did this published object
             // then go quiet" later costs a map lookup rather than a scan of every history.
             if (isWrite && identity != 0) {

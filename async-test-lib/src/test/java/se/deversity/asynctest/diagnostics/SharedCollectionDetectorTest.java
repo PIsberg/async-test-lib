@@ -499,4 +499,90 @@ public class SharedCollectionDetectorTest {
         assertTrue(detector.analyze().hasIssues(),
                 "the reader's second read is ordered before nothing the writer did");
     }
+
+    // ---- #1620: retained state for collections that never left their thread ----
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1620: collections one thread used and dropped leave no state behind, and are still counted")
+    void confinedDroppedCollectionsLeaveNoState() throws Exception {
+        SharedCollectionDetector d = new SharedCollectionDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.lang.ref.WeakReference<java.util.List<Integer>> last = recordConfinedLists(d, scope, 500);
+        for (int i = 0; i < 50 && (last.get() != null || d.states().size() > 2); i++) {
+            System.gc();
+            Thread.sleep(20);
+            recordConfinedLists(d, scope, 1); // a first sighting is when collected states are let go
+        }
+        org.junit.jupiter.api.Assertions.assertNull(last.get(), "the lists were not collected");
+        org.junit.jupiter.api.Assertions.assertTrue(d.states().size() <= 2,
+                "states kept for lists no other thread touched: " + d.states().size());
+        SharedCollectionDetector.SharedCollectionReport report = d.analyze();
+        org.junit.jupiter.api.Assertions.assertFalse(report.hasIssues(), report.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(report.toString().contains("used by one thread each"), report.toString());
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1620: a collection two threads wrote in one round keeps its finding after it dies")
+    void aSharedCollectionKeepsItsFindingAfterItDies() throws Exception {
+        SharedCollectionDetector d = new SharedCollectionDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.util.concurrent.atomic.AtomicReference<java.util.List<Integer>> holder =
+                new java.util.concurrent.atomic.AtomicReference<>(new java.util.ArrayList<>());
+        java.lang.ref.WeakReference<java.util.List<Integer>> ref = new java.lang.ref.WeakReference<>(holder.get());
+        java.util.concurrent.CyclicBarrier both = new java.util.concurrent.CyclicBarrier(2);
+        Thread[] workers = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            workers[i] = new Thread(() -> {
+                SelfGuard.Scope.bind(scope);
+                try {
+                    both.await();
+                    d.recordWrite(holder.get(), "shared", "add");
+                    both.await();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    SelfGuard.Scope.unbind();
+                }
+            });
+            workers[i].start();
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+        holder.set(null);
+        for (int i = 0; i < 50 && ref.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        org.junit.jupiter.api.Assertions.assertNull(ref.get(), "the list was not collected");
+        recordConfinedLists(d, scope, 1);
+        org.junit.jupiter.api.Assertions.assertEquals(1, d.analyze().concurrentWriteViolations.size(),
+                "the evidence must outlive the list");
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    /** Records {@code n} lists on one fresh thread, each written, read and dropped; {@return a weak reference to the last} */
+    private static java.lang.ref.WeakReference<java.util.List<Integer>> recordConfinedLists(SharedCollectionDetector d,
+            SelfGuard.Scope scope, int n) throws InterruptedException {
+        @SuppressWarnings("unchecked")
+        java.lang.ref.WeakReference<java.util.List<Integer>>[] last = new java.lang.ref.WeakReference[1];
+        Thread t = new Thread(() -> {
+            SelfGuard.Scope.bind(scope);
+            try {
+                for (int i = 0; i < n; i++) {
+                    java.util.List<Integer> list = new java.util.ArrayList<>();
+                    d.recordWrite(list, null, "add");
+                    list.add(i);
+                    d.recordRead(list, null, "get");
+                    last[0] = new java.lang.ref.WeakReference<>(list);
+                }
+            } finally {
+                SelfGuard.Scope.unbind();
+            }
+        });
+        t.start();
+        t.join();
+        return last[0];
+    }
 }

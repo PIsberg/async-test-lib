@@ -7,6 +7,7 @@ import java.lang.ref.WeakReference;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -59,6 +60,70 @@ class AtomicityValidatorRetentionTest {
         assertNull(raced.get(), "the owner was not collected");
         validator.markInvocationStart();
         assertTrue(validator.analyzeAtomicity().hasIssues(), "the evidence must outlive the owner");
+    }
+
+    @Test
+    @DisplayName("a read that repeats the same thread's earlier read of a live owner is kept once (#1620)")
+    void repeatedReadsOfALiveOwnerAreKeptOnce() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        Holder shared = new Holder();
+        validator.recordFieldAccessOn(shared, FIELD, 1, true);
+        for (int i = 0; i < 1000; i++) {
+            validator.recordFieldAccessOn(shared, FIELD, shared.value, false);
+        }
+        assertEquals(2, validator.retainedAccessRecords(), "the write and one read");
+        assertFalse(validator.analyzeAtomicity().hasIssues());
+    }
+
+    @Test
+    @DisplayName("a write between two identical reads keeps the read after it (#1620)")
+    void aWriteBetweenRepeatedReadsKeepsBoth() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        Holder shared = new Holder();
+        validator.recordFieldAccessOn(shared, FIELD, 0, false);
+        validator.recordFieldAccessOn(shared, FIELD, 0, false);
+        validator.recordFieldAccessOn(shared, FIELD, 1, true);
+        validator.recordFieldAccessOn(shared, FIELD, 1, false);
+        validator.markInvocationStart();
+        validator.recordFieldAccessOn(shared, FIELD, 1, false);
+        assertEquals(4, validator.retainedAccessRecords(), "read, write, the read after it, and the next round's read");
+    }
+
+    @Test
+    @DisplayName("an unguarded write still races a thread's many repeated reads of the owner (#1620)")
+    void repeatedReadsStillRaceAWrite() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        Holder shared = new Holder();
+        CyclicBarrier both = new CyclicBarrier(2);
+        Thread reader = new Thread(() -> {
+            try {
+                both.await();
+                for (int i = 0; i < 500; i++) {
+                    validator.recordFieldAccessOn(shared, FIELD, shared.value, false);
+                }
+                both.await();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread writer = new Thread(() -> {
+            try {
+                both.await();
+                validator.recordFieldAccessOn(shared, FIELD, 7, true);
+                both.await();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        reader.start();
+        writer.start();
+        reader.join();
+        writer.join();
+        assertTrue(validator.retainedAccessRecords() < 500, "repeats kept: " + validator.retainedAccessRecords());
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "the race must survive the repeats being dropped");
     }
 
     /** Records a write then a read on each of {@code n} fresh owners from one fresh thread. */
