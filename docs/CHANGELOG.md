@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The agent no longer calls `peek()` on a queue whose `isEmpty()` it weaves, unless the queue is
+  the JDK's (#1598).** With `collections=true`, on by default under the runtime self-attach, a woven
+  `Queue.isEmpty()` on a non-empty `BlockingQueue` also called `peek()` to note the head for the
+  check-then-act rule (#1249), a call the user's code never made. tomcat-jdbc 11.0.29's
+  `FairBlockingQueue`, its pool's default idle queue, documents `peek()` as unsupported, so
+  `DataSource.getConnection()` threw `UnsupportedOperationException` under the agent (15 borrows in
+  the issue's 200-round pool probe). The head is now read only from a JDK queue; another queue's
+  `isEmpty` notes no check, so a check-then-act through `isEmpty` on it is no longer judged.
+  `AgentQueueCheckThenActHooksTest.isEmptyNeverCallsAPeekTheUserDidNot` was red with that
+  exception and now passes, with `peek()` called 0 times; the JDK-queue cases beside it still
+  report and stay silent as before.
+
 - **A SARIF result carries the site its report printed (#1582).** Every `Violation` a listener or
   `AsyncFindings` received was built with no sites, so `SarifFormatter` wrote `"locations": []`
   for every result, though GitHub's SARIF reference lists `locations` as required and the race

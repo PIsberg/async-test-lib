@@ -351,4 +351,47 @@ class AgentQueueCheckThenActHooksTest {
         assertEquals("only", AgentCollectionHooks.queueRemove(queue));
         assertNull(AgentCollectionHooks.queuePeek(queue));
     }
+
+    /**
+     * A {@code BlockingQueue} whose {@code peek()} is unsupported, as tomcat-jdbc's
+     * {@code FairBlockingQueue}, the default idle queue of its pool, documents it (#1598).
+     */
+    static final class NoPeekBlockingQueue extends java.util.AbstractQueue<Object>
+            implements java.util.concurrent.BlockingQueue<Object> {
+        final java.util.concurrent.atomic.AtomicInteger peeks = new java.util.concurrent.atomic.AtomicInteger();
+        private final ConcurrentLinkedQueue<Object> elements = new ConcurrentLinkedQueue<>();
+
+        @Override public boolean offer(Object e) { return elements.offer(e); }
+        @Override public Object poll() { return elements.poll(); }
+        @Override public boolean isEmpty() { return elements.isEmpty(); }
+        @Override public int size() { return elements.size(); }
+        @Override public java.util.Iterator<Object> iterator() { return elements.iterator(); }
+        @Override public Object peek() {
+            peeks.incrementAndGet();
+            throw new UnsupportedOperationException("peek unsupported");
+        }
+        @Override public void put(Object e) { elements.offer(e); }
+        @Override public boolean offer(Object e, long timeout, TimeUnit unit) { return elements.offer(e); }
+        @Override public Object take() { return elements.poll(); }
+        @Override public Object poll(long timeout, TimeUnit unit) { return elements.poll(); }
+        @Override public int remainingCapacity() { return Integer.MAX_VALUE; }
+        @Override public int drainTo(java.util.Collection<? super Object> c) { return 0; }
+        @Override public int drainTo(java.util.Collection<? super Object> c, int max) { return 0; }
+    }
+
+    @Test
+    @DisplayName("#1598: isEmpty on a BlockingQueue that forbids peek answers, and never calls the peek the user did not")
+    void isEmptyNeverCallsAPeekTheUserDidNot() {
+        AsyncTestContext context = newContext();
+        NoPeekBlockingQueue queue = new NoPeekBlockingQueue();
+        queue.offer("connection");
+        AsyncTestContext.install(context);
+        try {
+            assertFalse(AgentCollectionHooks.queueIsEmpty(queue),
+                    "the queue holds an element; the hook threw or answered wrongly");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        assertEquals(0, queue.peeks.get(), "the hook called peek() on a queue that is not the JDK's");
+    }
 }

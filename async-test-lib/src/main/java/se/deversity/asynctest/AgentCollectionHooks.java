@@ -2255,10 +2255,19 @@ public final class AgentCollectionHooks {
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which
-            // leaves no check pending.
-            detector.agentHeadCheck(receiver, empty ? null : receiver.peek(), false);
+            // leaves no check pending. The peek is a call the user's code did not make, so it is
+            // made only on a JDK queue, whose peek is documented to neither throw nor change
+            // anything. Another BlockingQueue may forbid it (tomcat-jdbc's FairBlockingQueue
+            // throws UnsupportedOperationException, #1598), and its isEmpty then records no check.
+            detector.agentHeadCheck(receiver, empty || !isJdkClass(receiver) ? null : receiver.peek(), false);
         }
         return empty;
+    }
+
+    /** {@return whether {@code receiver} is an instance of a JDK class, whose documented behaviour the hooks can rely on} */
+    private static boolean isJdkClass(Object receiver) {
+        String name = receiver.getClass().getName();
+        return name.startsWith("java.") || name.startsWith("javax.");
     }
 
     /** Weaves {@code Queue.element} (#1249). @param receiver the queue @return the head */
