@@ -236,6 +236,27 @@ public class InterruptHandlingShapes {
     }
 
     /**
+     * Handled: the stored exception is thrown unless it is null, tested the other way round, which
+     * javac compiles to an {@code IFNONNULL} (#1606).
+     *
+     * @return whether the latch opened
+     * @throws InterruptedException when interrupted before the latch opened
+     */
+    public boolean storeThenRethrowUnlessNull() throws InterruptedException {
+        InterruptedException interrupted = null;
+        boolean done = false;
+        try {
+            done = new CountDownLatch(0).await(1, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ix) {
+            interrupted = ix;
+        }
+        if (interrupted == null) {
+            return done;
+        }
+        throw interrupted;
+    }
+
+    /**
      * Swallowed: the handler keeps the exception, and the code after it only logs it (#1606).
      *
      * @return whether the latch opened

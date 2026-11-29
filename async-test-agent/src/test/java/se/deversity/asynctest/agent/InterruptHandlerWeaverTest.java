@@ -116,6 +116,8 @@ class InterruptHandlerWeaverTest {
         assertEquals("", entered(sample, "storeThenRestoreOrRethrow"),
                 "the handler keeps the exception in a local, and every path on which that local "
                         + "is set restores the flag or throws it: tomcat-jdbc's poll");
+        assertEquals("", entered(sample, "storeThenRethrowUnlessNull"),
+                "the same with the null test the other way round, an IFNONNULL");
         assertTrue(entered(sample, "storeThenDrop")
                         .startsWith(InterruptHandlingShapes.class.getName() + ".storeThenDrop:"),
                 "keeping the exception and only logging it still loses the interrupt");
