@@ -924,10 +924,10 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="SimpleDateFormatDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6688.2" y="3892.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="SleepInLockDetector" data-target="UnnamedLabels" data-type="HAS" d="M6992.0 7892.3 Q7157.2 7679.8 7272.0 7436.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="SleepInLockDetector" data-target="UnnamedLabels" data-type="HAS" x="7144.6" y="7666.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">unnamedLabels</text>
-<path class="edge-line" data-source="SpuriousWakeupDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M6362.0 6686.0 Q6713.6 5153.7 6992.0 3606.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
+<path class="edge-line" data-source="SpuriousWakeupDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M6362.0 6686.0 Q6713.5 5153.7 6992.0 3606.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="SpuriousWakeupDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6695.3" y="5144.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="SpuriousWakeupDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M6362.0 6891.0 Q6643.6 7588.1 6992.0 8254.3" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
-<text class="edge-label" data-source="SpuriousWakeupDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="6660.3" y="7574.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
+<path class="edge-line" data-source="SpuriousWakeupDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M6362.0 6906.0 Q6643.9 7595.6 6992.0 8254.3" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
+<text class="edge-label" data-source="SpuriousWakeupDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="6660.4" y="7581.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="StableValueMisuseDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M6362.0 9245.3 Q6705.8 8812.9 6992.0 8340.3" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
 <text class="edge-label" data-source="StableValueMisuseDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="6691.4" y="8796.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="StampedLockDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M6362.0 9515.3 Q6709.0 8945.0 6992.0 8340.3" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
@@ -2833,19 +2833,20 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="SpuriousWakeupDetector">
   <title>SpuriousWakeupDetector [CLASS]</title>
-  <rect class="node-rect" x="6272.0" y="6686.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="6272.0" y="6686.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="6362.0" y="6708.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">SpuriousWakeupDetector</text>
   <line x1="6272.0" y1="6730.0" x2="6452.0" y2="6730.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="6280.0" y="6743.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">woken: Map&lt;Thread,Woken&gt;</text>
   <text x="6280.0" y="6758.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">invocationEpoch: AtomicLong</text>
-  <line x1="6272.0" y1="6772.0" x2="6452.0" y2="6772.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="6280.0" y="6785.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
-  <text x="6280.0" y="6800.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">markInvocationStart(): void</text>
-  <text x="6280.0" y="6815.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">leftBehind(Thread, Woken):…</text>
-  <text x="6280.0" y="6830.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedWakeup(Objec…</text>
+  <text x="6280.0" y="6773.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NAMED_THREADS: int</text>
+  <line x1="6272.0" y1="6787.0" x2="6452.0" y2="6787.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="6280.0" y="6800.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
+  <text x="6280.0" y="6815.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">markInvocationStart(): void</text>
+  <text x="6280.0" y="6830.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">leftBehind(Thread, Woken):…</text>
   <text x="6280.0" y="6845.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedWakeup(Objec…</text>
-  <text x="6280.0" y="6860.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedLoopBackEdge…</text>
-  <text x="6280.0" y="6875.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <text x="6280.0" y="6860.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedWakeup(Objec…</text>
+  <text x="6280.0" y="6875.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordObservedLoopBackEdge…</text>
+  <text x="6280.0" y="6890.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="LockUpgradeDeadlockDetector">
   <title>LockUpgradeDeadlockDetector [CLASS]</title>

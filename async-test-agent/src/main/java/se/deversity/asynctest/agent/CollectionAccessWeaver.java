@@ -2818,6 +2818,18 @@ final class CollectionAccessWeaver {
         /** The target label of each conditional jump, keyed by its position (#1551). */
         private final Map<Integer, Label> conditionalJumpTargets = new HashMap<>();
 
+        /** The opcode of each conditional jump, keyed by its position (#1605). */
+        private final Map<Integer, Integer> conditionalJumpOpcodes = new HashMap<>();
+
+        /** The positions labels were visited at (#1605). */
+        private final Set<Integer> labelPositions = new HashSet<>();
+
+        /**
+         * The positions a return or a throw was visited at: the value {@link #position} had, so an
+         * exit right after a jump and before the next label shares that label's position (#1605).
+         */
+        private final Set<Integer> exitsAt = new HashSet<>();
+
         /**
          * The target label of each unconditional {@code goto}, keyed by the position it was
          * visited at, so the instruction in front of a label can be asked whether it was one
@@ -3076,6 +3088,9 @@ final class CollectionAccessWeaver {
         public void visitInsn(int opcode) {
             Target discarded = justSubstituted;
             justSubstituted = null;
+            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+                exitsAt.add(position);
+            }
             if (opcode == Opcodes.POP && discarded != null && discarded.hasDiscardVariant()) {
                 // The instruction after a substituted offer is a POP exactly when the caller
                 // discarded the boolean, which is the defect itself (#454). The hook takes the one
@@ -3358,6 +3373,64 @@ final class CollectionAccessWeaver {
             return testAt != null && testAt > loopTrackedAt;
         }
 
+        /**
+         * {@return whether the conditional jump right in front of a do/while's head tests the
+         * loop's own predicate before the first wait} (#1605)
+         *
+         * <p>Two shapes do. {@code if (done) return; do { wait(); } while (!done);} jumps onto the
+         * loop's head on the same condition the back-edge repeats it on, and what falls through
+         * leaves. {@code if (!done) { do { wait(); } while (!done); }} jumps past the whole loop,
+         * whose end the back-edge has not reached yet, on the opposite condition. cache2k's
+         * {@code Entry.waitForProcessing} is the first. The opcodes stand in for the predicate: a
+         * guard on another condition, or an {@code if} that falls into the loop either way, waits
+         * before it reads the predicate and stays unmarked, as an unguarded do/while does (#707).
+         *
+         * @param headAt         the position the back-edge target was visited at
+         * @param backEdgeOpcode the back-edge's own conditional jump
+         */
+        private boolean guardsItsEntry(int headAt, int backEdgeOpcode) {
+            // Only labels may stand between the guard and the head: a return inside a
+            // synchronized block leaves a monitor exit and an exception-range label there.
+            int guardAt = headAt - 1;
+            while (guardAt >= 0 && labelPositions.contains(guardAt)) {
+                guardAt--;
+            }
+            Label target = conditionalJumpTargets.get(guardAt);
+            Integer guard = conditionalJumpOpcodes.get(guardAt);
+            if (target == null || guard == null) {
+                return false;
+            }
+            Integer landsAt = labelsVisitedAt.get(target);
+            if (landsAt != null && landsAt > guardAt && landsAt <= headAt) {
+                // It lands on the loop, or on straight-line code into it, such as the
+                // `boolean interrupted = false` cache2k sets between its guard and its do.
+                // Nothing but labels stands between the guard and the head, so landing there
+                // runs straight into the loop.
+                if (guard != backEdgeOpcode) {
+                    return false;
+                }
+                for (int at = guardAt + 1; at <= landsAt; at++) {
+                    if (exitsAt.contains(at)) {
+                        return true; // what falls through the guard leaves
+                    }
+                }
+                return false;
+            }
+            return !labelsVisitedAt.containsKey(target) && guard == inverse(backEdgeOpcode);
+        }
+
+        /** {@return the conditional jump that tests the opposite condition} */
+        private static int inverse(int opcode) {
+            if (opcode == Opcodes.IFNULL) {
+                return Opcodes.IFNONNULL;
+            }
+            if (opcode == Opcodes.IFNONNULL) {
+                return Opcodes.IFNULL;
+            }
+            // IFEQ..IF_ACMPNE come in pairs: IFEQ, IFNE; IFLT, IFGE; IFGT, IFLE; and so on.
+            return (opcode - Opcodes.IFEQ) % 2 == 0 ? opcode + 1 : opcode - 1;
+        }
+
         @Override
         public void visitJumpInsn(int opcode, Label label) {
             Target tested = justSubstituted;
@@ -3409,7 +3482,8 @@ final class CollectionAccessWeaver {
                                 ? hasConditionalJumpBetween(visitedAt, loopTrackedAt)
                                 : isConditionalJump(opcode)
                                         && (hasExitTestBetween(visitedAt, loopTrackedAt)
-                                                || closesRotatedLoop(visitedAt)));
+                                                || closesRotatedLoop(visitedAt)
+                                                || guardsItsEntry(visitedAt, opcode)));
                 if (marks) {
                     super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
                             tracked.loopBackEdgeHookName(), "()V", false);
@@ -3428,6 +3502,7 @@ final class CollectionAccessWeaver {
             if (isConditionalJump(opcode)) {
                 conditionalJumpsAt.add(position);
                 conditionalJumpTargets.put(position, label);
+                conditionalJumpOpcodes.put(position, opcode);
                 position++;
             } else if (opcode == Opcodes.GOTO) {
                 unconditionalJumpsAt.put(position, label);
@@ -3439,6 +3514,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLabel(Label label) {
             justSubstituted = null;
+            labelPositions.add(position);
             labelsVisitedAt.put(label, position);
             position++;
             super.visitLabel(label);
