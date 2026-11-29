@@ -110,15 +110,22 @@ class AtomicityValidatorRetentionTest {
     void manyCollectedOwnersAreLetGoWithinTheRound() throws Exception {
         AtomicityValidator validator = new AtomicityValidator();
         validator.markInvocationStart();
-        WeakReference<Holder> last = recordConfined(validator, 9000);
-        for (int i = 0; i < 50 && (last.get() != null || validator.retainedAccessRecords() > 4); i++) {
+        int owners = AtomicityValidator.RELEASE_BATCH + 808;
+        WeakReference<Holder> last = recordConfined(validator, owners);
+        // Within the round, owners are let go a batch at a time, so the collected owners the
+        // reference queue hands over after a batch wait for the next batch or the next round.
+        // At least one batch must have gone: two records an owner, two more per extra call.
+        int bound = 2 * (owners - AtomicityValidator.RELEASE_BATCH) + 2 * 50;
+        for (int i = 0; i < 50 && (last.get() != null || validator.retainedAccessRecords() > bound); i++) {
             System.gc();
             Thread.sleep(20);
             recordConfined(validator, 1); // an access, not a round start, polls the collected owners
         }
         assertNull(last.get(), "the owners were not collected");
-        assertTrue(validator.retainedAccessRecords() <= 4,
-                "records kept within the round: " + validator.retainedAccessRecords());
+        assertTrue(validator.retainedAccessRecords() <= bound,
+                "records kept within the round: " + validator.retainedAccessRecords() + " of "
+                        + 2 * owners + ", more than one batch of " + AtomicityValidator.RELEASE_BATCH
+                        + " owners released allows (" + bound + ")");
     }
 
     @Test
