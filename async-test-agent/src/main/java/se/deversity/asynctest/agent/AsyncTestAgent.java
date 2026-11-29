@@ -482,7 +482,9 @@ public final class AsyncTestAgent {
                                 && !handlers.reachableFrom(wovenModule)) {
                             continue;
                         }
-                        woven = woven.visit(substitution);
+                        // The monitor table reads a superclass's waits through this loader when the
+                        // subclass is woven first, as it always is at load (#1607).
+                        woven = woven.visit(CollectionAccessWeaver.forLoader(substitution, classLoader));
                     }
                     return woven;
                 })

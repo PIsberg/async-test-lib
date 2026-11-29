@@ -105,11 +105,14 @@ import java.util.concurrent.locks.StampedLock;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.description.field.FieldDescription;
 import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.method.MethodList;
 import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.AnnotationVisitor;
 import net.bytebuddy.jar.asm.Attribute;
+import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.Handle;
@@ -2437,12 +2440,148 @@ final class CollectionAccessWeaver {
         }
     }
 
+    /**
+     * {@return {@code wrapper}, able to read the supertypes of the class it weaves through
+     * {@code loader}} Only the monitor table, the one carrying the loop back-edge hook, uses it:
+     * a helper a subclass inherits is declared on a superclass the JVM loads, and weaves, only
+     * after the subclass, and under -javaagent nothing weaves the subclass again (#1607). Any
+     * other wrapper comes back as it is.
+     *
+     * @param wrapper a wrapper {@link #monitorSubstitutions} or another table returned
+     * @param loader  the loader defining the class about to be woven, {@code null} for the bootstrap
+     */
+    static AsmVisitorWrapper forLoader(AsmVisitorWrapper wrapper,
+                                       @org.jspecify.annotations.Nullable ClassLoader loader) {
+        if (wrapper instanceof SubstitutionWrapper table && table.carriesTheLoopHook()) {
+            return new SubstitutionWrapper(table.targets(), table.sparesTypeInitializer(),
+                    ClassFileLocator.ForClassLoader.of(loader));
+        }
+        return wrapper;
+    }
+
+    /** Supertypes already read for their waiting methods, so each is read at most once per JVM (#1607). */
+    private static final Set<String> READ_SUPERTYPES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Reads the waiting methods of the supertype of {@code type} that declares {@code signature},
+     * when no woven class has registered them yet (#1607).
+     *
+     * <p>Under -javaagent a class is woven as it loads, and the JVM loads a superclass while it
+     * defines the subclass, after the subclass's bytes went through the transformer; a transformer
+     * installed without retransformation never sees the subclass again. So a loop around a helper
+     * the subclass inherits went unmarked for good, which is commons-pool2's
+     * {@code GenericObjectPool.create} around {@code BaseGenericObjectPool.wait(Object, Duration)}.
+     * The superclass's bytes are already on the loader's class path: they are read here, the same
+     * way Byte Buddy's type pool reads them inside a transform, and its waiting methods are
+     * registered exactly as weaving it will register them, so its own weave finds nothing new.
+     * Only the class's own waits and its local calls to them count. Platform and library types
+     * are never woven and are not read, and a type that will not resolve or read costs its mark
+     * and nothing else.
+     *
+     * @param type      the class being woven
+     * @param signature the inherited method's name and descriptor
+     * @param locator   where the woven class's loader finds class files
+     */
+    private static void learnWaitsOfDeclaringSupertype(TypeDescription type, String signature,
+                                                       ClassFileLocator locator) {
+        try {
+            TypeDescription.Generic superClass = type.getSuperClass();
+            for (int depth = 0; superClass != null && depth < 32; depth++) {
+                TypeDescription declaring = superClass.asErasure();
+                String internalName = declaring.getInternalName();
+                if (!couldBeWovenLater(internalName, "")) {
+                    return;
+                }
+                if (declaresMethod(declaring, signature)) {
+                    if (READ_SUPERTYPES.add(internalName)) {
+                        registerWaitingMethods(internalName, locator.locate(declaring.getName()).resolve());
+                    }
+                    return;
+                }
+                superClass = declaring.getSuperClass();
+            }
+        } catch (java.io.IOException | RuntimeException unreadable) { // NOPMD - a weaver that throws is worse than a missing mark
+            // Left unmarked, as before #1607.
+        }
+    }
+
+    /** {@return whether {@code type} itself declares a method with this name and descriptor} */
+    private static boolean declaresMethod(TypeDescription type, String signature) {
+        for (MethodDescription.InDefinedShape method : type.getDeclaredMethods()) {
+            if (signature.equals(method.getInternalName() + method.getDescriptor())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers the methods of one class file that call {@code Object.wait}, directly or through a
+     * method of the same class, as weaving the class registers them.
+     */
+    private static void registerWaitingMethods(String internalName, byte[] classFile) {
+        Set<String> waiting = new HashSet<>();
+        Map<String, Set<String>> localCalls = new HashMap<>();
+        new ClassReader(classFile).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                String key = name + descriptor;
+                Set<String> calls = localCalls.computeIfAbsent(key, ignored -> new HashSet<>());
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String method,
+                                                String desc, boolean isInterface) {
+                        if ("java/lang/Object".equals(owner) && "wait".equals(method)) {
+                            waiting.add(key);
+                        } else if (owner.equals(internalName)) {
+                            calls.add(method + desc);
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Map.Entry<String, Set<String>> method : localCalls.entrySet()) {
+                if (!waiting.contains(method.getKey()) && !Collections.disjoint(method.getValue(), waiting)) {
+                    waiting.add(method.getKey());
+                    changed = true;
+                }
+            }
+        }
+        for (String method : waiting) {
+            KNOWN_WAITING_METHODS.add(internalName + "." + method);
+            if (WAITING_OWNERS_BY_SIGNATURE
+                    .computeIfAbsent(method, k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+                    .add(internalName)) {
+                StaleCallerRetransformer.signatureBecameWaiting(method, internalName);
+            }
+        }
+    }
+
     /** Applies one table of {@link Target}s to every method of a woven class. */
-    private record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer)
+    private record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer,
+                                       @org.jspecify.annotations.Nullable ClassFileLocator supertypes)
             implements AsmVisitorWrapper {
 
         SubstitutionWrapper(List<Target> targets) {
             this(targets, false);
+        }
+
+        SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer) {
+            this(targets, sparesTypeInitializer, null);
+        }
+
+        /** {@return whether this is the monitor table, the one that marks loops around waits} */
+        boolean carriesTheLoopHook() {
+            for (Target target : targets) {
+                if (target.hasLoopBackEdgeHook()) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /**
@@ -2532,9 +2671,13 @@ final class CollectionAccessWeaver {
 
                 @Override
                 public void visitEnd() {
+                    Set<String> declaredMethods = new HashSet<>();
+                    for (BufferedMethod bm : bufferedMethods) {
+                        declaredMethods.add(bm.methodKey());
+                    }
                     Set<String> waitingMethods = new HashSet<>();
                     for (BufferedMethod bm : bufferedMethods) {
-                        if (bm.directlyWaits()) {
+                        if (bm.directlyWaits() || callsAnInheritedWaitingMethod(bm, declaredMethods)) {
                             waitingMethods.add(bm.methodKey());
                         }
                     }
@@ -2584,10 +2727,38 @@ final class CollectionAccessWeaver {
                         SubstitutingMethodVisitor smv = new SubstitutingMethodVisitor(
                                 downstream, targets, typePool, assignable, bm.access(), bm.name(),
                                 instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
-                                .withEnclosedCalls(enclosed);
+                                .withEnclosedCalls(enclosed)
+                                .withDeclaredMethods(declaredMethods);
                         bm.replay(smv);
                     }
                     super.visitEnd();
+                }
+
+                /**
+                 * {@return whether {@code bm} calls, under this class's own name, a method this
+                 * class does not declare and a woven supertype does that waits} The call compiles
+                 * to the subclass's name, as commons-pool2's {@code GenericObjectPool.create} calls
+                 * {@code BaseGenericObjectPool.wait(Object, Duration)} (#1607), so it reads as a
+                 * local call, and a local method nobody here declares can never be in the local
+                 * waiting set.
+                 */
+                private boolean callsAnInheritedWaitingMethod(BufferedMethod bm, Set<String> declaredMethods) {
+                    for (String callee : bm.calledLocalMethods()) {
+                        if (declaredMethods.contains(callee)) {
+                            continue;
+                        }
+                        String self = instrumentedType.getInternalName();
+                        if (reachesWaitingMethod(self, callee, typePool, assignable)) {
+                            return true;
+                        }
+                        if (supertypes != null) {
+                            learnWaitsOfDeclaringSupertype(instrumentedType, callee, supertypes);
+                            if (reachesWaitingMethod(self, callee, typePool, assignable)) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
                 }
             };
         }
@@ -2716,6 +2887,26 @@ final class CollectionAccessWeaver {
         SubstitutingMethodVisitor withEnclosedCalls(Set<Integer> in) {
             this.enclosedIn = in;
             return this;
+        }
+
+        /** The {@code name + descriptor} of every method the woven class declares (#1607). */
+        private Set<String> declaredMethods = Collections.emptySet();
+
+        /** Hands this replay the methods its class declares. {@return this} */
+        SubstitutingMethodVisitor withDeclaredMethods(Set<String> declared) {
+            this.declaredMethods = declared;
+            return this;
+        }
+
+        /**
+         * {@return whether a call names this class but a method it does not declare} That method
+         * is inherited, so whether it waits is up to a supertype that may be woven later: a
+         * subclass loads, and is woven, before the JVM resolves its superclass (#1607). Only an
+         * emitting replay with its class's methods handed over can answer yes.
+         */
+        private boolean inheritedUnderTheOwnName(String owner, String signature) {
+            return !declaredMethods.isEmpty() && owner.equals(owningClassInternalName)
+                    && !declaredMethods.contains(signature);
         }
 
         /** Records a tracked call at the current position. {@return whether a marked loop encloses it} */
@@ -2852,7 +3043,8 @@ final class CollectionAccessWeaver {
                 loopTracked = loopHookTarget;
                 loopTrackedAt = position;
                 position++;
-            } else if (loopHookTarget != null && couldBeWovenLater(owner, owningClassInternalName)) {
+            } else if (loopHookTarget != null && (couldBeWovenLater(owner, owningClassInternalName)
+                    || inheritedUnderTheOwnName(owner, name + descriptor))) {
                 // Not resolvable now, which under load-time weaving usually means the callee's
                 // class has not been loaded yet rather than that it does not wait (#715). Kept
                 // until this method ends, and handed over only if the method turned out to have a

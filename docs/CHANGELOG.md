@@ -183,6 +183,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A loop around a wait helper a subclass inherits is a wait loop again (#1607).** commons-pool2
+  2.13.1's `GenericObjectPool.create(Duration)` loops `while (create == null)` around
+  `wait(makeObjectCountLock, remaining)`, which `BaseGenericObjectPool` declares and the bytecode
+  calls under `GenericObjectPool`'s name; `SpuriousWakeupDetector` reported it at FACT as a wait
+  outside any loop. The weaver read a call on the class's own name as a call to a method the class
+  declares, so a method that waited only through such a helper was not known to wait, and the
+  subclass, which the JVM always defines before its superclass, was never woven again: under
+  `-javaagent` the transformer cannot retransform. Now a call to a method the class does not declare
+  is resolved through its supertypes, a subclass woven first is handed over to be woven again once
+  the superclass registers, and the weaver reads the declaring superclass's class file through the
+  woven class's loader when no woven class has registered it yet. `InheritedWaitHelperWeavingTest`
+  covers the three paths and the twins (an `if` around the helper, and a loop around an inherited
+  helper that never waits, stay unmarked); each new case was red before. The pool2 probe no longer
+  reports the wait on this build and still does on main, in back-to-back runs.
+
 - **A synchronized wrapper only one thread used is no longer reported for being iterated without
   its lock (#1608).** Typesafe Config 1.4.10 copies `System.getProperties()` under the right lock
   and then walks its private copy without one; `ConfigFactory.load()` from 6 threads drew 12 FACT
