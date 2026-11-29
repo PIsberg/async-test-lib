@@ -5013,6 +5013,73 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    // --- An object handed over through a pool array under its monitor (#1596) ----------------
+
+    private static final class Scratch {
+        int uses;
+        final List<String> found = new ArrayList<>();
+    }
+
+    /** EventBus's FIND_STATE_POOL: scratch objects in an array read and written under its monitor. */
+    private static final class ScratchPool {
+        private final Scratch[] slots = new Scratch[THREADS];
+
+        Scratch take() {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] != null) {
+                        Scratch taken = slots[i];
+                        slots[i] = null;
+                        return taken;
+                    }
+                }
+            }
+            return new Scratch();
+        }
+
+        void giveBack(Scratch scratch) {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] == null) {
+                        slots[i] = scratch;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static final ScratchPool POOLED_HAND_OFFS = new ScratchPool();
+    private static final ScratchPool USED_AFTER_GIVING_BACK = new ScratchPool();
+
+    /**
+     * Every thread takes a scratch from the pool array under its monitor, fills it, and puts it
+     * back cleared under the same monitor. The next owner has it only because the last one put it
+     * there, so the last owner's writes precede it in every schedule.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor() {
+        correct(() -> {
+            Scratch scratch = POOLED_HAND_OFFS.take();
+            scratch.uses = scratch.uses + 1;
+            scratch.found.add("lookup");
+            use(scratch.found.size());
+            scratch.found.clear();
+            POOLED_HAND_OFFS.giveBack(scratch);
+        });
+    }
+
+    /** The same pool, with each owner writing the scratch again after putting it back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack() {
+        broken(() -> {
+            Scratch scratch = USED_AFTER_GIVING_BACK.take();
+            scratch.uses = scratch.uses + 1;
+            USED_AFTER_GIVING_BACK.giveBack(scratch);
+            scratch.uses = scratch.uses + 1;
+        });
+    }
+
     // --- A FutureTask run by a thread that inherits no thread-locals (#1442) ------------------
 
     private static final Rounds<Started> STARTED_INHERITING_NOTHING = new Rounds<>(Started::new);

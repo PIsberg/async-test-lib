@@ -177,6 +177,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An object handed over through a pool array under its monitor is no longer reported as written
+  concurrently (#1596).** greenrobot EventBus 3.3.1's `FIND_STATE_POOL` drew AtomicityValidator
+  and SharedCollectionDetector findings on its pooled `FindState`, and the same shape explains
+  signals on Apache Velocity's `SimplePool`: each owner takes the object from an array under the
+  array's monitor, the monitor the last owner put it back under, so every write of the last owner
+  precedes the next. #1247 made that hand-off an edge through a field; a pool keeps its objects in
+  an array, which compiles to `AASTORE` and `AALOAD`, and those were not woven for it. With
+  `fields=true`, a reference element store in a `synchronized` method, or after a
+  `synchronized` block has begun in its method, now releases what the thread did to a load of an
+  element of the same array under the same lock that returns that very object, through the new
+  `TelemetryRegistry.guardedElementStore` and `guardedElementLoad` hooks. Stack-neutral, so the
+  store and the load are unchanged and `arrays=true`'s own weaving of them still applies. An
+  object used again after it went back to the pool, and an element read with no monitor held, still
+  report. `GuardedArrayHandOffWeavingTest` failed on its positive case before and passes after,
+  with both twins firing throughout; `PooledHandOffAsyncTest` runs the issue's reproduction under
+  `@AsyncTest` with every detector on and was red before; both go red with the weaving disabled.
+  Two corpus idiom rows pin the pool and its use-after-return twin.
+
 - **A non-daemon thread the test stops in `@AfterEach` is no longer a daemon-hygiene finding
   (#1601).** `DaemonThreadHygieneDetector` judged threads at analysis, which runs before JUnit calls
   `@AfterEach`, so every non-daemon worker of a fixture-owned pool or timer that teardown stops was

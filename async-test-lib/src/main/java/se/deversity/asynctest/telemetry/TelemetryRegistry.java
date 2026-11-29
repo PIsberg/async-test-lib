@@ -523,6 +523,46 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * The name the array-element hand-off releases and acquires under (#1596): every element of
+     * an array is one slot to the guarded hand-off, since a pool puts an object back in whichever
+     * slot is free and takes it from whichever holds one.
+     */
+    private static final String ARRAY_ELEMENT = "[]";
+
+    /**
+     * The release half of a guarded hand-off through an array element, called by woven code just
+     * before a reference {@code AASTORE} made in a {@code synchronized} method, or after a
+     * {@code synchronized} block has begun in its method (#1596): what the calling thread did so
+     * far is published to an element load of the same array, under a lock it holds now, that
+     * returns this very object. An object pool kept in an array (EventBus's
+     * {@code FIND_STATE_POOL}, Velocity's {@code SimplePool}) hands its objects over this way, the
+     * array form of #1247's guarded field. A store under no lock publishes nothing.
+     *
+     * @param array the array stored into; {@code null} records nothing, and the store then throws
+     * @param value the reference being stored
+     * @return {@code value}, which the store that follows consumes
+     * @since 1.14.5
+     */
+    public static @Nullable Object guardedElementStore(@Nullable Object array, @Nullable Object value) {
+        HappensBefore.releaseGuarded(array, ARRAY_ELEMENT, value);
+        return value;
+    }
+
+    /**
+     * The acquire half of {@link #guardedElementStore}, called by woven code right after a
+     * reference {@code AALOAD} made in a {@code synchronized} method, or after a
+     * {@code synchronized} block has begun in its method, with the array and the reference the
+     * load returned (#1596). A load under no lock returns at once and allocates nothing.
+     *
+     * @param array the array loaded from
+     * @param value the reference the load returned
+     * @since 1.14.5
+     */
+    public static void guardedElementLoad(@Nullable Object array, @Nullable Object value) {
+        HappensBefore.acquireGuarded(array, ARRAY_ELEMENT, value);
+    }
+
+    /**
      * {@return the class that declares the static field {@code field}, when {@code owner} is a
      * subclass the weaver had to name it through; {@code owner} itself otherwise} (#1396)
      *

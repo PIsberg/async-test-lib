@@ -110,14 +110,17 @@ import org.jspecify.annotations.Nullable;
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
  *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
  *       begun in its method.
+ *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
+ *       an array and loaded from any element of the same array, under the same lock, returning
+ *       that very object: an object pool kept in an array hands its objects over this way.
  * </ul>
  *
  * <p>Plain lock and monitor hand-offs are deliberately not edges. The detectors judge lock
  * discipline with a lockset, which asks whether the accesses <em>could</em> race under another
  * schedule; ordering them by the one schedule the run happened to take would trade that
  * prediction for a coincidence. The one exception is an object handed over through a guarded
- * field (#1247): a reader that loaded it under the lock it was stored under has it only because
- * the store put it there, so the order is carried by the value in every schedule, as a queue
+ * field (#1247) or array element (#1596): a reader that loaded it under the lock it was stored
+ * under has it only because the store put it there, so the order is carried by the value in every schedule, as a queue
  * element's is.
  *
  * <h2>Limits</h2>
