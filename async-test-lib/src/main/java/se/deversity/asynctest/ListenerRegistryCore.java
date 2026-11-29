@@ -299,16 +299,17 @@ final class ListenerRegistryCore {
                 continue; // no Class.method before the parenthesis
             }
             String className = qualified.substring(0, dot);
+            if (className.startsWith("se.deversity.asynctest.") || className.startsWith("java.")
+                    || className.startsWith("jdk.") || className.startsWith("sun.")) {
+                continue;
+            }
             if (className.indexOf('.') < 0) {
-                // Printed short by Site.render(): its package, when this JVM rendered it (#1593).
+                // Printed short by Site.render(), which captured it as code under test: its package,
+                // when this JVM rendered it (#1593). Judged as printed, so a capture is never refiled.
                 String full = SiteCapture.qualifiedNameOf(className, source.group(1));
                 if (full != null) {
                     className = full;
                 }
-            }
-            if (className.startsWith("se.deversity.asynctest.") || className.startsWith("java.")
-                    || className.startsWith("jdk.") || className.startsWith("sun.")) {
-                continue;
             }
             sites.add(new SiteCapture.Site(className, qualified.substring(dot + 1), source.group(1),
                     Integer.parseInt(source.group(2))));
