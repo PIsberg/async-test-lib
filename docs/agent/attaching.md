@@ -340,7 +340,11 @@ act depended on the check. Under the map's own monitor it stays silent.
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never
-saw. A woven `isEmpty` that answered no, or a `peek`, notes the head; the thread's next `remove()`
+saw. A woven `isEmpty` that answered no, or a `peek`, notes the head; for `isEmpty` that means a
+`peek` the code did not make, so it is made only on a JDK queue, and another `BlockingQueue`'s
+`isEmpty` notes nothing, since its `peek` may throw (tomcat-jdbc's `FairBlockingQueue` documents it
+as unsupported) or have effects
+([#1598](https://github.com/PIsberg/async-test-lib/issues/1598)). The thread's next `remove()`
 or `element()` on that queue in the same round is reported by `BlockingQueueDetector` when it
 returned a different element, or threw, and the noted head is gone from the queue, so another
 thread took it in between. A head still in the queue was passed by an insertion ahead of it (a
