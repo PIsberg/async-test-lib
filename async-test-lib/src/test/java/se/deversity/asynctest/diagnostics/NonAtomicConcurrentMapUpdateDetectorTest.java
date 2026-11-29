@@ -509,4 +509,63 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         byTwoThreads(() -> d.recordCheckThenAct(map, "k", "lazy-fill", Thread.currentThread()));
         assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
     }
+
+    /** A value whose equals throws: two fills of it cannot be shown equal. */
+    static final class Unequal {
+        @Override public boolean equals(Object other) { throw new IllegalStateException("no equality"); }
+        @Override public int hashCode() { return 1; }
+    }
+
+    @Test
+    void aFillWhoseEqualsThrowsStaysAVerdict() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            d.agentCheck(cache, "k", true, true);
+            d.agentAct(cache, "k", new Unequal(), false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aFillAfterTheValuesDifferedStaysAVerdict() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> cache = new ConcurrentHashMap<>();
+        String[] values = {"a", "b", "a"};
+        int[] next = {0};
+        for (int i = 0; i < 3; i++) {
+            String value = values[next[0]++];
+            Thread t = new Thread(() -> {
+                d.agentCheck(cache, "k", true, true);
+                d.agentAct(cache, "k", value, false);
+            });
+            t.start();
+            t.join();
+        }
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), "once two fills differ the round stays unequal");
+    }
+
+    @Test
+    void aFillOfNullStaysAVerdict() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Map<String, String> cache = java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+        byTwoThreads(() -> {
+            d.agentCheck(cache, "k", true, true);
+            d.agentAct(cache, "k", null, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), "a null put says nothing about equality");
+    }
+
+    @Test
+    void aRemoveAfterAMissIsNotAFill() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            d.agentCheck(cache, "k", true, true);
+            d.agentAct(cache, "k", null, true);
+        });
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
+        assertTrue(report.violations.get(0).contains("get-then-remove"), report.violations.get(0));
+    }
 }
