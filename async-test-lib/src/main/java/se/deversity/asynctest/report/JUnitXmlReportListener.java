@@ -56,6 +56,15 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
     /** ANSI SGR sequences, as {@link IssueSeverity#format()} renders severity markers (#1577). */
     private static final Pattern ANSI_SGR = Pattern.compile("\\e\\[[;\\d]*m");
 
+    /**
+     * {@return {@code s} without the ANSI colour a severity marker carries} For every sink that is
+     * read where colour is not rendered: this file, the JSON report's text and the strict-mode
+     * assertion message (#1577, #1586).
+     */
+    static String withoutColour(String s) {
+        return ANSI_SGR.matcher(s).replaceAll("");
+    }
+
     /** What a character XML 1.0 does not allow is written as: U+FFFD, the replacement character. */
     private static final char REPLACEMENT = (char) 0xFFFD;
 
@@ -163,7 +172,7 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
      * Tab, newline and carriage return are legal and kept, and so is a character outside the BMP.
      */
     static String xmlText(String s) {
-        String plain = ANSI_SGR.matcher(s).replaceAll("");
+        String plain = withoutColour(s);
         StringBuilder out = new StringBuilder(plain.length());
         for (int i = 0; i < plain.length(); ) {
             int cp = plain.codePointAt(i);

@@ -53,4 +53,15 @@ class StrictModeListenerTest {
         StrictModeListener listener = new StrictModeListener();
         assertDoesNotThrow(() -> listener.onTimeout(5000L));
     }
+
+    // #1586: IDE and CI annotation views that do not render ANSI showed the raw escapes.
+    @Test
+    void onDetectorReport_messageCarriesNoAnsiColour() {
+        StrictModeListener listener = new StrictModeListener();
+        AssertionError ex = assertThrows(AssertionError.class, () ->
+            listener.onDetectorReport("RaceConditionDetector",
+                se.deversity.asynctest.diagnostics.IssueSeverity.HIGH.format() + ": race on Counter.value"));
+        assertFalse(ex.getMessage().indexOf((char) 27) >= 0, "no ESC in: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("race on Counter.value"), ex.getMessage());
+    }
 }

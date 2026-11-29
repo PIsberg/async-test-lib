@@ -137,7 +137,9 @@ public final class JsonReportListener implements AsyncTestListener {
             sb.append("      \"detectorName\": ").append(JsonFormatter.jsonString(f.detectorName)).append(",\n");
             sb.append("      \"severity\": ").append(JsonFormatter.jsonString(f.severity.name())).append(",\n");
             sb.append("      \"timestampMs\": ").append(f.timestampMs).append(",\n");
-            sb.append("      \"report\": ").append(JsonFormatter.jsonString(f.report)).append("\n");
+            // A dashboard does not render a severity marker's colour (#1586).
+            sb.append("      \"report\": ").append(JsonFormatter.jsonString(
+                    JUnitXmlReportListener.withoutColour(f.report))).append("\n");
             sb.append("    }");
             if (i < count - 1) sb.append(",");
             sb.append("\n");
