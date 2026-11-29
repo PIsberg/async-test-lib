@@ -483,13 +483,13 @@ public class AtomicityValidator implements RoundScoped {
                     continue;
                 }
                 Set<Integer> fieldRemoved = new HashSet<>();
-                history.removeIf(access -> {
+                for (java.util.Iterator<FieldAccessRecord> each = history.iterator(); each.hasNext(); ) {
+                    FieldAccessRecord access = each.next();
                     if (dead.contains(access.instance) && !raced.contains(access.instance)) {
                         fieldRemoved.add(access.identity);
-                        return true;
+                        each.remove();
                     }
-                    return false;
-                });
+                }
                 for (FieldAccessRecord access : history) {
                     fieldRemoved.remove(access.identity);
                 }
