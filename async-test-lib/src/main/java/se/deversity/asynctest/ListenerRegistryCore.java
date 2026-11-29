@@ -299,6 +299,13 @@ final class ListenerRegistryCore {
                 continue; // no Class.method before the parenthesis
             }
             String className = qualified.substring(0, dot);
+            if (className.indexOf('.') < 0) {
+                // Printed short by Site.render(): its package, when this JVM rendered it (#1593).
+                String full = SiteCapture.qualifiedNameOf(className, source.group(1));
+                if (full != null) {
+                    className = full;
+                }
+            }
             if (className.startsWith("se.deversity.asynctest.") || className.startsWith("java.")
                     || className.startsWith("jdk.") || className.startsWith("sun.")) {
                 continue;

@@ -215,7 +215,45 @@ public final class SiteCapture {
             String shortClass = className.contains(".")
                     ? className.substring(className.lastIndexOf('.') + 1)
                     : className;
+            if (!shortClass.equals(className)) {
+                rememberShortened(shortClass, fileName, className);
+            }
             return shortClass + "." + methodName + "(" + fileName + ":" + lineNumber + ")";
         }
+    }
+
+    /** How many shortened names {@link #qualifiedNameOf} can resolve; past it, sites stay short. */
+    private static final int MAX_SHORTENED = 4096;
+
+    /** Marks a short name two different classes rendered, which no lookup may then guess at. */
+    private static final String AMBIGUOUS = "";
+
+    /** Short class name and file, as {@link Site#render()} printed them, to the class they came from. */
+    private static final java.util.concurrent.ConcurrentMap<String, String> SHORTENED =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void rememberShortened(String shortClass, String fileName, String className) {
+        String key = shortClass + '/' + fileName;
+        // One atomic step either way: a second class under the same short name makes it ambiguous.
+        if (SHORTENED.size() < MAX_SHORTENED) {
+            SHORTENED.merge(key, className, (known, mine) -> known.equals(mine) ? known : AMBIGUOUS);
+        } else {
+            SHORTENED.computeIfPresent(key, (k, known) -> known.equals(className) ? known : AMBIGUOUS);
+        }
+    }
+
+    /**
+     * {@return the fully qualified class a report rendered as {@code shortClass} from
+     * {@code fileName}, or {@code null} when this JVM rendered no such site or two classes share
+     * the short name} A report prints its sites in short form, and a site parsed back from that
+     * text for SARIF then lacked the package path GitHub needs to place it on a file (#1593).
+     *
+     * @param shortClass the class name as printed, without its package
+     * @param fileName   the source file the site printed
+     * @since 1.14.5
+     */
+    public static @Nullable String qualifiedNameOf(String shortClass, String fileName) {
+        String known = SHORTENED.get(shortClass + '/' + fileName);
+        return known == null || known.isEmpty() ? null : known;
     }
 }

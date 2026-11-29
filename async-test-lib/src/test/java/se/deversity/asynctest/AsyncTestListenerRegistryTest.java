@@ -521,4 +521,26 @@ class AsyncTestListenerRegistryTest {
         assertEquals(10, capped.size(), "GitHub keeps ten locations per result");
         assertEquals("com.example.C10", capped.get(9).className(), "the first ten, in report order");
     }
+
+    // #1593: a report prints a site with its short class name, so a parsed site lost its package
+    // and a SARIF result's uri was a bare file name GitHub may not match to the diff.
+    @Test
+    void aParsedSiteGetsBackTheQualifiedClassItsReportShortened() {
+        se.deversity.asynctest.diagnostics.SiteCapture.Site site = new se.deversity.asynctest.diagnostics.SiteCapture.Site(
+                "com.example.orders.PricingCache1593", "refresh", "PricingCache1593.java", 42);
+        String report = "race at " + site.render();
+        List<se.deversity.asynctest.diagnostics.SiteCapture.Site> parsed = ListenerRegistryCore.sitesIn(report);
+        assertEquals(1, parsed.size(), report);
+        assertEquals("com.example.orders.PricingCache1593", parsed.get(0).className(), report);
+    }
+
+    @Test
+    void aShortNameTwoPackagesRenderedStaysShort() {
+        new se.deversity.asynctest.diagnostics.SiteCapture.Site(
+                "com.example.a.Twin1593", "run", "Twin1593.java", 1).render();
+        String report = "race at " + new se.deversity.asynctest.diagnostics.SiteCapture.Site(
+                "com.example.b.Twin1593", "run", "Twin1593.java", 2).render();
+        List<se.deversity.asynctest.diagnostics.SiteCapture.Site> parsed = ListenerRegistryCore.sitesIn(report);
+        assertEquals("Twin1593", parsed.get(0).className(), "two packages rendered the name, so no guess: " + report);
+    }
 }
