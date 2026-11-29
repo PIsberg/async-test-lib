@@ -417,4 +417,96 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         t.join();
         assertTrue(d.analyze().hasIssues());
     }
+
+    /** Each of two threads runs {@code body} once, one after the other, in the same round. */
+    private static void byTwoThreads(Runnable body) throws InterruptedException {
+        for (int i = 0; i < 2; i++) {
+            Thread t = new Thread(body);
+            t.start();
+            t.join();
+        }
+    }
+
+    private static TrustTier tierOf(NonAtomicConcurrentMapUpdateDetector.Report report) {
+        assertEquals(1, report.grades().size(), report.toString());
+        return report.grades().get(0).tier();
+    }
+
+    @Test
+    void aWovenFillOnAMissIsAPromptNotAVerdict() throws Exception {
+        // V v = cache.get(k); if (v == null) { v = compute(k); cache.put(k, v); } (#1604): both
+        // callers found the key absent, so the race costs a second computation of an equal value,
+        // or, where the check decides other work, that work twice. The agent cannot tell which.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            d.agentCheck(cache, "expr", true, true);
+            d.agentAct(cache, "expr", new String("parsed:expr"), false);
+        });
+        var report = d.analyze();
+        assertTrue(report.hasIssues(), "the race is still reported");
+        assertEquals(TrustTier.PROMPT, tierOf(report), report.toString());
+        assertTrue(report.violations.get(0).contains("found the key absent and each putting an equal value"),
+                report.violations.get(0));
+    }
+
+    @Test
+    void aWovenContainsKeyMissFillIsAPromptToo() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<Class<?>, Boolean> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            d.agentCheck(cache, String.class, true, false);
+            d.agentAct(cache, String.class, Boolean.TRUE, false);
+        });
+        assertEquals(TrustTier.PROMPT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aWovenMissFillOfUnequalValuesStaysAVerdict() throws Exception {
+        // Each caller found the key absent and put its own new object: each keeps a different
+        // instance for one key, two sessions for one user, which is the lost update itself.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> sessions = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            d.agentCheck(sessions, "user-1", true, true);
+            d.agentAct(sessions, "user-1", new Object(), false);
+        });
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report));
+        assertTrue(report.violations.get(0).contains("lose updates"), report.violations.get(0));
+    }
+
+    @Test
+    void aWovenReadModifyWriteStaysAVerdict() throws Exception {
+        // v = map.get(k); map.put(k, v + 1): both read a value and wrote back one derived from it.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Integer> counts = new ConcurrentHashMap<>(java.util.Map.of("k", 1));
+        byTwoThreads(() -> {
+            d.agentCheck(counts, "k", false, true);
+            d.agentAct(counts, "k", 2, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aRoundMixingAMissFillAndAReadModifyWriteStaysAVerdict() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Integer> counts = new ConcurrentHashMap<>();
+        boolean[] first = {true};
+        byTwoThreads(() -> {
+            boolean miss = first[0];
+            first[0] = false;
+            d.agentCheck(counts, "k", miss, true);
+            d.agentAct(counts, "k", miss ? 1 : 2, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aHandRecordedCheckThenActStaysAVerdict() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> map = new ConcurrentHashMap<>();
+        byTwoThreads(() -> d.recordCheckThenAct(map, "k", "lazy-fill", Thread.currentThread()));
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
 }

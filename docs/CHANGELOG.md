@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A memoizing cache filled on a miss is a prompt, not a verdict (#1604).** With
+  `collections=true`, `NonAtomicConcurrentMapUpdateDetector` graded every woven `get`-then-`put` or
+  `containsKey`-then-`put` race VERDICT at HIGH ("concurrent callers lose updates"), and the probe
+  hunt drew it on plain miss-only caches in 7 clean libraries (Commons JEXL, Joda-Time, XStream,
+  fastjson2, EventBus, Hystrix, Commons Logging): `v = cache.get(k); if (v == null) { v =
+  compute(k); cache.put(k, v); }`, where the race costs a second computation of an equal value. A
+  round whose every pair followed a check that found the key absent, and whose callers all put
+  equal values (`Objects.equals`, so a recomputed `Boolean` or `String` counts), is now graded
+  PROMPT with wording that names both readings: harmless memoization, or work the check decided
+  done twice, which the agent cannot see. Callers each putting their own unequal instance (two
+  sessions for one user), a `get` that found a value and put one derived from it, and a
+  hand-recorded `recordCheckThenAct` stay VERDICT. The finding still reports, so `failOn` at the
+  default `minTrust` still fails on it; `minTrust = VERDICT` now passes it.
+  `NonAtomicConcurrentMapUpdateDetectorTest` pins both miss shapes at PROMPT, red before, and the
+  unequal-instance, read-modify-write, mixed and hand-recorded rounds at VERDICT;
+  `AgentMapCheckThenActHooksTest` still holds its keyed VERDICT.
+
 - **`SharedIteratorDetector` no longer reports an iterator written to be shared (#1602).** Vert.x
   5.2.3's `ConcurrentCyclicSequence` is an `Iterator` whose `next()` advances a final
   `AtomicInteger` over a final array, documented as safe to advance from several threads without

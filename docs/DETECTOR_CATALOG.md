@@ -218,7 +218,10 @@ when every caller of a round put the same instance, which loses nothing (#827, j
 since #833). Since #1249 it also reports a `size` or `isEmpty` check then a `put`, which the agent
 cannot tie to the check, and grades each finding: a keyed pair stays `VERDICT` on `CONTEXTUAL`
 evidence and still trips a `minTrust = VERDICT` gate, the keyless pair is `PROMPT` on `HEURISTIC`,
-and the row is `PROMPT`, its weaker path.
+and the row is `PROMPT`, its weaker path. Since #1604 a keyed round the agent saw only as fills
+after a check that found the key absent, every caller putting an equal value, is `PROMPT` on
+`HEURISTIC` too: a memoizing cache's race, which costs a second computation unless the check
+decided other work.
 `FILE_CHANNEL_POSITION_RACE` used to be the third. It judged single accesses, so threads that each
 made one self-contained `read(buffer)` or `write(buffer)` drew the finding, and `FileChannel` runs
 one operation involving the position at a time, so those lose nothing (#755). Since #819 the
