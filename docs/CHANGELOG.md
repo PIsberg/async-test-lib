@@ -177,6 +177,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A SARIF result carries the site its report printed (#1582).** Every `Violation` a listener or
+  `AsyncFindings` received was built with no sites, so `SarifFormatter` wrote `"locations": []`
+  for every result, though GitHub's SARIF reference lists `locations` as required and the race
+  report names the line it was first written at. The `Violation` now carries the frames the report
+  printed (`Class.method(File.java:42)`), distinct, in report order, at most ten, with this
+  library's and the JDK's left out. A report that printed no frame still gives an empty
+  `locations` array; what GitHub does with one is not verified with an upload, and a site printed
+  with a short class name gives a `uri` of the file name alone (#1593). `SarifRealReportTest` runs
+  a real race finding to a located SARIF result, and two `AsyncTestListenerRegistryTest` cases pin
+  what is and is not taken; all were red before.
+
 - **Report listeners in several test classes write one complete file (#1581).** Each
   `JUnitXmlReportListener` and `JsonReportListener` had its own findings list and shutdown hook, and
   all of them wrote the same path, so with the documented `@BeforeAll` registration in two classes
