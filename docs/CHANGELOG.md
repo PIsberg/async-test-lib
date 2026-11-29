@@ -183,6 +183,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A detector name in a JUnit XML failure message is escaped once (#1587).**
+  `JUnitXmlReportListener` escaped the name into the message and then escaped the whole message
+  into the attribute, so `Detector<A>` read `Detector&lt;A&gt;` in a CI dashboard. Only an SPI
+  detector whose name holds `&`, `<`, `>` or `"` showed it. `JUnitXmlReportListenerTest` now
+  parses the file and checks the message holds the name verbatim (red before).
+
 - **A field managed by an atomic updater or a `VarHandle` is forgotten once, not on every access
   (#1630).** The H2 2.5.252 probe ran about 330 ms per body under the agent and did not finish its
   200 rounds in 300 s. JFR put 73% of the samples in `TelemetryEventBuffer.publish`, producers

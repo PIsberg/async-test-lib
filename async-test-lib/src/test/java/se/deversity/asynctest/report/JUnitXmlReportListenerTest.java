@@ -120,7 +120,7 @@ class JUnitXmlReportListenerTest {
     }
 
     @Test
-    void flush_xmlEscapesSpecialChars() throws IOException {
+    void flush_xmlEscapesSpecialChars() throws Exception {
         JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
         listener.onStructuredReport("Detector<A>&B\"", IssueSeverity.HIGH, "Normal report content");
 
@@ -129,6 +129,15 @@ class JUnitXmlReportListenerTest {
 
         assertTrue(xml.contains("Detector&lt;A&gt;&amp;B&quot;"),
             "Special characters in detector name should be XML-escaped");
+        // Parsed the way a CI dashboard reads it, the message holds the name verbatim: escaped
+        // once, not twice (#1587).
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        Document doc = dbf.newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        String message = ((org.w3c.dom.Element) doc.getElementsByTagName("failure").item(0))
+                .getAttribute("message");
+        assertTrue(message.contains("Detector<A>&B\""), "parsed failure message: " + message);
     }
 
     @Test
