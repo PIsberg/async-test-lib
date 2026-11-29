@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`SharedIteratorDetector` no longer reports an iterator written to be shared (#1602).** Vert.x
+  5.2.3's `ConcurrentCyclicSequence` is an `Iterator` whose `next()` advances a final
+  `AtomicInteger` over a final array, documented as safe to advance from several threads without
+  locking, and `EventBusImpl` drives it on every send; with `collections=true` that was a VERDICT
+  at HIGH and failed `failOn = HIGH`. An iterator class outside the JDK with an atomic or volatile
+  instance field, and no instance field that is neither final nor volatile, is now excused. A JDK
+  iterator is always judged, and so is a custom one with a plain cursor, or with no atomic or
+  volatile field at all (a cursor in a final `int[]`). `SharedIteratorDetectorTest` pins the
+  atomic and the volatile shapes silent, red before, and the plain, the array and three JDK
+  iterators firing.
+
 ### Documentation
 
 - **The famous-OSS probe hunt now lives in the repository, under `async-findings/`.** Its 25 reports
