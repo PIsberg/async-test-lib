@@ -177,6 +177,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A non-daemon thread the test stops in `@AfterEach` is no longer a daemon-hygiene finding
+  (#1601).** `DaemonThreadHygieneDetector` judged threads at analysis, which runs before JUnit calls
+  `@AfterEach`, so every non-daemon worker of a fixture-owned pool or timer that teardown stops was
+  a VERDICT at MEDIUM ("non-daemon and still alive at analysis time") and failed `failOn = MEDIUM`.
+  The issue measured 8 findings on Jetty 12.1.15's `QueuedThreadPool` with 0 threads alive after
+  `stop()`, and the same on Netty 4.2.21's `HashedWheelTimer`. The finding now waits on the path
+  #1576 built for `ThreadLeakDetector`: held while JUnit's teardown is to follow, judged again by
+  `ConcurrencyRunner.afterTeardown` after up to 200 ms for the thread to finish, and gated then.
+  `AsyncTestRunner.run` has no teardown and keeps judging at analysis. Both detectors' held lists
+  are now replaced, not appended to, by each analysis, so analysing twice while holding no longer
+  reports a thread twice. `DaemonThreadStoppedInTeardownTest` (stopped in `@AfterEach`: silent and
+  passing under `failOn = MEDIUM`; never stopped: reported, and failing the gate) was red on the
+  silent case before, and `ThreadStoppedInTeardownWeavingTest` now runs the woven path under
+  `failOn = MEDIUM` with this detector on; both go red with the runner's hold disabled.
+
 - **`ABAProblemDetector` no longer reports a VERDICT on an enum state machine whose constants have
   bodies (#1600).** ConcurrentLinkedHashMap 1.4.2's `drainStatus`, an `AtomicReference` holding an
   enum whose constants override a method, drew `CAS succeeded despite ABA (expected PROCESSING, set to

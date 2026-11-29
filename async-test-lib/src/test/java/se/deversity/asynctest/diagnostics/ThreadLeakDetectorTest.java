@@ -276,6 +276,25 @@ class ThreadLeakDetectorTest {
     }
 
     @Test
+    @DisplayName("#1601: analysing twice while holding still reports a thread teardown leaves running once")
+    void analysingTwiceWhileHoldingReportsOnce() throws Exception {
+        ThreadLeakDetector detector = new ThreadLeakDetector();
+        java.util.concurrent.CountDownLatch forgotten = new java.util.concurrent.CountDownLatch(1);
+        Thread neverStopped = parked(forgotten, "never-stopped");
+        detector.recordThreadStart(neverStopped, "never-stopped");
+        try {
+            detector.holdAliveUntilTeardown();
+            detector.analyzeLeaks();
+            detector.analyzeLeaks();
+            ThreadLeakDetector.ThreadLeakReport report = detector.analyzeAfterTeardown();
+            assertEquals(1, report.getLeaks().size(), report.toString());
+        } finally {
+            forgotten.countDown();
+            neverStopped.join(5_000);
+        }
+    }
+
+    @Test
     @DisplayName("#1576: a thread teardown only signalled is given a moment to finish before it is judged")
     void aSignalledThreadGetsAGrace() throws Exception {
         ThreadLeakDetector detector = new ThreadLeakDetector();

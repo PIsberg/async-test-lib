@@ -21,6 +21,7 @@ import se.deversity.asynctest.benchmark.BenchmarkRecorder;
 import se.deversity.asynctest.benchmark.BenchmarkRegressionException;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
+import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
@@ -115,12 +116,13 @@ public class ConcurrencyRunner {
 
     /**
      * What {@link #afterTeardown} needs: the run's executor detector, holding its "never shut
-     * down" verdicts (#996), and its thread-leak detector, holding its "still alive" ones (#1576),
-     * either absent when disabled, and whether the run reached the failOn gate, which only then
-     * applies to them.
+     * down" verdicts (#996), its thread-leak detector, holding its "still alive" ones (#1576), and
+     * its daemon-hygiene detector, holding its own "still alive" ones (#1601), each absent when
+     * disabled, and whether the run reached the failOn gate, which only then applies to them.
      */
     private record PendingTeardown(@Nullable ExecutorShutdownDetector detector,
-                                   @Nullable ThreadLeakDetector threads, AsyncTestConfig config,
+                                   @Nullable ThreadLeakDetector threads,
+                                   @Nullable DaemonThreadHygieneDetector daemons, AsyncTestConfig config,
                                    Method testMethod, boolean gate) { }
 
     /**
@@ -312,7 +314,8 @@ public class ConcurrencyRunner {
 
         // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
         // down" verdict waits for afterTeardown when JUnit will call it (#996), and so does the
-        // "still alive" verdict on a thread teardown stops (#1576). Left on this thread ungated
+        // "still alive" verdict on a thread teardown stops (#1576), and the daemon-hygiene finding on
+        // a non-daemon one (#1601). Left on this thread ungated
         // now, so a failed run still reports them, and gated once the run passes the gate.
         boolean teardownFollows = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get());
         @Nullable ExecutorShutdownDetector heldShutdowns =
@@ -322,12 +325,18 @@ public class ConcurrencyRunner {
         if (heldShutdowns != null) {
             heldShutdowns.holdUnclosedUntilTeardown();
         }
+        @Nullable DaemonThreadHygieneDetector heldDaemons =
+                teardownFollows ? phase2Context.sharedDaemonThreadHygieneDetector() : null;
         if (heldThreads != null) {
             heldThreads.holdAliveUntilTeardown();
         }
-        boolean heldForTeardown = heldShutdowns != null || heldThreads != null;
+        if (heldDaemons != null) {
+            heldDaemons.holdAliveUntilTeardown();
+        }
+        boolean heldForTeardown = heldShutdowns != null || heldThreads != null || heldDaemons != null;
         if (heldForTeardown) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, config, testMethod, false));
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, false));
         }
 
         // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
@@ -576,7 +585,8 @@ public class ConcurrencyRunner {
         // report-only (see reportFailure and timeoutError).
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
         if (heldForTeardown) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, config, testMethod, true));
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, true));
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
@@ -917,7 +927,8 @@ public class ConcurrencyRunner {
     /**
      * Reports the executors the last {@link #executeBeforeTeardown} on this thread declared and the
      * test's {@code @AfterEach} methods did not shut down either (#996), and the threads its body
-     * started that those methods did not stop either (#1576), and applies the failOn gate to them
+     * started that those methods did not stop either (#1576), non-daemon ones included (#1601),
+     * and applies the failOn gate to them
      * when the run itself passed it. Does nothing when there was no such run.
      *
      * @since 1.13.2
@@ -946,6 +957,14 @@ public class ConcurrencyRunner {
             if (report.hasIssues()) {
                 held(ThreadLeakDetector.class.getSimpleName(), report.toString(),
                         report.structuredViolations, report.grades(), reports, grades, severities, messages);
+            }
+        }
+        DaemonThreadHygieneDetector daemons = pending.daemons();
+        if (daemons != null) {
+            DaemonThreadHygieneDetector.Report report = daemons.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(DaemonThreadHygieneDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
             }
         }
         if (!reports.isEmpty()) {

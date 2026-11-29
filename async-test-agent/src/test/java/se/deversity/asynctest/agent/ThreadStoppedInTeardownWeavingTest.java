@@ -22,7 +22,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Pins #1576 on the path users hit: a worker a fixture-owned pool starts through a woven
- * {@code Thread.start} in the body and stops in {@code @AfterEach} is no leak. The run analyses
+ * {@code Thread.start} in the body and stops in {@code @AfterEach} is no leak, and no daemon-hygiene
+ * finding either (#1601), under {@code failOn = MEDIUM}. The run analyses
  * before {@code @AfterEach}, and reported every such worker as a VERDICT leak at HIGH, which failed
  * this test under {@code failOn = HIGH}; the leak twin, a thread nobody stops, is pinned by
  * {@code ThreadStoppedInTeardownTest} in the library.
@@ -53,7 +54,8 @@ class ThreadStoppedInTeardownWeavingTest {
         findings = AsyncFindings.collect();
     }
 
-    @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.HIGH)
+    @AsyncTest(threads = 2, invocations = 3,
+            includes = {DetectorType.THREAD_LEAKS, DetectorType.DAEMON_THREAD_HYGIENE}, failOn = FailOn.MEDIUM)
     void fixtureOwnedPoolStoppedInTeardown() {
         workers.add(pool.startBare(() -> {
             try {
@@ -79,6 +81,10 @@ class ThreadStoppedInTeardownWeavingTest {
             assertFalse(findings.violations().stream().anyMatch(v -> v.detector().contains("ThreadLeak")),
                     "the pool's workers were stopped in @AfterEach, after analysis; reporting them is "
                             + "the #1576 false positive: " + findings.violations());
+            assertFalse(findings.violations().stream().anyMatch(v -> v.detector().contains("DaemonThreadHygiene")),
+                    "the same workers, started with no daemon decision, were stopped in @AfterEach; "
+                            + "reporting them as still alive is the #1601 false positive: "
+                            + findings.violations());
         } finally {
             if (findings != null) {
                 findings.close();
