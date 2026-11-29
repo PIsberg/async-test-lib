@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **The famous-OSS probe hunt now lives in the repository, under `async-findings/`.** Its 25 reports
+  (the results index and one report per signal) and the 104 probe builds' own POMs and sources
+  were in a directory outside the repo, so the issues filed from it (#1576 onwards) cited paths
+  nobody else could open. Run logs, downloaded third-party sources and the patched third-party
+  classes the `-fix` probes compile stay local, as `async-findings/README.md` explains.
+
 - **`arrays=true` stays a separate opt-in, now with its measured cost (#1263).** An array-heavy body
   (800,000 element accesses a run) took about 340 ms with `fields=true` and about 845 ms with
   `arrays=true` added, roughly 0.6 microseconds per element access, while the corpus agent-pair
