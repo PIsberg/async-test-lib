@@ -345,7 +345,12 @@ it. The pair is reported when two threads complete it in one round with no lock 
 calls; under the map's own monitor it is atomic and stays silent
 (`CheckThenActWeavingEndToEndTest`). A round whose callers all put one shared object is excused;
 a boxed primitive such as `Integer.valueOf(1)` or an enum constant is not, since it is the same
-instance only because its value is (#996). A `size` or `isEmpty` is a check that names no key
+instance only because its value is (#996). A round whose every pair followed a check that found
+the key absent, and whose callers all put equal values, is graded `PROMPT`, not `VERDICT`
+(#1604): that is a memoizing cache filled on a miss, which only computes an equal value twice,
+unless the check also decided other work done once, which the agent cannot see. Callers that each
+put their own unequal instance, and a `get` that found a value and put one derived from it, stay
+`VERDICT`. A `size` or `isEmpty` is a check that names no key
 (#1249): `if (map.size() < LIMIT) map.put(k, v)` overfills a bounded map when two threads pass the
 check together. The thread's next `put` or `remove` on the same map in the same round completes it,
 and it is reported when another thread's `put` or `remove` on the map landed between the two with

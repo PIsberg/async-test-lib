@@ -233,4 +233,41 @@ class SharedIteratorDetectorTest {
                     + " is a JDK cursor, confined by contract");
         }
     }
+
+    /** A shared iterator with a static counter, which is not the cursor and is skipped. */
+    static final class AtomicCyclicWithAStaticCounter implements Iterator<String> {
+        static int created;
+        private final java.util.concurrent.atomic.AtomicInteger pos = new java.util.concurrent.atomic.AtomicInteger();
+
+        AtomicCyclicWithAStaticCounter() {
+            created++;
+        }
+
+        @Override public boolean hasNext() { return true; }
+        @Override public String next() { return "x" + pos.getAndIncrement(); }
+    }
+
+    /** A plain cursor in a superclass. */
+    abstract static class PlainBase implements Iterator<String> {
+        int cursor;
+    }
+
+    /** An atomic field of its own over a superclass's plain cursor. */
+    static final class AtomicOverAPlainBase extends PlainBase {
+        private final java.util.concurrent.atomic.AtomicInteger seen = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override public boolean hasNext() { return cursor < 3; }
+        @Override public String next() { seen.incrementAndGet(); return "x" + cursor++; }
+    }
+
+    @Test
+    void aStaticFieldIsNotTheCursor() throws Exception {
+        assertFalse(sharedByTwoThreads(new AtomicCyclicWithAStaticCounter()).hasIssues());
+    }
+
+    @Test
+    void aPlainCursorInASuperclassIsStillACursor() throws Exception {
+        assertTrue(sharedByTwoThreads(new AtomicOverAPlainBase()).hasIssues(),
+                "the plain field is inherited, and the walk up the hierarchy must find it");
+    }
 }
