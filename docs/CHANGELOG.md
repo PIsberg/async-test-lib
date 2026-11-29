@@ -183,6 +183,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A swallowed interrupt on a thread a library started for itself is a prompt, not a fact
+  (#1612).** Netty 4.2.21's `HashedWheelTimer$Worker.waitForNextTick` and OkHttp 5.5.1's
+  `TaskRunner.awaitTaskToRun` take an interrupt on their own thread as the command to stop, and
+  both `InterruptSwallowingDetector` and `InterruptMonitor` reported them at FACT beside the real
+  defects the same hunt found, where a caller's flag was lost (Netty's `HashedWheelTimer.start`).
+  The handler hook now says whether the thread is one of the run's workers; a handler only a
+  non-worker entered is graded PROMPT and worded as a possible stop command, and a location a
+  worker entered stays FACT. Both reports now grade each finding. `InterruptSwallowingDetectorTest`
+  and `InterruptMonitorTest` pin the two grades and the worker-wins rule; on the Netty timer probe
+  `start:372` stays FACT and `waitForNextTick:613` is PROMPT, where main has both at FACT.
+
 - **A map behind `Collections.synchronizedMap` that forwards to a map of its own is guarded by the
   wrapper's mutex (#1610).** XStream 1.4.21's `StringConverter` caches in
   `Collections.synchronizedMap(new WeakCache())`, and `WeakCache` forwards to its own
