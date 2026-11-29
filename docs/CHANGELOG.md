@@ -69,6 +69,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
+  code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
+  probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
+  `tools/generate-architecture-diagrams.sh` then redrew `modules-diagram.svg` as those libraries'
+  modules, a 1,394-line diff. The script now copies the tracked and untracked-but-not-ignored
+  `pom.xml`, Gradle and `module-info.java` files to a temporary directory and draws from there.
+  Checked with a fake ignored `module-info.java`: the old command drew only that module, the
+  script now keeps the committed structure (`tools/diagram-structure.sh`, no difference).
+
 - **The Test Suite and Build Maven Project jobs cache their Maven dependencies under a key of their
   own (#1570).** They restored setup-java's shared `cache: maven` entry, one per OS and pom hash,
   saved once by whichever job missed first: on 2026-11-24 a light job saved it, 42 MB against 167 to
