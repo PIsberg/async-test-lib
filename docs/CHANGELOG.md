@@ -183,6 +183,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A synchronized wrapper only one thread used is no longer reported for being iterated without
+  its lock (#1608).** Typesafe Config 1.4.10 copies `System.getProperties()` under the right lock
+  and then walks its private copy without one; `ConfigFactory.load()` from 6 threads drew 12 FACT
+  findings, one per load's copy, and the probe hunt's E27 control (each body iterating its own
+  `Properties`) fired the same way. Under the agent, `SynchronizedCollectionIterationDetector`
+  now records which threads use each wrapper it tracks and the map its views lock: an iteration,
+  a `contains`, an `add`, and any woven call on a `Collections.synchronized*` wrapper or a
+  `Hashtable`. An unguarded iteration is reported only when a thread other than the iterating one
+  was seen. A thread that used the wrapper only before its first iteration is not seen, which can
+  hide a race in a one-round run ([#1632](https://github.com/PIsberg/async-test-lib/issues/1632)). A wrapper a test declares with `recordWrapperCreated` is reported
+  as before. `AgentSynchronizedIterationHooksTest` pins the confined list and map view (silent, red
+  before) and a view iterated while another thread writes its map (reported); E27 is silent and
+  E25 still silent on the probe build.
+
 - **A shared object read again and again no longer costs one atomicity record per read, and a
   collection one thread used and dropped no longer keeps a state (#1620).** Re-running the
   Commons VFS 2.10.0 `ram://` probe from #1595 showed it still ran out of heap at `-Xmx1g`

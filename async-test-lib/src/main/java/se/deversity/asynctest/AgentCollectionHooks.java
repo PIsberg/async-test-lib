@@ -131,6 +131,15 @@ public final class AgentCollectionHooks {
         if (receiver == null) {
             return;
         }
+        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+            // Which threads use a wrapper, or the map its views lock, decides whether an
+            // iteration of it without the lock had anyone to race with (#1608).
+            SynchronizedCollectionIterationDetector iterations =
+                    AsyncTestContext.currentSynchronizedCollectionIterationDetector();
+            if (iterations != null) {
+                iterations.agentTouched(receiver);
+            }
+        }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
         // its implementor has to keep, wherever it lives: Guava's cache implements ConcurrentMap
         // and guards itself with striped locks, so an Eraser intersection over the whole structure

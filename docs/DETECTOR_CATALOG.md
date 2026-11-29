@@ -477,7 +477,12 @@ opens `java.util` to the library under collection weaving so it can be read (#99
 `JdkSynchronizedWrapperShapeCanaryTest` fails the build on a JDK that moves the field. Without that
 opening a synchronized list is judged against itself and a synchronized set or collection is not
 judged, because it may be a map's view and judging it against its own monitor would report the
-documented `synchronized (map)` idiom.
+documented `synchronized (map)` idiom. An iteration the agent saw without the lock is reported only
+when some other thread was seen using the wrapper, or the map its view locks: iterating, checking,
+adding or any other woven call on it (#1608). A private copy one thread fills and walks, as
+Typesafe Config does with every `System.getProperties()` snapshot, has no one to race with. A
+thread that used the wrapper only before its first iteration is not seen, which can hide a race in
+a one-round run; a wrapper a test declares with `recordWrapperCreated` is reported as before.
 
 `SystemPropertyMutationDetector` hears the woven `System.setProperty` and `clearProperty`, and the
 two JVM defaults no detector covered before: `Locale.setDefault`, recorded under the key
