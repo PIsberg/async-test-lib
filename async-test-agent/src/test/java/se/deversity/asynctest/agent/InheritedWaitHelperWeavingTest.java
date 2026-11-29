@@ -124,6 +124,21 @@ class InheritedWaitHelperWeavingTest {
                 "a sibling helper of the same superclass that never waits stays unmarked: " + marks);
     }
 
+    @Test
+    @DisplayName("the superclass read walks past a parent that declares nothing, and follows the helper's own calls")
+    void aGrandparentsIndirectWaitIsRead() {
+        Map<String, Integer> marks = countMarks(new ByteBuddy()
+                .redefine(com.example.agentfixture.DeepInheritedWaitPool.class)
+                .visit(CollectionAccessWeaver.forLoader(
+                        CollectionAccessWeaver.monitorSubstitutions(AgentMonitorHooks.class).get(0),
+                        com.example.agentfixture.DeepInheritedWaitPool.class.getClassLoader()))
+                .make()
+                .getBytes());
+        assertEquals(1, marks.get("loopOnDeepInheritedHelper"),
+                "waitOnDeepLock is declared two levels up and waits through a private method of "
+                        + "its class. Marks were " + marks);
+    }
+
     /** {@return the class woven with the monitor table, which is the table carrying the hook} */
     private static byte[] weave(Class<?> type) {
         return new ByteBuddy()
