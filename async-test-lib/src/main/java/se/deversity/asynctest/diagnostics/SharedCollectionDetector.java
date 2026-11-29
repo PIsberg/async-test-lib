@@ -9,6 +9,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.jspecify.annotations.Nullable;
 
 /**
  * Detects non-thread-safe collections shared across multiple threads without
@@ -81,6 +84,18 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
          * a second reader is not needed for it (#1052).
          */
         volatile boolean sawWriterBesideAReader;
+        /**
+         * The locks every write of the round in progress held, {@code null} before its first
+         * write; folded at each round start (#1609).
+         */
+        final AtomicReference<int @Nullable []> roundWriteLocks = new AtomicReference<>();
+        /**
+         * Whether some round had two writers whose writes held no lock in common: the
+         * concurrent-write finding. Guarded writers beside unguarded readers are a visibility
+         * risk instead, which OGNL's HashMapCache, writing under synchronized (cache) after a
+         * lock-free get, drew as "DATA CORRUPTION RISK" before (#1609).
+         */
+        volatile boolean sawUnguardedWrites;
 
         CollectionState(String name, String collectionType) {
             this.name = name;
@@ -101,6 +116,10 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         void foldRound() {
             int writers = writeThreads.size();
             int readers = readThreads.size();
+            int[] writeLocks = roundWriteLocks.getAndSet(null);
+            if (writers > 1 && writeLocks != null && writeLocks.length == 0) {
+                sawUnguardedWrites = true;
+            }
             if (writers > maxRoundWriters) {
                 maxRoundWriters = writers;
             }
@@ -123,6 +142,22 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             int writers = writeThreads.size();
             return maxRoundWriters > 1 || sawWriterBesideAReader || writers > 1
                     || (writers == 1 && readerBesidesTheWriter());
+        }
+
+        /**
+         * Intersects the round's write lockset with the locks the calling thread holds, on the
+         * record path of a write. A collapsed set never grows again within the round, so it costs
+         * one read after that.
+         */
+        void noteWriteLocks(Object collection) {
+            int[] current = roundWriteLocks.get();
+            while (current == null || current.length > 0) {
+                int[] next = HeldLocks.intersect(current, collection, true);
+                if (roundWriteLocks.compareAndSet(current, next)) {
+                    return;
+                }
+                current = roundWriteLocks.get();
+            }
         }
 
         /** On the runner thread between rounds, so the walk is off the record path. */
@@ -178,6 +213,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         // And for the writer tally: counted as a read, two unguarded LRU gets alone in a round
         // made no writer, and the finding needs one (#820).
         if (relinks) {
+            state.noteWriteLocks(collection);
             SelfGuard.addThreadId(state.writeThreads, Thread.currentThread().threadId());
             state.writeCount.incrementAndGet();
         } else {
@@ -197,6 +233,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         if (collection == null) return;
         CollectionState state = resolveState(collection, name);
         state.noteAccess(collection, true);
+        state.noteWriteLocks(collection);
         SelfGuard.addThreadId(state.writeThreads, Thread.currentThread().threadId());
         state.writeCount.incrementAndGet();
     }
@@ -253,12 +290,18 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             int writers = state.maxRoundWriters;
             int readers = state.maxRoundReaders;
 
-            if (writers > 1 && state.sawUnguardedSharing()) {
+            if (writers > 1 && state.sawUnguardedSharing() && state.sawUnguardedWrites) {
                 report.concurrentWriteViolations.add(String.format(
                         "%s (%s): write operations from %d threads (writes: %d) — DATA CORRUPTION RISK"
                                 + SelfGuard.REPORT_NOTE + "!",
                         state.name, state.collectionType,
                         writers, state.writeCount.get()));
+            } else if (writers > 1 && state.sawUnguardedSharing()) {
+                // Every round's writes shared a lock, and some reader held none of it (#1609).
+                report.mixedAccessViolations.add(String.format(
+                        "%s (%s): written by %d threads under a common lock, read by %d threads without it — VISIBILITY RISK"
+                                + SelfGuard.REPORT_NOTE,
+                        state.name, state.collectionType, writers, readers));
             } else if (writers == 1 && state.sawWriterBesideAReader
                     && state.sawUnguardedSharing()) {
                 // One writer and another thread reading in the same round: a reader can see a
