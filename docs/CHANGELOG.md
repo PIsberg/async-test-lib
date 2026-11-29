@@ -196,6 +196,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A shared object read again and again no longer costs one atomicity record per read, and a
+  collection one thread used and dropped no longer keeps a state (#1620).** Re-running the
+  Commons VFS 2.10.0 `ram://` probe from #1595 showed it still ran out of heap at `-Xmx1g`
+  after 1:34, with 10.6 million `AtomicityValidator` records (847 MB) at 113 s. They belonged
+  to objects that stay alive and shared, `VFS.uriStyle` alone read 2.1 million times, which
+  #1595's release of collected owners cannot reach; after 90 rounds 3.9 of 5.6 million records
+  were exact repeats. `AtomicityValidator` now skips a read that repeats, in every recorded
+  respect (thread, round, locks, phase, generation and ordering clock), one of the same thread's
+  among the last 16 records of the field, with no write to that object between: it is ordered,
+  guarded and excused against every write like the read it repeats, and the rules count threads,
+  not accesses. `SharedCollectionDetector` lets go of a collected collection's state when no
+  round saw two writers on it or a writer beside a reader, and counts it on one activity line.
+  The probe now lasts 5:07 before the same error: reads that differ only in their clock still
+  pile up, which [#1629](https://github.com/PIsberg/async-test-lib/issues/1629) tracks; the H2
+  probe's time per body, about 330 ms, is [#1630](https://github.com/PIsberg/async-test-lib/issues/1630).
+  `AtomicityValidatorRetentionTest` and `SharedCollectionDetectorTest` pin both, and a race
+  between a thread's 500 repeated reads and another's write is still reported.
+
 - **An object handed over through a pool array under its monitor is no longer reported as written
   concurrently (#1596).** greenrobot EventBus 3.3.1's `FIND_STATE_POOL` drew AtomicityValidator
   and SharedCollectionDetector findings on its pooled `FindState`, and the same shape explains

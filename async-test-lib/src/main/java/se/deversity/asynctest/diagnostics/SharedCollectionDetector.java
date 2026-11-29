@@ -114,6 +114,17 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             readThreads.clear();
         }
 
+        /**
+         * {@return whether some round, the one in progress included, could make a finding of this
+         * collection} A finding needs two writers in one round, or one writer and a reader beside
+         * it. Asked of a collected collection only, which records nothing more (#1620).
+         */
+        boolean couldReport() {
+            int writers = writeThreads.size();
+            return maxRoundWriters > 1 || sawWriterBesideAReader || writers > 1
+                    || (writers == 1 && readerBesidesTheWriter());
+        }
+
         /** On the runner thread between rounds, so the walk is off the record path. */
         private boolean readerBesidesTheWriter() {
             for (Long reader : readThreads) {
@@ -195,6 +206,17 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
     }
 
     /**
+     * A collected collection that no round saw two writers on, or a writer beside a reader, has
+     * nothing to report but an activity line, so its state is let go and only counted (#1620). A
+     * body that makes and drops collections, a file system's child lists or a parser's buffers,
+     * kept one state per collection to the end of the run.
+     */
+    @Override
+    boolean keepsAfterCollection(CollectionState state) {
+        return state.couldReport();
+    }
+
+    /**
      * Marks the start of a new invocation round.
      *
      * <p>Threads are counted per round from here on: accesses recorded before this call belong
@@ -219,6 +241,11 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     public SharedCollectionReport analyze() {
         SharedCollectionReport report = new SharedCollectionReport();
+        long released = releasedStates();
+        if (released > 0) {
+            report.collectionActivity.put("(collected)", String.format(
+                    "%d collection(s) used by one thread each and since collected: not listed", released));
+        }
 
         for (CollectionState state : states()) {
             // The final round has not been folded by a round start.
