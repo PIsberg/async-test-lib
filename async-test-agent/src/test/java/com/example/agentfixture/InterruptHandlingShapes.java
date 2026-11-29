@@ -1,6 +1,7 @@
 package com.example.agentfixture;
 
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -207,6 +208,50 @@ public class InterruptHandlingShapes {
         } catch (RuntimeException ex) {
             LOG.fine("something else went wrong");
         }
+    }
+
+    /**
+     * Handled: the handler only keeps the exception, and the code after the cleanup restores the
+     * flag or rethrows it, as tomcat-jdbc's {@code FairBlockingQueue.poll} does (#1606).
+     *
+     * @return whether the latch opened
+     * @throws InterruptedException when interrupted before the latch opened
+     */
+    public boolean storeThenRestoreOrRethrow() throws InterruptedException {
+        InterruptedException interrupted = null;
+        boolean done = false;
+        try {
+            done = new CountDownLatch(0).await(1, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ix) {
+            interrupted = ix;
+        }
+        if (interrupted != null) {
+            if (done) {
+                Thread.currentThread().interrupt();
+            } else {
+                throw interrupted;
+            }
+        }
+        return done;
+    }
+
+    /**
+     * Swallowed: the handler keeps the exception, and the code after it only logs it (#1606).
+     *
+     * @return whether the latch opened
+     */
+    public boolean storeThenDrop() {
+        InterruptedException interrupted = null;
+        boolean done = false;
+        try {
+            done = new CountDownLatch(0).await(1, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ix) {
+            interrupted = ix;
+        }
+        if (interrupted != null) {
+            LOG.fine("interrupted: " + interrupted);
+        }
+        return done;
     }
 
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */

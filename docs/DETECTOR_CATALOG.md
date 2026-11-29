@@ -461,7 +461,11 @@ interrupt (`acquireUninterruptibly`); now a restore covers only its own path and
 note the interrupt: Guava's `Uninterruptibles` sets a flag, goes on waiting, and restores the
 interrupt in a `finally`, which an earlier version of the rule named on three Guava subjects of
 the corpus. The walk carries which `int` locals a constant made non-zero, so the `finally`'s
-`if (interrupted)` takes only its restoring branch on the paths from the handler. A `run()` that returns on interrupt is a thread's own
+`if (interrupted)` takes only its restoring branch on the paths from the handler. It carries the
+local the handler stored the caught exception in, and copies of it, as known non-null too (#1606):
+tomcat-jdbc's `FairBlockingQueue.poll` keeps the exception, cleans up under its lock, and then
+restores the flag or throws it inside `if (null != interruptedException)`, and the walk now
+follows only that branch. A handler that keeps the exception and only logs it is still named. A `run()` that returns on interrupt is a thread's own
 policy and is not named. When a method holding a swallowing handler runs on a run's thread, its
 entry names the handler's location to both detectors, once per run; `INTERRUPT_MISHANDLING` is the
 one the default preset runs.

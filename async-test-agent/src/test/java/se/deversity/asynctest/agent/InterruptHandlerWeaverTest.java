@@ -109,6 +109,19 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a handler that keeps the exception for later is judged by what the later code does with it (#1606)")
+    void aStoredExceptionIsFollowed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        assertEquals("", entered(sample, "storeThenRestoreOrRethrow"),
+                "the handler keeps the exception in a local, and every path on which that local "
+                        + "is set restores the flag or throws it: tomcat-jdbc's poll");
+        assertTrue(entered(sample, "storeThenDrop")
+                        .startsWith(InterruptHandlingShapes.class.getName() + ".storeThenDrop:"),
+                "keeping the exception and only logging it still loses the interrupt");
+    }
+
+    @Test
     @DisplayName("a run() that returns on interrupt is a thread's own policy and is not named")
     void threadRunExitIsNotNamed() throws Exception {
         Runnable worker = (Runnable) woven(InterruptHandlingShapes.Worker.class)

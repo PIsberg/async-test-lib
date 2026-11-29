@@ -183,6 +183,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A handler that keeps an `InterruptedException` and restores or rethrows it after cleanup is no
+  longer reported as swallowing it (#1606).** tomcat-jdbc 11.0.29's `FairBlockingQueue.poll` stores
+  the exception in a local, finishes under its lock, and then calls `interrupt()` or throws it
+  inside `if (null != interruptedException)`; `InterruptSwallowingDetector` and `InterruptMonitor`
+  reported it at FACT, as the probe hunt's E20 control did. `InterruptHandlerWeaver`'s path walk
+  only knew which `int` locals held a non-zero constant, so it also followed the branch where the
+  local is null, which no path from the handler can take, to a return. It now treats the local the
+  handler stores the exception in, and a copy of it (javac goes through a temporary), as non-null,
+  so an `IFNULL` or `IFNONNULL` on it takes one branch. `InterruptHandlerWeaverTest` pins the
+  stored-then-restored-or-rethrown shape (silent, red before) and the stored-then-logged twin
+  (still named). E20 is silent on this build and still reported on main.
+
 - **A loop around a wait helper a subclass inherits is a wait loop again (#1607).** commons-pool2
   2.13.1's `GenericObjectPool.create(Duration)` loops `while (create == null)` around
   `wait(makeObjectCountLock, remaining)`, which `BaseGenericObjectPool` declares and the bytecode
