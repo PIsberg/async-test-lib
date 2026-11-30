@@ -220,9 +220,9 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
             monitor = collection;
             label = "SynchronizedList";
         }
-        WrapperInfo state = stateFor(collection, null, label);
+        WrapperInfo state = seeded(stateFor(collection, null, label), collection);
         if (monitor != collection && state.monitorState == null) { // NOPMD CompareObjectsWithEquals - another object, not an unequal one
-            state.monitorState = stateFor(monitor, null, monitor.getClass().getSimpleName());
+            state.monitorState = seeded(stateFor(monitor, null, monitor.getClass().getSimpleName()), monitor);
         }
         recordIterationStarted(collection, thread, Thread.holdsLock(monitor));
     }
@@ -239,7 +239,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      */
     public void agentContains(Object list, @Nullable Object element, boolean found) {
         if (list == null) return;
-        WrapperInfo state = stateFor(list, null, "SynchronizedList");
+        WrapperInfo state = seeded(stateFor(list, null, "SynchronizedList"), list);
         long thread = Thread.currentThread().threadId();
         SelfGuard.addThreadId(state.threads, thread);
         ElementKey key = found ? null : ElementKey.of(element);
@@ -292,10 +292,65 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      */
     public void agentTouched(Object receiver) {
         if (receiver == null) return;
+        long thread = Thread.currentThread().threadId();
         WrapperInfo state = trackedState(receiver);
         if (state != null) {
-            SelfGuard.addThreadId(state.threads, Thread.currentThread().threadId());
+            SelfGuard.addThreadId(state.threads, thread);
+        } else {
+            noteEarlyUser(receiver, thread);
         }
+    }
+
+    /** A slot of {@link #earlyUsers} no thread has filled. */
+    private static final long NO_THREAD = Long.MIN_VALUE;
+
+    /** How many untracked wrappers and maps {@link #earlyUsers} remembers at most. */
+    private static final int MAX_EARLY_USERS = 4096;
+
+    /**
+     * The first two threads that used a wrapper or map this detector does not track yet, by
+     * identity and held weakly (#1632). A wrapper is tracked from its first iteration, check or
+     * add; a writer that used it only before then was not counted, so a one-round run in which
+     * another thread filled a map and this one then walked its view without the lock read as one
+     * thread and stayed silent. Bounded, and emptied as the objects are collected.
+     */
+    private final Map<Object, long[]> earlyUsers = new ConcurrentHashMap<>();
+
+    /** Where the weak keys of {@link #earlyUsers} arrive once their objects are collected. */
+    private final java.lang.ref.ReferenceQueue<Object> earlyUsersGone = new java.lang.ref.ReferenceQueue<>();
+
+    private void noteEarlyUser(Object receiver, long thread) {
+        for (java.lang.ref.Reference<?> gone = earlyUsersGone.poll(); gone != null; gone = earlyUsersGone.poll()) {
+            earlyUsers.remove(gone);
+        }
+        long[] users = earlyUsers.get(IdentityKey.lookup(receiver));
+        if (users == null) {
+            if (earlyUsers.size() >= MAX_EARLY_USERS) {
+                return;
+            }
+            users = earlyUsers.computeIfAbsent(new IdentityKey.Weak(receiver, earlyUsersGone),
+                    ignored -> new long[] {thread, NO_THREAD});
+        }
+        synchronized (users) {
+            if (users[0] != thread && users[1] == NO_THREAD) {
+                users[1] = thread;
+            }
+        }
+    }
+
+    /** {@return {@code state}, with the threads that used its object before it was tracked} */
+    private WrapperInfo seeded(WrapperInfo state, Object instance) {
+        long[] users = earlyUsers.remove(IdentityKey.lookup(instance));
+        if (users != null) {
+            synchronized (users) {
+                for (long thread : users) {
+                    if (thread != NO_THREAD) {
+                        SelfGuard.addThreadId(state.threads, thread);
+                    }
+                }
+            }
+        }
+        return state;
     }
 
     /**

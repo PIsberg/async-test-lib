@@ -493,8 +493,9 @@ documented `synchronized (map)` idiom. An iteration the agent saw without the lo
 when some other thread was seen using the wrapper, or the map its view locks: iterating, checking,
 adding or any other woven call on it (#1608). A private copy one thread fills and walks, as
 Typesafe Config does with every `System.getProperties()` snapshot, has no one to race with. A
-thread that used the wrapper only before its first iteration is not seen, which can hide a race in
-a one-round run; a wrapper a test declares with `recordWrapperCreated` is reported as before.
+thread that used the wrapper or its map before the detector tracked it is remembered too, for the
+first two such threads of up to 4,096 objects (#1632); a wrapper a test declares with
+`recordWrapperCreated` is reported as before.
 
 `SystemPropertyMutationDetector` hears the woven `System.setProperty` and `clearProperty`, and the
 two JVM defaults no detector covered before: `Locale.setDefault`, recorded under the key
