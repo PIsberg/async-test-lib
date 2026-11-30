@@ -86,7 +86,7 @@ public final class JsonReportListener implements AsyncTestListener {
      * @param registerShutdownHook whether to register a JVM shutdown hook for auto-flush
      */
     public JsonReportListener(String outputDir, boolean registerShutdownHook) {
-        this.sink = new ReportSink(outputDir, REPORT_FILENAME, "JSON", JsonReportListener::writeJson);
+        this.sink = ReportSink.forFile(outputDir, REPORT_FILENAME, "JSON", JsonReportListener::writeJson);
         if (registerShutdownHook) {
             sink.flushOnShutdown("async-test-json-report-flush");
         }
@@ -95,12 +95,16 @@ public final class JsonReportListener implements AsyncTestListener {
     @Override
     public void onStructuredReport(String detectorName, IssueSeverity severity,
             @AIInputSanitized(SanitizerType.XSS) String report) {
-        sink.add(detectorName, severity, report);
+        sink.add(this, detectorName, severity, report);
     }
 
     /**
      * Writes the accumulated findings to a JSON file.
-     * Safe to call multiple times; the report is written only once.
+     * Safe to call multiple times; the report is written only once. Every listener for the same
+     * file shares one report (#1581), so this writes the findings all of them were handed, and a
+     * later flush, by any of them or by the shutdown hook, writes nothing more: with listeners in
+     * several test classes, leave the flush to the shutdown hook rather than one class's
+     * {@code @AfterAll}.
      *
      * @return the path of the written report file, or {@code null} if there were no findings
      */
@@ -109,7 +113,8 @@ public final class JsonReportListener implements AsyncTestListener {
     }
 
     /**
-     * Returns the number of accumulated findings.
+     * Returns the number of accumulated findings in this listener's file, shared by every listener
+     * for it (#1581).
      *
      * @return the number of findings written so far
      */
@@ -132,7 +137,9 @@ public final class JsonReportListener implements AsyncTestListener {
             sb.append("      \"detectorName\": ").append(JsonFormatter.jsonString(f.detectorName)).append(",\n");
             sb.append("      \"severity\": ").append(JsonFormatter.jsonString(f.severity.name())).append(",\n");
             sb.append("      \"timestampMs\": ").append(f.timestampMs).append(",\n");
-            sb.append("      \"report\": ").append(JsonFormatter.jsonString(f.report)).append("\n");
+            // A dashboard does not render a severity marker's colour (#1586).
+            sb.append("      \"report\": ").append(JsonFormatter.jsonString(
+                    JUnitXmlReportListener.withoutColour(f.report))).append("\n");
             sb.append("    }");
             if (i < count - 1) sb.append(",");
             sb.append("\n");

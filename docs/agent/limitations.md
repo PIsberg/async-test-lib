@@ -44,6 +44,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   to a JDK executor (#745), registered as a dependent `CompletableFuture` stage, or executed on a
   `ThreadPoolExecutor` (#1155), `ForkJoinPool`, `ScheduledThreadPoolExecutor` or virtual-thread-per-task
   executor (#741), or an `Executors.unconfigurable*` wrapper around one that a woven call made (#1107),
+  or a `java.util.Timer` thread while it runs a `TimerTask` a woven `schedule` or
+  `scheduleAtFixedRate` recorded, when the task's class is woven (its `run()` is bracketed; #1351),
   or a wrapper an `Executors` factory built around one, such as `newSingleThreadExecutor`'s (#1269),
   or helping a parallel stream the run started: the `map`, `filter`, `peek` and `mapToObj` lambdas of a
   `Stream`, `IntStream`, `LongStream` or `DoubleStream`, its `flatMap`, `mapMulti`, `takeWhile`,
@@ -55,8 +57,12 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `mapMultiTo*`, `mapToObj`, `boxed`, `as*Stream`, `sorted`, `distinct`, `limit`, `skip`,
   `parallel()`, `sequential()`, `unordered()` and `onClose`. A pipeline ended by `iterator()` lends its
   lambdas the run inside each `hasNext` and `next`, and orders the caller after them when the call
-  returns. A lambda reaches the workers only through a chain of woven calls: one in a pipeline ended
-  by `spliterator()` or in unwoven code runs unattributed (#1240). Two parallel bulk operations
+  returns. One ended by `spliterator()` does the same inside each `tryAdvance`, `forEachRemaining` and
+  `trySplit` of the spliterator and of every split it hands out, ordering the action after the
+  helpers before each element reaches it (#1240); while splits are traversed on several threads at
+  once, the lambdas of the calls that overlap run unattributed, a miss rather than a false finding.
+  A lambda reaches the workers only through a chain of woven calls: one in unwoven code, a library
+  consuming the stream, runs unattributed. Two parallel bulk operations
   outside the Stream API carry the run the same way: the action, and the transformer where there is
   one, of a `ConcurrentHashMap.forEach`, `forEachKey`, `forEachValue` or `forEachEntry` given a
   parallelism threshold, and the generator of an `Arrays.parallelSetAll`, each ordered after the

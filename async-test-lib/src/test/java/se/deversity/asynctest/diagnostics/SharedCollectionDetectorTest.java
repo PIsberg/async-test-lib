@@ -304,6 +304,62 @@ public class SharedCollectionDetectorTest {
         assertEquals(1, detector.analyze().mixedAccessViolations.size());
     }
 
+    // #1609: OGNL's HashMapCache reads its HashMap with no lock, then writes it under
+    // synchronized (cache). Every write held the lock, so the finding is the readers' visibility,
+    // not "write operations from N threads - DATA CORRUPTION RISK".
+    @Test
+    void guardedWritersBesideUnguardedReadersAreAVisibilityRisk() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            detector.recordRead(cache, "cache", "get");
+            synchronized (cache) {
+                detector.recordWrite(cache, "cache", "put");
+            }
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        SharedCollectionDetector.SharedCollectionReport report = detector.analyze();
+        assertTrue(report.concurrentWriteViolations.isEmpty(),
+                "every write held synchronized (cache): " + report.concurrentWriteViolations);
+        assertEquals(1, report.mixedAccessViolations.size(), "the lock-free reads are the race: " + report);
+    }
+
+    @Test
+    void unguardedWritersBesideUnguardedReadersAreStillConcurrentWrites() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            detector.recordRead(cache, "cache", "get");
+            detector.recordWrite(cache, "cache", "put");
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        assertEquals(1, detector.analyze().concurrentWriteViolations.size(),
+                "writes from three threads with no lock: " + detector.analyze());
+    }
+
+    @Test
+    void everyAccessUnderTheLockStaysSilent() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<Object, Object> cache = new java.util.HashMap<>();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        Runnable lookUpThenFill = () -> {
+            synchronized (cache) {
+                detector.recordRead(cache, "cache", "get");
+                detector.recordWrite(cache, "cache", "put");
+            }
+        };
+
+        round(detector, scope, lookUpThenFill, lookUpThenFill, lookUpThenFill);
+
+        assertFalse(detector.analyze().hasIssues(), "E16: " + detector.analyze());
+    }
+
     /**
      * Starts the next round on both clocks, the detector's own and the {@link SelfGuard.Scope}
      * its verdict reads, and runs each body on a fresh thread with the scope bound, released
@@ -363,5 +419,226 @@ public class SharedCollectionDetectorTest {
     void doesNotKeepARecordedSubjectAlive() throws InterruptedException {
         SharedCollectionDetector d = new SharedCollectionDetector();
         AbstractInstanceDetectorTest.assertNotRetained(ArrayList::new, c -> d.recordWrite(c, null, "add"));
+    }
+
+    /**
+     * Two threads read a map at once, then one writes it after the other's reads are ordered
+     * before the write ({@code edge}), or without that ordering.
+     */
+    private static boolean readersThenOrderedWriterReported(boolean ordered) throws InterruptedException {
+        return readersThenOrderedWriterReported(ordered, false);
+    }
+
+    private static boolean readersThenOrderedWriterReported(boolean ordered, boolean readAgainAfter)
+            throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<String, String> map = new HashMap<>();
+        map.put("k", "v");
+        detector.registerCollection(map, "read-phase-map", "HashMap");
+        Object edge = new Object();
+        java.util.concurrent.CountDownLatch bothRead = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch written = new java.util.concurrent.CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            detector.recordRead(map, "read-phase-map", "get");
+            bothRead.countDown();
+            try {
+                released.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (ordered) {
+                HappensBefore.acquire(edge); // as a barrier or a join would order it
+            }
+            detector.recordWrite(map, "read-phase-map", "put");
+            written.countDown();
+        }, "reader-then-writer");
+        Thread reader = new Thread(() -> {
+            detector.recordRead(map, "read-phase-map", "get");
+            bothRead.countDown();
+            try {
+                bothRead.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            HappensBefore.release(edge);
+            released.countDown();
+            if (readAgainAfter) {
+                try {
+                    written.await(); // timing only: nothing orders this read after the write
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                detector.recordRead(map, "read-phase-map", "get");
+            }
+        }, "reader");
+        writer.start();
+        reader.start();
+        writer.join();
+        reader.join();
+        return detector.analyze().hasIssues();
+    }
+
+    /**
+     * #1499: two threads reading a map at once made its window shared for the rest of the round,
+     * and a shared window looked for no hand-off again. Reads alone cannot race, and once both
+     * readers' reads were ordered before a write, the write overlapped none of them, but it was
+     * reported.
+     */
+    @Test
+    void concurrentReadersOrderedBeforeALaterWriteAreNotSharing() throws InterruptedException {
+        assertFalse(readersThenOrderedWriterReported(true),
+                "both reads happen before the write, so nothing overlapped it");
+    }
+
+    @Test
+    void aReaderReadingAgainUnorderedAfterTheHandOffWriteIsReported() throws InterruptedException {
+        assertTrue(readersThenOrderedWriterReported(true, true),
+                "the window started again at the write, but the other reader's next read is ordered"
+                        + " after nothing the writer did, so it may overlap the write");
+    }
+
+    @Test
+    void concurrentReadersWithAWriteOrderedAfterOnlyItsOwnReadAreReported() throws InterruptedException {
+        assertTrue(readersThenOrderedWriterReported(false),
+                "without the edge the other reader's read may overlap the write");
+    }
+    /**
+     * #1499: a reader that reads again after a synchronization event. The hand-off has to follow
+     * its latest read, not the one the window first saw, or a write ordered after only the earlier
+     * read takes the instance over while the later one may overlap it.
+     */
+    @Test
+    void aWriteOrderedAfterAReadersEarlierReadOnlyIsReported() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        java.util.Map<String, String> map = new HashMap<>();
+        map.put("k", "v");
+        detector.registerCollection(map, "reread-map", "HashMap");
+        Object afterFirstRead = new Object();
+        Object elsewhere = new Object();
+        java.util.concurrent.CountDownLatch bothRead = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch reread = new java.util.concurrent.CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            detector.recordRead(map, "reread-map", "get");
+            bothRead.countDown();
+            try {
+                reread.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            HappensBefore.acquire(afterFirstRead); // ordered after the other reader's first read only
+            detector.recordWrite(map, "reread-map", "put");
+        }, "writer");
+        Thread reader = new Thread(() -> {
+            detector.recordRead(map, "reread-map", "get");
+            bothRead.countDown();
+            try {
+                bothRead.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            HappensBefore.release(afterFirstRead);
+            HappensBefore.acquire(elsewhere); // a synchronization event: a new clock
+            detector.recordRead(map, "reread-map", "get");
+            reread.countDown();
+        }, "reader");
+        writer.start();
+        reader.start();
+        writer.join();
+        reader.join();
+
+        assertTrue(detector.analyze().hasIssues(),
+                "the reader's second read is ordered before nothing the writer did");
+    }
+
+    // ---- #1620: retained state for collections that never left their thread ----
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1620: collections one thread used and dropped leave no state behind, and are still counted")
+    void confinedDroppedCollectionsLeaveNoState() throws Exception {
+        SharedCollectionDetector d = new SharedCollectionDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.lang.ref.WeakReference<java.util.List<Integer>> last = recordConfinedLists(d, scope, 500);
+        for (int i = 0; i < 50 && (last.get() != null || d.states().size() > 2); i++) {
+            System.gc();
+            Thread.sleep(20);
+            recordConfinedLists(d, scope, 1); // a first sighting is when collected states are let go
+        }
+        org.junit.jupiter.api.Assertions.assertNull(last.get(), "the lists were not collected");
+        org.junit.jupiter.api.Assertions.assertTrue(d.states().size() <= 2,
+                "states kept for lists no other thread touched: " + d.states().size());
+        SharedCollectionDetector.SharedCollectionReport report = d.analyze();
+        org.junit.jupiter.api.Assertions.assertFalse(report.hasIssues(), report.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(report.toString().contains("used by one thread each"), report.toString());
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1620: a collection two threads wrote in one round keeps its finding after it dies")
+    void aSharedCollectionKeepsItsFindingAfterItDies() throws Exception {
+        SharedCollectionDetector d = new SharedCollectionDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.util.concurrent.atomic.AtomicReference<java.util.List<Integer>> holder =
+                new java.util.concurrent.atomic.AtomicReference<>(new java.util.ArrayList<>());
+        java.lang.ref.WeakReference<java.util.List<Integer>> ref = new java.lang.ref.WeakReference<>(holder.get());
+        java.util.concurrent.CyclicBarrier both = new java.util.concurrent.CyclicBarrier(2);
+        Thread[] workers = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            workers[i] = new Thread(() -> {
+                SelfGuard.Scope.bind(scope);
+                try {
+                    both.await();
+                    d.recordWrite(holder.get(), "shared", "add");
+                    both.await();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    SelfGuard.Scope.unbind();
+                }
+            });
+            workers[i].start();
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+        holder.set(null);
+        for (int i = 0; i < 50 && ref.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        org.junit.jupiter.api.Assertions.assertNull(ref.get(), "the list was not collected");
+        recordConfinedLists(d, scope, 1);
+        org.junit.jupiter.api.Assertions.assertEquals(1, d.analyze().concurrentWriteViolations.size(),
+                "the evidence must outlive the list");
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    /** Records {@code n} lists on one fresh thread, each written, read and dropped; {@return a weak reference to the last} */
+    private static java.lang.ref.WeakReference<java.util.List<Integer>> recordConfinedLists(SharedCollectionDetector d,
+            SelfGuard.Scope scope, int n) throws InterruptedException {
+        @SuppressWarnings("unchecked")
+        java.lang.ref.WeakReference<java.util.List<Integer>>[] last = new java.lang.ref.WeakReference[1];
+        Thread t = new Thread(() -> {
+            SelfGuard.Scope.bind(scope);
+            try {
+                for (int i = 0; i < n; i++) {
+                    java.util.List<Integer> list = new java.util.ArrayList<>();
+                    d.recordWrite(list, null, "add");
+                    list.add(i);
+                    d.recordRead(list, null, "get");
+                    last[0] = new java.lang.ref.WeakReference<>(list);
+                }
+            } finally {
+                SelfGuard.Scope.unbind();
+            }
+        });
+        t.start();
+        t.join();
+        return last[0];
     }
 }

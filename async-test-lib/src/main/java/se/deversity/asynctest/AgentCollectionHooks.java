@@ -131,6 +131,19 @@ public final class AgentCollectionHooks {
         if (receiver == null) {
             return;
         }
+        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+            // Which threads use a wrapper, or the map its views lock, decides whether an
+            // iteration of it without the lock had anyone to race with (#1608).
+            SynchronizedCollectionIterationDetector iterations =
+                    AsyncTestContext.currentSynchronizedCollectionIterationDetector();
+            if (iterations != null) {
+                iterations.agentTouched(receiver);
+            }
+            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
+            if (synchronizedWrapper(receiver)) {
+                SharedCollectionDetector.wrapperCallStarting(receiver);
+            }
+        }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
         // its implementor has to keep, wherever it lives: Guava's cache implements ConcurrentMap
         // and guards itself with striped locks, so an Eraser intersection over the whole structure
@@ -562,6 +575,8 @@ public final class AgentCollectionHooks {
         // The key first: retract withdraws only this thread's last release, which must be the
         // value's. A refused key's release stays, and orders nothing it should not: the map holds
         // either an equal object this call never touched or this same one, published by its put.
+        // The slot first of all: a refused key stored nothing, so its slot release is withdrawn.
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
         boolean published = publishing(receiver, value);
         boolean stored = false;
@@ -570,6 +585,9 @@ public final class AgentCollectionHooks {
             stored = present == null;
             return received(receiver, present);
         } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
             if (published && !stored) {
                 HappensBefore.retract(value);
             }
@@ -1516,7 +1534,8 @@ public final class AgentCollectionHooks {
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
         // release comes before the put, so every get that can return the value finds it. The key
         // first, as in putIfAbsent: retract withdraws only this thread's last release, which must
-        // be the value's when the put throws and stores nothing (#1418).
+        // be the value's when the put throws and stores nothing (#1418). The slot before both.
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
         boolean published = publishing(receiver, value);
         boolean stored = false;
@@ -1525,10 +1544,30 @@ public final class AgentCollectionHooks {
             stored = true;
             return previous;
         } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
             if (published && !stored) {
                 HappensBefore.retract(value);
             }
         }
+    }
+
+    /**
+     * Releases the (map, key) slot of a {@code ConcurrentHashMap} store, before it, and {@return
+     * the release, for the caller to withdraw if nothing was stored, or {@code null} for none}
+     * (#1540). A remapping function for the same key acquires the slot before it reads the value
+     * it is handed, which orders it after the store as the map's per-key lock does. The slot, not
+     * the value: one value stored under two keys must not order a function on one key after an
+     * update through the other, which the per-key lock does not exclude (#1499). Only the maps
+     * {@link AtomicMapUpdateTokens} gives a token to, so an overriding subclass orders nothing.
+     */
+    private static HappensBefore.@Nullable Withdrawable publishingSlot(Map<?, ?> receiver,
+                                                                       @Nullable Object key) {
+        if (!HappensBefore.publishesElements(receiver)) {
+            return null;
+        }
+        return HappensBefore.releaseWithdrawable(AtomicMapUpdateTokens.tokenFor(receiver, key));
     }
 
     /**
@@ -1605,14 +1644,30 @@ public final class AgentCollectionHooks {
         return false;
     }
 
-    /** {@return {@code remapping}, releasing what it returns before the map stores it (#1294)} */
+    /**
+     * {@return {@code remapping}, releasing what it returns before the map stores it (#1294)}
+     *
+     * <p>The function acquires {@code slot}, the (map, key) token every store to the key releases,
+     * before it reads the value it is handed, and releases it with what it returns (#1540). Not
+     * the value itself: the model matches a release to an acquire by the object, so one value
+     * stored under two keys would order a function on the second key after another thread's
+     * update through the first, a race the per-key lock does not exclude
+     * (AtomicMapUpdateWeavingTest, #1499). A map with no token orders nothing through its slots.
+     */
     private static BiFunction<Object, Object, Object> publishing(Map<Object, Object> receiver,
-            BiFunction<Object, Object, Object> remapping) {
+            BiFunction<Object, Object, Object> remapping, @Nullable Object slot) {
         if (remapping == null || !HappensBefore.publishesElements(receiver)) {
             return remapping;
         }
         return (key, old) -> {
+            if (old != null && slot != null) {
+                // The value it is handed was stored through this slot (#1540).
+                HappensBefore.acquire(slot);
+            }
             Object stored = remapping.apply(key, old);
+            if (stored != null && slot != null) {
+                HappensBefore.release(slot);
+            }
             HappensBefore.release(stored);
             return stored;
         };
@@ -1783,17 +1838,20 @@ public final class AgentCollectionHooks {
 
     // The atomic per-key updates (#1245). A ConcurrentHashMap runs the whole call under a lock
     // inside the JDK the lockset cannot see, so the call holds a per-(map, key) stand-in for it,
-    // and a value mutated inside the function reads as guarded. Any other map is called as is.
+    // and a value mutated inside the function reads as guarded. Any other map is called as is,
+    // and recorded as the write it is: on a plain map they are as unsafe as a put (#1499). The
+    // record skips the maps that synchronize themselves, so the stand-in's maps are not recorded.
 
     /** Weaves {@code Map.compute}. @param receiver the map @param key the key @param remapping the function @return the new value */
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "compute", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
             publishingKey(receiver, key);
-            return received(receiver, receiver.compute(key, publishing(receiver, remapping)));
+            return received(receiver, receiver.compute(key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -1803,10 +1861,11 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "computeIfPresent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping)));
+            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -1816,6 +1875,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
+        record(receiver, "computeIfAbsent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -1824,6 +1884,9 @@ public final class AgentCollectionHooks {
             if (mapping != null && HappensBefore.publishesElements(receiver)) {
                 publishing = absent -> {
                     Object stored = mapping.apply(absent);
+                    if (stored != null && token != null) {
+                        HappensBefore.release(token); // a store through the slot (#1540)
+                    }
                     HappensBefore.release(stored);
                     return stored;
                 };
@@ -1839,21 +1902,27 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "merge", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
             // An absent key stores the value itself, so it is released first; a present one
             // stores what the function returns, and the value's release is withdrawn if no other
             // release followed it. The key goes first, so the value's stays the last to withdraw.
+            // An absent key stores the value through the slot without calling the function (#1540).
+            HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
             publishingKey(receiver, key);
             boolean published = publishing(receiver, value);
             boolean completed = false;
             Object merged = null;
             try {
-                merged = receiver.merge(key, value, publishing(receiver, remapping));
+                merged = receiver.merge(key, value, publishing(receiver, remapping, token));
                 completed = true;
             } finally {
                 // A merge that threw, from the map or the function, stored nothing (#1418).
+                if (!completed) {
+                    HappensBefore.withdraw(slot);
+                }
                 if (published && (!completed || merged != value)) { // NOPMD CompareObjectsWithEquals - the same object went in, or it did not
                     HappensBefore.retract(value);
                 }
@@ -2191,6 +2260,42 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
+    /**
+     * Weaves {@code Queue.poll} where the call site dereferences the result without testing it for
+     * {@code null} (#1278): the act half of a check-then-act, as {@code remove} is, rather than the
+     * safe take {@link #queuePoll} records.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver) {
+        return queuePollUnchecked(receiver, null);
+    }
+
+    /**
+     * {@link #queuePollUnchecked(Queue)} with the enclosing method's own monitor, as
+     * {@link #queuePoll(Queue, Object)} takes it (#796).
+     *
+     * @param receiver the queue
+     * @param monitor  the enclosing method's own monitor, counted when this thread holds it;
+     *                 {@code null} for none
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver,
+                                                      @Nullable Object monitor) {
+        ControlledSchedule.point();
+        record(receiver, "poll", true);
+        Object taken = receiver.poll();
+        BlockingQueueDetector detector = queueDetector(receiver);
+        if (detector != null) {
+            detector.agentUncheckedPoll(receiver, taken);
+        }
+        TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
+        return taken;
+    }
+
     /** Weaves {@code Queue.isEmpty} (#1249). @param receiver the queue @return whether it was empty */
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();
@@ -2199,10 +2304,19 @@ public final class AgentCollectionHooks {
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which
-            // leaves no check pending.
-            detector.agentHeadCheck(receiver, empty ? null : receiver.peek(), false);
+            // leaves no check pending. The peek is a call the user's code did not make, so it is
+            // made only on a JDK queue, whose peek is documented to neither throw nor change
+            // anything. Another BlockingQueue may forbid it (tomcat-jdbc's FairBlockingQueue
+            // throws UnsupportedOperationException, #1598), and its isEmpty then records no check.
+            detector.agentHeadCheck(receiver, empty || !isJdkClass(receiver) ? null : receiver.peek(), false);
         }
         return empty;
+    }
+
+    /** {@return whether {@code receiver} is an instance of a JDK class, whose documented behaviour the hooks can rely on} */
+    private static boolean isJdkClass(Object receiver) {
+        String name = receiver.getClass().getName();
+        return name.startsWith("java.") || name.startsWith("javax.");
     }
 
     /** Weaves {@code Queue.element} (#1249). @param receiver the queue @return the head */

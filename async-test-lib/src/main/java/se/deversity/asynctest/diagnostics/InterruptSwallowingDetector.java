@@ -43,12 +43,19 @@ public class InterruptSwallowingDetector {
         final boolean restored;
         /** Whether the agent judged the handler from its code rather than a body recording a catch. */
         final boolean woven;
+        /** Whether the thread was one of the run's workers, whose caller the interrupt came from (#1612). */
+        final boolean onAWorker;
 
         CatchEvent(String threadName, String location, boolean restored, boolean woven) {
+            this(threadName, location, restored, woven, true);
+        }
+
+        CatchEvent(String threadName, String location, boolean restored, boolean woven, boolean onAWorker) {
             this.threadName = threadName;
             this.location   = location;
             this.restored   = restored;
             this.woven      = woven;
+            this.onAWorker  = onAWorker;
         }
     }
 
@@ -67,9 +74,26 @@ public class InterruptSwallowingDetector {
      * @since 1.13.2
      */
     public void recordSwallowingHandlers(String locations, Thread thread) {
-        if (locations == null || thread == null || !wovenLocations.add(locations)) return;
+        recordSwallowingHandlers(locations, thread, true);
+    }
+
+    /**
+     * {@link #recordSwallowingHandlers(String, Thread)}, saying whether {@code thread} is one of the
+     * run's workers (#1612). On a worker the interrupt came from the code that called the method,
+     * and losing it is a fact. On a thread a library started for itself, Netty's timer worker or
+     * OkHttp's task coordinator, an interrupt is often that thread's own stop command and the
+     * handler its policy, so the finding is a prompt. A location seen on a worker is a fact
+     * wherever else it ran.
+     *
+     * @param locations  the handlers, {@code Owner.method:line} joined by commas (null-safe)
+     * @param thread     the thread that entered the method (null-safe)
+     * @param onAWorker  whether {@code thread} is one of the run's workers
+     * @since 1.14.5
+     */
+    public void recordSwallowingHandlers(String locations, Thread thread, boolean onAWorker) {
+        if (locations == null || thread == null || !wovenLocations.add((onAWorker ? "w|" : "o|") + locations)) return;
         for (String location : locations.split(",", -1)) {
-            events.add(new CatchEvent(thread.getName(), location, false, true));
+            events.add(new CatchEvent(thread.getName(), location, false, true, onAWorker));
         }
     }
 
@@ -92,7 +116,31 @@ public class InterruptSwallowingDetector {
      */
     public InterruptSwallowingReport analyze() {
         InterruptSwallowingReport r = new InterruptSwallowingReport();
+        Set<String> seenOnAWorker = new java.util.HashSet<>();
         for (CatchEvent e : events) {
+            if (e.woven && e.onAWorker) {
+                seenOnAWorker.add(e.location);
+            }
+        }
+        Set<String> reportedOwnThread = new java.util.HashSet<>();
+        for (CatchEvent e : events) {
+            if (!e.restored && e.woven && !e.onAWorker) {
+                if (seenOnAWorker.contains(e.location) || !reportedOwnThread.add(e.location)) {
+                    continue;
+                }
+                String finding = String.format(
+                        "The catch of InterruptedException at [%s] neither rethrows it nor restores "
+                                + "the interrupt flag, and its method ran on thread '%s', which is not "
+                                + "one of the run's workers: if that thread takes an interrupt as its "
+                                + "own stop or cancel command, this is its policy; otherwise call "
+                                + "Thread.currentThread().interrupt() or rethrow the exception",
+                        e.location, e.threadName);
+                r.violations.add(finding);
+                r.ownThreadFindings.add(finding);
+                r.structuredViolations.add(new Violation("InterruptSwallowing", IssueSeverity.HIGH,
+                        finding, List.of(), Map.of(), Instant.now()));
+                continue;
+            }
             if (!e.restored) {
                 String finding = e.woven
                         ? String.format(
@@ -116,8 +164,28 @@ public class InterruptSwallowingDetector {
     }
 
     /** Report produced by {@link #analyze()}. */
-    public static class InterruptSwallowingReport {
+    public static class InterruptSwallowingReport implements GradedFindings {
         final List<String> violations = new ArrayList<>();
+        /** The findings made on a thread that is not one of the run's workers, a prompt each (#1612). */
+        final Set<String> ownThreadFindings = new java.util.HashSet<>();
+
+        /**
+         * One grade per finding (#1612): a swallowed interrupt on a run's worker is a fact about
+         * the handler's code, as recorded; on a thread a library started for itself it may be that
+         * thread's stop command, which the code cannot tell from a lost one, so it is a prompt.
+         */
+        @Override
+        public List<GradedFindings.Grade> grades() {
+            List<GradedFindings.Grade> out = new ArrayList<>();
+            for (String finding : violations) {
+                out.add(ownThreadFindings.contains(finding)
+                        ? new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
+                                DetectorTrust.Evidence.HEURISTIC)
+                        : new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.FACT, finding,
+                                DetectorTrust.Evidence.ASSERTED));
+            }
+            return List.copyOf(out);
+        }
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
 

@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * An {@link AsyncTestListener} that writes detector findings to a JUnit-compatible XML report.
@@ -52,6 +53,21 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
 
     private static final String REPORT_FILENAME = "TEST-AsyncTestConcurrencyReport.xml";
 
+    /** ANSI SGR sequences, as {@link IssueSeverity#format()} renders severity markers (#1577). */
+    private static final Pattern ANSI_SGR = Pattern.compile("\\e\\[[;\\d]*m");
+
+    /**
+     * {@return {@code s} without the ANSI colour a severity marker carries} For every sink that is
+     * read where colour is not rendered: this file, the JSON report's text and the strict-mode
+     * assertion message (#1577, #1586).
+     */
+    static String withoutColour(String s) {
+        return ANSI_SGR.matcher(s).replaceAll("");
+    }
+
+    /** What a character XML 1.0 does not allow is written as: U+FFFD, the replacement character. */
+    private static final char REPLACEMENT = (char) 0xFFFD;
+
     private final ReportSink sink;
 
     /**
@@ -79,7 +95,7 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
      * @param registerShutdownHook whether to register a JVM shutdown hook for auto-flush
      */
     public JUnitXmlReportListener(String outputDir, boolean registerShutdownHook) {
-        this.sink = new ReportSink(outputDir, REPORT_FILENAME, "JUnit XML",
+        this.sink = ReportSink.forFile(outputDir, REPORT_FILENAME, "JUnit XML",
                 JUnitXmlReportListener::writeXml);
         if (registerShutdownHook) {
             sink.flushOnShutdown("async-test-xml-report-flush");
@@ -89,12 +105,16 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
     @Override
     public void onStructuredReport(String detectorName, IssueSeverity severity,
             @AIInputSanitized(SanitizerType.XSS) String report) {
-        sink.add(detectorName, severity, report);
+        sink.add(this, detectorName, severity, report);
     }
 
     /**
      * Writes the accumulated findings to a JUnit XML file.
-     * Safe to call multiple times; the report is written only once.
+     * Safe to call multiple times; the report is written only once. Every listener for the same
+     * file shares one report (#1581), so this writes the findings all of them were handed, and a
+     * later flush, by any of them or by the shutdown hook, writes nothing more: with listeners in
+     * several test classes, leave the flush to the shutdown hook rather than one class's
+     * {@code @AfterAll}.
      *
      * @return the path of the written report file, or {@code null} if there were no findings
      */
@@ -103,7 +123,8 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
     }
 
     /**
-     * Returns the number of accumulated findings (useful for assertions in tests of this listener).
+     * Returns the number of accumulated findings in this listener's file, shared by every listener
+     * for it (#1581); useful for assertions in tests of this listener.
      *
      * @return the number of findings written so far
      */
@@ -122,20 +143,51 @@ public final class JUnitXmlReportListener implements AsyncTestListener {
           .append(" timestamp=\"").append(Instant.now()).append("\">\n");
 
         for (DetectorFinding f : snapshot) {
-            String message = "[" + f.severity.name() + "] " + xmlEscape(f.detectorName)
+            String detector = xmlText(f.detectorName);
+            // Escaped once, where the attribute is written (#1587).
+            String message = "[" + f.severity.name() + "] " + detector
                            + " detected a concurrency issue";
-            sb.append("  <testcase name=\"").append(xmlEscape(f.detectorName))
+            sb.append("  <testcase name=\"").append(xmlEscape(detector))
               .append("\" classname=\"se.deversity.asynctest.detectors\"")
               .append(" time=\"0.000\">\n");
             sb.append("    <failure message=\"").append(xmlEscape(message))
               .append("\" type=\"ConcurrencyIssueDetected\"><![CDATA[")
-              .append(cdataEscape(f.report))
+              .append(cdataEscape(xmlText(f.report)))
               .append("]]></failure>\n");
             sb.append("  </testcase>\n");
         }
         sb.append("</testsuite>\n");
 
         Files.writeString(xmlFile, sb.toString(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * {@return {@code s} without ANSI colour, and with every character XML 1.0 does not allow
+     * replaced by U+FFFD} (#1577)
+     *
+     * <p>A severity marker is printed in colour, and the ESC that starts the colour code is not a
+     * legal XML character anywhere, CDATA included: one coloured report made the whole file
+     * unparseable. Report text also carries runtime values the code under test controls, a thread
+     * name for one, so any other control character, or an unpaired surrogate, is replaced too.
+     * Tab, newline and carriage return are legal and kept, and so is a character outside the BMP.
+     */
+    static String xmlText(String s) {
+        String plain = withoutColour(s);
+        StringBuilder out = new StringBuilder(plain.length());
+        for (int i = 0; i < plain.length(); ) {
+            int cp = plain.codePointAt(i);
+            boolean legal = cp == 0x9 || cp == 0xA || cp == 0xD
+                    || (cp >= 0x20 && cp <= 0xD7FF)
+                    || (cp >= 0xE000 && cp <= 0xFFFD)
+                    || (cp >= 0x10000 && cp <= 0x10FFFF);
+            if (legal) {
+                out.appendCodePoint(cp);
+            } else {
+                out.append(REPLACEMENT);
+            }
+            i += Character.charCount(cp);
+        }
+        return out.toString();
     }
 
     private static String xmlEscape(String s) {

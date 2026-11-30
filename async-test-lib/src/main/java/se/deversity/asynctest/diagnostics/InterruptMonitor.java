@@ -104,13 +104,48 @@ public class InterruptMonitor {
      * @since 1.13.2
      */
     public void recordSwallowingHandlers(String locations) {
-        if (!enabled || locations == null || !wovenLocations.add(locations)) {
+        recordSwallowingHandlers(locations, true);
+    }
+
+    /**
+     * {@link #recordSwallowingHandlers(String)}, saying whether the thread that entered the method
+     * is one of the run's workers (#1612). On a thread a library started for itself an interrupt
+     * is often that thread's stop command, so the finding is a prompt there, worded so; a location
+     * seen on a worker is a fact wherever else it ran.
+     *
+     * @param locations the handlers, {@code Owner.method:line} joined by commas (null-safe)
+     * @param onAWorker whether the entering thread is one of the run's workers
+     * @since 1.14.5
+     */
+    public void recordSwallowingHandlers(String locations, boolean onAWorker) {
+        if (!enabled || locations == null || !wovenLocations.add((onAWorker ? "w|" : "o|") + locations)) {
             return;
         }
         for (String location : locations.split(",", -1)) {
-            ignoredDescriptions.add(String.format("InterruptedException caught at %s is neither "
-                    + "rethrown nor restored, and its method ran during the run", location));
+            if (onAWorker) {
+                workerHandlerLocations.add(location);
+                ignoredDescriptions.add(workerHandlerFinding(location));
+            } else {
+                ownThreadHandlerLocations.add(location);
+            }
         }
+    }
+
+    /** Locations of swallowing handlers a run's worker entered (#1612). */
+    private final Set<String> workerHandlerLocations = ConcurrentHashMap.newKeySet();
+
+    /** Locations of swallowing handlers only a thread outside the run's workers entered so far (#1612). */
+    private final Set<String> ownThreadHandlerLocations = ConcurrentHashMap.newKeySet();
+
+    private static String workerHandlerFinding(String location) {
+        return String.format("InterruptedException caught at %s is neither "
+                + "rethrown nor restored, and its method ran during the run", location);
+    }
+
+    private static String ownThreadHandlerFinding(String location) {
+        return String.format("InterruptedException caught at %s is neither "
+                + "rethrown nor restored, on a thread that is not one of the run's workers: if that "
+                + "thread takes an interrupt as its own stop or cancel command, this is its policy", location);
     }
 
     /**
@@ -178,6 +213,13 @@ public class InterruptMonitor {
         }
 
         report.ignoredInterrupts.addAll(ignoredDescriptions);
+        for (String location : ownThreadHandlerLocations) {
+            if (!workerHandlerLocations.contains(location)) {
+                String finding = ownThreadHandlerFinding(location);
+                report.ignoredInterrupts.add(finding);
+                report.ownThreadFindings.add(finding);
+            }
+        }
         report.blockingWithoutHandling.addAll(blockingWithoutHandling);
         if (report.hasIssues()) {
             // The severity the failOn gate read from this text before #801: a marker in it,
@@ -218,6 +260,8 @@ public class InterruptMonitor {
         ignoredDescriptions.clear();
         blockingWithoutHandling.clear();
         wovenLocations.clear();
+        workerHandlerLocations.clear();
+        ownThreadHandlerLocations.clear();
     }
     /**
      * Disable.
@@ -232,9 +276,37 @@ public class InterruptMonitor {
         enabled = true;
     }
 
-    public static class InterruptReport {
+    public static class InterruptReport implements GradedFindings {
         /** Interrupts caught and discarded without restoring the flag. */
         public final Set<String> ignoredInterrupts = new HashSet<>();
+        /** The ignored interrupts found on a thread outside the run's workers, a prompt each (#1612). */
+        final Set<String> ownThreadFindings = new HashSet<>();
+
+        /**
+         * One grade per finding, in the order {@link #toString()} lists them (#1612): a handler
+         * entered on a thread outside the run's workers is a prompt, every other finding the
+         * detector's fact.
+         */
+        @Override
+        public List<GradedFindings.Grade> grades() {
+            if (!hasIssues()) {
+                return List.of();
+            }
+            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            List<GradedFindings.Grade> out = new ArrayList<>();
+            for (String finding : repeatedIgnoredInterrupts) {
+                out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
+            for (String finding : ignoredInterrupts) {
+                out.add(ownThreadFindings.contains(finding)
+                        ? new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC)
+                        : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
+            for (String finding : blockingWithoutHandling) {
+                out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
+            return List.copyOf(out);
+        }
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Threads that ignored an interrupt more than once. */

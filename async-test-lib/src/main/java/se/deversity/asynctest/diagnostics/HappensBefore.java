@@ -110,14 +110,17 @@ import org.jspecify.annotations.Nullable;
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
  *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
  *       begun in its method.
+ *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
+ *       an array and loaded from any element of the same array, under the same lock, returning
+ *       that very object: an object pool kept in an array hands its objects over this way.
  * </ul>
  *
  * <p>Plain lock and monitor hand-offs are deliberately not edges. The detectors judge lock
  * discipline with a lockset, which asks whether the accesses <em>could</em> race under another
  * schedule; ordering them by the one schedule the run happened to take would trade that
  * prediction for a coincidence. The one exception is an object handed over through a guarded
- * field (#1247): a reader that loaded it under the lock it was stored under has it only because
- * the store put it there, so the order is carried by the value in every schedule, as a queue
+ * field (#1247) or array element (#1596): a reader that loaded it under the lock it was stored
+ * under has it only because the store put it there, so the order is carried by the value in every schedule, as a queue
  * element's is.
  *
  * <h2>Limits</h2>
@@ -1707,10 +1710,28 @@ public final class HappensBefore {
             return new Stamp(threads, next);
         }
 
-        /** {@return whether this stamp already knows everything {@code other} knows} */
+        /**
+         * {@return whether this stamp already knows everything {@code other} knows}
+         *
+         * <p>Both thread arrays are ascending, so one walk over the two answers it in
+         * {@code O(n + m)}. A binary search per entry of {@code other} made this and
+         * {@link #countOf} the two hottest frames of the agent's drain on library-heavy probes
+         * (#1643).
+         */
         boolean covers(Stamp other) {
-            for (int i = 0; i < other.threads.length; i++) {
-                if (countOf(other.threads[i]) < other.countAt(i)) {
+            long[] mine = threads;
+            long[] theirs = other.threads;
+            if (theirs.length > mine.length) {
+                // Some thread of other's is missing here, and every count kept is at least 1.
+                return false;
+            }
+            int at = 0;
+            for (int i = 0; i < theirs.length; i++) {
+                long thread = theirs[i];
+                while (at < mine.length && mine[at] < thread) {
+                    at++;
+                }
+                if (at == mine.length || mine[at] != thread || countAt(at) < other.countAt(i)) {
                     return false;
                 }
             }

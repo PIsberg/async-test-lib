@@ -29,12 +29,22 @@ import java.util.Map;
  * {@code gauge.set(queue.size())} after a logged {@code gauge.get()}, cannot lose that read's update.
  *
  * <p>The analysis is a taint pass: every value on the operand stack or in a local carries the set of
- * sources it was built from, a read of an {@code AtomicInteger} or {@code AtomicLong} or one of the
- * method's own arguments, carried through every operation that consumes it. Types and sizes come from
+ * sources it was built from, a read of an {@code AtomicInteger} or {@code AtomicLong} (or, since
+ * #1654, of a field through an {@code AtomicIntegerFieldUpdater}, an {@code AtomicLongFieldUpdater}
+ * or a {@code VarHandle}) or one of the method's own arguments, carried through every operation that
+ * consumes it. Types and sizes come from
  * ASM's {@link BasicInterpreter}, so {@code DUP2} and {@code POP2} see the same words the JVM does. It
  * is conservative where it can err: a value derived on one path into a merge stays derived, and a read
  * of any atomic taints a store, whichever atomic it stores to, so "not derived" is only given when no
  * read can reach the stored value.
+ *
+ * <p>An arithmetic update ({@code incrementAndGet}, {@code getAndAdd} and the rest) stores nothing a
+ * read built, so it is judged by control instead (#1611): it is derived when any conditional jump or
+ * switch in its method tests a value a read reached, wherever that branch sits. An update in a method
+ * that branches on no read, such as a change counter bumped on every path of a release, cannot be the
+ * act half of a check-then-act that method made. A check made in a caller's frame is not seen; a check
+ * in a followed method of the class is, because such a method's result counts as built from a read
+ * when a read decides one of its branches.
  *
  * <p>A call into a method of the same class that no subclass can replace (static, private, final, a
  * constructor, or any method of a final class) is followed through a summary of that method: which of
@@ -52,8 +62,14 @@ final class AtomicStoreTaintAnalysis {
 
     private static final String ATOMIC_INTEGER = "java/util/concurrent/atomic/AtomicInteger";
     private static final String ATOMIC_LONG = "java/util/concurrent/atomic/AtomicLong";
+    private static final String INT_UPDATER = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
+    private static final String LONG_UPDATER = "java/util/concurrent/atomic/AtomicLongFieldUpdater";
+    private static final String VAR_HANDLE = "java/lang/invoke/VarHandle";
     private static final byte[] ATOMIC_INTEGER_BYTES = ATOMIC_INTEGER.getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ATOMIC_LONG_BYTES = ATOMIC_LONG.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] INT_UPDATER_BYTES = INT_UPDATER.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] LONG_UPDATER_BYTES = LONG_UPDATER.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] VAR_HANDLE_BYTES = VAR_HANDLE.getBytes(StandardCharsets.US_ASCII);
 
     /** The source bit of an atomic read. Bit {@code 1 + i} is argument {@code i}, receiver first. */
     private static final long READ = 1L;
@@ -68,12 +84,13 @@ final class AtomicStoreTaintAnalysis {
     private static final int MAX_ROUNDS = 64;
 
     /**
-     * One atomic store.
+     * One atomic store or arithmetic update.
      *
      * @param method    the method's name and descriptor
-     * @param insnIndex the store's index in that method's instruction list
+     * @param insnIndex the call's index in that method's instruction list
      * @param owner     the atomic's class
-     * @param derived   whether the stored value was built from an atomic read
+     * @param derived   for a store, whether the stored value was built from an atomic read; for an
+     *                  update, whether a read decides a branch of its method (#1611)
      */
     record StoreVerdict(String method, int insnIndex, String owner, boolean derived) {}
 
@@ -91,12 +108,12 @@ final class AtomicStoreTaintAnalysis {
         ClassNode cn = new ClassNode();
         new ClassReader(classBytes).accept(cn, 0);
         List<StoreVerdict> verdicts = new ArrayList<>();
-        if (!hasAtomicStore(cn)) {
+        if (!hasJudgedCall(cn)) {
             return verdicts;
         }
         Map<String, Long> summaries = summarize(cn);
         for (MethodNode m : cn.methods) {
-            if (hasAtomicStore(m)) {
+            if (hasJudgedCall(m)) {
                 analyzeMethod(cn, m, summaries, verdicts);
             }
         }
@@ -104,15 +121,17 @@ final class AtomicStoreTaintAnalysis {
     }
 
     /**
-     * {@return whether the class file's bytes contain the internal name of {@code AtomicInteger} or
-     * {@code AtomicLong}}
+     * {@return whether the class file's bytes contain the internal name of {@code AtomicInteger},
+     * {@code AtomicLong}, either field updater or {@code VarHandle}}
      *
-     * <p>A call to either names its owner in a constant-pool {@code CONSTANT_Utf8} entry, which holds
-     * these ASCII names byte for byte, so a class without them cannot store to one and is not parsed
-     * at all. Most woven classes are such a class (#1192).
+     * <p>A call to any of them names its owner in a constant-pool {@code CONSTANT_Utf8} entry, which
+     * holds these ASCII names byte for byte, so a class without them cannot store to or update one and
+     * is not parsed at all. Most woven classes are such a class (#1192).
      */
     static boolean namesAnAtomic(byte[] classBytes) {
-        return contains(classBytes, ATOMIC_INTEGER_BYTES) || contains(classBytes, ATOMIC_LONG_BYTES);
+        return contains(classBytes, ATOMIC_INTEGER_BYTES) || contains(classBytes, ATOMIC_LONG_BYTES)
+                || contains(classBytes, INT_UPDATER_BYTES) || contains(classBytes, LONG_UPDATER_BYTES)
+                || contains(classBytes, VAR_HANDLE_BYTES);
     }
 
     private static boolean contains(byte[] haystack, byte[] needle) {
@@ -128,18 +147,18 @@ final class AtomicStoreTaintAnalysis {
         return false;
     }
 
-    private static boolean hasAtomicStore(ClassNode cn) {
+    private static boolean hasJudgedCall(ClassNode cn) {
         for (MethodNode m : cn.methods) {
-            if (hasAtomicStore(m)) {
+            if (hasJudgedCall(m)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean hasAtomicStore(MethodNode m) {
+    private static boolean hasJudgedCall(MethodNode m) {
         for (AbstractInsnNode insn : m.instructions) {
-            if (insn instanceof MethodInsnNode call && isAtomicStore(call.owner, call.name, call.desc)) {
+            if (insn instanceof MethodInsnNode call && isJudged(call.owner, call.name, call.desc)) {
                 return true;
             }
         }
@@ -166,7 +185,7 @@ final class AtomicStoreTaintAnalysis {
         Map<String, Long> summaries = new HashMap<>();
         List<MethodNode> work = new ArrayList<>();
         for (MethodNode m : cn.methods) {
-            if (hasAtomicStore(m)) {
+            if (hasJudgedCall(m)) {
                 work.add(m);
             }
         }
@@ -195,7 +214,9 @@ final class AtomicStoreTaintAnalysis {
                 try {
                     TaintInterpreter interpreter = new TaintInterpreter(cn, m, summaries);
                     new Analyzer<>(interpreter).analyze(cn.name, m);
-                    after = before | interpreter.returned;
+                    // A result chosen by a branch on a read carries the read (#1611): javac compiles
+                    // return n.get() < LIMIT to constants on two branches.
+                    after = before | interpreter.returned | (interpreter.branchesOnRead ? READ : 0L);
                 } catch (AnalyzerException e) {
                     after = UNKNOWN;
                 }
@@ -224,13 +245,14 @@ final class AtomicStoreTaintAnalysis {
     private static void analyzeMethod(ClassNode cn, MethodNode m, Map<String, Long> summaries,
                                       List<StoreVerdict> out) {
         Frame<Taint>[] frames;
+        TaintInterpreter interpreter = new TaintInterpreter(cn, m, summaries);
         try {
-            frames = new Analyzer<>(new TaintInterpreter(cn, m, summaries)).analyze(cn.name, m);
+            frames = new Analyzer<>(interpreter).analyze(cn.name, m);
         } catch (AnalyzerException e) {
             // Unanalysable: keep the verdict the rule gave before this analysis existed.
             for (int i = 0; i < m.instructions.size(); i++) {
                 AbstractInsnNode insn = m.instructions.get(i);
-                if (insn instanceof MethodInsnNode call && isAtomicStore(call.owner, call.name, call.desc)) {
+                if (insn instanceof MethodInsnNode call && isJudged(call.owner, call.name, call.desc)) {
                     out.add(new StoreVerdict(m.name + m.desc, i, call.owner, true));
                 }
             }
@@ -238,15 +260,23 @@ final class AtomicStoreTaintAnalysis {
         }
         for (int i = 0; i < m.instructions.size(); i++) {
             AbstractInsnNode insn = m.instructions.get(i);
-            if (!(insn instanceof MethodInsnNode call) || !isAtomicStore(call.owner, call.name, call.desc)) {
+            if (!(insn instanceof MethodInsnNode call) || !isJudged(call.owner, call.name, call.desc)) {
                 continue;
             }
-            // A store the analysis never reaches (dead code) gets the conservative verdict, not no
-            // verdict: the weaver matches stores to verdicts by ordinal, so a missing one would
-            // hand every later store in the method the wrong verdict.
+            // A call the analysis never reaches (dead code) gets the conservative verdict, not no
+            // verdict: the weaver matches calls to verdicts by ordinal, so a missing one would
+            // hand every later call in the method the wrong verdict.
             Frame<Taint> before = frames[i];
-            Taint stored = before == null ? null : before.getStack(before.getStackSize() - 1);
-            out.add(new StoreVerdict(m.name + m.desc, i, call.owner, stored == null || stored.derived()));
+            boolean derived;
+            if (before == null) {
+                derived = true;
+            } else if (isAtomicUpdate(call.owner, call.name, call.desc)) {
+                derived = interpreter.branchesOnRead;
+            } else {
+                Taint stored = before.getStack(before.getStackSize() - 1);
+                derived = stored == null || stored.derived();
+            }
+            out.add(new StoreVerdict(m.name + m.desc, i, call.owner, derived));
         }
     }
 
@@ -272,11 +302,65 @@ final class AtomicStoreTaintAnalysis {
     }
 
     /**
-     * {@return, for each method of the class that stores to an atomic, the verdict of each such store
-     * in instruction order, keyed by {@code name + descriptor}}
+     * {@return whether the call is an arithmetic update of an {@code AtomicInteger} or
+     * {@code AtomicLong}: an increment, a decrement or an add, in either order of get and update; the
+     * same forms on an {@code AtomicIntegerFieldUpdater} or {@code AtomicLongFieldUpdater}; or a
+     * {@code VarHandle} {@code getAndAdd} in any of its orderings (#1654)}
      *
-     * <p>The weaver matches a store to its verdict by the store's ordinal within its method, so a
-     * method missing from this map, or a list shorter than the method's stores, means "derived".
+     * <p>These are the forms the weaver substitutes as the act half of a check-then-act (#1249, #1275).
+     * A {@code VarHandle} call is signature-polymorphic, so it is matched by name alone; one the
+     * weaver does not substitute (a static field, an array element) still takes an ordinal, on both
+     * sides, so the ordinals stay aligned.
+     *
+     * @param owner      the call's owner, in internal form
+     * @param name       the method name
+     * @param descriptor the method descriptor
+     */
+    static boolean isAtomicUpdate(String owner, String name, String descriptor) {
+        if (VAR_HANDLE.equals(owner)) {
+            return switch (name) {
+                case "getAndAdd", "getAndAddAcquire", "getAndAddRelease" -> true;
+                default -> false;
+            };
+        }
+        String receiver;
+        if (isAtomicLongOrInt(owner)) {
+            receiver = "";
+        } else if (INT_UPDATER.equals(owner) || LONG_UPDATER.equals(owner)) {
+            receiver = "Ljava/lang/Object;";
+        } else {
+            return false;
+        }
+        String value = ATOMIC_LONG.equals(owner) || LONG_UPDATER.equals(owner) ? "J" : "I";
+        return switch (name) {
+            case "incrementAndGet", "getAndIncrement", "decrementAndGet", "getAndDecrement" ->
+                    descriptor.equals("(" + receiver + ")" + value);
+            case "addAndGet", "getAndAdd" -> descriptor.equals("(" + receiver + value + ")" + value);
+            default -> false;
+        };
+    }
+
+    /**
+     * {@return whether the call gets a verdict: a store ({@link #isAtomicStore}) or an arithmetic
+     * update ({@link #isAtomicUpdate})}
+     *
+     * <p>This is the one predicate both the analysis and the weaver count verdicts with, so an ordinal
+     * means the same call to each.
+     *
+     * @param owner      the call's owner, in internal form
+     * @param name       the method name
+     * @param descriptor the method descriptor
+     */
+    static boolean isJudged(String owner, String name, String descriptor) {
+        return isAtomicStore(owner, name, descriptor) || isAtomicUpdate(owner, name, descriptor);
+    }
+
+    /**
+     * {@return, for each method of the class that stores to or updates an atomic, the verdict of each
+     * such call in instruction order, keyed by {@code name + descriptor}}
+     *
+     * <p>The weaver matches a call to its verdict by the call's ordinal within its method, so a
+     * method missing from this map, or a list shorter than the method's judged calls, means "derived".
      *
      * @param classBytes the class file's bytes, as the class loader supplied them
      */
@@ -288,9 +372,23 @@ final class AtomicStoreTaintAnalysis {
         return byMethod;
     }
 
-    /** A read of an atomic int or long: a {@code get} variant, whose result a store may build on. */
+    /**
+     * A read of an atomic int or long: a {@code get} variant, or {@code intValue} or
+     * {@code longValue}, which the weaver records as reads too (#1317); a field updater's {@code get};
+     * or a {@code VarHandle} read in any ordering (#1654).
+     */
     private static boolean isAtomicRead(MethodInsnNode call) {
-        return isAtomicLongOrInt(call.owner) && call.name.startsWith("get");
+        if (isAtomicLongOrInt(call.owner)) {
+            return call.name.startsWith("get") || "intValue".equals(call.name)
+                    || "longValue".equals(call.name);
+        }
+        if (INT_UPDATER.equals(call.owner) || LONG_UPDATER.equals(call.owner)) {
+            return call.name.startsWith("get");
+        }
+        return VAR_HANDLE.equals(call.owner) && switch (call.name) {
+            case "get", "getVolatile", "getAcquire", "getOpaque" -> true;
+            default -> call.name.startsWith("getAnd");
+        };
     }
 
     private static boolean isAtomicLongOrInt(String owner) {
@@ -333,6 +431,8 @@ final class AtomicStoreTaintAnalysis {
         private final int[] argOfLocal;
         /** The sources every return of the analysed method has carried so far. */
         long returned;
+        /** Whether a conditional jump or a switch of the analysed method tests a value a read reached. */
+        boolean branchesOnRead;
 
         TaintInterpreter(ClassNode cn, MethodNode m, Map<String, Long> summaries) {
             super(Opcodes.ASM9);
@@ -387,14 +487,29 @@ final class AtomicStoreTaintAnalysis {
 
         @Override
         public Taint unaryOperation(AbstractInsnNode insn, Taint value) throws AnalyzerException {
+            noteBranch(insn, value.sources());
             return new Taint(basic.unaryOperation(insn, value.type()), value.sources());
         }
 
         @Override
         public Taint binaryOperation(AbstractInsnNode insn, Taint value1, Taint value2)
                 throws AnalyzerException {
+            noteBranch(insn, value1.sources() | value2.sources());
             return new Taint(basic.binaryOperation(insn, value1.type(), value2.type()),
                     value1.sources() | value2.sources());
+        }
+
+        /** Notes a conditional jump or switch whose operands carry a read (#1611). */
+        private void noteBranch(AbstractInsnNode insn, long sources) {
+            if ((sources & READ) == 0) {
+                return;
+            }
+            int opcode = insn.getOpcode();
+            if ((opcode >= Opcodes.IFEQ && opcode <= Opcodes.IF_ACMPNE)
+                    || opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL
+                    || opcode == Opcodes.TABLESWITCH || opcode == Opcodes.LOOKUPSWITCH) {
+                branchesOnRead = true;
+            }
         }
 
         @Override

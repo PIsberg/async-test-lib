@@ -1,7 +1,9 @@
 package se.deversity.asynctest.diagnostics;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -742,5 +744,72 @@ class ABAProblemDetectorTest {
         detector.enable();
         detector.reset();
         assertNotSame(slot, detector.agentSlot(atomic), "reset forgets the atomics");
+    }
+
+    /** ConcurrentLinkedHashMap's drain status: every constant has a body, so its class is not an enum (#1600). */
+    private enum DrainStatus {
+        IDLE { @Override boolean shouldDrain() { return false; } },
+        REQUIRED { @Override boolean shouldDrain() { return true; } },
+        PROCESSING { @Override boolean shouldDrain() { return false; } };
+
+        abstract boolean shouldDrain();
+    }
+
+    @Test
+    void anEnumConstantWithABodyIsAValue() throws InterruptedException {
+        assertFalse(DrainStatus.PROCESSING.getClass().isEnum(), "the premise of the test: a body makes a subclass");
+        assertFalse(ABAProblemDetector.canCarryState(DrainStatus.PROCESSING),
+            "an enum constant is one object for the life of the class, whatever its class");
+        ABAProblemDetector detector = new ABAProblemDetector();
+        AtomicReference<Object> status = erased(new AtomicReference<>(DrainStatus.PROCESSING));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(status);
+        Object seen = slot.get(status);
+        onAnotherThread(() -> slot.set(status, DrainStatus.IDLE));
+        onAnotherThread(() -> slot.set(status, DrainStatus.PROCESSING));
+        assertTrue(slot.compareAndSet(status, seen, DrainStatus.IDLE));
+        assertFalse(detector.analyzeABA().hasIssues(),
+            "PROCESSING came back as the same constant: " + detector.analyzeABA());
+    }
+
+    /** A store the calling thread makes to the atomic. */
+    private interface Store {
+        void store(ABAProblemDetector.AgentSlot slot, AtomicReference<Object> atomic, Object value);
+    }
+
+    /**
+     * A thread that read A and then stored to the atomic itself has nothing stale to compare
+     * against: its compare-and-set follows its own store (#1600). The control, the same history
+     * without the thread's own stores, stays the finding.
+     */
+    @Test
+    void underTheAgentAThreadsOwnStoreRetiresItsRead() throws InterruptedException {
+        Map<String, Store> stores = new LinkedHashMap<>();
+        stores.put("set", ABAProblemDetector.AgentSlot::set);
+        stores.put("lazySet", ABAProblemDetector.AgentSlot::lazySet);
+        stores.put("setRelease", ABAProblemDetector.AgentSlot::setRelease);
+        stores.put("getAndSet", (slot, atomic, value) -> slot.getAndSet(atomic, value));
+        stores.put("none (control)", null);
+        for (Map.Entry<String, Store> each : stores.entrySet()) {
+            Node b = new Node("B");
+            Node a = new Node("A");
+            ABAProblemDetector detector = new ABAProblemDetector();
+            AtomicReference<Object> head = erased(new AtomicReference<>(a));
+            ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+
+            Object seen = slot.get(head);
+            onAnotherThread(() -> {
+                slot.set(head, b);
+                a.next = b;                                         // A changes while it is away
+                slot.set(head, a);
+            });
+            Store own = each.getValue();
+            if (own != null) {
+                own.store(slot, head, b);
+                own.store(slot, head, a);
+            }
+            assertTrue(slot.compareAndSet(head, seen, b));
+            assertEquals(own == null, detector.analyzeABA().hasIssues(),
+                each.getKey() + ": " + detector.analyzeABA());
+        }
     }
 }

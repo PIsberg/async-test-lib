@@ -1,0 +1,14 @@
+# Kept on disk, not committed (see README.md): run logs, downloaded third-party sources, the
+# repackaged eclipse-collections jar, and the patched copies of third-party classes that some
+# *-fix probes compile in place of the library's own. Build output is ignored by the root
+# .gitignore (target/).
+# The root .gitignore's */reports/ is for javadoc's empty module/reports/apidocs; these
+# reports are the findings themselves.
+!reports/
+*.log
+src-cache/
+probes/*/unsigned/
+probes/*/src/test/java/*
+!probes/*/src/test/java/com/
+probes/*/src/test/java/com/*
+!probes/*/src/test/java/com/example/

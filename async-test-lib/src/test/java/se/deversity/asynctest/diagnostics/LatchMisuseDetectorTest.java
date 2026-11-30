@@ -151,4 +151,51 @@ class LatchMisuseDetectorTest {
         LatchMisuseDetector d = new LatchMisuseDetector();
         AbstractInstanceDetectorTest.assertNotRetained(Object::new, l -> d.registerLatch(l, null, 1));
     }
+
+    /**
+     * #1501: an await that timed out, and countdowns made where the agent did not see them. The
+     * latch reached zero, but with no await recorded as returned the shortfall in recorded
+     * countdowns read as a CRITICAL missing countDown().
+     */
+    @org.junit.jupiter.api.Test
+    void aLatchAtZeroAfterAnUnreturnedAwaitIsNotMissingACountDown() {
+        LatchMisuseDetector detector = new LatchMisuseDetector();
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        detector.observeLatch(latch);
+        detector.recordAwait(latch); // a timed await that returned false
+        latch.countDown(); // in unwoven code: never recorded
+
+        org.junit.jupiter.api.Assertions.assertFalse(detector.analyze().hasIssues(),
+                "the latch is at zero, so its countdowns all happened");
+    }
+
+    @org.junit.jupiter.api.Test
+    void aLatchStillAboveZeroAfterAnUnreturnedAwaitIsMissingACountDown() {
+        LatchMisuseDetector detector = new LatchMisuseDetector();
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        detector.observeLatch(latch);
+        detector.recordAwait(latch);
+
+        org.junit.jupiter.api.Assertions.assertTrue(detector.analyze().hasIssues(),
+                "nothing counted the latch down");
+    }
+
+    @Test
+    void aHandledTimedAwaitIsWithdrawnAndOnlyThatOne() {
+        Object latch = new Object();
+        detector.registerLatch(latch, "stop", 1);
+        // A stop-latch poll: the await is recorded, times out, and the caller branches on it.
+        detector.recordAwait(latch);
+        detector.recordTimedAwaitHandled(latch);
+        assertTrue(detector.analyze().missingCountDowns.isEmpty(),
+            "the only await was a poll whose caller handled the timeout (#1501)");
+
+        // A second thread's await whose timeout nobody read stays, whatever the poll withdrew.
+        detector.recordAwait(latch);
+        detector.recordTimedAwaitHandled(latch);
+        detector.recordTimedAwaitHandled(latch);
+        detector.recordAwait(latch);
+        assertEquals(1, detector.analyze().missingCountDowns.size(),
+            "a withdrawal never takes more than the awaits recorded, so the unhandled one counts");
+    }
 }

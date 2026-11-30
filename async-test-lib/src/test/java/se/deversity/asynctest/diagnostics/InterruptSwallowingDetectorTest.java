@@ -71,4 +71,29 @@ public class InterruptSwallowingDetectorTest {
         assertTrue(s.contains("INTERRUPT SWALLOWING"));
         assertTrue(s.contains("Fix"));
     }
+
+    // #1612: Netty's HashedWheelTimer worker and OkHttp's TaskRunner coordinator take an
+    // interrupt on their own thread as the command to stop. A swallowing handler there is the
+    // thread's policy, not a caller's lost flag, so it is a prompt; on a run's worker it stays a fact.
+    @Test
+    void aSwallowOnALibrarysOwnThreadIsAPrompt() {
+        var d = new InterruptSwallowingDetector();
+        d.recordSwallowingHandlers("com.example.Pool.lease:10", new Thread("async-test-worker-1"), true);
+        d.recordSwallowingHandlers("com.example.Timer.waitForNextTick:20", new Thread("timer-worker"), false);
+        var report = d.analyze();
+        assertEquals(2, report.violations.size(), report.toString());
+        assertEquals(java.util.List.of(TrustTier.FACT, TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(), report.toString());
+        assertTrue(report.violations.get(1).contains("not one of the run's workers"), report.toString());
+    }
+
+    @Test
+    void aLocationSeenOnAWorkerIsAFactWhereverElseItRan() {
+        var d = new InterruptSwallowingDetector();
+        d.recordSwallowingHandlers("com.example.Timer.start:30", new Thread("timer-worker"), false);
+        d.recordSwallowingHandlers("com.example.Timer.start:30", new Thread("async-test-worker-2"), true);
+        var report = d.analyze();
+        assertEquals(java.util.List.of(TrustTier.FACT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(), report.toString());
+    }
 }

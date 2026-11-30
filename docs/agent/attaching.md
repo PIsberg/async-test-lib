@@ -102,7 +102,14 @@ The three ways below are the explicit forms.
 
 Routes through `AsyncTestAgent.premain(String, Instrumentation)` before `main()` runs. Every
 class loaded afterwards is woven at load time. `premain` never retransforms — it does not
-need to, because nothing has loaded yet.
+need to, because nothing has loaded yet. It decorates each class rather than rebasing it: every
+weaver is an ASM visitor and none intercepts or adds a method, and a rebase first describes every
+method generically, which fails on the static `-impl` methods kotlinc gives a generic value class
+(their signatures name the class's type variable). kotlinx.coroutines'
+`internal.SegmentOrClosed` was left unwoven that way, with
+`Failed to instrument ... Cannot resolve S`, before 1.14.5
+([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
+classes and never had the failure.
 
 ### 3.2 Launch flag with arguments
 
@@ -142,19 +149,30 @@ a load ([#742](https://github.com/PIsberg/async-test-lib/issues/742)). A plain r
 call too: an object stored into a field under a lock and loaded from the same field of the same
 object under the same lock is a hand-off, ordered like a queue element, because the reader has the
 object only because the store put it there
-([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). A method that takes no monitor
-pays nothing for it.
+([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). The same holds for an array:
+a reference element store (`AASTORE`) and load (`AALOAD`) in such a method get a call around
+them, so an object put into an array under a lock and taken from the same array under the same
+lock is ordered after everything its last owner did. That is how an object pool kept in an array
+hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
+and any element of the array counts, since a pool puts an object back in whichever slot is free
+([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). A method that takes no monitor
+pays nothing for either.
 
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
 step's length. `AtomicityValidator` then reports a lost update between two coroutines that share
 one thread, a read, a suspension and a write after another coroutine's write
-([#1007](https://github.com/PIsberg/async-test-lib/issues/1007)). The coroutines' own code must be in
+([#1007](https://github.com/PIsberg/async-test-lib/issues/1007)), unless every one of those
+accesses held the monitor of the field's owner, which is how kotlinx guards its own event-loop
+state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coroutines' own code must be in
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
-its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. Skipped
-where kotlin stdlib sits in a named module, since the hook opens a protected method to make the
-call. A `long` or `double` takes
+its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. Where
+kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
+read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,
+since the hook opens the protected `invokeSuspend` to make the call; if it cannot, the class is
+left unwoven and no step is marked
+([#1468](https://github.com/PIsberg/async-test-lib/issues/1468)). A `long` or `double` takes
 the two-slot copy instructions rather than `DUP` and `SWAP`; `WideOperandWeavingTest` weaves a class
 with every field width, volatile and plain, static and instance, through the full
 `fields=true,collections=true` chain and checks that it verifies and computes what the unwoven class
@@ -190,6 +208,10 @@ thread carries nothing into its next task, and a woven `get` or `join` on its fu
 the schedule ([#1049](https://github.com/PIsberg/async-test-lib/issues/1049)). A task the executor
 rejects is dropped from the round, one it has not started within the stall bound escapes, and a task
 run inline on the submitting worker, under a caller-runs policy, is part of that worker's turn. A
+`get` or `join` on a future that is done already, cancelled while its task was queued or completed
+by hand, is a plain point: the executor will skip that task, so it is dropped from the round as a
+rejected one is, instead of being waited for until the stall bound counts an escape
+([#1514](https://github.com/PIsberg/async-test-lib/issues/1514)). A
 task given to an executor outside `java.util.concurrent` runs outside the schedule.
 
 The call carries the receiver, so the analysis can tell six threads racing on one object from six
@@ -207,7 +229,18 @@ passes `null`, which the analysis reads as "not known" rather than as evidence. 
 leaves the call as an identity hash only. The receiver also travels as itself, because two live
 objects can share an identity hash and the atomicity model groups accesses per object: the ring
 buffer lends it to the drain for one callback and then clears the slot, and the model keeps it
-only weakly, so neither is retained by the telemetry path.
+only weakly, so neither is retained by the telemetry path. What the detectors learned about an
+object outlives the object only when it could still say something: once a receiver is collected,
+the atomicity model lets go of its accesses if no round saw two threads on it, and a per-instance
+detector of its state if it holds nothing to report
+([#1595](https://github.com/PIsberg/async-test-lib/issues/1595)), and a read that repeats one of the
+same thread's on the same object in the same round, with nothing changed between, is not kept again
+([#1620](https://github.com/PIsberg/async-test-lib/issues/1620)). A thread's run of reads that differ
+only in their ordering clock keeps its first and its latest read
+([#1629](https://github.com/PIsberg/async-test-lib/issues/1629)). Objects that stay alive and shared
+still cost a record for each thread, round and object read: a body that grows a shared structure
+and walks all of it, as the Commons VFS probe does with a folder of 1,800 files, holds hundreds of
+megabytes by its last rounds ([#1637](https://github.com/PIsberg/async-test-lib/issues/1637)).
 
 It is off by default because the cost scales with the instrumented surface, not with the number of
 accessors: every field read and write in every matched class emits an event. Pair it with
@@ -295,7 +328,13 @@ reads as guarded, while the same mutation after a `get` still reports (#1245). A
 stand-in only when no class below `ConcurrentHashMap` declares any of the four methods, so the
 JDK's own atomic update is the one that runs (#1259). A subclass that overrides one, a
 `ConcurrentSkipListMap`, whose `compute` may run the function concurrently, and any other map get
-no stand-in.
+no stand-in. On a plain `HashMap` the four calls are recorded as writes, as a `put` is (#1499).
+The same stand-in orders a remapping function after the store it reads (#1540): a `put`,
+`putIfAbsent` or `merge` of an absent key, and every `compute`-family call that stores a value,
+releases the key's stand-in, and the function of a later `compute`, `computeIfPresent` or `merge`
+on that key acquires it before it reads the value it is handed. It is the key's slot that orders,
+not the value, so one value stored under two keys still races, and a refused `putIfAbsent` takes
+its release back. A map that gets no stand-in orders nothing this way.
 
 A map whose calls are each atomic, a `ConcurrentHashMap`, a `Hashtable` or a
 `Collections.synchronizedMap` wrapper, is not a data race on any one call, so
@@ -308,7 +347,12 @@ it. The pair is reported when two threads complete it in one round with no lock 
 calls; under the map's own monitor it is atomic and stays silent
 (`CheckThenActWeavingEndToEndTest`). A round whose callers all put one shared object is excused;
 a boxed primitive such as `Integer.valueOf(1)` or an enum constant is not, since it is the same
-instance only because its value is (#996). A `size` or `isEmpty` is a check that names no key
+instance only because its value is (#996). A round whose every pair followed a check that found
+the key absent, and whose callers all put equal values, is graded `PROMPT`, not `VERDICT`
+(#1604): that is a memoizing cache filled on a miss, which only computes an equal value twice,
+unless the check also decided other work done once, which the agent cannot see. Callers that each
+put their own unequal instance, and a `get` that found a value and put one derived from it, stay
+`VERDICT`. A `size` or `isEmpty` is a check that names no key
 (#1249): `if (map.size() < LIMIT) map.put(k, v)` overfills a bounded map when two threads pass the
 check together. The thread's next `put` or `remove` on the same map in the same round completes it,
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
@@ -318,8 +362,13 @@ act depended on the check. Under the map's own monitor it stays silent.
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never
-saw. A woven `isEmpty` that answered no, or a `peek`, notes the head; the thread's next `remove()`
-or `element()` on that queue in the same round is reported by `BlockingQueueDetector` when it
+saw. A woven `isEmpty` that answered no, or a `peek`, notes the head; for `isEmpty` that means a
+`peek` the code did not make, so it is made only on a JDK queue, and another `BlockingQueue`'s
+`isEmpty` notes nothing, since its `peek` may throw (tomcat-jdbc's `FairBlockingQueue` documents it
+as unsupported) or have effects
+([#1598](https://github.com/PIsberg/async-test-lib/issues/1598)). The thread's next `remove()`
+or `element()` on that queue in the same round, or a `poll()` whose result the call site
+dereferences without testing it for `null` (`queue.poll().run()`, #1278), is reported by `BlockingQueueDetector` when it
 returned a different element, or threw, and the noted head is gone from the queue, so another
 thread took it in between. A head still in the queue was passed by an insertion ahead of it (a
 priority queue, a `push`), which leaves the check true, and stays silent. A `poll` or `take` after
@@ -446,6 +495,17 @@ gave 0 marks where helpers first gave 1. Since #715 a call the weaver cannot res
 against the signature it named, and a later class registering that signature has the callers
 retransformed, which runs the weaver over them again with the helper now in the index.
 
+A helper a class inherits and calls under its own name is a third case (#1607): commons-pool2's
+`GenericObjectPool.create` calls `BaseGenericObjectPool.wait(Object, Duration)`, and the bytecode
+names `GenericObjectPool` as the owner. Such a call is resolved through the class's supertypes like
+any other, and a method that waits only through it counts as waiting for the loops around it. The
+order cannot be left to a retransformation here: the JVM loads a superclass while it defines the
+subclass, so the subclass is always woven first, and under `-javaagent` the transformer is installed
+without retransformation and never sees it again. The weaver therefore reads the declaring
+superclass's class file through the woven class's loader, as Byte Buddy's own type pool does inside
+a transform, and registers its waiting methods before it weaves the subclass. Only the
+superclass's own waits and its calls to them count; platform and library types are never read.
+
 The window is narrowed, not closed. The retransformation is handed to a daemon thread rather than
 run inside the transform that triggers it, because a transform runs while a class is being defined
 and calling back into `retransformClasses` from there re-enters the transformer chain under the
@@ -457,7 +517,34 @@ A jump counts as closing the loop when it is an unconditional `goto` and somethi
 between the loop's head and the wait, which is how javac and kotlinc close a `while`.
 `do { wait(); } while (!ready)` closes with the predicate test itself,
 and a loop closed by `continue` reads nothing before it blocks; both enter `wait` before they have
-read the predicate, and both are reported.
+read the predicate, and both are reported. A `do`/`while` behind an entry guard on its own
+predicate is the exception (#1605): `if (ready) return; do { wait(); } while (!ready);`, which is
+cache2k's `Entry.waitForProcessing`, and `if (!ready) { do { wait(); } while (!ready); }` read the
+predicate before the first wait. The weaver recognises the conditional jump right in front of the
+loop's head: one that lands on the loop, through straight-line code only, on the same condition
+the back-edge repeats it on, with a return or throw on the way that falls through it, or one that
+jumps past the whole loop on the opposite condition. The opcodes stand in for the predicate, so an
+`if` that falls into the loop either way, and a guard on another condition, still leave the wait
+reported.
+
+Two ways out of a correct loop never reach its back-edge, and neither is reported (#1501). A
+`wait` or `await` that ends in `InterruptedException` was cancelled, not woken, so it is dropped
+unjudged. And a timed `Condition.await(time, unit)` or `awaitUntil(deadline)` whose `false` the
+caller tests at once, `while (!done) { if (!ready.await(..)) return; }`, is confirmed as the loop's
+at that test: the weaver puts `conditionAwaitResultTested` in front of the `IFNE` right after the
+call, whose fall-through is the caller's own code for the timeout. `if (!done) ready.await(..);`
+pops the result instead and is still reported. `Object.wait(timeout)` returns nothing to test, but
+the deadline check written after it, `while (!done) { monitor.wait(t); if (late()) return; }`, is
+the loop's back-edge: javac compiles that last `if` to a conditional jump straight back to the head,
+and such a jump marks the loop when the loop's own exit test stands before the wait, which a
+`do`/`while` never has (#1551). The back-edge call goes in front of that jump, so it runs on the
+way out too. A deadline test followed by more of the body, `if (late()) return; work();`, leaves by
+the `return` past the `goto` that closes the loop, so a wait a marked loop encloses also confirms
+itself as it returns: a dry replay of the buffered method finds which waits a marked back-edge
+encloses, and the emitting replay puts a `loopWaitReturned()` call right after each (#1555). The
+back-edge marks themselves are unchanged, and a library without that hook is woven without the
+call. A notify that found no waiter counts against an
+agent-observed wait only in the round it was made in.
 
 A compiler that rotates loops emits `goto test; body; test: if (...) goto body`, so its `while`
 closes with a conditional jump and puts the test after the wait. That shape counts too, when the
@@ -523,7 +610,8 @@ its action or transformer, an object put into such a map as the key and read bac
 `keySet()`, `keys()` or an entry (a `String`, a boxed number or an enum constant is not published
 as a key, since unrelated code shares it),
 `CountDownLatch.countDown` and an `await` that reached zero, `Semaphore.release` and an acquire that
-took a permit, a `CyclicBarrier.await` and the normal returns from the same generation (#1246; the
+took a permit (`acquire`, `tryAcquire`, `acquireUninterruptibly`, or a `drainPermits` that took at
+least one, #1501), a `CyclicBarrier.await` and the normal returns from the same generation (#1246; the
 generation is read under the barrier's own lock, which needs `collections=true`), with the
 barrier action ordered after every party's arrival and before every return (#1267), the end of each task a woven `submit` or `execute` wrapped
 and an `ExecutorService.awaitTermination` that returned `true` or a `close` that returned, once the
@@ -531,7 +619,9 @@ executor reports itself terminated (#1266; the common pool never does, so its `c
 nothing), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
 from waiting for that phase to advance, through `arriveAndAwaitAdvance`, `awaitAdvance` or either
 `awaitAdvanceInterruptibly` (#1265; keyed by the root phaser, whose phase a tiered phaser's
-children share, and a terminated phaser orders nothing), and `Thread.start` and a `Thread.join` that returned with the thread finished (every
+children share; a phaser forced to terminate mid-phase orders nothing, while one that terminates
+as a phase completes, its last party deregistering or `onAdvance` returning `true`, still orders
+that phase, #1499), and `Thread.start` and a `Thread.join` that returned with the thread finished (every
 `join` overload is substituted for this). Since #741 also: a `CompletableFuture` completed with
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or
@@ -607,16 +697,24 @@ Three limits worth knowing before switching it on:
   only inside a `synchronized` block reports nothing even though the test never declared the lock.
   Lock weaving rides along too: a `Lock.lock()`/`unlock()` call site in woven code feeds the same
   lockset, `ReadWriteLock.readLock()`/`writeLock()` call sites resolve each view to its owner,
-  in shared mode for the read side, and `StampedLock`'s own call shapes are modelled the same way
+  in shared mode for the read side, as do a `StampedLock`'s `asReadLock()`, `asWriteLock()` and
+  `asReadWriteLock()` views. A `ReentrantReadWriteLock` view handed out before the attach or by
+  unwoven code keeps its mode, and resolves to the lock whose internal `Sync` it shares (#1498). And `StampedLock`'s own call shapes are modelled the same way
   (write stamps exclusive, read stamps shared), so a collection guarded by a `ReentrantLock`, a
   `ReentrantReadWriteLock` or a `StampedLock` reports nothing either. An optimistic read holds
   nothing, so `tryOptimisticRead()` and `validate(long)` mark where a speculation starts and
   whether it held: the field reads in between count as reads under the lock in shared mode when
   `validate` returned `true`, are dropped when it returned `false`, since the caller discards what
   it read, unless the caller threw the answer away (`lock.validate(stamp);` as a statement, a call
-  followed by a `POP`), when they count as plain reads (#823), and count as plain reads when
+  followed by a `POP`), when they count as plain reads (#823). Converting an optimistic stamp
+  with `tryConvertToWriteLock`, `tryConvertToReadLock` or `tryConvertToOptimisticRead` answers
+  the speculation the same way: a conversion succeeds only while the stamp still validates, so a
+  success counts as a `validate` that held and a failure as one that did not (#1498). The reads
+  count as plain reads when
   nothing validated them before the thread's next
-  speculation on the same lock, its next write or the end of the round (#740). A speculation on
+  speculation on the same lock, its next write to a field it read in the speculation, or the end
+  of the round (#740). A write to an object the speculation has not read, such as copying the
+  fields into a result holder before `validate`, leaves it open (#1498). A speculation on
   a second lock nests inside the first instead of closing it, and reads it validates are judged
   by the enclosing one's `validate` as well (#823). A lock acquired only inside unwoven
   code still needs `AsyncTestContext.holdingLock(...)`. The same monitor entry also tells

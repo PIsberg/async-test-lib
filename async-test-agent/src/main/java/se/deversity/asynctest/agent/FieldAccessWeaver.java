@@ -774,7 +774,8 @@ final class FieldAccessWeaver {
 
         /**
          * Whether a {@code MONITORENTER} has been visited in this method, so a plain reference
-         * load from here on may be made under a monitor and gets the guarded-load call (#1247).
+         * load from here on may be made under a monitor and gets the guarded-load call (#1247), and
+         * a reference array element store or load the guarded-element calls (#1596).
          * Instruction order, not control flow: a load a loop branches back to from inside a block
          * is missed, which loses an edge and never adds one.
          */
@@ -961,6 +962,30 @@ final class FieldAccessWeaver {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                         "(Ljava/lang/Object;)V", false);
             }
+            boolean guardedElement = weaveFieldInstructions && (methodSynchronized || monitorEnteredInThisMethod);
+            if (opcode == Opcodes.AASTORE && guardedElement) {
+                // The release half of a hand-off through an array slot under a monitor (#1596):
+                // array, index, value -> array, index, array, value, which the hook consumes and
+                // gives the value back, so the store finds what it would have.
+                super.visitInsn(Opcodes.DUP_X2);   // a, i, v -> v, a, i, v
+                super.visitInsn(Opcodes.POP);      //         -> v, a, i
+                super.visitInsn(Opcodes.DUP2_X1);  //         -> a, i, v, a, i
+                super.visitInsn(Opcodes.POP);      //         -> a, i, v, a
+                super.visitInsn(Opcodes.SWAP);     //         -> a, i, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementStore",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
+            } else if (opcode == Opcodes.AALOAD && guardedElement) {
+                // The acquire half: array, index -> array, value, with a copy of the array under
+                // the load for the call after it, which leaves the value as the load left it.
+                super.visitInsn(Opcodes.SWAP);     // a, i -> i, a
+                super.visitInsn(Opcodes.DUP_X1);   //      -> a, i, a
+                super.visitInsn(Opcodes.SWAP);     //      -> a, a, i
+                super.visitInsn(Opcodes.AALOAD);   //      -> a, v
+                super.visitInsn(Opcodes.DUP_X1);   //      -> v, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementLoad",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                return;
+            }
             if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN && methodMonitorLoadable()) {
                 // The release half of visitCode's entry: the monitor, then a call consuming it,
                 // above the value being returned, which the return then finds where it was.
@@ -1077,16 +1102,18 @@ final class FieldAccessWeaver {
             String boundField = noteAtomicBinding(name);
             String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
                     : null;
-            if (AtomicStoreTaintAnalysis.isAtomicStore(owner, name, descriptor)) {
+            boolean unrelatedTwin = false;
+            if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
                 boolean derived = atomicStores >= storeVerdicts.size()
                         || storeVerdicts.get(atomicStores);
                 atomicStores++;
                 // A store whose value was never built from a read cannot lose an update that read
                 // would have guarded, so it takes the twin hook that reports it as an update with no
-                // read before it instead (#1187). Each store form has a twin named by appending
+                // read before it instead (#1187). So does an arithmetic update no read of its method
+                // decides (#1611). Each store and update form has a twin named by appending
                 // "Unrelated" to its hook; TelemetryRegistry defines one for every form listed here.
                 if (!derived && hook != null) {
-                    hook = hook + "Unrelated";
+                    unrelatedTwin = true;
                 }
             }
             String slotHook = weaveFieldInstructions && hook == null
@@ -1110,7 +1137,9 @@ final class FieldAccessWeaver {
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
+                // The twin takes the hook's own descriptor, which is derived from the hook's name.
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                        unrelatedTwin ? hook + "Unrelated" : hook,
                         spinLockHookDescriptor(owner, hook, descriptor), false);
                 dropResultOfVoidCallSite(owner, hook, descriptor);
             } else if (slotHook != null) {

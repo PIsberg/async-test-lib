@@ -120,7 +120,7 @@ class JUnitXmlReportListenerTest {
     }
 
     @Test
-    void flush_xmlEscapesSpecialChars() throws IOException {
+    void flush_xmlEscapesSpecialChars() throws Exception {
         JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
         listener.onStructuredReport("Detector<A>&B\"", IssueSeverity.HIGH, "Normal report content");
 
@@ -129,6 +129,15 @@ class JUnitXmlReportListenerTest {
 
         assertTrue(xml.contains("Detector&lt;A&gt;&amp;B&quot;"),
             "Special characters in detector name should be XML-escaped");
+        // Parsed the way a CI dashboard reads it, the message holds the name verbatim: escaped
+        // once, not twice (#1587).
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        Document doc = dbf.newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        String message = ((org.w3c.dom.Element) doc.getElementsByTagName("failure").item(0))
+                .getAttribute("message");
+        assertTrue(message.contains("Detector<A>&B\""), "parsed failure message: " + message);
     }
 
     @Test
@@ -194,5 +203,84 @@ class JUnitXmlReportListenerTest {
 
         assertTrue(xml.contains("[CRITICAL]"),
             "Severity should appear in the failure message attribute");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1577: a coloured severity marker and a control character in a report still parse")
+    void flush_reportWithAnsiMarkerAndControlChars_isWellFormed() throws Exception {
+        JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
+        char bell = (char) 7;
+        String report = IssueSeverity.HIGH.format() + ": Potential race conditions detected on thread 'w"
+                + bell + "rker'";
+        listener.onStructuredReport("RaceConditionDetector", IssueSeverity.HIGH, report);
+
+        String xml = Files.readString(listener.flush(), StandardCharsets.UTF_8);
+        assertFalse(xml.indexOf((char) 27) >= 0, "the ANSI escape must not reach the file");
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+        String text = doc.getElementsByTagName("failure").item(0).getTextContent();
+        assertTrue(text.contains("HIGH") && text.contains("Potential race conditions detected"), text);
+        assertTrue(text.contains(new String(Character.toChars(0x1F7E0))),
+                "a character outside the BMP is legal XML and is kept: " + text);
+        assertFalse(text.indexOf(bell) >= 0, "a control character is replaced, not written: " + text);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1577: a control character in a detector name, an attribute, still parses")
+    void flush_controlCharInDetectorName_isWellFormed() throws Exception {
+        JUnitXmlReportListener listener = new JUnitXmlReportListener(tempDir.toString(), false);
+        listener.onStructuredReport("Custom" + (char) 27 + "Detector", IssueSeverity.MEDIUM, "found");
+
+        String xml = Files.readString(listener.flush(), StandardCharsets.UTF_8);
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        assertTrue(doc.getElementsByTagName("testcase").item(0).getAttributes()
+                .getNamedItem("name").getNodeValue().startsWith("Custom"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: two listeners for one file write one report holding every finding once")
+    void twoListenersForOneFileShareOneReport() throws Exception {
+        // As two test classes each registering one in @BeforeAll: the first sees every finding, the
+        // second only those after it was registered, and a finding delivered to both is one finding.
+        JUnitXmlReportListener first = new JUnitXmlReportListener(tempDir.toString(), false);
+        first.onStructuredReport("RaceConditionDetector", IssueSeverity.HIGH, "race on counter");
+        first.onStructuredReport("SharedCollectionDetector", IssueSeverity.HIGH, "shared list");
+        JUnitXmlReportListener second = new JUnitXmlReportListener(tempDir.toString(), false);
+        first.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+        second.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+
+        Path written = first.flush();
+        assertNotNull(written);
+        assertNull(second.flush(), "the file is written once, for every listener that shares it");
+
+        Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(written.toFile());
+        assertEquals(3, doc.getElementsByTagName("testcase").getLength(),
+                "every finding of the JVM, the one delivered to both listeners written once");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: one listener handed the same finding twice keeps both")
+    void aRepeatedFindingToOneListenerIsKept() throws Exception {
+        JUnitXmlReportListener only = new JUnitXmlReportListener(tempDir.toString(), false);
+        only.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+        only.onStructuredReport("SharedRandomDetector", IssueSeverity.MEDIUM, "shared random");
+
+        assertEquals(2, only.getFindingCount(), "two runs that found the same thing are two findings");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1581: listeners for different directories keep separate reports")
+    void listenersForDifferentFilesStayApart() throws Exception {
+        JUnitXmlReportListener a = new JUnitXmlReportListener(tempDir.resolve("a").toString(), false);
+        JUnitXmlReportListener b = new JUnitXmlReportListener(tempDir.resolve("b").toString(), false);
+        a.onStructuredReport("DetectorA", IssueSeverity.HIGH, "a");
+        b.onStructuredReport("DetectorB", IssueSeverity.HIGH, "b");
+
+        assertEquals(1, a.getFindingCount());
+        assertEquals(1, b.getFindingCount());
+        assertNotNull(a.flush());
+        assertNotNull(b.flush(), "a different file has a sink of its own");
     }
 }

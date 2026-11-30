@@ -247,8 +247,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      * update of its own between, it is the act half of {@code if (n.get() < LIMIT)
      * n.incrementAndGet()}, which the update cannot make atomic: so it is reported when another
      * thread's update of the atomic landed between the read and this one, which is the interleaving
-     * that over-admits, and when no lock was held from the read through this update. The agent cannot
-     * see whether the update depended on the read, so a read the code ignored matches too.
+     * that over-admits, and when no lock was held from the read through this update. The agent
+     * cannot see values, so it judges the update's method instead: an update in a method where no
+     * branch tests an atomic read is woven as a swap and never reaches here (#1611), and any other
+     * update matches the read even when the code ignored it.
      *
      * @param atomic the atomic the call site updated, tracked by identity
      * @since 1.14.3

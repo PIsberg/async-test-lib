@@ -30,9 +30,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AgentSynchronizedIterationHooksTest {
 
+    private static AsyncTestContext context;
+
     private static void installed() {
-        AsyncTestContext.install(
-                new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        AsyncTestContext.install(context);
+    }
+
+    /**
+     * Runs {@code call} on another thread inside the same run, so the wrapper is not confined to
+     * the test's thread: a lock-free iteration is reported only then (#1608).
+     */
+    private static void onAnotherThread(Runnable call) {
+        AsyncTestContext run = context;
+        Thread other = new Thread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                call.run();
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+        other.start();
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private static SynchronizedCollectionIterationDetector.SynchronizedCollectionIterationReport report() {
@@ -47,6 +72,7 @@ class AgentSynchronizedIterationHooksTest {
             List<Object> list = Collections.synchronizedList(new ArrayList<>(List.of("a", "b")));
             Iterator<Object> it = AgentCollectionHooks.iterableIterator(list);
             assertTrue(it.hasNext(), "the hook returns the wrapper's own iterator");
+            onAnotherThread(() -> AgentCollectionHooks.collectionAdd(list, "c"));
 
             assertTrue(report().hasIssues(),
                     "the list's javadoc requires synchronized (list) around iteration: " + report());
@@ -78,6 +104,7 @@ class AgentSynchronizedIterationHooksTest {
         try {
             List<Object> list = Collections.synchronizedList(new ArrayList<>(List.of("a", "b")));
             assertEquals(2, AgentCollectionHooks.collectionStream(list).count());
+            onAnotherThread(() -> AgentCollectionHooks.collectionAdd(list, "c"));
 
             assertTrue(report().hasIssues(),
                     "a stream walks the backing list unguarded exactly as an iterator does");
@@ -95,6 +122,7 @@ class AgentSynchronizedIterationHooksTest {
             @SuppressWarnings("unchecked")
             Iterable<Object> entries = (Iterable<Object>) (Iterable<?>) AgentCollectionHooks.mapEntrySet(map);
             AgentCollectionHooks.iterableIterator(entries).next();
+            onAnotherThread(() -> AgentCollectionHooks.mapPut(map, "k2", "v2"));
 
             assertTrue(report().hasIssues(),
                     "a view iterates under the map's monitor, which was not held: " + report());
@@ -135,6 +163,69 @@ class AgentSynchronizedIterationHooksTest {
                     "a plain list is not a wrapper, and a synchronized set the run did not see "
                             + "come out of a map could be a view guarded by a map's monitor, so "
                             + "judging it against its own would report correct code: " + report());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("#1608: a synchronizedList only this thread used is not reported when iterated without its lock")
+    void confinedListIterationIsSilent() {
+        installed();
+        try {
+            List<Object> mine = Collections.synchronizedList(new ArrayList<>());
+            AgentCollectionHooks.collectionAdd(mine, "a");
+            AgentCollectionHooks.iterableIterator(mine).next();
+            assertFalse(report().hasIssues(), "nothing else could have modified it: " + report());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("#1608: a synchronizedMap view only this thread used is not reported when iterated without the map's lock")
+    void confinedMapViewIterationIsSilent() {
+        installed();
+        try {
+            Map<Object, Object> mine = Collections.synchronizedMap(new HashMap<>());
+            AgentCollectionHooks.mapPut(mine, "k", "v");
+            @SuppressWarnings("unchecked")
+            Iterable<Object> entries = (Iterable<Object>) (Iterable<?>) AgentCollectionHooks.mapEntrySet(mine);
+            AgentCollectionHooks.iterableIterator(entries).next();
+            assertFalse(report().hasIssues(), "the map never left this thread: " + report());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("#1608: another thread writing the map a view iterates without its lock is reported")
+    void anotherThreadWritingTheViewsMapIsReported() {
+        installed();
+        try {
+            Map<Object, Object> shared = Collections.synchronizedMap(new HashMap<>(Map.of("k", "v")));
+            @SuppressWarnings("unchecked")
+            Iterable<Object> keys = (Iterable<Object>) (Iterable<?>) AgentCollectionHooks.mapKeySet(shared);
+            AgentCollectionHooks.iterableIterator(keys).next();
+            onAnotherThread(() -> AgentCollectionHooks.mapPut(shared, "k2", "v2"));
+            assertTrue(report().hasIssues(), "the map's writer makes the view's iteration a race: " + report());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("#1632: a writer that used the map only before the view was first walked still counts")
+    void aWriterSeenOnlyBeforeTheFirstIterationCounts() {
+        installed();
+        try {
+            Map<Object, Object> shared = Collections.synchronizedMap(new HashMap<>(Map.of("k", "v")));
+            onAnotherThread(() -> AgentCollectionHooks.mapPut(shared, "k2", "v2"));
+            @SuppressWarnings("unchecked")
+            Iterable<Object> keys = (Iterable<Object>) (Iterable<?>) AgentCollectionHooks.mapKeySet(shared);
+            AgentCollectionHooks.iterableIterator(keys).next();
+            assertTrue(report().hasIssues(),
+                    "the other thread wrote the map before this one walked its view without the lock: " + report());
         } finally {
             AsyncTestContext.uninstall();
         }

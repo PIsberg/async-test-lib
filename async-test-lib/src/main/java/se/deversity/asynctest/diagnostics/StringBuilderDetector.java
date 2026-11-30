@@ -111,6 +111,16 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
     }
 
     /**
+     * A collected builder that one thread wrote and nothing went wrong on has nothing to report but
+     * an activity line, so its state is let go and only counted (#1595). A body that builds strings
+     * in a loop made one state per builder, kept to the end of the run.
+     */
+    @Override
+    boolean keepsAfterCollection(BuilderState state) {
+        return state.sharedRound.get() != null || state.errorCount.get() > 0 || state.mutatingThreads.size() > 1;
+    }
+
+    /**
      * Register a {@code StringBuilder} for monitoring.
      *
      * @param builder the StringBuilder to monitor
@@ -326,6 +336,12 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
      */
     public StringBuilderReport analyze() {
         StringBuilderReport report = new StringBuilderReport();
+        long released = releasedStates();
+        if (released > 0) {
+            report.totalBuilders += (int) Math.min(Integer.MAX_VALUE, released);
+            report.builderActivity.add(String.format(
+                    "%d builder(s) used by one thread each and since collected: not listed", released));
+        }
 
         for (BuilderState state : states()) {
             int mutators = state.mutatingThreads.size();

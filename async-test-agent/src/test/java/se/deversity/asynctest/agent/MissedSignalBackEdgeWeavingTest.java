@@ -44,6 +44,9 @@ class MissedSignalBackEdgeWeavingTest {
 
     private static Map<String, Integer> marksByMethod;
 
+    /** How many wait-returned calls each method got, after the waits a marked loop encloses (#1555). */
+    private static Map<String, Integer> returnsByMethod;
+
     @BeforeAll
     static void weaveTheShapes() {
         byte[] woven = new ByteBuddy()
@@ -53,11 +56,13 @@ class MissedSignalBackEdgeWeavingTest {
                 .getBytes();
 
         Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, Integer> returns = new LinkedHashMap<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
                 counts.putIfAbsent(name, 0);
+                returns.putIfAbsent(name, 0);
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String method,
@@ -66,11 +71,16 @@ class MissedSignalBackEdgeWeavingTest {
                                 && "loopBackEdge".equals(method) && "()V".equals(desc)) {
                             counts.merge(name, 1, Integer::sum);
                         }
+                        if (opcode == Opcodes.INVOKESTATIC
+                                && "loopWaitReturned".equals(method) && "()V".equals(desc)) {
+                            returns.merge(name, 1, Integer::sum);
+                        }
                     }
                 };
             }
         }, ClassReader.SKIP_FRAMES);
         marksByMethod = counts;
+        returnsByMethod = returns;
     }
 
     @Test
@@ -80,11 +90,37 @@ class MissedSignalBackEdgeWeavingTest {
                 "while (!ready) { ...; wait(); } is the shape a correct wait belongs in: its "
                         + "back-edge is the goto that closes the loop, and the predicate is read "
                         + "before the wait. Marks were " + marksByMethod);
+        assertEquals(1, marksByMethod.get("deadlineLoop"),
+                "while (!ready) { wait(t); if (late) return; } closes with the deadline test, a "
+                        + "conditional jump back to the head, and reads ready before it waits (#1551). "
+                        + "Marks were " + marksByMethod);
         assertEquals(1, marksByMethod.get("crossMethodLoop"),
                 "the loop is here and the wait is in awaitOnce, which is declared afterwards. "
                         + "Recognising it is the whole reason the monitor wrapper buffers a class "
                         + "before emitting it; a single pass marks nothing. Marks were "
                         + marksByMethod);
+    }
+
+    @Test
+    @DisplayName("a do/while behind an entry guard on its own predicate is marked (#1605)")
+    void guardedDoWhilesAreMarked() {
+        for (String guarded : new String[] {"guardedDoWhile", "guardedDoWhileCatchingTheInterrupt",
+                "wrappedDoWhile", "nullGuardedDoWhile", "wrappedNullDoWhile", "wrappedNonNullDoWhile"}) {
+            assertEquals(1, marksByMethod.get(guarded), guarded + " reads the predicate before it "
+                    + "first waits, in the guard in front of the loop, and again on every wakeup: "
+                    + "cache2k's Entry.waitForProcessing is this shape. Marks were " + marksByMethod);
+        }
+    }
+
+    @Test
+    @DisplayName("an if in front of a do/while that does not guard its predicate is not marked (#1605)")
+    void unrelatedGuardsDoNotMark() {
+        assertEquals(0, marksByMethod.get("unrelatedIfThenDoWhile"),
+                "the if in front falls into the loop whichever way it goes, so the wait still "
+                        + "comes before any read of ready. Marks were " + marksByMethod);
+        assertEquals(0, marksByMethod.get("otherGuardThenDoWhile"),
+                "the guard returns on bail, not on ready, so it says nothing about the predicate "
+                        + "the loop waits for. Marks were " + marksByMethod);
     }
 
     @Test
@@ -118,5 +154,22 @@ class MissedSignalBackEdgeWeavingTest {
         assertEquals(0, marksByMethod.get("awaitOnce"),
                 "the helper holds the wait and no loop; the mark belongs to its caller. Marks "
                         + "were " + marksByMethod);
+    }
+
+    @Test
+    @DisplayName("a wait a marked loop encloses confirms itself on return, so an exit past the goto counts (#1555)")
+    void enclosedWaitsAreConfirmedOnReturn() {
+        assertEquals(1, returnsByMethod.get("deadlineLoopWithMoreBody"),
+                "while (!ready) { wait(t); if (late) return; work(); } leaves by the return past the "
+                        + "goto that closes the loop: the wait must confirm itself as it returns. "
+                        + "Returns were " + returnsByMethod);
+        assertEquals(1, returnsByMethod.get("whileLoop"), "every marked loop's wait gets one: " + returnsByMethod);
+        assertEquals(1, returnsByMethod.get("crossMethodLoop"),
+                "so does a call into a waiting helper a marked loop encloses: " + returnsByMethod);
+        for (String unmarked : new String[] {"doWhileLoop", "doWhileAlwaysWaits", "continueLoop",
+                "endlessWait", "breakThenDoWhile", "ifGuarded", "awaitOnce"}) {
+            assertEquals(0, returnsByMethod.get(unmarked),
+                    unmarked + " is not a marked loop, so its wait must not confirm itself: " + returnsByMethod);
+        }
     }
 }

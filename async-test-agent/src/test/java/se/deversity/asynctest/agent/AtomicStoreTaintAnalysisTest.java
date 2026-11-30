@@ -52,6 +52,59 @@ class AtomicStoreTaintAnalysisTest {
         }
     }
 
+    private static List<AtomicStoreTaintAnalysis.StoreVerdict> updatesIn(String method) throws IOException {
+        return AtomicStoreTaintAnalysis.analyze(classBytes("com/example/agentfixture/SequenceNumberPoolBean"))
+                .stream().filter(v -> v.method().startsWith(method + "(")).toList();
+    }
+
+    @Test
+    void anIncrementOnEveryPathOfAMethodThatBranchesOnNoReadIsNotDerived() throws IOException {
+        var updates = updatesIn("release");
+
+        assertEquals(2, updates.size(), "incrementAndGet and getAndIncrement in release: " + updates);
+        for (var update : updates) {
+            assertFalse(update.derived(),
+                    "a change counter bumped on every path carries nothing from an earlier read (#1611)");
+        }
+    }
+
+    private static List<AtomicStoreTaintAnalysis.StoreVerdict> fieldUpdatesIn(String method) throws IOException {
+        return AtomicStoreTaintAnalysis.analyze(classBytes("com/example/agentfixture/UpdatedSequenceNumberBean"))
+                .stream().filter(v -> v.method().startsWith(method + "(")).toList();
+    }
+
+    @Test
+    void anUpdaterOrHandleIncrementNoReadDecidesIsNotDerived() throws IOException {
+        var updates = fieldUpdatesIn("release");
+
+        assertEquals(3, updates.size(), "the long updater, int updater and VarHandle bumps in release: " + updates);
+        for (var update : updates) {
+            assertFalse(update.derived(), "a bump on every path carries nothing from an earlier read (#1654)");
+        }
+    }
+
+    @Test
+    void anUpdaterOrHandleIncrementAReadDecidesIsDerived() throws IOException {
+        assertTrue(fieldUpdatesIn("admit").get(0).derived(), "an updater get decides the increment");
+        assertTrue(fieldUpdatesIn("admitThroughTheHandle").get(0).derived(),
+                "a VarHandle getVolatile decides the getAndAdd");
+    }
+
+    @Test
+    void anIncrementAReadDecidesIsDerived() throws IOException {
+        assertEquals(1, updatesIn("admit").size());
+        assertTrue(updatesIn("admit").get(0).derived(),
+                "if (n.get() < LIMIT) n.incrementAndGet() is the #1249 check-then-act");
+        assertTrue(updatesIn("admitOnIntValue").get(0).derived(),
+                "intValue is a read too (#1317), so a check on it decides the update");
+    }
+
+    @Test
+    void anIncrementAHelpersReadDecidesIsDerived() throws IOException {
+        assertTrue(updatesIn("admitThroughAHelper").get(0).derived(),
+                "belowLimit returns a constant from a branch on the read, so its result carries the read");
+    }
+
     @Test
     void aStoreBuiltFromTheReadIsDerived() throws IOException {
         var verdicts = AtomicStoreTaintAnalysis.analyze(

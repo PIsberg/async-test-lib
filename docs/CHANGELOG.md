@@ -7,7 +7,153 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Kotlin `Mutex.tryLock` in a non-suspend helper names its coroutine (#1236).** The agent names
+  the coroutine behind a `tryLock` from the continuation of the function the call is written in,
+  and an ordinary function a coroutine calls has none, so `fun takeIfFree(m: Mutex) = m.tryLock()`
+  followed by a relock of the same mutex by that coroutine hung with nothing reported. With
+  `fields=true`, `AgentCoroutineHooks.coroutineStep` (which runs every coroutine step) now also marks
+  the running continuation on the thread, and the `tryLock` and `select` watches fall back on it when
+  the call site has none. `KotlinMutexReentrancyAfterHelperTryLockTest` in
+  `consumer-fixture-langs/kotlin` pins both directions in its `coroutine-fields` execution: the
+  relock after a helper's `tryLock` is reported (silent before), and a lock after the helper's
+  `tryLock` was released is not. Without `fields=true` nothing changes.
+
+- **A parallel pipeline ended by `spliterator()` lends its lambdas the run (#1240).** Its lambdas ran
+  on the common pool's workers unattributed, so a race inside them was dropped. The four woven
+  `spliterator()` forms now return a spliterator whose `tryAdvance`, `forEachRemaining` and
+  `trySplit`, and those of every split, lend the woven stages a fresh operation and join it, as
+  `iterator()` does since #1172; the action is ordered after the helpers before each element reaches
+  it, since it runs inside the call. A split's traversal may run on another thread, and two at once
+  would share one lent operation that orders the helpers after only the first caller, so while
+  calls on one pipeline overlap the stages are lent to nobody: a miss, never a false race. Four new
+  `AgentParallelStreamHooksTest` tests (two failed before the action joined and `trySplit` lent).
+
+- **A `java.util.Timer` task's accesses are attributed to the run that scheduled it (#1351).** A
+  timer runs its tasks on a thread the JDK starts in the `Timer` constructor, which no woven call
+  hands a task to, so the thread's accesses were dropped and shared state a timer task updates
+  with no lock drew no finding (two misses in the probe batch of #1348). A task cannot be wrapped
+  the way an executor's is, so the six woven `Timer.schedule` and `scheduleAtFixedRate` forms
+  record the task with the scheduler's clock and a task token, and a new `TimerTaskWeaver`
+  brackets the `run()` of each woven `TimerTask` subclass with `timerTaskStarting` and
+  `timerTaskEnded`: on a timer thread, for a recorded task, the thread receives the scheduler's
+  clock and is attributed to its run until the task returns; a periodic task publishes a fresh
+  token for its next run. A `run()` called anywhere else changes nothing. A task class outside
+  `includes=` is not woven and stays unattributed. `TimerTaskWeavingEndToEndTest` pins both
+  directions (one worker and a timer task bumping a counter: reported unguarded, silent under one
+  lock), `TimerTaskHooksTest` the hooks, `TimerTaskWeaverTest` the woven shape.
+
+- **A check, then a `poll()` used without a null test, is reported like a check then `remove()`
+  (#1278).** `if (!queue.isEmpty()) queue.poll().run();` relies on the check as `remove()` does:
+  when another consumer takes between the two, it uses a job its check never saw, or dereferences
+  `null` on the last one. Every woven `poll` after a check was treated as the safe take. The agent
+  now reads each class's bytes for its `poll()` calls (`QueuePollAnalysis`): a result that is
+  dereferenced and never reaches a null test, a comparison, an `instanceof`, a call argument, a
+  return or a store takes a new `Unchecked` twin of the hook (`queuePollUnchecked` for a
+  `Queue`-typed call site, `pollUnchecked` for a `BlockingQueue`-typed one), which
+  `BlockingQueueDetector` judges as `isEmpty-then-poll`. Every doubt reads as checked, so the
+  documented fix stays silent. `UncheckedPollWeavingEndToEndTest` pins both directions through
+  both weaver tables, `QueuePollAnalysisTest` the shapes, and the corpus idiom pair
+  `idiom_takeOneJob_isEmptyThenCheckedPoll` / `isEmptyThenUncheckedPoll` the same in the lane.
+
+- **A happens-before clock comparison no longer binary-searches per thread (#1643).**
+  `HappensBefore.Stamp.covers`, which every release and acquire runs through `join`, looked up each
+  of the other stamp's threads with a binary search. Both thread arrays are sorted, so it now walks
+  them together once. Same-machine A/B on the H2 2.5.252 probe: the clock frames (`covers`,
+  `binarySearch0`, `join`) fell from 2,075 JFR samples (41.7%) to 267 (5.6%). The commons-pool2
+  lease probe went from 4.28 s and 4.23 s to 3.41 s and 3.27 s. The H2 probe's wall time stayed at
+  about 21.5 s, because it is now bound by `TelemetryEventBuffer.publish` waiting on a full buffer
+  (#1658). `HappensBeforeTest` checks `covers` against a per-thread comparison on 20,000 random
+  stamp pairs.
+
+- **The same holds for a counter in a field bumped through an updater or a `VarHandle` (#1654).**
+  #1611's rule now also judges the increments, decrements and adds of an
+  `AtomicIntegerFieldUpdater` and an `AtomicLongFieldUpdater`, and an `int` or `long` instance-field
+  `VarHandle` `getAndAdd` in each ordering, which have fed the check-then-update rule since #1275:
+  one no read of its method decides takes an `...Unrelated` twin that ends the thread's read of the
+  field as a swap and then runs the hook it twins. An updater `get` and a `VarHandle` read now count
+  as reads in the taint pass. The atomic arrays never fed this rule, so nothing changes for them.
+  `AtomicUpdateVerdictsWeavingTest` reads both directions off woven bytes, and
+  `SequenceNumberIncrementWeavingEndToEndTest` now also bumps the counters through two updaters and a
+  `VarHandle` (reported before, silent now).
+
+- **An increment no read decides is not the act half of a check-then-act (#1611).** HttpCore 5.5's
+  `LaxConnPool` reads its `releaseSeqNum` in `lease` to notice a release that raced it, and bumps it
+  with `incrementAndGet()` on every path of `release`. The woven rule of #1249 paired every lease's
+  read with the same thread's next bump, so the pool drew hundreds of check-then-update sequences at
+  `HIGH`. The agent's taint pass over each class's bytes (#1187) now also judges the arithmetic
+  updates on `AtomicInteger` and `AtomicLong` (`incrementAndGet`, `getAndIncrement`, the
+  decrements, `addAndGet`, `getAndAdd`): one in a method where no conditional jump or switch tests a
+  value an atomic read reached takes a new `...Unrelated` twin hook in `TelemetryRegistry`, which ends
+  the thread's pending read as a swap does. A read that decides a branch keeps the old hook, also
+  through a helper of the same class that no subclass can replace, whose result now counts as built
+  from a read when a read decides one of its branches; `intValue` and `longValue` now count as reads,
+  as the weaver already recorded them (#1317). A check made in a caller's frame is not seen, so an
+  update it decides no longer fires (#1653). `SequenceNumberIncrementWeavingEndToEndTest` pins the HttpCore shape (reported
+  before), `AtomicUpdateVerdictsWeavingTest` and `AtomicStoreTaintAnalysisTest` both directions,
+  and the corpus row `idiom_boundedAdmission_checkThenIncrement` keeps firing.
+
+- **A thread that used a synchronized wrapper before its first iteration counts (#1632).** Since
+  #1608 an unguarded iteration is reported only when a second thread was seen using the wrapper or
+  the map its view locks, but the detector learned about threads only once it tracked the wrapper,
+  at its first iteration, check or add. A writer that filled the map earlier in the same one-round
+  run was missed, and the iteration read as one thread's. The first two threads to use an
+  untracked wrapper or `Hashtable` are now remembered, weakly and for at most 4,096 objects, and
+  count once the wrapper is tracked. `AgentSynchronizedIterationHooksTest` pins the case (silent
+  before); the confined cases stay silent.
+
+- **A `do`/`while` wait behind an entry guard is a predicate loop (#1605).** cache2k 2.6.1.Final's
+  `Entry.waitForProcessing` returns when the entry is not processing and then waits in
+  `do { wait(); } while (isProcessing())`, reading the predicate before the first wait and after
+  every wakeup. The agent marks a `do`/`while` only when an exit test stands between its head and
+  the wait (#707, #1551), so this drew a `SpuriousWakeupDetector` FACT at HIGH naming every worker.
+  `CollectionAccessWeaver` now also marks a conditional back-edge when the conditional jump right in
+  front of the loop is a guard on the loop's own predicate: it lands on the loop, through
+  straight-line code only, on the same condition the back-edge repeats, with a return or throw on
+  the path that falls through it (`if (ready) return;`), or it jumps past the whole loop on the
+  opposite condition (`if (!ready) { do ... }`). An `if` that falls into the loop either way, a
+  guard on another condition, and the unguarded `do`/`while` (#707) stay unmarked and reported.
+  `SpuriousWakeupDetector`'s message also names five threads and counts the rest: 1,500 virtual
+  workers made one 35,000-character line; the structured finding keeps them all.
+  `MissedSignalBackEdgeWeavingTest` pins the three guarded shapes marked, red before, and both
+  unguarded twins unmarked; `SpuriousWakeupDetectorTest` pins the cap.
+
+- **A memoizing cache filled on a miss is a prompt, not a verdict (#1604).** With
+  `collections=true`, `NonAtomicConcurrentMapUpdateDetector` graded every woven `get`-then-`put` or
+  `containsKey`-then-`put` race VERDICT at HIGH ("concurrent callers lose updates"), and the probe
+  hunt drew it on plain miss-only caches in 7 clean libraries (Commons JEXL, Joda-Time, XStream,
+  fastjson2, EventBus, Hystrix, Commons Logging): `v = cache.get(k); if (v == null) { v =
+  compute(k); cache.put(k, v); }`, where the race costs a second computation of an equal value. A
+  round whose every pair followed a check that found the key absent, and whose callers all put
+  equal values (`Objects.equals`, so a recomputed `Boolean` or `String` counts), is now graded
+  PROMPT with wording that names both readings: harmless memoization, or work the check decided
+  done twice, which the agent cannot see. Callers each putting their own unequal instance (two
+  sessions for one user), a `get` that found a value and put one derived from it, and a
+  hand-recorded `recordCheckThenAct` stay VERDICT. The finding still reports, so `failOn` at the
+  default `minTrust` still fails on it; `minTrust = VERDICT` now passes it.
+  `NonAtomicConcurrentMapUpdateDetectorTest` pins both miss shapes at PROMPT, red before, and the
+  unequal-instance, read-modify-write, mixed and hand-recorded rounds at VERDICT;
+  `AgentMapCheckThenActHooksTest` still holds its keyed VERDICT.
+
+- **`SharedIteratorDetector` no longer reports an iterator written to be shared (#1602).** Vert.x
+  5.2.3's `ConcurrentCyclicSequence` is an `Iterator` whose `next()` advances a final
+  `AtomicInteger` over a final array, documented as safe to advance from several threads without
+  locking, and `EventBusImpl` drives it on every send; with `collections=true` that was a VERDICT
+  at HIGH and failed `failOn = HIGH`. An iterator class outside the JDK with an atomic or volatile
+  instance field, and no instance field that is neither final nor volatile, is now excused. A JDK
+  iterator is always judged, and so is a custom one with a plain cursor, or with no atomic or
+  volatile field at all (a cursor in a final `int[]`). `SharedIteratorDetectorTest` pins the
+  atomic and the volatile shapes silent, red before, and the plain, the array and three JDK
+  iterators firing.
+
 ### Documentation
+
+- **The famous-OSS probe hunt now lives in the repository, under `async-findings/`.** Its 25 reports
+  (the results index and one report per signal) and the 104 probe builds' own POMs and sources
+  were in a directory outside the repo, so the issues filed from it (#1576 onwards) cited paths
+  nobody else could open. Run logs, downloaded third-party sources and the patched third-party
+  classes the `-fix` probes compile stay local, as `async-findings/README.md` explains.
 
 - **`arrays=true` stays a separate opt-in, now with its measured cost (#1263).** An array-heavy body
   (800,000 element accesses a run) took about 340 ms with `fields=true` and about 845 ms with
@@ -16,6 +162,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/agent/attaching.md` records the numbers and why `fields=true` does not imply it.
 
 ### Maintenance
+
+- **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
+  code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
+  probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
+  `tools/generate-architecture-diagrams.sh` then redrew `modules-diagram.svg` as those libraries'
+  modules, a 1,394-line diff. The script now copies the tracked and untracked-but-not-ignored
+  `pom.xml`, Gradle and `module-info.java` files to a temporary directory and draws from there.
+  Checked with a fake ignored `module-info.java`: the old command drew only that module, the
+  script now keeps the committed structure (`tools/diagram-structure.sh`, no difference).
+
+- **The Test Suite and Build Maven Project jobs cache their Maven dependencies under a key of their
+  own (#1570).** They restored setup-java's shared `cache: maven` entry, one per OS and pom hash,
+  saved once by whichever job missed first: on 2026-11-24 a light job saved it, 42 MB against 167 to
+  699 MB for the full builds that already have keys of their own. The plugins only a full build runs
+  were in no restored entry, so every leg fetched `cyclonedx-maven-plugin` from Central at once and
+  a 429 failed five legs in two days, through #1558's six retries. They now restore
+  `maven-<os>-tests-`, saved by a Test Suite leg after its full install, with the coverage leg's
+  JaCoCo kept in an entry of its own, as consumer-fixture (#890) and junit-compat (#1405) do.
+  `WorkflowMavenCacheTest` fails if either job goes back to the shared entry.
+
+- **`LockLeakDetector` times a thread's holds again after a release it never saw (#1511).** It
+  times a hold from the outermost acquire to the release that brings the thread's depth back to
+  zero (#1505), so one acquire whose release was not recorded left the depth at 1 for good and none
+  of that thread's later holds of the lock was timed: a long hold drew no finding. At a recorded
+  acquire, a `ReentrantLock` whose hold count is 1 now starts a fresh hold whatever the recorded
+  depth; a real re-entry counts 2 and stays one hold. `LockLeakDetectorTest` read "max hold: 0ms"
+  for a 300 ms hold after such a release before the change, and a nested hold still times as one.
+
+- **The two other ways an enumerated scenario's run fails have tests of their own (#1512).**
+  #1508 made a scenario whose run throws fail as "failed to run", pinned for an operation that
+  throws. A licence refusal and a timed-out round reached the same catch only by construction.
+  `LinearizabilityScenarioLicenceDenialTest` (`@E2E`, it clears `license.mock.mode` for one
+  enumeration) and `LinearizabilityScenarioTimeoutTest` now pin both; each fails if a run that
+  throws passes again. The probe's ten-second budget is a package-private field per history, so the
+  timeout test runs in about a second.
+
+- **A `get` or `join` on a future that is already done no longer waits for its task under a
+  controlled schedule (#1514).** The task of a future cancelled while queued, or completed by hand,
+  is skipped by its executor, so the woven wait for it lasted the 500 ms stall bound and counted an
+  escape, which ends the seed's exact replay. A done future's wait is now a plain point, and its
+  task, if it has not started, is dropped from the round as a rejected one is. Making it a plain
+  point alone was not enough: the seed then handed the round to the task's slot, which waited the
+  same bound. `HandedTask` claims its start or its abandonment by compare-and-set, so a task the
+  executor runs after all runs outside the round instead of joining a slot that is done.
+  `DoneFutureWaitTest` counts the escapes: 1 before, 0 after, for a cancelled `submit` and a
+  hand-completed `supplyAsync`.
+- **The Test Suite job stops a hung test after 75 minutes, not 360 (#1516).** Neither the job nor
+  its test step set `timeout-minutes`, so a hang would hold a runner for GitHub's default six hours
+  before its log could be read. The step now stops at 75 minutes and the job at 90: the step's
+  normal time is 11 to 30 minutes across the twelve last green runs, and the slowest correct run
+  seen, a starved runner on PR #1515, took 59. `TestSuiteTimeoutTest` pins both bounds between 60
+  and 360 minutes. See [quality-gates/ci-coverage.md](quality-gates/ci-coverage.md).
+
+- **A controlled schedule hands a returned round on while a worker waits at a rendezvous (#1530).**
+  When an interrupt ended a worker's wait in the instant `grant()` picked it, the worker handed the
+  round back but granted it on only if nobody was outside. A peer still waiting at a rendezvous for
+  the others counted as outside, so the ready worker was never granted, never reached the
+  rendezvous, and the waiting one timed out. That path, and `leave()`'s, now hold the grant back only
+  while the workers come back from a rendezvous (`returning`), as every other grant path does since
+  #1495. A new `ControlledScheduleInterruptTest` case, three workers with one outside, stalled on all
+  four aimed seeds before the change (two never ended, two ran 9 s) and passes after it. The
+  `leave()` path has no sequence known to reach it with a worker outside, so it is unpinned.
+
+- **`DetectorAnalysisUnderConcurrentWritesTest` counts reachability in calls, not milliseconds
+  (#1533).** Each detector had a fixed 120 ms window that also paid for starting the three
+  threads, so on a loaded machine whole windows passed before a call was accepted and the floor of
+  100 reached detectors failed with 84, then 24. The window now opens once the threads run, and each
+  writer tries every recording method at least four times however long that takes. With the window
+  set to 0 ms the old harness reached 0 detectors and the new one clears the floor.
+
+- **The corpus quiet-window gate leaves the JVM's finalizer and cleaner threads out (#1546).**
+  `Corpus Eval (Java 21)` went red on 2026-11-27 with 232 events in the window, every one from the
+  `Finalizer` thread: a finalizer ran woven code after the subjects ended, on the garbage
+  collector's schedule, and the gate blamed a subject for leaving something running.
+  `QuietWindowPublishers` now counts what `Finalizer`, `Reference Handler` and `Common-Cleaner`
+  published, recognised by name and by the JVM's own thread group so a subject's thread of the
+  same name still counts, and the gate leaves that out. `corpus.quiet_window` prints it as
+  `jvm_owned=`. `CorpusGatesTest` pins that the real `Finalizer` is recognised and a daemon
+  named "Finalizer" in `main`, or a leaked timer, is not.
+
+- **A 429 from Maven Central is retried six times, under the name each resolver reads (#1548).**
+  Four CI jobs failed on 2026-11-27 in their first minute resolving `cyclonedx-maven-plugin`
+  2.9.3: Central answered 429 Too Many Requests to the parallel matrix, and the restored cache
+  lacked the plugin. `.mvn/maven.config` now sets `retryHandler.count=6`, 105 s of backoff on a
+  429 or 503 instead of 30 s, as `aether.transport.http.*` for resolver 2 (Maven 3.10) and
+  `aether.connector.http.*` for resolver 1.9 (Maven 3.9). Measured against a local server that
+  always answers 429: Maven 3.10.1 made 4 attempts per resource with the old name alone and 7 with
+  the file in place. `MavenTransferRetryTest` pins both lines.
 
 - **The corpus quiet-window gate names the threads that published (#1480).** A trip used to name
   whichever thread was runnable outside platform code, and twice that was Surefire's command reader
@@ -98,6 +332,348 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A SARIF location carries its package path (#1593, part).** Reports print a site with its short
+  class name, so the site parsed back for SARIF had none and its `uri` was the bare file name, which
+  GitHub may not match to a file in the repository. `SiteCapture.Site.render()` now remembers which
+  class each short name it printed came from (at most 4,096 names, and none that two packages
+  share), and the parser restores it. Whether GitHub accepts a result with an empty `locations`
+  array is still to be verified with a real upload. `AsyncTestListenerRegistryTest` pins the
+  restored name (red before) and the ambiguous short name staying short.
+- **The JSON report and the strict-mode assertion carry no ANSI colour codes (#1586).** #1577
+  stripped a severity marker's colour from the JUnit XML file; `JsonReportListener` still kept it in
+  each finding's `report` text, which a dashboard shows as escape noise, and `StrictModeListener`
+  in its `AssertionError` message, which IDE and CI annotation views show raw. Both now strip it
+  with the one helper the XML listener uses. `JsonReportListenerTest` and `StrictModeListenerTest`
+  each check a real coloured marker (red before).
+
+- **A detector name in a JUnit XML failure message is escaped once (#1587).**
+  `JUnitXmlReportListener` escaped the name into the message and then escaped the whole message
+  into the attribute, so `Detector<A>` read `Detector&lt;A&gt;` in a CI dashboard. Only an SPI
+  detector whose name holds `&`, `<`, `>` or `"` showed it. `JUnitXmlReportListenerTest` now
+  parses the file and checks the message holds the name verbatim (red before).
+
+- **A field managed by an atomic updater or a `VarHandle` is forgotten once, not on every access
+  (#1630).** The H2 2.5.252 probe ran about 330 ms per body under the agent and did not finish its
+  200 rounds in 300 s. JFR put 73% of the samples in `TelemetryEventBuffer.publish`, producers
+  spinning on a full buffer, because the one drain thread spent its time in
+  `AtomicityValidator.forgetField`: the telemetry bridge drops every access of such a field and
+  forgets the field each time, and each forget scanned the per-instance lock map. A field already
+  forgotten, with nothing recorded about it since, now returns at once. The probe runs its 200
+  rounds in 24 s. The remaining cost, happens-before clock joins, is
+  [#1643](https://github.com/PIsberg/async-test-lib/issues/1643). `ForgetFieldCostTest` pins one
+  scan for a thousand repeat forgets (1,001 before) and a field recorded again being forgotten again.
+
+- **A swallowed interrupt on a thread a library started for itself is a prompt, not a fact
+  (#1612).** Netty 4.2.21's `HashedWheelTimer$Worker.waitForNextTick` and OkHttp 5.5.1's
+  `TaskRunner.awaitTaskToRun` take an interrupt on their own thread as the command to stop, and
+  both `InterruptSwallowingDetector` and `InterruptMonitor` reported them at FACT beside the real
+  defects the same hunt found, where a caller's flag was lost (Netty's `HashedWheelTimer.start`).
+  The handler hook now says whether the thread is one of the run's workers; a handler only a
+  non-worker entered is graded PROMPT and worded as a possible stop command, and a location a
+  worker entered stays FACT. Both reports now grade each finding. `InterruptSwallowingDetectorTest`
+  and `InterruptMonitorTest` pin the two grades and the worker-wins rule; on the Netty timer probe
+  `start:372` stays FACT and `waitForNextTick:613` is PROMPT, where main has both at FACT.
+
+- **A map behind `Collections.synchronizedMap` that forwards to a map of its own is guarded by the
+  wrapper's mutex (#1610).** XStream 1.4.21's `StringConverter` caches in
+  `Collections.synchronizedMap(new WeakCache())`, and `WeakCache` forwards to its own
+  `WeakHashMap`. The wrapper enters its mutex inside `java.util`, where nothing is woven, so the
+  inner map's writes looked unguarded: "WeakHashMap: write operations from 6 threads ... DATA
+  CORRUPTION RISK". A woven call on a `Collections.synchronized*` wrapper now tells
+  `SharedCollectionDetector` which mutex its thread is about to enter, and an access recorded while
+  the thread really holds that mutex (`Thread.holdsLock`) is recorded with it as a held lock; a
+  stale one changes nothing. `SynchronizedWrapperForwardingTest` pins the wrapped map (silent, red
+  before) and the same map unwrapped (reported); the probe hunt's E17 control is silent and E18
+  stays silent.
+
+- **Guarded writes beside lock-free reads are a visibility risk, not concurrent writes (#1609).**
+  OGNL 3.4.17's `HashMapCache` writes its `HashMap` only under `synchronized (cache)` and reads it
+  first without the lock. `SharedCollectionDetector` reported "write operations from 5 threads ...
+  DATA CORRUPTION RISK", because any unguarded access, a read included, put more than one writer
+  in that category. It now keeps the locks every write of a round held, and reports concurrent
+  writes only when some round's writers shared none; guarded writers beside unguarded readers get
+  the visibility finding whatever their number. `SharedCollectionDetectorTest` pins OGNL's shape
+  (red before), the unguarded-writers twin (still concurrent writes) and the all-locked shape
+  (silent); the probe hunt's E15 control now reads "VISIBILITY RISK" and E16 stays silent.
+
+- **A thread's run of reads of one object keeps only its first and its latest read (#1629).** After
+  #1620 the Commons VFS `ram://` probe still ran out of heap at `-Xmx1g`, after 5:07: reads that
+  differed only in their ordering clock were all kept (9.1 million records at 262 s).
+  `AtomicityValidator` now lets a read that agrees with its thread's previous reads of the same
+  object in that round, in everything but the clock and with no write between, take the place of
+  the run's previous latest read once the run has a first. The clock only grows, so a write before
+  the run that a middle read does not know of is unknown to the first too, and a write after it
+  that knows the latest knows the middle ones. The probe no longer runs out of memory (6.5 million
+  records at 220 s); it ends on its 300 s budget instead, at 233 of 300 rounds. What still grows is
+  one record per thread, round and object read, which
+  [#1637](https://github.com/PIsberg/async-test-lib/issues/1637) tracks.
+  `AtomicityValidatorRetentionTest` pins a 1,000-read run kept as two reads (1,001 before) and a race
+  between a moving-clock run and a write still reported.
+
+- **A handler that keeps an `InterruptedException` and restores or rethrows it after cleanup is no
+  longer reported as swallowing it (#1606).** tomcat-jdbc 11.0.29's `FairBlockingQueue.poll` stores
+  the exception in a local, finishes under its lock, and then calls `interrupt()` or throws it
+  inside `if (null != interruptedException)`; `InterruptSwallowingDetector` and `InterruptMonitor`
+  reported it at FACT, as the probe hunt's E20 control did. `InterruptHandlerWeaver`'s path walk
+  only knew which `int` locals held a non-zero constant, so it also followed the branch where the
+  local is null, which no path from the handler can take, to a return. It now treats the local the
+  handler stores the exception in, and a copy of it (javac goes through a temporary), as non-null,
+  so an `IFNULL` or `IFNONNULL` on it takes one branch. `InterruptHandlerWeaverTest` pins the
+  stored-then-restored-or-rethrown shape (silent, red before) and the stored-then-logged twin
+  (still named). E20 is silent on this build and still reported on main.
+
+- **A loop around a wait helper a subclass inherits is a wait loop again (#1607).** commons-pool2
+  2.13.1's `GenericObjectPool.create(Duration)` loops `while (create == null)` around
+  `wait(makeObjectCountLock, remaining)`, which `BaseGenericObjectPool` declares and the bytecode
+  calls under `GenericObjectPool`'s name; `SpuriousWakeupDetector` reported it at FACT as a wait
+  outside any loop. The weaver read a call on the class's own name as a call to a method the class
+  declares, so a method that waited only through such a helper was not known to wait, and the
+  subclass, which the JVM always defines before its superclass, was never woven again: under
+  `-javaagent` the transformer cannot retransform. Now a call to a method the class does not declare
+  is resolved through its supertypes, a subclass woven first is handed over to be woven again once
+  the superclass registers, and the weaver reads the declaring superclass's class file through the
+  woven class's loader when no woven class has registered it yet. `InheritedWaitHelperWeavingTest`
+  covers the three paths and the twins (an `if` around the helper, and a loop around an inherited
+  helper that never waits, stay unmarked); each new case was red before. The pool2 probe no longer
+  reports the wait on this build and still does on main, in back-to-back runs.
+
+- **A synchronized wrapper only one thread used is no longer reported for being iterated without
+  its lock (#1608).** Typesafe Config 1.4.10 copies `System.getProperties()` under the right lock
+  and then walks its private copy without one; `ConfigFactory.load()` from 6 threads drew 12 FACT
+  findings, one per load's copy, and the probe hunt's E27 control (each body iterating its own
+  `Properties`) fired the same way. Under the agent, `SynchronizedCollectionIterationDetector`
+  now records which threads use each wrapper it tracks and the map its views lock: an iteration,
+  a `contains`, an `add`, and any woven call on a `Collections.synchronized*` wrapper or a
+  `Hashtable`. An unguarded iteration is reported only when a thread other than the iterating one
+  was seen. A thread that used the wrapper only before its first iteration is not seen, which can
+  hide a race in a one-round run ([#1632](https://github.com/PIsberg/async-test-lib/issues/1632)). A wrapper a test declares with `recordWrapperCreated` is reported
+  as before. `AgentSynchronizedIterationHooksTest` pins the confined list and map view (silent, red
+  before) and a view iterated while another thread writes its map (reported); E27 is silent and
+  E25 still silent on the probe build.
+
+- **A shared object read again and again no longer costs one atomicity record per read, and a
+  collection one thread used and dropped no longer keeps a state (#1620).** Re-running the
+  Commons VFS 2.10.0 `ram://` probe from #1595 showed it still ran out of heap at `-Xmx1g`
+  after 1:34, with 10.6 million `AtomicityValidator` records (847 MB) at 113 s. They belonged
+  to objects that stay alive and shared, `VFS.uriStyle` alone read 2.1 million times, which
+  #1595's release of collected owners cannot reach; after 90 rounds 3.9 of 5.6 million records
+  were exact repeats. `AtomicityValidator` now skips a read that repeats, in every recorded
+  respect (thread, round, locks, phase, generation and ordering clock), one of the same thread's
+  among the last 16 records of the field, with no write to that object between: it is ordered,
+  guarded and excused against every write like the read it repeats, and the rules count threads,
+  not accesses. `SharedCollectionDetector` lets go of a collected collection's state when no
+  round saw two writers on it or a writer beside a reader, and counts it on one activity line.
+  The probe now lasts 5:07 before the same error: reads that differ only in their clock still
+  pile up, which [#1629](https://github.com/PIsberg/async-test-lib/issues/1629) tracks; the H2
+  probe's time per body, about 330 ms, is [#1630](https://github.com/PIsberg/async-test-lib/issues/1630).
+  `AtomicityValidatorRetentionTest` and `SharedCollectionDetectorTest` pin both, and a race
+  between a thread's 500 repeated reads and another's write is still reported.
+
+- **An object handed over through a pool array under its monitor is no longer reported as written
+  concurrently (#1596).** greenrobot EventBus 3.3.1's `FIND_STATE_POOL` drew AtomicityValidator
+  and SharedCollectionDetector findings on its pooled `FindState`, and the same shape explains
+  signals on Apache Velocity's `SimplePool`: each owner takes the object from an array under the
+  array's monitor, the monitor the last owner put it back under, so every write of the last owner
+  precedes the next. #1247 made that hand-off an edge through a field; a pool keeps its objects in
+  an array, which compiles to `AASTORE` and `AALOAD`, and those were not woven for it. With
+  `fields=true`, a reference element store in a `synchronized` method, or after a
+  `synchronized` block has begun in its method, now releases what the thread did to a load of an
+  element of the same array under the same lock that returns that very object, through the new
+  `TelemetryRegistry.guardedElementStore` and `guardedElementLoad` hooks. Stack-neutral, so the
+  store and the load are unchanged and `arrays=true`'s own weaving of them still applies. An
+  object used again after it went back to the pool, and an element read with no monitor held, still
+  report. `GuardedArrayHandOffWeavingTest` failed on its positive case before and passes after,
+  with both twins firing throughout; `PooledHandOffAsyncTest` runs the issue's reproduction under
+  `@AsyncTest` with every detector on and was red before; both go red with the weaving disabled.
+  Two corpus idiom rows pin the pool and its use-after-return twin.
+
+- **A non-daemon thread the test stops in `@AfterEach` is no longer a daemon-hygiene finding
+  (#1601).** `DaemonThreadHygieneDetector` judged threads at analysis, which runs before JUnit calls
+  `@AfterEach`, so every non-daemon worker of a fixture-owned pool or timer that teardown stops was
+  a VERDICT at MEDIUM ("non-daemon and still alive at analysis time") and failed `failOn = MEDIUM`.
+  The issue measured 8 findings on Jetty 12.1.15's `QueuedThreadPool` with 0 threads alive after
+  `stop()`, and the same on Netty 4.2.21's `HashedWheelTimer`. The finding now waits on the path
+  #1576 built for `ThreadLeakDetector`: held while JUnit's teardown is to follow, judged again by
+  `ConcurrencyRunner.afterTeardown` after up to 200 ms for the thread to finish, and gated then.
+  `AsyncTestRunner.run` has no teardown and keeps judging at analysis. Both detectors' held lists
+  are now replaced, not appended to, by each analysis, so analysing twice while holding no longer
+  reports a thread twice. `DaemonThreadStoppedInTeardownTest` (stopped in `@AfterEach`: silent and
+  passing under `failOn = MEDIUM`; never stopped: reported, and failing the gate) was red on the
+  silent case before, and `ThreadStoppedInTeardownWeavingTest` now runs the woven path under
+  `failOn = MEDIUM` with this detector on; both go red with the runner's hold disabled.
+
+- **`ABAProblemDetector` no longer reports a VERDICT on an enum state machine whose constants have
+  bodies (#1600).** ConcurrentLinkedHashMap 1.4.2's `drainStatus`, an `AtomicReference` holding an
+  enum whose constants override a method, drew `CAS succeeded despite ABA (expected PROCESSING, set to
+  IDLE)` at HIGH under the agent on correct code. Two defects had to meet. Such a constant's class is an
+  anonymous subclass, for which `Class.isEnum()` is false, so it was judged able to carry state; it is
+  now a value like any enum constant. And a worker's own `set`, `lazySet`, `setRelease` or
+  `getAndSet` left its earlier read standing, so its later `compareAndSet` was judged against a read
+  its own stores had superseded; a thread's own store now retires its read. `AbaEnumDrainStatusWeavingTest`
+  runs the state machine woven on 6 threads: silent now, and with both fixes reverted it reports the
+  issue's exact finding. A real A-B-A through the same woven calls is still reported
+  (`AbaAgentFeedWeavingTest`, `AbaSlotFeedWeavingTest`).
+
+- **Objects a body makes and drops on one thread no longer stay in the detectors (#1595).** Under
+  the agent, every woven access to a fresh object kept a record, a per-instance state and, through
+  `SelfGuard`'s hand-off counters, the object itself, to the end of the run. The issue's body (2,000
+  short-lived holders and `StringBuilder`s per call, 6 threads, 300 rounds) ran the test JVM out of
+  heap at `-Xmx512m` and at `-Xmx3g`; the same shape hits parsers, file systems and ORMs under
+  test (Commons VFS, H2). A histogram at round 140 showed 4.3 million access records, 2.15 million
+  `BuilderState`s and 2.15 million live `StringBuilder`s. Now `SelfGuard`'s hand-off counters
+  hold their instances weakly; `AbstractInstanceDetector` lets go of a collected instance's state
+  when the detector says nothing is left in it (`StringBuilderDetector`: one writer, no error, no
+  finding, counted on one activity line); and `AtomicityValidator` lets go of a collected owner's
+  records, per-instance lock state, publication state and takers when no round saw two threads on
+  it, at the next round's start or once 8,192 are pending. Anything that could still be part of a
+  finding stays, and a finding outlives its object. `ConfinedChurnRetentionTest` runs the issue's
+  body for 150 rounds in a child JVM at `-Xmx256m`: it finishes in about 20 s, and with the
+  releases disabled it dies with `OutOfMemoryError: Java heap space`. `AtomicityValidatorRetentionTest`
+  and `StringBuilderDetectorTest` pin each release and that a raced object keeps its finding.
+
+- **The agent no longer calls `peek()` on a queue whose `isEmpty()` it weaves, unless the queue is
+  the JDK's (#1598).** With `collections=true`, on by default under the runtime self-attach, a woven
+  `Queue.isEmpty()` on a non-empty `BlockingQueue` also called `peek()` to note the head for the
+  check-then-act rule (#1249), a call the user's code never made. tomcat-jdbc 11.0.29's
+  `FairBlockingQueue`, its pool's default idle queue, documents `peek()` as unsupported, so
+  `DataSource.getConnection()` threw `UnsupportedOperationException` under the agent (15 borrows in
+  the issue's 200-round pool probe). The head is now read only from a JDK queue; another queue's
+  `isEmpty` notes no check, so a check-then-act through `isEmpty` on it is no longer judged.
+  `AgentQueueCheckThenActHooksTest.isEmptyNeverCallsAPeekTheUserDidNot` was red with that
+  exception and now passes, with `peek()` called 0 times; the JDK-queue cases beside it still
+  report and stay silent as before.
+
+- **A SARIF result carries the site its report printed (#1582).** Every `Violation` a listener or
+  `AsyncFindings` received was built with no sites, so `SarifFormatter` wrote `"locations": []`
+  for every result, though GitHub's SARIF reference lists `locations` as required and the race
+  report names the line it was first written at. The `Violation` now carries the frames the report
+  printed (`Class.method(File.java:42)`), distinct, in report order, at most ten, with this
+  library's and the JDK's left out. A report that printed no frame still gives an empty
+  `locations` array; what GitHub does with one is not verified with an upload, and a site printed
+  with a short class name gives a `uri` of the file name alone (#1593). `SarifRealReportTest` runs
+  a real race finding to a located SARIF result, and two `AsyncTestListenerRegistryTest` cases pin
+  what is and is not taken; all were red before.
+
+- **Report listeners in several test classes write one complete file (#1581).** Each
+  `JUnitXmlReportListener` and `JsonReportListener` had its own findings list and shutdown hook, and
+  all of them wrote the same path, so with the documented `@BeforeAll` registration in two classes
+  the last hook to run won: the issue measured a file with 1 finding where the first listener held 3.
+  Every listener for one file now shares one sink, JVM-wide, with one shutdown hook; a finding the
+  registry delivers to two listeners for the file is written once, and the same text handed twice to
+  one listener is still two findings. `flush()` still writes once, now for every listener of the
+  file, so with listeners in several classes the docs say to leave it to the shutdown hook.
+  `JUnitXmlReportListenerTest` pins the shared report, the repeated finding and separate
+  directories, and `JUnitXmlRealReportTest` the dedup through the real registry; the shared-report
+  case was red before, and removing the dedup turned it red again (4 findings for 3).
+
+- **Baseline files can tell `slot1` from `slot2`: format version 3 is read (#1580, expand step).**
+  A baseline fingerprint turns every run of digits into `#`, the ones inside a name too, so an entry
+  recorded for a race on `slot1` also accepted a new race on `slot2` (`lock1`/`lock2`,
+  `field1`/`field2`). Version 3 keeps the line shape and changes only the fingerprint: a digit
+  run directly after a letter, a digit, `_` or `$` is kept, and counts, ids and line numbers
+  (`Thread-7`, `Foo.java:42`, `# threads`) still become `#`. This release reads version 3
+  (`Baseline.fingerprintsOf`, `fingerprintOf`, new) and still writes version 2, as the
+  expand-contract rule in docs/SUPPORT_POLICY.md asks; update mode appends to a version-3 file in
+  version 3. A version-2 file means what it meant, so upgrading changes no verdict. The writer
+  moves to version 3 in a later release, which #1580 stays open for.
+  `BaselineTest.aVersionThreeEntryForSlot1DoesNotAcceptSlot2` (red before: a version-3 file was
+  refused) and `aVersionTwoFileKeepsItsMeaning` pin both versions.
+
+- **`StrictModeListener` no longer cuts report delivery short or replaces a run's own failure
+  (#1579).** Its `AssertionError` left the loop that delivers a run's reports, so listeners
+  registered after it got nothing, and only the first detector's report reached anyone: with the
+  documented `JUnitXmlReportListener` beside it, the XML held 1 finding of 2, or none in the other
+  order. On a failed run the strict error replaced the body's own exception, and on a timed-out run
+  the timeout error. The runner now holds a listener's `AssertionError` while it delivers a run's
+  reports (`AsyncTestListenerRegistry.holdListenerAssertions`, internal), then throws it once:
+  the first with the rest suppressed on a passing run, suppressed on the `failOn` gate's error when
+  the gate trips, and suppressed on the run's own failure, timeout or abort otherwise. A direct
+  `fireDetectorReport` call outside a run still throws at once. `StrictModeDeliveryTest` pins
+  delivery with a listener on each side, a failing body and a timed-out body, all three red before;
+  `AsyncTestListenerRegistryTest` pins the hold, its absence and nesting.
+
+- **A failed assumption in an `@AsyncTest` aborts the test instead of failing it (#1578).**
+  `Assumptions.assumeTrue(false)` in a body made each worker's `TestAbortedException` one more
+  failure, wrapped in `AssertionError: 2 concurrent thread(s) failed`, so a test guarded by
+  `assumeTrue(isLinux())` went red on the machines the assumption was written for. A round whose
+  every failure is an abort now rethrows it unwrapped and JUnit reports the test as aborted; one
+  that mixes an abort with a real failure still fails. An assumption in a
+  `@BeforeEachInvocation` or `@AfterEachInvocation` hook, which the runner wrapped in a
+  `RuntimeException`, aborts too. An aborted run prints no replay seed and fires no
+  `onTestFailed`; findings from earlier rounds are printed report-only. `AsyncTestRunner.run`
+  throws the same `TestAbortedException`. `AssumptionAbortsTest` pins the body, the hook, the
+  mixed round, the listener and the programmatic runner; three of its cases were red before.
+
+- **`JUnitXmlReportListener` writes a file an XML parser accepts (#1577).** A severity marker is
+  printed in ANSI colour, and its ESC character is not legal XML 1.0 anywhere, CDATA included, so
+  any report carrying one (`RaceConditionDetector`'s among 18 detectors) made the whole file
+  unparseable: `An invalid XML character (Unicode: 0x1b) was found in the CDATA section`. The
+  listener now strips ANSI SGR sequences and writes every character XML does not allow, in the
+  report text and in the attributes, as U+FFFD; tab, newline and characters outside the BMP are
+  kept. `JUnitXmlRealReportTest` runs a real race finding through the listener and parses the
+  file, and failed with that message before the change; `JUnitXmlReportListenerTest` adds a
+  coloured marker with a control character, and a control character in a detector name.
+
+- **A thread the test stops in `@AfterEach` is no longer reported as a leak (#1576).** With the
+  agent attached every woven `Thread.start` in a body is recorded, and `ThreadLeakDetector`
+  reported each thread still alive at analysis, which runs before the test class's `@AfterEach`.
+  A worker of a fixture-owned pool started from the body and stopped in teardown was therefore a
+  VERDICT leak at HIGH and failed a correct test under `failOn = HIGH` (`THREAD_LEAKS` is in
+  the default ESSENTIALS preset); the issue measured it on Jetty's `QueuedThreadPool` too. The
+  "still alive" verdict now waits for `@AfterEach` on the path #996 built for executors
+  (`ConcurrencyRunner.afterTeardown`), is judged again after up to 200 ms for the thread to
+  finish, keeps its VERDICT grade, and is gated then when the run passed its own gate.
+  `ThreadStoppedInTeardownTest` pins both directions and the gate,
+  `ThreadStoppedInTeardownWeavingTest` the woven path, and both went red with the hold disabled.
+  `AsyncTestRunner.run` has no teardown and keeps today's timing.
+
+- **The coroutine lost-update rule no longer reports kotlinx's own event-loop clock (#1574).**
+  With `fields=true` and kotlinx in `includes=`, two coroutines that only `delay` drew a
+  PROMPT lost update on `EventLoopImplBase$DelayedTaskQueue.timeNow`: kotlinx reads and stores
+  it only inside `synchronized` on the queue, and a later step's first access stores a fresh
+  clock value. The thread-based rules excuse a field whose conflicting accesses all hold one lock,
+  and the coroutine rule (#1007) now does the same: a read, a later write and every other
+  coroutine's write between them that all held the field owner's monitor, sampled with
+  `Thread.holdsLock` on the coroutine's thread, are not reported. Like the thread-based excuse it
+  judges each pair, so a read-modify-write split by a suspension with both halves locked
+  separately is excused too. `AtomicityValidatorCoroutineTest` pins the excuse and its two
+  twins (an unlocked read, an unlocked foreign write); the Kotlin fixture's new
+  `twoCoroutinesOnlyDelay` drew two `timeNow` findings before the change and none after, and
+  `LostBox.n` is still reported.
+
+- **The agent weaves kotlinc's generic value classes under `-javaagent` (#1467).** `premain` let
+  Byte Buddy rebase each woven class, which describes every method generically before any visitor
+  runs. kotlinc gives a generic value class static `-impl` methods whose signatures name the
+  class's own type variable, which Byte Buddy cannot resolve from a static method, so the class
+  failed with `Cannot resolve S` and was left unwoven: kotlinx.coroutines'
+  `internal.SegmentOrClosed` under `fields=true` with kotlinx in `includes=`. Every weaver is
+  a visitor and none intercepts or adds a method, so `premain` now decorates instead
+  (`TypeStrategy.Default.DECORATE`); a dynamic attach already redefined and was not affected.
+  `PremainValueClassWeavingTest` loads a class of that shape through `premain` and failed with
+  the same message before the change; `AgentmainValueClassWeavingTest` pins the dynamic attach.
+  The Kotlin consumer fixture's `coroutine-fields` run now prints no `Failed to instrument`.
+
+- **Coroutine steps are marked where kotlin stdlib is a named module (#1468).** With
+  `fields=true` the agent routes `BaseContinuationImpl.resumeWith`'s `invokeSuspend` call
+  through a hook that names the running coroutine, so `AtomicityValidator` can report a lost
+  update between two coroutines on one thread (#1007). The hook opens the protected
+  `invokeSuspend`, which `kotlin.stdlib` on a module path does not allow, so the agent left the
+  class unwoven there and such a lost update went unreported. It now gives the module a read edge to
+  the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone, and weaves
+  only when both are in place: weaving without the opening, tried as a break-check, failed every
+  step with `InaccessibleObjectException`. `NamedModuleCoroutineStepTest` runs a step through an
+  explicit stdlib-shaped module built in the test; it failed before the change.
+
+- **`LockOrderValidator` treats a writer that downgraded to its read lock as a reader (#1510).**
+  Each hold carries a mode since #1496, and a re-entered hold that was ever exclusive stayed
+  exclusive. A downgrade, write lock then read lock then the write lock released, left the thread
+  holding only the read lock under an exclusive mark, so another reader's inverted nesting under the
+  same lock was kept apart and missed. Holds now count their exclusive acquisitions, a release can
+  say which side it gave back (`recordLockRelease(lock, shared)`, new), and the agent's unlock hook
+  passes the view's mode. The one-argument release keeps a hold exclusive while it can be.
+  `LockOrderValidatorTest` and `LockDowngradeHookTest` were red with the release mode ignored;
+  a writer that also reads and releases the read side is still a writer.
+
 - **A timeout's thread dump no longer claims a deadlock it did not find (#1491).** The dump printed
   `CRITICAL: Application threads are deadlocked` before asking the JVM, so every timed-out run
   opened its dump that way, a slow but correct body included, and contradicted both the run's
@@ -136,6 +712,196 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it left the round with a worker that never took it, so its peers stalled until that worker's body
   ended, for good when the body waited on a peer, and kept a lock hold the worker never took. The
   turn is now handed on and the hold given back.
+- **A pool thread reused across controlled rounds runs each round's tasks under that round's
+  schedule (#1495, part 3).** An adopted thread never leaves its round, so a pool thread a woven
+  thread factory built in one round carried that round's worker into the next, took itself for a
+  caller-runs thread there, and ran the task uncontrolled while the round counted no escape.
+- **`Semaphore.acquireUninterruptibly` and `drainPermits` are woven (#1501, part 3).** Neither was
+  in the agent's coordination table, so the release that returned such a permit was recorded with
+  no acquisition before it. On a thread that had acquired before, `SemaphoreMisuseDetector` read
+  that as a HIGH over-release, and the acquire's happens-before edge was missing. Both
+  `acquireUninterruptibly` overloads now record what `acquire` records. Permits a drain took are
+  held by the draining thread: a release that returns them is no over-release, and since they are
+  not counted as acquisitions, a pool drained to close it is no leak. New
+  `SemaphoreMisuseDetector.recordDrain`.
+- **A new deadlock between unnamed virtual threads is reported after an earlier one, and a parked
+  static initializer is the finding of the run it belongs to (#1503).** `DeadlockDetector`
+  remembered the virtual-thread cycles present when its scan started by their members' names.
+  Unnamed virtual threads are all named `""`, so once one deadlock between two of them leaked in a
+  reused JVM, every later one between two others looked preexisting and was not reported, CRITICAL
+  silenced. Cycles are now remembered by name and thread id. `StaticInitDeadlockDetector`'s live
+  sample walked every thread in the JVM, so under parallel test execution one class's slow or
+  deadlocked `<clinit>` was a HIGH finding in every overlapping test. It is now attributed to the
+  run whose threads are parked, as `DeadlockDetector`'s cycles are since #1385.
+- **`AsyncAssert` reports one exception per failed future, and an interrupted condition stops
+  polling (#1502).** `FutureCapture` recorded a failure twice: the completion callback stored the
+  `CompletionException` a `supplyAsync` stage wraps its failure in, and `awaitDone` stored the
+  unwrapped cause. So `getError()` was one or the other depending on timing, and
+  `assertInstanceOf(IllegalStateException.class, capture.getError())` was flaky. The callback now
+  records it once, unwrapped, and `isFailed()` waits for completion. `awaitUntil` treated an
+  `InterruptedException` from the condition as "not yet true" with its interrupt status already
+  cleared, so a worker the round cancelled polled on until the timeout. It now restores the status
+  and fails at once.
+- **A wait loop that leaves after its deadline test, past the `goto` that closes it, is not a lost
+  signal (#1555).** `while (!done) { monitor.wait(t); if (late) return; work(); }` is marked as a
+  loop, but the wakeup that ends it leaves by the `return` and never reaches the back-edge call, so
+  that last wait was judged as an `if`: 20 HIGH findings in the new `HandledWaitExitWeavingTest`
+  body. The weaver now replays each waiting method once into nothing to learn which waits a marked
+  back-edge encloses, and puts `AgentMonitorHooks.loopWaitReturned()` right after each, which
+  records what the back-edge records. `MissedSignalBackEdgeWeavingTest` counts those calls per
+  shape: one in every marked loop, none in the do/while, continue, endless, break and `if` shapes.
+  The cost is a second replay of each waiting method when its class is woven.
+- **A timed `Object.wait` loop that returns at its deadline is not a lost signal (#1551).** javac
+  compiles `while (!done) { monitor.wait(t); if (late) return; }` with the deadline test jumping
+  straight back to the loop head, no `goto`, so the weaver never marked the loop and every wait in
+  it was judged as an `if`: 40 HIGH findings in `HandledWaitExitWeavingTest`'s new deadline body.
+  A conditional back-edge now marks the loop when a conditional jump before the wait leaves past
+  the back-edge, which is the `while`'s own exit test; a `do`/`while` has none, and an `if`
+  inside one jumps within its body, so `DoWhileMissedSignalWeavingTest` and the mark gates keep
+  their findings. `WaitLoopShapesSample.deadlineLoop` pins the mark.
+- **A `ConcurrentHashMap` remapping function is ordered after the store it reads (#1540).** A
+  `compute`, `computeIfPresent` or `merge` function that read the value it was handed, after
+  another thread's `put` of it, read it unordered, so `AtomicityValidator` and
+  `RaceConditionDetector` reported correct code. Every woven store to a key now releases the key's
+  stand-in lock (`AtomicMapUpdateTokens`), and the function acquires it before it runs. The slot,
+  not the value, orders: acquiring the value itself, tried in #1539, let one value stored under
+  two keys order a real race away, and `oneValueUnderTwoKeysFires` still fires, five runs of five.
+  A map with no stand-in (an overriding subclass, past 4,096 keys) orders nothing this way. The
+  cost is a token lookup on each woven store to such a map, and a retained key per stored key up
+  to that limit; `RunnerAllocationBudgetTest` stays within its budget.
+- **A budget that runs out at a round's start barrier is reported as the timeout it is (#1507).**
+  When one worker's `CyclicBarrier` wait ran out before its peer arrived, the peer got a
+  `BrokenBarrierException`, both finished before the runner's own wait for the round began, and the
+  run failed with "2 concurrent thread(s) failed: TimeoutException, BrokenBarrierException" instead
+  of the budget headline. A barrier timeout or break now marks the round as timed out, and the
+  timeout message says how many workers never got past the barrier. It flaked
+  `RoundTimeoutProgressTest` on CI; `aBudgetThatRunsOutAtTheStartBarrierIsATimeoutNotWorkerFailures`
+  reproduces it deterministically through a test-only barrier and was red with that exact message.
+- **Every `@AfterEachInvocation` hook runs, a named run keeps its name through a shrink, and an
+  interrupted spin-barrier arrival is taken back (#1504).** A throwing after-hook skipped every
+  hook after it, and subclass hooks run first, so a subclass teardown that threw left the
+  superclass teardown that closes a pool unrun; each hook now runs, and later failures are
+  attached as suppressed, as JUnit does for `@AfterEach`. `AsyncTestRunner.run("name", ...)`
+  with a failing `OperationHistory.verifiedAgainst` history shrinks the scenario through nested
+  runs on the same thread, and each removed the outer run's display name when it ended, so the
+  `failOn` gate and the baseline key read `#run`; the runner now saves and restores the name
+  and the code-under-test class. `SpinContentionBarrier` (`-Dasync-test.spin-barrier.enabled`)
+  kept an interrupted thread's arrival, so the thread's next await was taken for the last one
+  and released alone while its peer spun on; the phase and the arrivals now share one
+  `AtomicLong`, and an interrupted thread takes its arrival back while its phase is open.
+  Each fix has a test that was red before it.
+- **A predicate loop that leaves on an interrupt or on a timeout it tests is not a lost signal
+  (#1501, part 1).** With the agent attached, `MissedSignalDetector` and
+  `ConditionVariableDetector` reported HIGH "SIGNAL LOST" for a correct `while (!done)` loop after
+  a signal nobody heard whenever the loop ended without reaching its back-edge: on an
+  `InterruptedException` from `wait` or `await`, whose wakeup the hook recorded from a
+  `finally`, or on `if (!ready.await(t, unit)) return;`, the shape `ConditionVariableDetector`'s own
+  javadoc recommends. An interrupted wait is now dropped unjudged
+  (`recordObservedWaitInterrupted`), and the weaver puts `conditionAwaitResultTested` in front of
+  the `IFNE` that tests a timed `await` or `awaitUntil`, confirming the loop as a back-edge would
+  (`recordObservedTimeoutHandled`). A notify lost in an earlier round no longer counts against an
+  observed wait. `HandledWaitExitWeavingTest` was red on the old code with 20 findings for each of
+  its three shapes; the `if` twins in `MissedSignalWeavingTest` and `ConditionSignalWeavingTest`
+  still fire. `Object.wait(timeout)` has no result to test, so a deadline check after it is still
+  read as an `if`.
+- **A timed latch await whose timeout the caller reads is not a finding (#1501, part 2).** With the
+  agent attached, every `CountDownLatch.await(timeout, unit)` that returned `false` was a CRITICAL
+  "await() timed out" in `CountDownLatchDetector` and an await against the latch in
+  `LatchMisuseDetector`, so a stop-latch poll such as `while (!stop.await(1, MILLISECONDS))`
+  failed the build though it handles every timeout. When the instruction after a timed await is an
+  `IFNE`, whose fall-through is the caller's own code for a `false` (`if (!latch.await(..))`, a
+  `while (!stop.await(..))` loop), the weaver now puts `awaitResultTested` in front of the jump,
+  and the timeout that await recorded is withdrawn. `if (latch.await(..)) { work }` jumps with an
+  `IFEQ`, dropping the work on a timeout, and is still reported, as is a result that is popped,
+  stored, returned or passed on, so `latch.await(t, unit);` as a statement is still reported, and
+  so is Guava's `awaitUninterruptibly`, which returns the result to its caller.
+  `CountDownLatchDetector.recordTimeoutHandled` and `LatchMisuseDetector.recordTimedAwaitHandled`
+  withdraw one timeout or await each. `HandledLatchTimeoutWeavingTest` was red on the old code
+  with the CRITICAL finding.
+- **A latch that reached zero is not missing a countDown(), and a permit returned by another thread
+  is not an over-release (#1501, parts 2 and 3).** A timed `await` that returned `false` was
+  cleared only by a later successful await, so a poll that came too early on a latch that then
+  reached zero was a CRITICAL "await() timed out" in `CountDownLatchDetector`. Countdowns the
+  agent did not see were a CRITICAL "missing countDown()" in `LatchMisuseDetector` too. Both now
+  read the latch: at zero, every countDown() came. And without a registered capacity,
+  `SemaphoreMisuseDetector` reported a thread that returned a permit another thread acquired as
+  HIGH over-release, because the returning thread held none itself, although the run's
+  acquisitions and releases balanced. It now also needs more releases than acquisitions in all.
+- **Locked writes after a published set-up are not a race, in `RaceConditionDetector` and in
+  `AtomicityValidator`'s owner-aware API (#1500).** `RaceConditionDetector`'s concurrent-writes line
+  (default in `Preset.ESSENTIALS`) asked, separately, whether one lock covered every write and
+  whether every write pair was ordered. An unlocked set-up published through a latch, followed by
+  writers sharing a monitor, failed both, so it was reported though no pair raced. It now reports
+  only a pair that shares no lock and is not ordered. `AtomicityValidator.recordFieldAccessOn`
+  records the locks it probes at the access, but the per-pair excuses read only the agent's
+  fingerprint, which that path leaves empty, so workers updating under the owner's monitor
+  followed by a joined unlocked read were reported. The excuses now read the probed locks.
+- **A write ordered after concurrent readers takes the instance over instead of sharing it
+  (#1499, part 2).** Two threads reading a non-thread-safe instance at once made its round window
+  shared, which was not a finding since reads alone cannot race. But a shared window never looked
+  for a hand-off again, so a write ordered after both readers, as after a `CyclicBarrier` they
+  passed, joined it and was reported by `SharedCollectionDetector` and the other `Shared*`
+  detectors. The window now keeps each reader's clock while it has only been read, up to eight
+  readers, and an access ordered after all of them starts it again. A reader that reads again
+  without being ordered after the write is still reported.
+- **`compute`, `computeIfPresent`, `computeIfAbsent` and `merge` on a plain `HashMap` are
+  recorded (#1499, part 4).** The four woven calls delegated without recording, so two threads
+  running `HashMap.merge` or `computeIfAbsent` at once were invisible to `SharedCollectionDetector`.
+  They are now recorded as writes, as `put` is. A remapping function's reads of the value it is
+  handed are still unordered after the `put` that stored it; that needs a per-slot release and is
+  #1540.
+- **A `Phaser` that terminates as its phase completes orders that phase, and a declared take on
+  a pool or spawned thread splits the owners (#1499, parts 1 and 3).** When a phaser's last party
+  deregistered, or `onAdvance` returned `true`, a waiting party was returned the next phase with
+  the termination bit set. The hooks read every negative phase as a forced termination, so
+  `awaitAdvance`, `awaitAdvanceInterruptibly` and `arriveAndAwaitAdvance` acquired nothing, and
+  a coordinator reading what fork-join workers wrote before `arriveAndDeregister` was reported. A
+  termination forced mid-phase, which returns the phase itself, still orders nothing. Separately,
+  `ownershipTaken` counted a take only on a worker thread, so a declared or woven checkout from a
+  pool on an executor thread, or on a thread a worker started, was no hand-off, and two such
+  threads taking a `MessageDigest` in turn were reported as sharing it.
+- **Lock views the agent did not see hand out are judged by their lock and mode, and remembering
+  a view no longer keeps its lock alive (#1498, part 4).** A `ReentrantReadWriteLock` read or
+  write view obtained before the attach, or inside unwoven code, was recorded as an exclusive lock
+  of its own. Two writers under the read view then looked guarded by it, and a reader and a writer
+  never shared a lock. Such a view now keeps its mode and resolves, through the `Sync` both views
+  share, to its owner. `StampedLock.asReadWriteLock()` is woven, so its read view meets the write
+  stamps. And the map of remembered views held each owner strongly from its values, which kept
+  every woven lock reachable for the life of the JVM. It now holds the owner weakly.
+- **Copying fields into a result holder before `StampedLock.validate` keeps the reads validated
+  (#1498, part 2).** Any write the thread recorded during an optimistic read ended it and
+  delivered the reads made so far as unvalidated. The common `out.x = this.x; out.y = this.y;
+  if (!lock.validate(stamp)) ...` was therefore reported in `AtomicityValidator` although the
+  validate held. A write now ends the speculation only when it goes to a field of an object the
+  speculation has read, the one case where its reads could be reordered against it.
+- **An optimistic `StampedLock` read upgraded with `tryConvertToWriteLock` is a read under the
+  lock, and a setter under a read lock is not guarded by it (#1498, parts 1 and 3).** The
+  conversion hooks never answered the speculation they ended. After `tryConvertToWriteLock` or
+  `tryConvertToReadLock` succeeded, the reads before it were delivered unvalidated, a false
+  positive in `AtomicityValidator` on the upgrade idiom in `StampedLock`'s own javadoc. After a
+  failed conversion, the reads the caller discarded were delivered too. A conversion of an
+  optimistic stamp now counts as its `validate`. Separately, the getter and setter path the agent
+  weaves with `fields=false` took every access's locks as for a read. Two threads calling a
+  setter while holding only a read lock then looked guarded by that read lock. A write now leaves
+  shared holds out, as the field path already did.
+- **`ConcurrentModificationDetector` judges concurrent mutations per round, and a read lock guards
+  no write (#1497).** The finding counted every thread that mutated the collection across the
+  whole run and compared one fingerprint of all held locks. So a sequential
+  `@AsyncTest(threads = 1, invocations = 2)` on default virtual threads, which gives each round a
+  fresh thread, was reported as two threads racing. Writers that shared one lock but nested or
+  re-entered another were reported as unguarded. And two writers holding only a read lock looked
+  guarded by it. The mutations now have their own per-round, happens-before-aware verdict, the one
+  the iteration finding already used, and the report counts the racing round's threads.
+- **An adopted thread's first woven call does its own work, and no grant is made while workers come
+  back from a rendezvous (#1495, part 4).** A child thread whose first woven call was a join, a
+  `Future.get`, a thread start or the entry of a `synchronized` method joined its round and then
+  skipped the call itself: the join or get blocked outside the schedule (an escape on some seeds),
+  the grandchild ran unadopted beside it with no escape counted, and the monitor it held went
+  unrecorded, so a peer's acquire of it was granted and blocked. And after a rendezvous released
+  every worker, an adopted task ending or a child thread ending could grant the round to whichever
+  worker was back first. The task ending showed this in a new test on every seed. The guard covers
+  only that return window: a worker still waiting at the rendezvous does not stop the round being
+  handed on, since its peers need turns to reach it.
 
 - **A round's `@AfterEachInvocation` hooks run when its `@BeforeEachInvocation` hook throws
   (#1477).** The before-hooks ran ahead of the round's failure handling, so their exception skipped
