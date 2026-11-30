@@ -383,6 +383,31 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("longValueAtomicInteger", count, TelemetryRegistry::longValueAtomicInteger, AtomicInteger::longValue, state);
         Supplier<AtomicLong> total = () -> new AtomicLong((1L << 40) + 5L);
         Function<AtomicLong, Object> totalState = AtomicLong::get;
+        // The twins of the arithmetic updates no read decides (#1611).
+        add("incrementAndGetAtomicIntegerUnrelated", count, TelemetryRegistry::incrementAndGetAtomicIntegerUnrelated,
+                AtomicInteger::incrementAndGet, state);
+        add("getAndIncrementAtomicIntegerUnrelated", count, TelemetryRegistry::getAndIncrementAtomicIntegerUnrelated,
+                AtomicInteger::getAndIncrement, state);
+        add("decrementAndGetAtomicIntegerUnrelated", count, TelemetryRegistry::decrementAndGetAtomicIntegerUnrelated,
+                AtomicInteger::decrementAndGet, state);
+        add("getAndDecrementAtomicIntegerUnrelated", count, TelemetryRegistry::getAndDecrementAtomicIntegerUnrelated,
+                AtomicInteger::getAndDecrement, state);
+        add("addAndGetAtomicIntegerUnrelated", count, c -> TelemetryRegistry.addAndGetAtomicIntegerUnrelated(c, 3),
+                c -> c.addAndGet(3), state);
+        add("getAndAddAtomicIntegerUnrelated", count, c -> TelemetryRegistry.getAndAddAtomicIntegerUnrelated(c, 3),
+                c -> c.getAndAdd(3), state);
+        add("incrementAndGetAtomicLongUnrelated", total, TelemetryRegistry::incrementAndGetAtomicLongUnrelated,
+                AtomicLong::incrementAndGet, totalState);
+        add("getAndIncrementAtomicLongUnrelated", total, TelemetryRegistry::getAndIncrementAtomicLongUnrelated,
+                AtomicLong::getAndIncrement, totalState);
+        add("decrementAndGetAtomicLongUnrelated", total, TelemetryRegistry::decrementAndGetAtomicLongUnrelated,
+                AtomicLong::decrementAndGet, totalState);
+        add("getAndDecrementAtomicLongUnrelated", total, TelemetryRegistry::getAndDecrementAtomicLongUnrelated,
+                AtomicLong::getAndDecrement, totalState);
+        add("addAndGetAtomicLongUnrelated", total, t -> TelemetryRegistry.addAndGetAtomicLongUnrelated(t, 3L),
+                t -> t.addAndGet(3L), totalState);
+        add("getAndAddAtomicLongUnrelated", total, t -> TelemetryRegistry.getAndAddAtomicLongUnrelated(t, 3L),
+                t -> t.getAndAdd(3L), totalState);
         add("getAcquireAtomicLong", total, TelemetryRegistry::getAcquireAtomicLong, AtomicLong::getAcquire, totalState);
         add("longValueAtomicLong", total, TelemetryRegistry::longValueAtomicLong, AtomicLong::longValue, totalState);
         add("intValueAtomicLong", total, TelemetryRegistry::intValueAtomicLong, AtomicLong::intValue, totalState);

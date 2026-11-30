@@ -3494,6 +3494,189 @@ public final class TelemetryRegistry {
         count.set(value);
     }
 
+    /**
+     * Weaves {@code AtomicInteger.incrementAndGet} where no read of its method decides whether it
+     * runs (#1611), as {@link #incrementAndGetAtomicInteger} but an update with no check before it:
+     * a change counter bumped on every path cannot be the act half of a check-then-act.
+     *
+     * @param count the atomic the call site invoked
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static int incrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, 1);
+    }
+
+    /**
+     * Weaves {@code AtomicInteger.getAndIncrement} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static int getAndIncrementAtomicIntegerUnrelated(AtomicInteger count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, 1) - 1;
+    }
+
+    /**
+     * Weaves {@code AtomicInteger.decrementAndGet} no read decides (#1611); a result other than 1
+     * releases, as {@link #decrementAndGetAtomicInteger}.
+     *
+     * @param count the atomic the call site invoked
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static int decrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        int current = addPublishing(count, -1);
+        if (current != 1) {
+            SpinLocks.release(count);
+        }
+        return current;
+    }
+
+    /**
+     * Weaves {@code AtomicInteger.getAndDecrement} no read decides (#1611); a result other than 1
+     * releases, as {@link #getAndDecrementAtomicInteger}.
+     *
+     * @param count the atomic the call site invoked
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static int getAndDecrementAtomicIntegerUnrelated(AtomicInteger count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        int previous = addPublishing(count, -1) + 1;
+        if (previous != 2) {
+            SpinLocks.release(count);
+        }
+        return previous;
+    }
+
+    /**
+     * Weaves {@code AtomicInteger.addAndGet} no read decides (#1611); a result other than 1
+     * releases, as {@link #addAndGetAtomicInteger}.
+     *
+     * @param count the atomic the call site invoked
+     * @param delta the value to add
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static int addAndGetAtomicIntegerUnrelated(AtomicInteger count, int delta) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        int current = addPublishing(count, delta);
+        if (current != 1) {
+            SpinLocks.release(count);
+        }
+        return current;
+    }
+
+    /**
+     * Weaves {@code AtomicInteger.getAndAdd} no read decides (#1611); a result other than 1
+     * releases, as {@link #getAndAddAtomicInteger}.
+     *
+     * @param count the atomic the call site invoked
+     * @param delta the value to add
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static int getAndAddAtomicIntegerUnrelated(AtomicInteger count, int delta) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        int previous = addPublishing(count, delta) - delta;
+        if (previous + delta != 1) {
+            SpinLocks.release(count);
+        }
+        return previous;
+    }
+
+    /**
+     * Weaves {@code AtomicLong.incrementAndGet} no read decides (#1611), as
+     * {@link #incrementAndGetAtomicIntegerUnrelated}.
+     *
+     * @param count the atomic the call site invoked
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static long incrementAndGetAtomicLongUnrelated(AtomicLong count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, 1L);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.getAndIncrement} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static long getAndIncrementAtomicLongUnrelated(AtomicLong count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, 1L) - 1L;
+    }
+
+    /**
+     * Weaves {@code AtomicLong.decrementAndGet} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static long decrementAndGetAtomicLongUnrelated(AtomicLong count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, -1L);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.getAndDecrement} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static long getAndDecrementAtomicLongUnrelated(AtomicLong count) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, -1L) + 1L;
+    }
+
+    /**
+     * Weaves {@code AtomicLong.addAndGet} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @param delta the value to add
+     * @return the updated value
+     * @since 1.14.5
+     */
+    public static long addAndGetAtomicLongUnrelated(AtomicLong count, long delta) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, delta);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.getAndAdd} no read decides (#1611).
+     *
+     * @param count the atomic the call site invoked
+     * @param delta the value to add
+     * @return the previous value
+     * @since 1.14.5
+     */
+    public static long getAndAddAtomicLongUnrelated(AtomicLong count, long delta) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        return addPublishing(count, delta) - delta;
+    }
+
     /** Weaves {@code AtomicInteger.lazySet}; storing 0 releases. @param count the atomic @param value the value @since 1.12.1 */
     public static void lazySetAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicStored(count);
