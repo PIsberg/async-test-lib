@@ -6569,6 +6569,22 @@ final class Corpus {
                             + "last one (#1249)",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenCheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "each thread checks isEmpty and then polls, testing the result for null, so "
+                            + "another thread's take between them only changes which job it gets (#1278)"),
+
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenUncheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each thread checks isEmpty and then uses what poll returned untested, so a "
+                            + "thread whose check another thread's take overtook uses a job it never "
+                            + "saw, and would dereference null on the last one (#1278)",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_semaphore_signalsItsWaiters", JDK,
                     "java.util.concurrent.Semaphore",
                     DetectorType.SEMAPHORE, Contract.THREAD_SAFE,

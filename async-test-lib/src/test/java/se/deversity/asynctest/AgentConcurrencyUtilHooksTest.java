@@ -334,7 +334,8 @@ class AgentConcurrencyUtilHooksTest {
                 .filter(m -> m.getParameterTypes()[0] == BlockingQueue.class)
                 .sorted(Comparator.comparing(Method::toString))
                 .toList();
-        assertEquals(8, queueHooks.size(),
+        // Nine since #1278 added pollUnchecked, the poll whose result the call site uses untested.
+        assertEquals(9, queueHooks.size(),
                 "the weaver's BlockingQueue entries and this class's hooks are one list; if that "
                         + "count moved, the new hook belongs in this gate too. Found: " + queueHooks);
 

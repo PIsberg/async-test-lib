@@ -3337,6 +3337,8 @@ class CorpusIdiomLaneTest {
 
     private static final Rounds<Jobs> CHECKED_TAKES = new Rounds<>(Jobs::new);
     private static final Rounds<Jobs> POLLED_TAKES = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> CHECKED_POLLS = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> UNCHECKED_POLLS = new Rounds<>(Jobs::new);
 
     /**
      * Each thread takes a job with poll and tests the result for null, which no other thread's take
@@ -3378,6 +3380,59 @@ class CorpusIdiomLaneTest {
                     jobs.choreography.letAPeerOvertake();
                 }
                 jobs.queue.remove();
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
+    /**
+     * The same check, then a poll whose result is tested for null (#1278): the poll is the safe
+     * take, so ticket 1's take between ticket 0's check and its poll only changes which job ticket 0
+     * gets.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenCheckedPoll() {
+        correct(() -> {
+            Turn<Jobs> turn = CHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                Object job = jobs.queue.poll();
+                if (job != null) {
+                    job.hashCode();
+                }
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
+    /**
+     * The same check, then a poll whose result is used untested (#1278): it relies on the check as
+     * remove does, so ticket 0 uses a job its check never saw, and on the last one it would throw
+     * NullPointerException.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenUncheckedPoll() {
+        broken(() -> {
+            Turn<Jobs> turn = UNCHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                jobs.queue.poll().hashCode();
             }
             if (turn.ticket() == 1) {
                 jobs.choreography.overtook();
