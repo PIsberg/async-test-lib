@@ -370,6 +370,32 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("accumulateAndGetIntUpdater", bean,
                 b -> TelemetryRegistry.accumulateAndGetIntUpdater(INT_UPDATER, b, 2, (x, y) -> x * 10 + y),
                 b -> INT_UPDATER.accumulateAndGet(b, 2, (x, y) -> x * 10 + y), state);
+        // The twins of the updates no read decides (#1654), int and long updaters.
+        add("incrementAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.incrementAndGetIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::incrementAndGet, state);
+        add("getAndIncrementIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndIncrementIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::getAndIncrement, state);
+        add("decrementAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.decrementAndGetIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::decrementAndGet, state);
+        add("getAndDecrementIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndDecrementIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::getAndDecrement, state);
+        add("addAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.addAndGetIntUpdaterUnrelated(INT_UPDATER, b, 3), b -> INT_UPDATER.addAndGet(b, 3), state);
+        add("getAndAddIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndAddIntUpdaterUnrelated(INT_UPDATER, b, 3), b -> INT_UPDATER.getAndAdd(b, 3), state);
+        Function<Bean, Object> tallyState = b -> b.tally;
+        add("incrementAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.incrementAndGetLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::incrementAndGet, tallyState);
+        add("getAndIncrementLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndIncrementLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::getAndIncrement, tallyState);
+        add("decrementAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.decrementAndGetLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::decrementAndGet, tallyState);
+        add("getAndDecrementLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndDecrementLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::getAndDecrement, tallyState);
+        add("addAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.addAndGetLongUpdaterUnrelated(LONG_UPDATER, b, 3L), b -> LONG_UPDATER.addAndGet(b, 3L), tallyState);
+        add("getAndAddLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndAddLongUpdaterUnrelated(LONG_UPDATER, b, 3L), b -> LONG_UPDATER.getAndAdd(b, 3L), tallyState);
     }
 
     // ---- AtomicInteger -------------------------------------------------------------------------

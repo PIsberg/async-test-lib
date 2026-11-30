@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The same holds for a counter in a field bumped through an updater or a `VarHandle` (#1654).**
+  #1611's rule now also judges the increments, decrements and adds of an
+  `AtomicIntegerFieldUpdater` and an `AtomicLongFieldUpdater`, and an `int` or `long` instance-field
+  `VarHandle` `getAndAdd` in each ordering, which have fed the check-then-update rule since #1275:
+  one no read of its method decides takes an `...Unrelated` twin that ends the thread's read of the
+  field as a swap and then runs the hook it twins. An updater `get` and a `VarHandle` read now count
+  as reads in the taint pass. The atomic arrays never fed this rule, so nothing changes for them.
+  `AtomicUpdateVerdictsWeavingTest` reads both directions off woven bytes, and
+  `SequenceNumberIncrementWeavingEndToEndTest` now also bumps the counters through two updaters and a
+  `VarHandle` (reported before, silent now).
+
 - **An increment no read decides is not the act half of a check-then-act (#1611).** HttpCore 5.5's
   `LaxConnPool` reads its `releaseSeqNum` in `lease` to notice a release that raced it, and bumps it
   with `incrementAndGet()` on every path of `release`. The woven rule of #1249 paired every lease's
@@ -21,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through a helper of the same class that no subclass can replace, whose result now counts as built
   from a read when a read decides one of its branches; `intValue` and `longValue` now count as reads,
   as the weaver already recorded them (#1317). A check made in a caller's frame is not seen, so an
-  update it decides no longer fires (#1653); the updater, `VarHandle` and array forms keep the old
-  rule (#1654). `SequenceNumberIncrementWeavingEndToEndTest` pins the HttpCore shape (reported
+  update it decides no longer fires (#1653). `SequenceNumberIncrementWeavingEndToEndTest` pins the HttpCore shape (reported
   before), `AtomicUpdateVerdictsWeavingTest` and `AtomicStoreTaintAnalysisTest` both directions,
   and the corpus row `idiom_boundedAdmission_checkThenIncrement` keeps firing.
 

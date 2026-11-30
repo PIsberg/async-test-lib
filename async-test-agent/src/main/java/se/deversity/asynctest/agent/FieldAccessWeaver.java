@@ -1102,6 +1102,7 @@ final class FieldAccessWeaver {
             String boundField = noteAtomicBinding(name);
             String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
                     : null;
+            boolean unrelatedTwin = false;
             if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
                 boolean derived = atomicStores >= storeVerdicts.size()
                         || storeVerdicts.get(atomicStores);
@@ -1112,7 +1113,7 @@ final class FieldAccessWeaver {
                 // decides (#1611). Each store and update form has a twin named by appending
                 // "Unrelated" to its hook; TelemetryRegistry defines one for every form listed here.
                 if (!derived && hook != null) {
-                    hook = hook + "Unrelated";
+                    unrelatedTwin = true;
                 }
             }
             String slotHook = weaveFieldInstructions && hook == null
@@ -1136,7 +1137,9 @@ final class FieldAccessWeaver {
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
+                // The twin takes the hook's own descriptor, which is derived from the hook's name.
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                        unrelatedTwin ? hook + "Unrelated" : hook,
                         spinLockHookDescriptor(owner, hook, descriptor), false);
                 dropResultOfVoidCallSite(owner, hook, descriptor);
             } else if (slotHook != null) {

@@ -68,6 +68,28 @@ class AtomicStoreTaintAnalysisTest {
         }
     }
 
+    private static List<AtomicStoreTaintAnalysis.StoreVerdict> fieldUpdatesIn(String method) throws IOException {
+        return AtomicStoreTaintAnalysis.analyze(classBytes("com/example/agentfixture/UpdatedSequenceNumberBean"))
+                .stream().filter(v -> v.method().startsWith(method + "(")).toList();
+    }
+
+    @Test
+    void anUpdaterOrHandleIncrementNoReadDecidesIsNotDerived() throws IOException {
+        var updates = fieldUpdatesIn("release");
+
+        assertEquals(3, updates.size(), "the long updater, int updater and VarHandle bumps in release: " + updates);
+        for (var update : updates) {
+            assertFalse(update.derived(), "a bump on every path carries nothing from an earlier read (#1654)");
+        }
+    }
+
+    @Test
+    void anUpdaterOrHandleIncrementAReadDecidesIsDerived() throws IOException {
+        assertTrue(fieldUpdatesIn("admit").get(0).derived(), "an updater get decides the increment");
+        assertTrue(fieldUpdatesIn("admitThroughTheHandle").get(0).derived(),
+                "a VarHandle getVolatile decides the getAndAdd");
+    }
+
     @Test
     void anIncrementAReadDecidesIsDerived() throws IOException {
         assertEquals(1, updatesIn("admit").size());

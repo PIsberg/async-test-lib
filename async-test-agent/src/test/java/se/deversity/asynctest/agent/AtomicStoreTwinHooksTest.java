@@ -57,6 +57,21 @@ class AtomicStoreTwinHooksTest {
     }
 
     @Test
+    void everyUpdaterAndHandleUpdateFormHasAnUnrelatedTwinWithTheSameSignature() throws NoSuchMethodException {
+        for (String hook : new String[] {"incrementAndGetIntUpdater", "getAndIncrementIntUpdater",
+                "decrementAndGetIntUpdater", "getAndDecrementIntUpdater", "addAndGetIntUpdater",
+                "getAndAddIntUpdater", "incrementAndGetLongUpdater", "getAndIncrementLongUpdater",
+                "decrementAndGetLongUpdater", "getAndDecrementLongUpdater", "addAndGetLongUpdater",
+                "getAndAddLongUpdater", "getAndAddInt", "getAndAddAcquireInt", "getAndAddReleaseInt",
+                "getAndAddLong", "getAndAddAcquireLong", "getAndAddReleaseLong"}) {
+            Method plain = java.util.Arrays.stream(TelemetryRegistry.class.getMethods())
+                    .filter(m -> m.getName().equals(hook)).findFirst().orElseThrow();
+            Method twin = TelemetryRegistry.class.getMethod(hook + "Unrelated", plain.getParameterTypes());
+            assertEquals(plain.getReturnType(), twin.getReturnType(), hook + "Unrelated must return what " + hook + " does");
+        }
+    }
+
+    @Test
     void everyLongStoreFormTheWeaverSubstitutesHasAnUnrelatedTwin() throws NoSuchMethodException {
         for (String form : new String[] {"set", "lazySet", "setRelease"}) {
             Method twin = TelemetryRegistry.class.getMethod(
