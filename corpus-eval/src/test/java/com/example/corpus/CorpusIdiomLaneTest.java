@@ -1948,6 +1948,61 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    /** One timer for both rows below: a Timer runs every task on its single thread (#1351). */
+    private static final java.util.Timer COUNTING_TIMER = new java.util.Timer("corpus-counting-timer", true);
+
+    private static final Rounds<Ledger> LOCKED_TIMER_COUNTS = new Rounds<>(Ledger::new);
+    private static final Rounds<Ledger> PLAIN_TIMER_COUNTS = new Rounds<>(Ledger::new);
+
+    /**
+     * Each thread schedules a timer task and bumps the ledger itself, both under the ledger's lock
+     * (#1351): the timer thread and the thread that scheduled the task share the lock.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_counterUnderALock() {
+        correct(() -> {
+            Ledger ledger = LOCKED_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    synchronized (ledger.lock) {
+                        ledger.balance++;
+                    }
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
+            done.await();
+        });
+    }
+
+    /**
+     * The same, with the timer task's bump outside the lock (#1351). The threads' own bumps share
+     * the lock, so the only race is with the timer thread, which the JDK starts and no woven call
+     * hands a task to: silent until the task's run was attributed to the run that scheduled it.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_plainCounter() {
+        broken(() -> {
+            Ledger ledger = PLAIN_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    ledger.balance++;
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
+            done.await();
+        });
+    }
+
     /** How many elements a parallel row walks, enough that the common pool's workers help. */
     private static final int PARALLEL_ELEMENTS = 2_000;
 

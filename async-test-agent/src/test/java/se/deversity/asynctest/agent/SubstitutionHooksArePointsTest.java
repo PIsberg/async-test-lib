@@ -67,7 +67,10 @@ class SubstitutionHooksArePointsTest {
             // Inserted at the entry of a pool's beforeExecute or afterExecute, or a handler's
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
-            "poolTask", "poolTaskOverrideWoven");
+            "poolTask", "poolTaskOverrideWoven",
+            // Inserted at the entry and before each return of a TimerTask's run(), which the timer
+            // thread calls, not the code under test (#1351).
+            "timerTaskStarting", "timerTaskEnded");
 
     @Test
     void everyCollectionWeaverHookReachesAPoint() {

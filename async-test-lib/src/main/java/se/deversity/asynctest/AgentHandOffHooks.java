@@ -1,6 +1,10 @@
 package se.deversity.asynctest;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TimerTask;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -669,5 +673,112 @@ final class AgentHandOffHooks {
             }
             return null;
         }
+    }
+
+    // ---- java.util.Timer tasks (#1351) ------------------------------------------------------
+
+    /**
+     * A {@code TimerTask} a woven {@code Timer.schedule} or {@code scheduleAtFixedRate} handed over:
+     * the scheduler's clock, its run, and the token the timer thread publishes around a run, so the
+     * telemetry bridge attributes that thread to the run while it runs the task (#745, #1351).
+     *
+     * <p>The task itself cannot be wrapped as an executor's is: {@code cancel()},
+     * {@code scheduledExecutionTime()} and the task's state live on the object the caller holds, and
+     * a {@code Timer} refuses a task scheduled twice. So it is remembered by identity and the woven
+     * {@code run()} of a {@code TimerTask} subclass asks for it.
+     */
+    static final class ScheduledTimerTask {
+        final HappensBefore.Stamp submitted;
+        final @Nullable AsyncTestContext submittedIn;
+        final boolean periodic;
+        /** The token of the run to come; a periodic task gets a fresh one at the end of each run. */
+        volatile long token;
+
+        ScheduledTimerTask(boolean periodic) {
+            this.submitted = HappensBefore.handOff();
+            this.submittedIn = AsyncTestContext.agentContext();
+            this.periodic = periodic;
+            this.token = Handed.TOKENS.incrementAndGet();
+        }
+    }
+
+    /**
+     * The scheduled tasks, weakly: a task the timer has dropped (run once, cancelled, or its timer
+     * gone) leaves with its last reference. {@code TimerTask} keeps {@code Object}'s identity
+     * equality unless a subclass overrides it.
+     */
+    private static final Map<TimerTask, ScheduledTimerTask> SCHEDULED_TIMER_TASKS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
+    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore) {
+    }
+
+    private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
+
+    /** The class of every {@code java.util.Timer}'s own thread, package-private in the JDK. */
+    private static final String TIMER_THREAD = "java.util.TimerThread";
+
+    /**
+     * Records a task the calling thread hands to a {@code Timer}, before the timer can run it.
+     * A task a timer already holds keeps its record: a second schedule throws, and must not change
+     * the token of the run in progress.
+     *
+     * @param task     the task scheduled; {@code null} is ignored, the schedule throws for it
+     * @param periodic whether the timer runs it again after each run
+     */
+    static void timerTaskScheduled(@Nullable TimerTask task, boolean periodic) {
+        if (task == null || SCHEDULED_TIMER_TASKS.containsKey(task)) {
+            return;
+        }
+        ScheduledTimerTask scheduled = new ScheduledTimerTask(periodic);
+        SCHEDULED_TIMER_TASKS.putIfAbsent(task, scheduled);
+        TelemetryRegistry.taskSubmitted(scheduled.token);
+    }
+
+    /**
+     * The start of a woven {@code TimerTask.run()}: on a timer thread, for a task a woven schedule
+     * recorded, the thread receives the scheduler's clock, works for the scheduler's run, and is
+     * attributed to it until {@link #timerTaskEnded}. Anywhere else, a direct call of {@code run()}
+     * or a {@code super.run()} inside a run already begun, it does nothing.
+     *
+     * @param task the task whose {@code run()} began
+     */
+    static void timerTaskStarting(@Nullable TimerTask task) {
+        if (task == null || RUNNING_TIMER_TASK.get() != null
+                || !TIMER_THREAD.equals(Thread.currentThread().getClass().getName())) {
+            return;
+        }
+        ScheduledTimerTask scheduled = SCHEDULED_TIMER_TASKS.get(task);
+        if (scheduled == null) {
+            return;
+        }
+        HappensBefore.receive(scheduled.submitted);
+        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn)));
+        TelemetryRegistry.taskStarted(scheduled.token);
+    }
+
+    /**
+     * The normal end of a woven {@code TimerTask.run()}, which undoes {@link #timerTaskStarting}.
+     * A periodic task publishes the token of its next run first, while the thread is still
+     * attributed, since the bridge takes a token only from a thread working for the run. A run
+     * that throws never gets here, and kills the timer thread with it.
+     *
+     * @param task the task whose {@code run()} returned
+     */
+    @SuppressWarnings("ReferenceEquality") // the task, by identity
+    static void timerTaskEnded(@Nullable TimerTask task) {
+        RunningTimerTask running = RUNNING_TIMER_TASK.get();
+        if (running == null || running.task() != task) { // NOPMD CompareObjectsWithEquals - the task, by identity
+            return;
+        }
+        RUNNING_TIMER_TASK.remove();
+        ScheduledTimerTask scheduled = SCHEDULED_TIMER_TASKS.get(task);
+        if (scheduled != null && scheduled.periodic) {
+            scheduled.token = Handed.TOKENS.incrementAndGet();
+            TelemetryRegistry.taskSubmitted(scheduled.token);
+        }
+        TelemetryRegistry.taskEnded();
+        AsyncTestContext.restoreLent(running.lentBefore());
     }
 }

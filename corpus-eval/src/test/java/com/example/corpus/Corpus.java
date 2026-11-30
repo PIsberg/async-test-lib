@@ -6064,6 +6064,22 @@ final class Corpus {
                             + "at all before #1155, so this drew nothing from any detector",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_timerTask_counterUnderALock", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread schedules a java.util.Timer task and bumps the ledger itself, the "
+                            + "task and the thread both under the ledger's lock (#1351)"),
+
+            new RecordingSubject("idiom_timerTask_plainCounter", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same with the timer task's bump outside the lock, so it races the thread "
+                            + "that scheduled it on the timer's own thread. Silent before #1351, when "
+                            + "that thread's accesses were dropped",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_parallelForEach_countsUnderALock", JDK,
                     IDIOM_LANE + "Ledger",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,

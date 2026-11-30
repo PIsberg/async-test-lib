@@ -185,7 +185,11 @@ thread started which, and a thread started by a forwarded thread
 is forwarded from its first access. A task submitted to a JDK executor, or to
 `CompletableFuture.supplyAsync`/`runAsync`, runs wrapped, and the wrapper publishes a token when
 it is submitted and again around the task, so the pool thread is forwarded while it runs a task a
-forwarded thread submitted, and not before or after. Those events travel through the same ring
+forwarded thread submitted, and not before or after. A `java.util.Timer` task cannot be wrapped,
+since the caller keeps `cancel()` and `scheduledExecutionTime()` on the object it holds, so a woven
+`schedule` records the task and its token instead, and the woven `run()` of a `TimerTask` subclass
+publishes the token around itself on the timer thread; a periodic task takes a fresh token for
+each run (#1351). Those events travel through the same ring
 as the accesses, ahead of anything the new thread or task publishes, and the bridge judges them
 when they drain. A bridge is one run, so a thread that outlives its run, or a pool shared by
 several tests, contributes to a later run only what that run's own workers hand it. Each task
