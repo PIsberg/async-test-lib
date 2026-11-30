@@ -5543,7 +5543,14 @@ class CorpusRecordingLaneTest {
     @AsyncTest(threads = 1, invocations = 1, timeoutMs = 20_000, detectAll = true)
     void recorded_carrierExhaustion_gatedBelowTheCarrierCount() throws InterruptedException {
         CorpusRecorder.countBodyExecution();
-        blockThroughAGate(Runtime.getRuntime().availableProcessors() - 1);
+        int permits = Runtime.getRuntime().availableProcessors() - 1;
+        if (permits < 1) {
+            // One processor leaves no count below the carrier count to gate at, so this twin has
+            // no premise there, and a gate of 0 permits threw instead (#1184). A stated platform
+            // requirement: counted, so the lane's execution total holds, and not run.
+            return;
+        }
+        blockThroughAGate(permits);
     }
 
     /**
