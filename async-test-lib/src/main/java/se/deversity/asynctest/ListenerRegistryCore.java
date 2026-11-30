@@ -7,12 +7,16 @@ import se.deversity.asynctest.diagnostics.DetectorDefaultSeverity;
 import se.deversity.asynctest.diagnostics.DetectorTrust;
 import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.report.Violation;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -44,8 +48,49 @@ final class ListenerRegistryCore {
 
     private static final Logger log = LoggerFactory.getLogger(AsyncTestListenerRegistry.class);
 
+    /**
+     * The source half of a stack frame as a report prints a captured site,
+     * {@code (File.java:42)}; the {@code Class.method} before it is read backwards from the
+     * parenthesis by hand, so no pattern backtracks over text the code under test controls. The
+     * class is short ({@code SiteCapture.Site.render}) or fully qualified ({@code StackTraceElement}).
+     */
+    private static final Pattern FRAME_SOURCE = Pattern.compile(
+            "\\(([\\w$.-]+\\.(?:java|kt|kts|groovy|scala|clj)):(\\d{1,9})\\)");
+
+    /** GitHub keeps at most ten locations per result; more is noise in any consumer. */
+    private static final int MAX_SITES = 10;
+
     /** ANSI SGR sequences, as {@link IssueSeverity#format()} renders severity markers. */
     private static final Pattern ANSI = Pattern.compile("\\e\\[[;\\d]*m");
+
+    /**
+     * The {@code AssertionError}s listeners threw while the runner was delivering a run's reports on
+     * this thread (#1579), or {@code null} when nothing is collecting them and such an error leaves
+     * the hook as it always did.
+     */
+    private static final ThreadLocal<@Nullable List<AssertionError>> HELD = new ThreadLocal<>();
+
+    /**
+     * Starts holding the {@code AssertionError}s listeners throw on this thread instead of letting
+     * them leave the hook, and {@return what was held before, for {@link #release}}: a nested run
+     * reporting inside an outer one's delivery keeps the outer's errors apart from its own.
+     */
+    static @Nullable List<AssertionError> hold() {
+        List<AssertionError> outer = HELD.get();
+        HELD.set(new ArrayList<>());
+        return outer;
+    }
+
+    /** Stops holding, puts {@code outer} back, and {@return what was held since {@link #hold}} */
+    static List<AssertionError> release(@Nullable List<AssertionError> outer) {
+        List<AssertionError> held = HELD.get();
+        if (outer == null) {
+            HELD.remove();
+        } else {
+            HELD.set(outer);
+        }
+        return held == null ? List.of() : held;
+    }
 
     /** Guards the writes below. Readers never take it. */
     private final Object writeLock = new Object();
@@ -180,6 +225,15 @@ final class ListenerRegistryCore {
             call.run();
         } catch (RuntimeException e) {
             log.warn("AsyncTestListener.{} threw: {}", hook, e.toString(), e);
+        } catch (AssertionError e) {
+            // A listener failing the test on purpose, as StrictModeListener does. While the runner
+            // delivers reports it is held, so the listeners after this one and the reports after
+            // this one still arrive, and the runner throws it once delivery is done (#1579).
+            List<AssertionError> held = HELD.get();
+            if (held == null) {
+                throw e;
+            }
+            held.add(e);
         }
     }
 
@@ -213,13 +267,59 @@ final class ListenerRegistryCore {
                     detector,
                     severity,
                     message.isEmpty() ? detector + " reported a finding" : message,
-                    List.of(),
+                    sitesIn(text),
                     attributes,
                     Instant.now());
         } catch (RuntimeException e) {
             log.warn("Could not build a Violation for detector {}: {}", detectorName, e.toString(), e);
             return null;
         }
+    }
+
+    /**
+     * {@return the sites a report printed, as frames of the code under test: distinct, in report
+     * order, at most {@value #MAX_SITES}} (#1582)
+     *
+     * <p>A detector that captured a site prints it in its report, and the structured form built here
+     * from that text had none, so every SARIF result had an empty {@code locations} array. Frames of
+     * this library and of the JDK are left out: they are where the finding was recorded, not where
+     * the code under test made it.
+     */
+    static List<SiteCapture.Site> sitesIn(String report) {
+        Set<SiteCapture.Site> sites = new LinkedHashSet<>();
+        Matcher source = FRAME_SOURCE.matcher(report);
+        while (source.find() && sites.size() < MAX_SITES) {
+            int start = source.start();
+            while (start > 0 && isFrameNameChar(report.charAt(start - 1))) {
+                start--;
+            }
+            String qualified = report.substring(start, source.start());
+            int dot = qualified.lastIndexOf('.');
+            if (dot <= 0 || dot == qualified.length() - 1) {
+                continue; // no Class.method before the parenthesis
+            }
+            String className = qualified.substring(0, dot);
+            if (className.startsWith("se.deversity.asynctest.") || className.startsWith("java.")
+                    || className.startsWith("jdk.") || className.startsWith("sun.")) {
+                continue;
+            }
+            if (className.indexOf('.') < 0) {
+                // Printed short by Site.render(), which captured it as code under test: its package,
+                // when this JVM rendered it (#1593). Judged as printed, so a capture is never refiled.
+                String full = SiteCapture.qualifiedNameOf(className, source.group(1));
+                if (full != null) {
+                    className = full;
+                }
+            }
+            sites.add(new SiteCapture.Site(className, qualified.substring(dot + 1), source.group(1),
+                    Integer.parseInt(source.group(2))));
+        }
+        return List.copyOf(sites);
+    }
+
+    /** {@return whether {@code c} can be part of a frame's {@code Class.method} name} */
+    private static boolean isFrameNameChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '.' || c == '_' || c == '$' || c == '<' || c == '>';
     }
 
     /** {@return the grades' tier names in report order, joined with commas, e.g. {@code "VERDICT,PROMPT"}} */

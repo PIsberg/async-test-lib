@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -93,7 +93,7 @@ jobs:
           fetch-depth: 0   # the guard diffs against the merge base
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -109,7 +109,7 @@ jobs:
       # other action. The action touches .vibetags-locks (the processor's opt-in signal),
       # compiles the PR head so the report is fresh, and intersects the diff with it.
       - name: Guard @AILocked elements against this PR's diff
-        uses: PIsberg/vibetags/action/locked-files@49c043b475b4d01a539feeda3cc842d2fab113e7 # main 2026-10-17
+        uses: PIsberg/vibetags/action/locked-files@ec5caf36469979b6c6c56dc4f8341ae0d3145b8a # main 2026-10-17
         with:
           build-command: mvn -B -q clean compile -Djacoco.skip=true
           warn-only: ${{ contains(github.event.pull_request.labels.*.name, 'lock-override') && 'true' || 'false' }}
@@ -136,7 +136,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'

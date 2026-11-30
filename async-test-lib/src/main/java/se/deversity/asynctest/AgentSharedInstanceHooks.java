@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import org.jspecify.annotations.Nullable;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import java.io.IOException;
@@ -53,6 +54,7 @@ import se.deversity.asynctest.diagnostics.SharedMessageDigestDetector;
 import se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector;
 import se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector;
 import se.deversity.asynctest.diagnostics.SimpleDateFormatDetector;
+import se.deversity.asynctest.diagnostics.SharedIteratorDetector;
 import se.deversity.asynctest.diagnostics.StringBuilderDetector;
 import se.deversity.vibetags.annotations.AIContract;
 
@@ -751,6 +753,402 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordBuilder(receiver);
         return receiver.append(value);
+    }
+
+    /**
+     * Weaves {@code StringJoiner.add(CharSequence)}: an append to the joiner's unsynchronised
+     * array, recorded on the {@code STRING_BUILDER} detector as a builder's is (#1309).
+     *
+     * @param receiver the joiner
+     * @param element  the element to add
+     * @return the joiner, so the call chain is unchanged
+     * @since 1.14.4
+     */
+    public static java.util.StringJoiner joinerAdd(java.util.StringJoiner receiver, CharSequence element) {
+        ControlledSchedule.point();
+        recordJoiner(receiver, true);
+        return receiver.add(element);
+    }
+
+    /**
+     * Weaves {@code StringJoiner.merge(StringJoiner)}: a write of the receiver and a read of the
+     * joiner merged in (#1309).
+     *
+     * @param receiver the joiner merged into
+     * @param other    the joiner whose contents are added
+     * @return the receiver, so the call chain is unchanged
+     * @since 1.14.4
+     */
+    public static java.util.StringJoiner joinerMerge(java.util.StringJoiner receiver, java.util.StringJoiner other) {
+        ControlledSchedule.point();
+        recordJoiner(receiver, true);
+        if (other != null) {
+            recordJoiner(other, false);
+        }
+        return receiver.merge(other);
+    }
+
+    /**
+     * Weaves {@code StringJoiner.setEmptyValue(CharSequence)}, a write (#1309).
+     *
+     * @param receiver   the joiner
+     * @param emptyValue what an empty joiner reads as
+     * @return the joiner, so the call chain is unchanged
+     * @since 1.14.4
+     */
+    public static java.util.StringJoiner joinerSetEmptyValue(java.util.StringJoiner receiver, CharSequence emptyValue) {
+        ControlledSchedule.point();
+        recordJoiner(receiver, true);
+        return receiver.setEmptyValue(emptyValue);
+    }
+
+    /**
+     * Weaves {@code StringJoiner.toString()}, a read (#1309).
+     *
+     * @param receiver the joiner
+     * @return the joined text
+     * @since 1.14.4
+     */
+    public static String joinerToString(java.util.StringJoiner receiver) {
+        ControlledSchedule.point();
+        recordJoiner(receiver, false);
+        return receiver.toString();
+    }
+
+    /**
+     * Weaves {@code StringJoiner.length()}, a read (#1309).
+     *
+     * @param receiver the joiner
+     * @return the length of the joined text
+     * @since 1.14.4
+     */
+    public static int joinerLength(java.util.StringJoiner receiver) {
+        ControlledSchedule.point();
+        recordJoiner(receiver, false);
+        return receiver.length();
+    }
+
+    private static void recordJoiner(java.util.StringJoiner receiver, boolean write) {
+        StringBuilderDetector detector = AsyncTestContext.currentStringBuilderDetector();
+        if (detector != null && receiver != null) {
+            if (write) {
+                detector.recordJoinerAppend(receiver, receiver.getClass().getName());
+            } else {
+                detector.recordJoinerRead(receiver, receiver.getClass().getName());
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.hasMoreTokens()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static boolean tokenizerHasMoreTokens(java.util.StringTokenizer receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "hasMoreTokens");
+        return receiver.hasMoreTokens();
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.nextToken()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static String tokenizerNextToken(java.util.StringTokenizer receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "nextToken");
+        return receiver.nextToken();
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.nextToken(String)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @param delimiters as the original call takes it
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static String tokenizerNextToken(java.util.StringTokenizer receiver, String delimiters) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "nextToken");
+        return receiver.nextToken(delimiters);
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.hasMoreElements()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static boolean tokenizerHasMoreElements(java.util.StringTokenizer receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "hasMoreElements");
+        return receiver.hasMoreElements();
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.nextElement()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static Object tokenizerNextElement(java.util.StringTokenizer receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "nextElement");
+        return receiver.nextElement();
+    }
+
+    /**
+     * Weaves {@code StringTokenizer.countTokens()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the tokenizer
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int tokenizerCountTokens(java.util.StringTokenizer receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "countTokens");
+        return receiver.countTokens();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.setText(String)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param text as the original call takes it
+     * @since 1.14.4
+     */
+    public static void breakSetText(java.text.BreakIterator receiver, String text) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "setText");
+        receiver.setText(text);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.setText(CharacterIterator)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param text as the original call takes it
+     * @since 1.14.4
+     */
+    public static void breakSetText(java.text.BreakIterator receiver, java.text.CharacterIterator text) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "setText");
+        receiver.setText(text);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.first()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakFirst(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "first");
+        return receiver.first();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.last()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakLast(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "last");
+        return receiver.last();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.next()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakNext(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "next");
+        return receiver.next();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.next(int)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param n as the original call takes it
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakNext(java.text.BreakIterator receiver, int n) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "next");
+        return receiver.next(n);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.previous()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakPrevious(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "previous");
+        return receiver.previous();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.following(int)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param offset as the original call takes it
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakFollowing(java.text.BreakIterator receiver, int offset) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "following");
+        return receiver.following(offset);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.preceding(int)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param offset as the original call takes it
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakPreceding(java.text.BreakIterator receiver, int offset) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "preceding");
+        return receiver.preceding(offset);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.current()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static int breakCurrent(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "current");
+        return receiver.current();
+    }
+
+    /**
+     * Weaves {@code BreakIterator.isBoundary(int)}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @param offset as the original call takes it
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static boolean breakIsBoundary(java.text.BreakIterator receiver, int offset) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "isBoundary");
+        return receiver.isBoundary(offset);
+    }
+
+    /**
+     * Weaves {@code BreakIterator.getText()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1322).
+     *
+     * @param receiver the break iterator
+     * @return what the original call returns
+     * @since 1.14.4
+     */
+    public static java.text.CharacterIterator breakGetText(java.text.BreakIterator receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "getText");
+        return receiver.getText();
+    }
+
+    /**
+     * Weaves {@code Iterator.hasNext()}: a read of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector once it has answered {@code true} (#1309). One that answers
+     * {@code false} is not recorded: a stateless empty iterator is shared by design.
+     *
+     * @param receiver the iterator
+     * @return what the original call returns
+     * @since 1.14.5
+     */
+    public static boolean iteratorHasNext(java.util.Iterator<?> receiver) {
+        ControlledSchedule.point();
+        boolean more = receiver.hasNext();
+        // Recorded only when there was something left: an empty iterator has no cursor to share,
+        // and libraries hand one stateless empty instance to every caller, Collections.emptyIterator()
+        // and Jackson's and Guava's own, which the corpus showed as six threads on one Iterator.
+        if (more) {
+            recordCursor(receiver, "hasNext");
+        }
+        return more;
+    }
+
+    /**
+     * Weaves {@code Iterator.next()}: a step of the instance's cursor, recorded on the
+     * {@code SHARED_ITERATOR} detector before it runs (#1309).
+     *
+     * @param receiver the iterator
+     * @return what the original call returns
+     * @since 1.14.5
+     */
+    public static @Nullable Object iteratorNext(java.util.Iterator<?> receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "next");
+        return receiver.next();
+    }
+
+    /**
+     * Weaves {@code Iterator.remove()}: a step of the instance's cursor that also changes the
+     * collection behind it, recorded on the {@code SHARED_ITERATOR} detector before it runs (#1309).
+     *
+     * @param receiver the iterator
+     * @since 1.14.5
+     */
+    public static void iteratorRemove(java.util.Iterator<?> receiver) {
+        ControlledSchedule.point();
+        recordCursor(receiver, "remove");
+        receiver.remove();
+    }
+
+    private static void recordCursor(Object receiver, String operation) {
+        SharedIteratorDetector detector = AsyncTestContext.currentSharedIteratorDetector();
+        if (detector != null && receiver != null) {
+            detector.recordAccess(receiver, operation);
+        }
     }
 
     private static void recordBuilder(StringBuilder receiver) {
@@ -1933,6 +2331,277 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordCrypto(receiver);
         receiver.updateAAD(a0);
+    }
+
+    // --- Their init, reset, wrap and unwrap calls (#1324) ----------------------------------------
+    //
+    // Re-keying a shared primitive is as much a use of its one state as feeding it, and a Cipher
+    // that only wraps or unwraps keys is used through nothing else. Like the hooks above, these
+    // pass their arguments straight through and keep none: keys, certificates, parameters.
+
+    /**
+     * Weaves {@code Mac.init(Key)}.
+     *
+     * @param receiver the mac
+     * @param key the call's {@code Key} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Mac receiver, java.security.Key key) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(key);
+    }
+
+    /**
+     * Weaves {@code Mac.init(Key, AlgorithmParameterSpec)}.
+     *
+     * @param receiver the mac
+     * @param key the call's {@code Key} argument, passed through
+     * @param params the call's {@code AlgorithmParameterSpec} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.InvalidAlgorithmParameterException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Mac receiver, java.security.Key key, java.security.spec.AlgorithmParameterSpec params) throws java.security.InvalidKeyException, java.security.InvalidAlgorithmParameterException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(key, params);
+    }
+
+    /**
+     * Weaves {@code Mac.reset()}.
+     *
+     * @param receiver the mac
+     * @since 1.14.4
+     */
+    public static void reset(Mac receiver) {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.reset();
+    }
+
+    /**
+     * Weaves {@code Signature.initSign(PrivateKey)}.
+     *
+     * @param receiver the signature
+     * @param privateKey the call's {@code PrivateKey} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void initSign(Signature receiver, java.security.PrivateKey privateKey) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.initSign(privateKey);
+    }
+
+    /**
+     * Weaves {@code Signature.initSign(PrivateKey, SecureRandom)}.
+     *
+     * @param receiver the signature
+     * @param privateKey the call's {@code PrivateKey} argument, passed through
+     * @param random the call's {@code SecureRandom} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void initSign(Signature receiver, java.security.PrivateKey privateKey, java.security.SecureRandom random) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.initSign(privateKey, random);
+    }
+
+    /**
+     * Weaves {@code Signature.initVerify(PublicKey)}.
+     *
+     * @param receiver the signature
+     * @param publicKey the call's {@code PublicKey} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void initVerify(Signature receiver, java.security.PublicKey publicKey) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.initVerify(publicKey);
+    }
+
+    /**
+     * Weaves {@code Signature.initVerify(Certificate)}.
+     *
+     * @param receiver the signature
+     * @param certificate the call's {@code Certificate} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void initVerify(Signature receiver, java.security.cert.Certificate certificate) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.initVerify(certificate);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key, SecureRandom)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @param random the call's {@code SecureRandom} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key, java.security.SecureRandom random) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key, random);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key, AlgorithmParameterSpec)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @param params the call's {@code AlgorithmParameterSpec} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.InvalidAlgorithmParameterException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key, java.security.spec.AlgorithmParameterSpec params) throws java.security.InvalidKeyException, java.security.InvalidAlgorithmParameterException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key, params);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key, AlgorithmParameterSpec, SecureRandom)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @param params the call's {@code AlgorithmParameterSpec} argument, passed through
+     * @param random the call's {@code SecureRandom} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.InvalidAlgorithmParameterException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key, java.security.spec.AlgorithmParameterSpec params, java.security.SecureRandom random) throws java.security.InvalidKeyException, java.security.InvalidAlgorithmParameterException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key, params, random);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key, AlgorithmParameters)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @param params the call's {@code AlgorithmParameters} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.InvalidAlgorithmParameterException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key, java.security.AlgorithmParameters params) throws java.security.InvalidKeyException, java.security.InvalidAlgorithmParameterException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key, params);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Key, AlgorithmParameters, SecureRandom)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param key the call's {@code Key} argument, passed through
+     * @param params the call's {@code AlgorithmParameters} argument, passed through
+     * @param random the call's {@code SecureRandom} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.InvalidAlgorithmParameterException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.Key key, java.security.AlgorithmParameters params, java.security.SecureRandom random) throws java.security.InvalidKeyException, java.security.InvalidAlgorithmParameterException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, key, params, random);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Certificate)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param certificate the call's {@code Certificate} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.cert.Certificate certificate) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, certificate);
+    }
+
+    /**
+     * Weaves {@code Cipher.init(int, Certificate, SecureRandom)}.
+     *
+     * @param receiver the cipher
+     * @param opmode the call's {@code int} argument, passed through
+     * @param certificate the call's {@code Certificate} argument, passed through
+     * @param random the call's {@code SecureRandom} argument, passed through
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static void init(Cipher receiver, int opmode, java.security.cert.Certificate certificate, java.security.SecureRandom random) throws java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        receiver.init(opmode, certificate, random);
+    }
+
+    /**
+     * Weaves {@code Cipher.wrap(Key)}.
+     *
+     * @param receiver the cipher
+     * @param key the call's {@code Key} argument, passed through
+     * @return what the original call returns
+     * @throws IllegalBlockSizeException as the original call does
+     * @throws java.security.InvalidKeyException as the original call does
+     * @since 1.14.4
+     */
+    public static byte[] wrap(Cipher receiver, java.security.Key key) throws IllegalBlockSizeException, java.security.InvalidKeyException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        return receiver.wrap(key);
+    }
+
+    /**
+     * Weaves {@code Cipher.unwrap(byte[], String, int)}.
+     *
+     * @param receiver the cipher
+     * @param wrappedKey the call's {@code byte[]} argument, passed through
+     * @param wrappedKeyAlgorithm the call's {@code String} argument, passed through
+     * @param wrappedKeyType the call's {@code int} argument, passed through
+     * @return what the original call returns
+     * @throws java.security.InvalidKeyException as the original call does
+     * @throws java.security.NoSuchAlgorithmException as the original call does
+     * @since 1.14.4
+     */
+    public static java.security.Key unwrap(Cipher receiver, byte[] wrappedKey, String wrappedKeyAlgorithm, int wrappedKeyType) throws java.security.InvalidKeyException, java.security.NoSuchAlgorithmException {
+        ControlledSchedule.point();
+        recordCrypto(receiver);
+        return receiver.unwrap(wrappedKey, wrappedKeyAlgorithm, wrappedKeyType);
     }
 
     private static void recordCrypto(Object receiver) {

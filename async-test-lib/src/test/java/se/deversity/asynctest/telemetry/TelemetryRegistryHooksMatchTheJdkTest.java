@@ -8,7 +8,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -54,21 +58,25 @@ class TelemetryRegistryHooksMatchTheJdkTest {
     static final class Bean {
         volatile int count = 5;
         volatile Object ref = A;
+        volatile long tally = (1L << 40) + 5L;
 
         @Override
         public String toString() {
-            return count + "/" + ref;
+            return count + "/" + ref + "/" + tally;
         }
     }
 
     static volatile Object staticRef = A;
 
     private static final VarHandle INT;
+    private static final VarHandle LONG;
     private static final VarHandle REF;
     private static final VarHandle STATIC_REF;
     private static final VarHandle ARRAY = MethodHandles.arrayElementVarHandle(Object[].class);
     private static final AtomicIntegerFieldUpdater<Bean> INT_UPDATER =
             AtomicIntegerFieldUpdater.newUpdater(Bean.class, "count");
+    private static final AtomicLongFieldUpdater<Bean> LONG_UPDATER =
+            AtomicLongFieldUpdater.newUpdater(Bean.class, "tally");
     private static final AtomicReferenceFieldUpdater<Bean, Object> REF_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(Bean.class, Object.class, "ref");
 
@@ -76,6 +84,7 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         try {
             MethodHandles.Lookup lookup = MethodHandles.lookup();
             INT = lookup.findVarHandle(Bean.class, "count", int.class);
+            LONG = lookup.findVarHandle(Bean.class, "tally", long.class);
             REF = lookup.findVarHandle(Bean.class, "ref", Object.class);
             STATIC_REF = lookup.findStaticVarHandle(TelemetryRegistryHooksMatchTheJdkTest.class,
                     "staticRef", Object.class);
@@ -130,6 +139,7 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         atomicReferenceCases();
         referenceUpdaterCases();
         referenceArrayCases();
+        atomicArrayCases();
         referenceHandleCases();
         staticReferenceHandleCases();
         arrayReferenceHandleCases();
@@ -255,6 +265,25 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                 b -> (int) INT.getAndBitwiseXorAcquire(b, 6), state);
         add("getAndBitwiseXorReleaseInt", bean, b -> TelemetryRegistry.getAndBitwiseXorReleaseInt(INT, b, 6),
                 b -> (int) INT.getAndBitwiseXorRelease(b, 6), state);
+        // The acquiring reads (#1275, #1317).
+        add("getVolatileInt", bean, b -> TelemetryRegistry.getVolatileInt(INT, b), b -> (int) INT.getVolatile(b), state);
+        add("getAcquireInt", bean, b -> TelemetryRegistry.getAcquireInt(INT, b), b -> (int) INT.getAcquire(b), state);
+        // A long field (#1275, #1317); the hooks keep the handle's call when the field is unresolved.
+        long big = (1L << 40) + 5L;
+        add("getVolatileLong", bean, b -> TelemetryRegistry.getVolatileLong(LONG, b), b -> (long) LONG.getVolatile(b), state);
+        addStore("setVolatileLong", bean, b -> TelemetryRegistry.setVolatileLong(LONG, b, 7L), b -> LONG.setVolatile(b, 7L), state);
+        for (long expected : new long[] {big, 4L}) {
+            add("compareAndSetLong(" + expected + ", 7)", bean,
+                    b -> TelemetryRegistry.compareAndSetLong(LONG, b, expected, 7L),
+                    b -> (boolean) LONG.compareAndSet(b, expected, 7L), state);
+            add("compareAndExchangeLong(" + expected + ", 7)", bean,
+                    b -> TelemetryRegistry.compareAndExchangeLong(LONG, b, expected, 7L),
+                    b -> (long) LONG.compareAndExchange(b, expected, 7L), state);
+        }
+        add("getAndSetLong", bean, b -> TelemetryRegistry.getAndSetLong(LONG, b, 7L), b -> (long) LONG.getAndSet(b, 7L), state);
+        add("getAndAddLong", bean, b -> TelemetryRegistry.getAndAddLong(LONG, b, 3L), b -> (long) LONG.getAndAdd(b, 3L), state);
+        add("getAndBitwiseXorReleaseLong", bean, b -> TelemetryRegistry.getAndBitwiseXorReleaseLong(LONG, b, 6L),
+                b -> (long) LONG.getAndBitwiseXorRelease(b, 6L), state);
     }
 
     // ---- AtomicIntegerFieldUpdater -------------------------------------------------------------
@@ -262,6 +291,44 @@ class TelemetryRegistryHooksMatchTheJdkTest {
     private void intUpdaterCases() {
         Supplier<Bean> bean = Bean::new;
         Function<Bean, Object> state = Bean::toString;
+        // AtomicLongFieldUpdater (#1275, #1317), whose hooks keep the JDK's call when the field is unresolved, as here.
+        long big = (1L << 40) + 5L;
+        add("getLongUpdater", bean, b -> TelemetryRegistry.getLongUpdater(LONG_UPDATER, b), LONG_UPDATER::get, state);
+        addStore("setLongUpdater", bean, b -> TelemetryRegistry.setLongUpdater(LONG_UPDATER, b, 7L),
+                b -> LONG_UPDATER.set(b, 7L), state);
+        addStore("lazySetLongUpdater", bean, b -> TelemetryRegistry.lazySetLongUpdater(LONG_UPDATER, b, 7L),
+                b -> LONG_UPDATER.lazySet(b, 7L), state);
+        for (long expected : new long[] {big, 4L}) {
+            add("compareAndSetLongUpdater(" + expected + ", 7)", bean,
+                    b -> TelemetryRegistry.compareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L),
+                    b -> LONG_UPDATER.compareAndSet(b, expected, 7L), state);
+        }
+        add("getAndSetLongUpdater", bean, b -> TelemetryRegistry.getAndSetLongUpdater(LONG_UPDATER, b, 7L),
+                b -> LONG_UPDATER.getAndSet(b, 7L), state);
+        add("getAndAddLongUpdater", bean, b -> TelemetryRegistry.getAndAddLongUpdater(LONG_UPDATER, b, 3L),
+                b -> LONG_UPDATER.getAndAdd(b, 3L), state);
+        add("addAndGetLongUpdater", bean, b -> TelemetryRegistry.addAndGetLongUpdater(LONG_UPDATER, b, 3L),
+                b -> LONG_UPDATER.addAndGet(b, 3L), state);
+        add("getAndIncrementLongUpdater", bean, b -> TelemetryRegistry.getAndIncrementLongUpdater(LONG_UPDATER, b),
+                LONG_UPDATER::getAndIncrement, state);
+        add("incrementAndGetLongUpdater", bean, b -> TelemetryRegistry.incrementAndGetLongUpdater(LONG_UPDATER, b),
+                LONG_UPDATER::incrementAndGet, state);
+        add("getAndDecrementLongUpdater", bean, b -> TelemetryRegistry.getAndDecrementLongUpdater(LONG_UPDATER, b),
+                LONG_UPDATER::getAndDecrement, state);
+        add("decrementAndGetLongUpdater", bean, b -> TelemetryRegistry.decrementAndGetLongUpdater(LONG_UPDATER, b),
+                LONG_UPDATER::decrementAndGet, state);
+        add("getAndUpdateLongUpdater", bean,
+                b -> TelemetryRegistry.getAndUpdateLongUpdater(LONG_UPDATER, b, t -> t * 3),
+                b -> LONG_UPDATER.getAndUpdate(b, t -> t * 3), state);
+        add("updateAndGetLongUpdater", bean,
+                b -> TelemetryRegistry.updateAndGetLongUpdater(LONG_UPDATER, b, t -> t * 3),
+                b -> LONG_UPDATER.updateAndGet(b, t -> t * 3), state);
+        add("getAndAccumulateLongUpdater", bean,
+                b -> TelemetryRegistry.getAndAccumulateLongUpdater(LONG_UPDATER, b, 2L, (x, y) -> x * 10 + y),
+                b -> LONG_UPDATER.getAndAccumulate(b, 2L, (x, y) -> x * 10 + y), state);
+        add("accumulateAndGetLongUpdater", bean,
+                b -> TelemetryRegistry.accumulateAndGetLongUpdater(LONG_UPDATER, b, 2L, (x, y) -> x * 10 + y),
+                b -> LONG_UPDATER.accumulateAndGet(b, 2L, (x, y) -> x * 10 + y), state);
         addStore("setIntUpdater", bean, b -> TelemetryRegistry.setIntUpdater(INT_UPDATER, b, 7),
                 b -> INT_UPDATER.set(b, 7), state);
         addStore("lazySetIntUpdater", bean, b -> TelemetryRegistry.lazySetIntUpdater(INT_UPDATER, b, 7),
@@ -294,9 +361,41 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAndAccumulateIntUpdater", bean,
                 b -> TelemetryRegistry.getAndAccumulateIntUpdater(INT_UPDATER, b, 2, (x, y) -> x * 10 + y),
                 b -> INT_UPDATER.getAndAccumulate(b, 2, (x, y) -> x * 10 + y), state);
+        // The read and the increments (#1275).
+        add("getIntUpdater", bean, b -> TelemetryRegistry.getIntUpdater(INT_UPDATER, b), INT_UPDATER::get, state);
+        add("incrementAndGetIntUpdater", bean, b -> TelemetryRegistry.incrementAndGetIntUpdater(INT_UPDATER, b),
+                INT_UPDATER::incrementAndGet, state);
+        add("getAndIncrementIntUpdater", bean, b -> TelemetryRegistry.getAndIncrementIntUpdater(INT_UPDATER, b),
+                INT_UPDATER::getAndIncrement, state);
         add("accumulateAndGetIntUpdater", bean,
                 b -> TelemetryRegistry.accumulateAndGetIntUpdater(INT_UPDATER, b, 2, (x, y) -> x * 10 + y),
                 b -> INT_UPDATER.accumulateAndGet(b, 2, (x, y) -> x * 10 + y), state);
+        // The twins of the updates no read decides (#1654), int and long updaters.
+        add("incrementAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.incrementAndGetIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::incrementAndGet, state);
+        add("getAndIncrementIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndIncrementIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::getAndIncrement, state);
+        add("decrementAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.decrementAndGetIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::decrementAndGet, state);
+        add("getAndDecrementIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndDecrementIntUpdaterUnrelated(INT_UPDATER, b), INT_UPDATER::getAndDecrement, state);
+        add("addAndGetIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.addAndGetIntUpdaterUnrelated(INT_UPDATER, b, 3), b -> INT_UPDATER.addAndGet(b, 3), state);
+        add("getAndAddIntUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndAddIntUpdaterUnrelated(INT_UPDATER, b, 3), b -> INT_UPDATER.getAndAdd(b, 3), state);
+        Function<Bean, Object> tallyState = b -> b.tally;
+        add("incrementAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.incrementAndGetLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::incrementAndGet, tallyState);
+        add("getAndIncrementLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndIncrementLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::getAndIncrement, tallyState);
+        add("decrementAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.decrementAndGetLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::decrementAndGet, tallyState);
+        add("getAndDecrementLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndDecrementLongUpdaterUnrelated(LONG_UPDATER, b), LONG_UPDATER::getAndDecrement, tallyState);
+        add("addAndGetLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.addAndGetLongUpdaterUnrelated(LONG_UPDATER, b, 3L), b -> LONG_UPDATER.addAndGet(b, 3L), tallyState);
+        add("getAndAddLongUpdaterUnrelated", bean,
+                b -> TelemetryRegistry.getAndAddLongUpdaterUnrelated(LONG_UPDATER, b, 3L), b -> LONG_UPDATER.getAndAdd(b, 3L), tallyState);
     }
 
     // ---- AtomicInteger -------------------------------------------------------------------------
@@ -304,6 +403,77 @@ class TelemetryRegistryHooksMatchTheJdkTest {
     private void atomicIntegerCases() {
         Supplier<AtomicInteger> count = () -> new AtomicInteger(5);
         Function<AtomicInteger, Object> state = AtomicInteger::get;
+        // The acquiring reads besides get (#1317), and AtomicLong's, which has no section of its own.
+        add("getAcquireAtomicInteger", count, TelemetryRegistry::getAcquireAtomicInteger, AtomicInteger::getAcquire, state);
+        add("intValueAtomicInteger", count, TelemetryRegistry::intValueAtomicInteger, AtomicInteger::intValue, state);
+        add("longValueAtomicInteger", count, TelemetryRegistry::longValueAtomicInteger, AtomicInteger::longValue, state);
+        Supplier<AtomicLong> total = () -> new AtomicLong((1L << 40) + 5L);
+        Function<AtomicLong, Object> totalState = AtomicLong::get;
+        // The twins of the arithmetic updates no read decides (#1611).
+        add("incrementAndGetAtomicIntegerUnrelated", count, TelemetryRegistry::incrementAndGetAtomicIntegerUnrelated,
+                AtomicInteger::incrementAndGet, state);
+        add("getAndIncrementAtomicIntegerUnrelated", count, TelemetryRegistry::getAndIncrementAtomicIntegerUnrelated,
+                AtomicInteger::getAndIncrement, state);
+        add("decrementAndGetAtomicIntegerUnrelated", count, TelemetryRegistry::decrementAndGetAtomicIntegerUnrelated,
+                AtomicInteger::decrementAndGet, state);
+        add("getAndDecrementAtomicIntegerUnrelated", count, TelemetryRegistry::getAndDecrementAtomicIntegerUnrelated,
+                AtomicInteger::getAndDecrement, state);
+        add("addAndGetAtomicIntegerUnrelated", count, c -> TelemetryRegistry.addAndGetAtomicIntegerUnrelated(c, 3),
+                c -> c.addAndGet(3), state);
+        add("getAndAddAtomicIntegerUnrelated", count, c -> TelemetryRegistry.getAndAddAtomicIntegerUnrelated(c, 3),
+                c -> c.getAndAdd(3), state);
+        add("incrementAndGetAtomicLongUnrelated", total, TelemetryRegistry::incrementAndGetAtomicLongUnrelated,
+                AtomicLong::incrementAndGet, totalState);
+        add("getAndIncrementAtomicLongUnrelated", total, TelemetryRegistry::getAndIncrementAtomicLongUnrelated,
+                AtomicLong::getAndIncrement, totalState);
+        add("decrementAndGetAtomicLongUnrelated", total, TelemetryRegistry::decrementAndGetAtomicLongUnrelated,
+                AtomicLong::decrementAndGet, totalState);
+        add("getAndDecrementAtomicLongUnrelated", total, TelemetryRegistry::getAndDecrementAtomicLongUnrelated,
+                AtomicLong::getAndDecrement, totalState);
+        add("addAndGetAtomicLongUnrelated", total, t -> TelemetryRegistry.addAndGetAtomicLongUnrelated(t, 3L),
+                t -> t.addAndGet(3L), totalState);
+        add("getAndAddAtomicLongUnrelated", total, t -> TelemetryRegistry.getAndAddAtomicLongUnrelated(t, 3L),
+                t -> t.getAndAdd(3L), totalState);
+        add("getAcquireAtomicLong", total, TelemetryRegistry::getAcquireAtomicLong, AtomicLong::getAcquire, totalState);
+        add("longValueAtomicLong", total, TelemetryRegistry::longValueAtomicLong, AtomicLong::longValue, totalState);
+        add("intValueAtomicLong", total, TelemetryRegistry::intValueAtomicLong, AtomicLong::intValue, totalState);
+        long big = (1L << 40) + 5L;
+        add("getAndSetAtomicLong", total, t -> TelemetryRegistry.getAndSetAtomicLong(t, 7L), t -> t.getAndSet(7L),
+                totalState);
+        for (long expected : new long[] {big, 4L}) {
+            String e = "(" + expected + ", 7)";
+            add("compareAndExchangeAtomicLong" + e, total,
+                    t -> TelemetryRegistry.compareAndExchangeAtomicLong(t, expected, 7L),
+                    t -> t.compareAndExchange(expected, 7L), totalState);
+            add("compareAndExchangeAcquireAtomicLong" + e, total,
+                    t -> TelemetryRegistry.compareAndExchangeAcquireAtomicLong(t, expected, 7L),
+                    t -> t.compareAndExchangeAcquire(expected, 7L), totalState);
+            add("compareAndExchangeReleaseAtomicLong" + e, total,
+                    t -> TelemetryRegistry.compareAndExchangeReleaseAtomicLong(t, expected, 7L),
+                    t -> t.compareAndExchangeRelease(expected, 7L), totalState);
+            add("weakCompareAndSetAcquireAtomicLong" + e, total,
+                    t -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireAtomicLong(t, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetAcquireAtomicLong(t, expected, 7L),
+                    t -> expected == big ? untilWon(() -> t.weakCompareAndSetAcquire(expected, 7L))
+                            : t.weakCompareAndSetAcquire(expected, 7L), totalState);
+            add("weakCompareAndSetReleaseAtomicLong" + e, total,
+                    t -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(t, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(t, expected, 7L),
+                    t -> expected == big ? untilWon(() -> t.weakCompareAndSetRelease(expected, 7L))
+                            : t.weakCompareAndSetRelease(expected, 7L), totalState);
+        }
+        add("getAndUpdateAtomicLong", total, t -> TelemetryRegistry.getAndUpdateAtomicLong(t, x -> x * 3),
+                t -> t.getAndUpdate(x -> x * 3), totalState);
+        add("updateAndGetAtomicLong", total, t -> TelemetryRegistry.updateAndGetAtomicLong(t, x -> x * 3),
+                t -> t.updateAndGet(x -> x * 3), totalState);
+        add("getAndAccumulateAtomicLong", total,
+                t -> TelemetryRegistry.getAndAccumulateAtomicLong(t, 2L, (x, y) -> x * 10 + y),
+                t -> t.getAndAccumulate(2L, (x, y) -> x * 10 + y), totalState);
+        add("accumulateAndGetAtomicLong", total,
+                t -> TelemetryRegistry.accumulateAndGetAtomicLong(t, 2L, (x, y) -> x * 10 + y),
+                t -> t.accumulateAndGet(2L, (x, y) -> x * 10 + y), totalState);
         addStore("setAtomicInteger", count, a -> TelemetryRegistry.setAtomicInteger(a, 7), a -> a.set(7), state);
         addStore("lazySetAtomicInteger", count, a -> TelemetryRegistry.lazySetAtomicInteger(a, 7),
                 a -> a.lazySet(7), state);
@@ -373,6 +543,8 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         String from = " from " + initial;
         Supplier<AtomicBoolean> flag = () -> new AtomicBoolean(initial);
         Function<AtomicBoolean, Object> state = AtomicBoolean::get;
+        add("getAcquireAtomicBoolean" + from, flag, TelemetryRegistry::getAcquireAtomicBoolean,
+                AtomicBoolean::getAcquire, state); // #1317
         addStore("setAtomicBoolean" + from, flag, f -> TelemetryRegistry.setAtomicBoolean(f, other),
                 f -> f.set(other), state);
         addStore("lazySetAtomicBoolean" + from, flag, f -> TelemetryRegistry.lazySetAtomicBoolean(f, other),
@@ -490,6 +662,21 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                 b -> REF_UPDATER.getAndSet(b, B), state);
         add("getReferenceUpdater", bean, b -> TelemetryRegistry.getReferenceUpdater(updater, b),
                 REF_UPDATER::get, state);
+        // The update and accumulate forms (#1336).
+        add("updateAndGetReferenceUpdater", bean,
+                b -> TelemetryRegistry.updateAndGetReferenceUpdater(updater, b, old -> old == A ? B : C),
+                b -> REF_UPDATER.updateAndGet(b, old -> old == A ? B : C), state);
+        add("getAndUpdateReferenceUpdater", bean,
+                b -> TelemetryRegistry.getAndUpdateReferenceUpdater(updater, b, old -> old == A ? B : C),
+                b -> REF_UPDATER.getAndUpdate(b, old -> old == A ? B : C), state);
+        add("accumulateAndGetReferenceUpdater", bean,
+                b -> TelemetryRegistry.accumulateAndGetReferenceUpdater(updater, b, B,
+                        (old, given) -> old == A ? given : C),
+                b -> REF_UPDATER.accumulateAndGet(b, B, (old, given) -> old == A ? given : C), state);
+        add("getAndAccumulateReferenceUpdater", bean,
+                b -> TelemetryRegistry.getAndAccumulateReferenceUpdater(updater, b, B,
+                        (old, given) -> old == A ? given : C),
+                b -> REF_UPDATER.getAndAccumulate(b, B, (old, given) -> old == A ? given : C), state);
     }
 
     // ---- AtomicReferenceArray ------------------------------------------------------------------
@@ -514,6 +701,119 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getReferenceArray", slots, s -> TelemetryRegistry.getReferenceArray(s, 1), s -> s.get(1), state);
         add("getAcquireReferenceArray", slots, s -> TelemetryRegistry.getAcquireReferenceArray(s, 1),
                 s -> s.getAcquire(1), state);
+        // The update, accumulate, exchange and weak-volatile forms (#1336).
+        add("updateAndGetReferenceArray", slots,
+                s -> TelemetryRegistry.updateAndGetReferenceArray(s, 1, old -> old == A ? B : C),
+                s -> s.updateAndGet(1, old -> old == A ? B : C), state);
+        add("getAndUpdateReferenceArray", slots,
+                s -> TelemetryRegistry.getAndUpdateReferenceArray(s, 1, old -> old == A ? B : C),
+                s -> s.getAndUpdate(1, old -> old == A ? B : C), state);
+        add("accumulateAndGetReferenceArray", slots,
+                s -> TelemetryRegistry.accumulateAndGetReferenceArray(s, 1, B, (old, given) -> old == A ? given : C),
+                s -> s.accumulateAndGet(1, B, (old, given) -> old == A ? given : C), state);
+        add("getAndAccumulateReferenceArray", slots,
+                s -> TelemetryRegistry.getAndAccumulateReferenceArray(s, 1, B, (old, given) -> old == A ? given : C),
+                s -> s.getAndAccumulate(1, B, (old, given) -> old == A ? given : C), state);
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeReferenceArray(1, " + expected + ", c)", slots,
+                    s -> TelemetryRegistry.compareAndExchangeReferenceArray(s, 1, expected, C),
+                    s -> s.compareAndExchange(1, expected, C), state);
+            add("weakCompareAndSetVolatileReferenceArray(1, " + expected + ", c)", slots,
+                    s -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetVolatileReferenceArray(s, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetVolatileReferenceArray(s, 1, expected, C),
+                    s -> expected == A ? untilWon(() -> s.weakCompareAndSetVolatile(1, expected, C))
+                            : s.weakCompareAndSetVolatile(1, expected, C), state);
+        }
+    }
+
+    // ---- AtomicIntegerArray and AtomicLongArray (#1317) --------------------------------------
+
+    private void atomicArrayCases() {
+        // Index 1 holds 5 and index 0 something else, so a hook reading or writing the wrong index shows.
+        Supplier<AtomicIntegerArray> ints = () -> new AtomicIntegerArray(new int[] {9, 5});
+        Function<AtomicIntegerArray, Object> intState = AtomicIntegerArray::toString;
+        add("getAtomicIntegerArray", ints, a -> TelemetryRegistry.getAtomicIntegerArray(a, 1), a -> a.get(1), intState);
+        add("getAcquireAtomicIntegerArray", ints, a -> TelemetryRegistry.getAcquireAtomicIntegerArray(a, 1),
+                a -> a.getAcquire(1), intState);
+        addStore("setAtomicIntegerArray", ints, a -> TelemetryRegistry.setAtomicIntegerArray(a, 1, 7), a -> a.set(1, 7), intState);
+        addStore("lazySetAtomicIntegerArray", ints, a -> TelemetryRegistry.lazySetAtomicIntegerArray(a, 1, 7),
+                a -> a.lazySet(1, 7), intState);
+        addStore("setReleaseAtomicIntegerArray", ints, a -> TelemetryRegistry.setReleaseAtomicIntegerArray(a, 1, 7),
+                a -> a.setRelease(1, 7), intState);
+        for (int expected : new int[] {5, 4}) {
+            String e = "(1, " + expected + ", 7)";
+            add("compareAndSetAtomicIntegerArray" + e, ints,
+                    a -> TelemetryRegistry.compareAndSetAtomicIntegerArray(a, 1, expected, 7),
+                    a -> a.compareAndSet(1, expected, 7), intState);
+            add("compareAndExchangeAtomicIntegerArray" + e, ints,
+                    a -> TelemetryRegistry.compareAndExchangeAtomicIntegerArray(a, 1, expected, 7),
+                    a -> a.compareAndExchange(1, expected, 7), intState);
+            add("compareAndExchangeAcquireAtomicIntegerArray" + e, ints,
+                    a -> TelemetryRegistry.compareAndExchangeAcquireAtomicIntegerArray(a, 1, expected, 7),
+                    a -> a.compareAndExchangeAcquire(1, expected, 7), intState);
+            add("compareAndExchangeReleaseAtomicIntegerArray" + e, ints,
+                    a -> TelemetryRegistry.compareAndExchangeReleaseAtomicIntegerArray(a, 1, expected, 7),
+                    a -> a.compareAndExchangeRelease(1, expected, 7), intState);
+            add("weakCompareAndSetVolatileAtomicIntegerArray" + e, ints,
+                    a -> expected == 5 ? untilWon(() -> TelemetryRegistry.weakCompareAndSetVolatileAtomicIntegerArray(a, 1, expected, 7))
+                            : TelemetryRegistry.weakCompareAndSetVolatileAtomicIntegerArray(a, 1, expected, 7),
+                    a -> expected == 5 ? untilWon(() -> a.weakCompareAndSetVolatile(1, expected, 7))
+                            : a.weakCompareAndSetVolatile(1, expected, 7), intState);
+            add("weakCompareAndSetReleaseAtomicIntegerArray" + e, ints,
+                    a -> expected == 5 ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseAtomicIntegerArray(a, 1, expected, 7))
+                            : TelemetryRegistry.weakCompareAndSetReleaseAtomicIntegerArray(a, 1, expected, 7),
+                    a -> expected == 5 ? untilWon(() -> a.weakCompareAndSetRelease(1, expected, 7))
+                            : a.weakCompareAndSetRelease(1, expected, 7), intState);
+        }
+        add("getAndSetAtomicIntegerArray", ints, a -> TelemetryRegistry.getAndSetAtomicIntegerArray(a, 1, 7),
+                a -> a.getAndSet(1, 7), intState);
+        add("getAndAddAtomicIntegerArray", ints, a -> TelemetryRegistry.getAndAddAtomicIntegerArray(a, 1, 3),
+                a -> a.getAndAdd(1, 3), intState);
+        add("addAndGetAtomicIntegerArray", ints, a -> TelemetryRegistry.addAndGetAtomicIntegerArray(a, 1, 3),
+                a -> a.addAndGet(1, 3), intState);
+        add("getAndIncrementAtomicIntegerArray", ints, a -> TelemetryRegistry.getAndIncrementAtomicIntegerArray(a, 1),
+                a -> a.getAndIncrement(1), intState);
+        add("incrementAndGetAtomicIntegerArray", ints, a -> TelemetryRegistry.incrementAndGetAtomicIntegerArray(a, 1),
+                a -> a.incrementAndGet(1), intState);
+        add("getAndDecrementAtomicIntegerArray", ints, a -> TelemetryRegistry.getAndDecrementAtomicIntegerArray(a, 1),
+                a -> a.getAndDecrement(1), intState);
+        add("decrementAndGetAtomicIntegerArray", ints, a -> TelemetryRegistry.decrementAndGetAtomicIntegerArray(a, 1),
+                a -> a.decrementAndGet(1), intState);
+        add("getAndUpdateAtomicIntegerArray", ints, a -> TelemetryRegistry.getAndUpdateAtomicIntegerArray(a, 1, x -> x * 3),
+                a -> a.getAndUpdate(1, x -> x * 3), intState);
+        add("updateAndGetAtomicIntegerArray", ints, a -> TelemetryRegistry.updateAndGetAtomicIntegerArray(a, 1, x -> x * 3),
+                a -> a.updateAndGet(1, x -> x * 3), intState);
+        add("getAndAccumulateAtomicIntegerArray", ints,
+                a -> TelemetryRegistry.getAndAccumulateAtomicIntegerArray(a, 1, 2, (x, y) -> x * 10 + y),
+                a -> a.getAndAccumulate(1, 2, (x, y) -> x * 10 + y), intState);
+        add("accumulateAndGetAtomicIntegerArray", ints,
+                a -> TelemetryRegistry.accumulateAndGetAtomicIntegerArray(a, 1, 2, (x, y) -> x * 10 + y),
+                a -> a.accumulateAndGet(1, 2, (x, y) -> x * 10 + y), intState);
+
+        long big = (1L << 40) + 5L;
+        Supplier<AtomicLongArray> longs = () -> new AtomicLongArray(new long[] {9L, big});
+        Function<AtomicLongArray, Object> longState = AtomicLongArray::toString;
+        add("getAtomicLongArray", longs, a -> TelemetryRegistry.getAtomicLongArray(a, 1), a -> a.get(1), longState);
+        addStore("setAtomicLongArray", longs, a -> TelemetryRegistry.setAtomicLongArray(a, 1, 7L), a -> a.set(1, 7L), longState);
+        for (long expected : new long[] {big, 4L}) {
+            String e = "(1, " + expected + ", 7)";
+            add("compareAndSetAtomicLongArray" + e, longs,
+                    a -> TelemetryRegistry.compareAndSetAtomicLongArray(a, 1, expected, 7L),
+                    a -> a.compareAndSet(1, expected, 7L), longState);
+            add("compareAndExchangeAtomicLongArray" + e, longs,
+                    a -> TelemetryRegistry.compareAndExchangeAtomicLongArray(a, 1, expected, 7L),
+                    a -> a.compareAndExchange(1, expected, 7L), longState);
+        }
+        add("getAndSetAtomicLongArray", longs, a -> TelemetryRegistry.getAndSetAtomicLongArray(a, 1, 7L),
+                a -> a.getAndSet(1, 7L), longState);
+        add("getAndAddAtomicLongArray", longs, a -> TelemetryRegistry.getAndAddAtomicLongArray(a, 1, 3L),
+                a -> a.getAndAdd(1, 3L), longState);
+        add("decrementAndGetAtomicLongArray", longs, a -> TelemetryRegistry.decrementAndGetAtomicLongArray(a, 1),
+                a -> a.decrementAndGet(1), longState);
+        add("accumulateAndGetAtomicLongArray", longs,
+                a -> TelemetryRegistry.accumulateAndGetAtomicLongArray(a, 1, 2L, (x, y) -> x * 10 + y),
+                a -> a.accumulateAndGet(1, 2L, (x, y) -> x * 10 + y), longState);
     }
 
     // ---- reference VarHandles: instance field, static field, array element ---------------------
@@ -540,6 +840,18 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                 b -> (Object) REF.getVolatile(b), state);
         add("getAcquireReferenceHandle", bean, b -> TelemetryRegistry.getAcquireReferenceHandle(REF, b),
                 b -> (Object) REF.getAcquire(b), state);
+        // The volatile exchange and weak swap (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeReferenceHandle(" + expected + ", c)", bean,
+                    b -> TelemetryRegistry.compareAndExchangeReferenceHandle(REF, b, expected, C),
+                    b -> (Object) REF.compareAndExchange(b, expected, C), state);
+            add("weakCompareAndSetReferenceHandle(" + expected + ", c)", bean,
+                    b -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReferenceHandle(REF, b, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReferenceHandle(REF, b, expected, C),
+                    b -> expected == A ? untilWon(() -> (boolean) REF.weakCompareAndSet(b, expected, C))
+                            : (boolean) REF.weakCompareAndSet(b, expected, C), state);
+        }
     }
 
     private void staticReferenceHandleCases() {
@@ -574,6 +886,18 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAcquireStaticReferenceHandle", field,
                 h -> TelemetryRegistry.getAcquireStaticReferenceHandle(STATIC_REF),
                 h -> (Object) STATIC_REF.getAcquire(), state);
+        // The volatile exchange and weak swap (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeStaticReferenceHandle(" + expected + ", c)", field,
+                    h -> TelemetryRegistry.compareAndExchangeStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> (Object) STATIC_REF.compareAndExchange(expected, C), state);
+            add("weakCompareAndSetStaticReferenceHandle(" + expected + ", c)", field,
+                    h -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetStaticReferenceHandle(STATIC_REF, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> expected == A ? untilWon(() -> (boolean) STATIC_REF.weakCompareAndSet(expected, C))
+                            : (boolean) STATIC_REF.weakCompareAndSet(expected, C), state);
+        }
     }
 
     private void arrayReferenceHandleCases() {
@@ -604,6 +928,18 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAcquireArrayReferenceHandle", array,
                 a -> TelemetryRegistry.getAcquireArrayReferenceHandle(ARRAY, a, 1),
                 a -> (Object) ARRAY.getAcquire(a, 1), state);
+        // The volatile exchange and weak swap (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeArrayReferenceHandle(1, " + expected + ", c)", array,
+                    a -> TelemetryRegistry.compareAndExchangeArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> (Object) ARRAY.compareAndExchange(a, 1, expected, C), state);
+            add("weakCompareAndSetArrayReferenceHandle(1, " + expected + ", c)", array,
+                    a -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetArrayReferenceHandle(ARRAY, a, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> expected == A ? untilWon(() -> (boolean) ARRAY.weakCompareAndSet(a, 1, expected, C))
+                            : (boolean) ARRAY.weakCompareAndSet(a, 1, expected, C), state);
+        }
     }
 
     // ---- AtomicStampedReference ----------------------------------------------------------------

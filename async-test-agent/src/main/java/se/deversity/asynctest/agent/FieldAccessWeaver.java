@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Weaves an observation call in front of every field instruction in a method body, so a field
@@ -94,6 +95,9 @@ final class FieldAccessWeaver {
     /** Internal names of the call-site owners whose spinlock calls are substituted (#554, #558). */
     private static final String VAR_HANDLE = "java/lang/invoke/VarHandle";
     private static final String INT_UPDATER = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
+    private static final String LONG_UPDATER = "java/util/concurrent/atomic/AtomicLongFieldUpdater";
+    private static final String ATOMIC_INTEGER_ARRAY = "java/util/concurrent/atomic/AtomicIntegerArray";
+    private static final String ATOMIC_LONG_ARRAY = "java/util/concurrent/atomic/AtomicLongArray";
     private static final String ATOMIC_BOOLEAN = "java/util/concurrent/atomic/AtomicBoolean";
     private static final String ATOMIC_INTEGER = "java/util/concurrent/atomic/AtomicInteger";
     private static final String ATOMIC_LONG = "java/util/concurrent/atomic/AtomicLong";
@@ -107,6 +111,10 @@ final class FieldAccessWeaver {
      * each is matched on; the hook is the name plus {@code IntUpdater} (#558, #658, #667).
      */
     private static final Map<String, String> INT_UPDATER_FORMS = Map.ofEntries(
+            // The read and the increments, the halves of a check-then-act on the field (#1275).
+            Map.entry("get", "(Ljava/lang/Object;)I"),
+            Map.entry("incrementAndGet", "(Ljava/lang/Object;)I"),
+            Map.entry("getAndIncrement", "(Ljava/lang/Object;)I"),
             Map.entry("compareAndSet", "(Ljava/lang/Object;II)Z"),
             Map.entry("weakCompareAndSet", "(Ljava/lang/Object;II)Z"),
             Map.entry("set", "(Ljava/lang/Object;I)V"),
@@ -121,10 +129,87 @@ final class FieldAccessWeaver {
             Map.entry("getAndAccumulate", "(Ljava/lang/Object;I" + BINARY + ")I"),
             Map.entry("accumulateAndGet", "(Ljava/lang/Object;I" + BINARY + ")I"));
 
+    /**
+     * The {@code AtomicLongFieldUpdater} calls substituted; the hook is the name plus
+     * {@code LongUpdater} (#1275, #1317). Every form that orders or checks something: the deprecated
+     * {@code weakCompareAndSet} has plain semantics and is left alone.
+     */
+    private static final Map<String, String> LONG_UPDATER_FORMS = Map.ofEntries(
+            Map.entry("get", "(Ljava/lang/Object;)J"),
+            Map.entry("set", "(Ljava/lang/Object;J)V"),
+            Map.entry("lazySet", "(Ljava/lang/Object;J)V"),
+            Map.entry("compareAndSet", "(Ljava/lang/Object;JJ)Z"),
+            Map.entry("getAndSet", "(Ljava/lang/Object;J)J"),
+            Map.entry("getAndAdd", "(Ljava/lang/Object;J)J"),
+            Map.entry("addAndGet", "(Ljava/lang/Object;J)J"),
+            Map.entry("getAndIncrement", "(Ljava/lang/Object;)J"),
+            Map.entry("incrementAndGet", "(Ljava/lang/Object;)J"),
+            Map.entry("getAndDecrement", "(Ljava/lang/Object;)J"),
+            Map.entry("decrementAndGet", "(Ljava/lang/Object;)J"),
+            Map.entry("getAndUpdate", "(Ljava/lang/Object;Ljava/util/function/LongUnaryOperator;)J"),
+            Map.entry("updateAndGet", "(Ljava/lang/Object;Ljava/util/function/LongUnaryOperator;)J"),
+            Map.entry("getAndAccumulate", "(Ljava/lang/Object;JLjava/util/function/LongBinaryOperator;)J"),
+            Map.entry("accumulateAndGet", "(Ljava/lang/Object;JLjava/util/function/LongBinaryOperator;)J"));
+
+    /**
+     * The {@code AtomicIntegerArray} calls substituted; the hook is the name plus
+     * {@code AtomicIntegerArray} (#1317). Every form that orders something: the plain, opaque and
+     * acquire-only stores and the deprecated {@code weakCompareAndSet} are left alone.
+     */
+    private static final Map<String, String> ATOMIC_INTEGER_ARRAY_FORMS = Map.ofEntries(
+            Map.entry("get", "(I)I"),
+            Map.entry("getAcquire", "(I)I"),
+            Map.entry("set", "(II)V"),
+            Map.entry("lazySet", "(II)V"),
+            Map.entry("setRelease", "(II)V"),
+            Map.entry("compareAndSet", "(III)Z"),
+            Map.entry("weakCompareAndSetVolatile", "(III)Z"),
+            Map.entry("weakCompareAndSetRelease", "(III)Z"),
+            Map.entry("compareAndExchange", "(III)I"),
+            Map.entry("compareAndExchangeAcquire", "(III)I"),
+            Map.entry("compareAndExchangeRelease", "(III)I"),
+            Map.entry("getAndSet", "(II)I"),
+            Map.entry("getAndAdd", "(II)I"),
+            Map.entry("addAndGet", "(II)I"),
+            Map.entry("getAndIncrement", "(I)I"),
+            Map.entry("incrementAndGet", "(I)I"),
+            Map.entry("getAndDecrement", "(I)I"),
+            Map.entry("decrementAndGet", "(I)I"),
+            Map.entry("getAndUpdate", "(ILjava/util/function/IntUnaryOperator;)I"),
+            Map.entry("updateAndGet", "(ILjava/util/function/IntUnaryOperator;)I"),
+            Map.entry("getAndAccumulate", "(IILjava/util/function/IntBinaryOperator;)I"),
+            Map.entry("accumulateAndGet", "(IILjava/util/function/IntBinaryOperator;)I"));
+
+    /** {@link #ATOMIC_INTEGER_ARRAY_FORMS} for an {@code AtomicLongArray}; the hook suffix is {@code AtomicLongArray}. */
+    private static final Map<String, String> ATOMIC_LONG_ARRAY_FORMS = Map.ofEntries(
+            Map.entry("get", "(I)J"),
+            Map.entry("getAcquire", "(I)J"),
+            Map.entry("set", "(IJ)V"),
+            Map.entry("lazySet", "(IJ)V"),
+            Map.entry("setRelease", "(IJ)V"),
+            Map.entry("compareAndSet", "(IJJ)Z"),
+            Map.entry("weakCompareAndSetVolatile", "(IJJ)Z"),
+            Map.entry("weakCompareAndSetRelease", "(IJJ)Z"),
+            Map.entry("compareAndExchange", "(IJJ)J"),
+            Map.entry("compareAndExchangeAcquire", "(IJJ)J"),
+            Map.entry("compareAndExchangeRelease", "(IJJ)J"),
+            Map.entry("getAndSet", "(IJ)J"),
+            Map.entry("getAndAdd", "(IJ)J"),
+            Map.entry("addAndGet", "(IJ)J"),
+            Map.entry("getAndIncrement", "(I)J"),
+            Map.entry("incrementAndGet", "(I)J"),
+            Map.entry("getAndDecrement", "(I)J"),
+            Map.entry("decrementAndGet", "(I)J"),
+            Map.entry("getAndUpdate", "(ILjava/util/function/LongUnaryOperator;)J"),
+            Map.entry("updateAndGet", "(ILjava/util/function/LongUnaryOperator;)J"),
+            Map.entry("getAndAccumulate", "(IJLjava/util/function/LongBinaryOperator;)J"),
+            Map.entry("accumulateAndGet", "(IJLjava/util/function/LongBinaryOperator;)J"));
+
     /** The {@code AtomicBoolean} calls substituted; the hook is the name plus {@code AtomicBoolean}. */
     private static final Map<String, String> ATOMIC_BOOLEAN_FORMS = Map.ofEntries(
-            // A volatile read: the acquire of the store it returned (#1315).
+            // A volatile read: the acquire of the store it returned (#1315), and getAcquire (#1317).
             Map.entry("get", "()Z"),
+            Map.entry("getAcquire", "()Z"),
             Map.entry("compareAndSet", "(ZZ)Z"),
             Map.entry("getAndSet", "(Z)Z"),
             Map.entry("set", "(Z)V"),
@@ -144,6 +229,10 @@ final class FieldAccessWeaver {
     /** The {@code AtomicInteger} calls substituted; the hook is the name plus {@code AtomicInteger}. */
     private static final Map<String, String> ATOMIC_INTEGER_FORMS = Map.ofEntries(
             Map.entry("get", "()I"),
+            // The other acquiring reads, each the acquire of the store it returned (#1317).
+            Map.entry("getAcquire", "()I"),
+            Map.entry("intValue", "()I"),
+            Map.entry("longValue", "()J"),
             // Never a release: the act half of a check-then-act (#1249).
             Map.entry("incrementAndGet", "()I"),
             Map.entry("getAndIncrement", "()I"),
@@ -177,6 +266,10 @@ final class FieldAccessWeaver {
      */
     private static final Map<String, String> ATOMIC_LONG_FORMS = Map.ofEntries(
             Map.entry("get", "()J"),
+            // The other acquiring reads, each the acquire of the store it returned (#1317).
+            Map.entry("getAcquire", "()J"),
+            Map.entry("longValue", "()J"),
+            Map.entry("intValue", "()I"),
             Map.entry("set", "(J)V"),
             Map.entry("lazySet", "(J)V"),
             Map.entry("setRelease", "(J)V"),
@@ -188,7 +281,18 @@ final class FieldAccessWeaver {
             Map.entry("decrementAndGet", "()J"),
             Map.entry("getAndDecrement", "()J"),
             Map.entry("addAndGet", "(J)J"),
-            Map.entry("getAndAdd", "(J)J"));
+            Map.entry("getAndAdd", "(J)J"),
+            // The rest of the swaps and updates, as AtomicInteger's (#1317).
+            Map.entry("getAndSet", "(J)J"),
+            Map.entry("compareAndExchange", "(JJ)J"),
+            Map.entry("compareAndExchangeAcquire", "(JJ)J"),
+            Map.entry("compareAndExchangeRelease", "(JJ)J"),
+            Map.entry("weakCompareAndSetAcquire", "(JJ)Z"),
+            Map.entry("weakCompareAndSetRelease", "(JJ)Z"),
+            Map.entry("getAndUpdate", "(Ljava/util/function/LongUnaryOperator;)J"),
+            Map.entry("updateAndGet", "(Ljava/util/function/LongUnaryOperator;)J"),
+            Map.entry("getAndAccumulate", "(JLjava/util/function/LongBinaryOperator;)J"),
+            Map.entry("accumulateAndGet", "(JLjava/util/function/LongBinaryOperator;)J"));
 
     /** Internal names of the reference slots whose offers and takes are substituted (#664). */
     private static final String ATOMIC_REFERENCE = "java/util/concurrent/atomic/AtomicReference";
@@ -227,28 +331,41 @@ final class FieldAccessWeaver {
     /**
      * The {@code AtomicReferenceFieldUpdater} calls substituted; the hook is the name plus
      * {@code ReferenceUpdater}. {@code get}, a volatile read, acquires the store whose value it
-     * returned (#741).
+     * returned (#741). The update and accumulate forms run as that get and the woven
+     * compareAndSet, as the {@code AtomicReference} ones do (#1336).
      */
     private static final Map<String, String> REFERENCE_UPDATER_FORMS = Map.of(
             "get", "(" + OBJECT + ")" + OBJECT,
             "set", "(" + OBJECT + OBJECT + ")V",
             "lazySet", "(" + OBJECT + OBJECT + ")V",
             "compareAndSet", "(" + OBJECT + OBJECT + OBJECT + ")Z",
-            "getAndSet", "(" + OBJECT + OBJECT + ")" + OBJECT);
+            "getAndSet", "(" + OBJECT + OBJECT + ")" + OBJECT,
+            "updateAndGet", "(" + OBJECT + "Ljava/util/function/UnaryOperator;)" + OBJECT,
+            "getAndUpdate", "(" + OBJECT + "Ljava/util/function/UnaryOperator;)" + OBJECT,
+            "accumulateAndGet", "(" + OBJECT + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT,
+            "getAndAccumulate", "(" + OBJECT + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT);
 
     /**
      * The {@code AtomicReferenceArray} calls substituted; the hook is the name plus
      * {@code ReferenceArray}. {@code get} and {@code getAcquire} acquire the store of that element
-     * whose value they returned (#741).
+     * whose value they returned (#741). The update, accumulate, exchange and weak-volatile forms
+     * run as that get and the woven compareAndSet, as the {@code AtomicReference} ones do (#1336);
+     * {@code weakCompareAndSetPlain} and the deprecated {@code weakCompareAndSet} are left alone.
      */
-    private static final Map<String, String> REFERENCE_ARRAY_FORMS = Map.of(
-            "get", "(I)" + OBJECT,
-            "getAcquire", "(I)" + OBJECT,
-            "set", "(I" + OBJECT + ")V",
-            "lazySet", "(I" + OBJECT + ")V",
-            "setRelease", "(I" + OBJECT + ")V",
-            "compareAndSet", "(I" + OBJECT + OBJECT + ")Z",
-            "getAndSet", "(I" + OBJECT + ")" + OBJECT);
+    private static final Map<String, String> REFERENCE_ARRAY_FORMS = Map.ofEntries(
+            Map.entry("get", "(I)" + OBJECT),
+            Map.entry("getAcquire", "(I)" + OBJECT),
+            Map.entry("set", "(I" + OBJECT + ")V"),
+            Map.entry("lazySet", "(I" + OBJECT + ")V"),
+            Map.entry("setRelease", "(I" + OBJECT + ")V"),
+            Map.entry("compareAndSet", "(I" + OBJECT + OBJECT + ")Z"),
+            Map.entry("getAndSet", "(I" + OBJECT + ")" + OBJECT),
+            Map.entry("updateAndGet", "(ILjava/util/function/UnaryOperator;)" + OBJECT),
+            Map.entry("getAndUpdate", "(ILjava/util/function/UnaryOperator;)" + OBJECT),
+            Map.entry("accumulateAndGet", "(I" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
+            Map.entry("getAndAccumulate", "(I" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
+            Map.entry("compareAndExchange", "(I" + OBJECT + OBJECT + ")" + OBJECT),
+            Map.entry("weakCompareAndSetVolatile", "(I" + OBJECT + OBJECT + ")Z"));
 
     /**
      * The {@code AtomicStampedReference} calls substituted; the hook is the name plus
@@ -363,8 +480,12 @@ final class FieldAccessWeaver {
                                  MethodList<?> methods,
                                  int writerFlags,
                                  int readerFlags) {
-            if (!analyseStores) {
-                return weaving(instrumentedType, classVisitor, typePool, Map.of());
+            // Only a synchronized instance method loads its monitor from local 0, so only a class
+            // with one needs reading for a store there before it is woven (#1416).
+            boolean scanLocalZero = methods.stream()
+                    .anyMatch(method -> method.isSynchronized() && !method.isStatic());
+            if (!analyseStores && !scanLocalZero) {
+                return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191).
@@ -375,7 +496,9 @@ final class FieldAccessWeaver {
                     super.visitEnd();
                     byte[] bytes = buffer.toByteArray();
                     new ClassReader(bytes).accept(
-                            weaving(instrumentedType, classVisitor, typePool, storeVerdicts(bytes)),
+                            weaving(instrumentedType, classVisitor, typePool,
+                                    analyseStores ? storeVerdicts(bytes) : Map.of(),
+                                    scanLocalZero ? synchronizedMethodsOverwritingThis(bytes) : Set.of()),
                             readerFlags);
                 }
             };
@@ -393,8 +516,43 @@ final class FieldAccessWeaver {
             }
         }
 
+        /**
+         * {@return name plus descriptor of each synchronized instance method that stores into
+         * local 0, where {@code this} arrives}
+         */
+        private static Set<String> synchronizedMethodsOverwritingThis(byte[] bytes) {
+            Set<String> overwriting = new java.util.HashSet<>();
+            new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public @Nullable MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                           @Nullable String signature,
+                                                           String @Nullable [] exceptions) {
+                    if ((access & Opcodes.ACC_SYNCHRONIZED) == 0 || (access & Opcodes.ACC_STATIC) != 0) {
+                        return null;
+                    }
+                    return new MethodVisitor(Opcodes.ASM9) {
+                        @Override
+                        public void visitVarInsn(int opcode, int varIndex) {
+                            if (varIndex == 0 && opcode >= Opcodes.ISTORE && opcode <= Opcodes.ASTORE) {
+                                overwriting.add(name + descriptor);
+                            }
+                        }
+
+                        @Override
+                        public void visitIincInsn(int varIndex, int increment) {
+                            if (varIndex == 0) {
+                                overwriting.add(name + descriptor);
+                            }
+                        }
+                    };
+                }
+            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return overwriting;
+        }
+
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
-                                     TypePool typePool, Map<String, List<Boolean>> storeVerdicts) {
+                                     TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
+                                     Set<String> overwriteThis) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /** The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -418,13 +576,19 @@ final class FieldAccessWeaver {
                     MethodVisitor delegate =
                             super.visitMethod(access, name, descriptor, signature, exceptions);
                     boolean typeInitializer = "<clinit>".equals(name);
+                    boolean synchronizedMethod = (access & Opcodes.ACC_SYNCHRONIZED) != 0;
+                    boolean staticMethod = (access & Opcodes.ACC_STATIC) != 0;
+                    List<Boolean> verdicts = storeVerdicts.getOrDefault(name + descriptor, List.of());
+                    // A synchronized instance method's monitor is loaded from local 0 at entry and
+                    // before each return. Generated code may store something else there, which that
+                    // load would hand on as the monitor or fail to verify on, so such a method is
+                    // woven without its monitor (#1416).
+                    boolean monitorLoadsFromThis = synchronizedMethod
+                            && !(!staticMethod && overwriteThis.contains(name + descriptor));
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
-                            "<init>".equals(name),
-                            (access & Opcodes.ACC_SYNCHRONIZED) != 0,
-                            (access & Opcodes.ACC_STATIC) != 0,
-                            internalName, classConstantsUsable,
-                            storeVerdicts.getOrDefault(name + descriptor, List.of()));
+                            "<init>".equals(name), monitorLoadsFromThis, staticMethod,
+                            internalName, classConstantsUsable, verdicts);
                 }
             };
         }
@@ -520,7 +684,7 @@ final class FieldAccessWeaver {
          * disqualifies the write. The visitor is per method and instructions arrive in order,
          * which is what makes the read-before-write question answerable while streaming.
          */
-        private final java.util.Set<String> fieldsReadInThisMethod = new java.util.HashSet<>();
+        private final Set<String> fieldsReadInThisMethod = new java.util.HashSet<>();
 
         /** The int-valued constant the previous instruction pushed, or {@code null}. */
         private @Nullable Integer pendingConstant;
@@ -529,8 +693,23 @@ final class FieldAccessWeaver {
         private final List<String> plainWritesInThisMethod = new java.util.ArrayList<>();
 
         /** Whether this method has already read a volatile field of the same owner. */
-        private final java.util.Set<String> ownersWithVolatileReadInThisMethod =
+        private final Set<String> ownersWithVolatileReadInThisMethod =
                 new java.util.HashSet<>();
+
+        /**
+         * The two publication facts above as they stood at each jump to a label not yet visited, by
+         * label, so that a label meets the paths that reach it rather than the instruction listed
+         * before it (#1416). Writes meet by union: a volatile write after the join publishes a write
+         * any path made. Volatile reads meet by intersection: a plain read after the join is ordered
+         * only when every path read the volatile.
+         */
+        private final Map<Label, FlowFacts> factsAtTarget = new java.util.HashMap<>();
+
+        /** Labels already visited: a jump back to one carries nothing forward. */
+        private final Set<Label> visitedLabels = new java.util.HashSet<>();
+
+        /** Whether the instruction just visited can run on into the next one. */
+        private boolean fallsThrough = true;
 
         /** Recent class and string constants, for reading atomic-updater bindings off the stack. */
         private final java.util.Deque<Object> recentConstants = new java.util.ArrayDeque<>();
@@ -560,8 +739,16 @@ final class FieldAccessWeaver {
          * will not load. Guava's {@code Joiner$3} constructor is one of many that writes a field in
          * that window. Those writes record identity 0, the same "not known" every non-agent caller
          * uses, and everything after the super call records normally.
+         *
+         * <p>The super call is the first {@code INVOKESPECIAL <init>} with no {@code NEW} of its own
+         * still open: a helper built in its arguments, or in a prologue before it (JEP 513, Kotlin,
+         * generated code), closes its own {@code NEW} first, and taking that call for the super
+         * call wove a hook that handed {@code uninitializedThis} on (#1412).
          */
         private boolean thisIsUninitialised;
+
+        /** {@code NEW}s visited in a constructor before its super call and not yet initialised. */
+        private int openNewsBeforeSuperCall;
 
         /**
          * Whether this method is a constructor, in which case its writes to {@code this} are
@@ -584,6 +771,15 @@ final class FieldAccessWeaver {
         private final boolean methodStatic;
         private final String classInternalName;
         private final boolean classConstantsUsable;
+
+        /**
+         * Whether a {@code MONITORENTER} has been visited in this method, so a plain reference
+         * load from here on may be made under a monitor and gets the guarded-load call (#1247), and
+         * a reference array element store or load the guarded-element calls (#1596).
+         * Instruction order, not control flow: a load a loop branches back to from inside a block
+         * is missed, which loses an edge and never adds one.
+         */
+        private boolean monitorEnteredInThisMethod;
 
         FieldAccessMethodVisitor(MethodVisitor delegate, boolean weaveFieldInstructions,
                                  TypePool typePool, boolean constructor,
@@ -657,6 +853,47 @@ final class FieldAccessWeaver {
             });
         }
 
+        /** {@link #staticOwner} answers already given in this method, keyed by owner and name. */
+        private final Map<String, String> staticOwners = new java.util.HashMap<>();
+
+        /**
+         * {@return the class a static field's hooks name as its owner: the declaring class when this
+         * class can load it as a constant, else the instruction's owner}
+         *
+         * <p>javac names a static field instruction by its qualifying type, so a static volatile
+         * declared on {@code Base} and written as {@code Base.f} but read as {@code Sub.f} handed
+         * {@code volatileStore} one class and {@code volatileLoad} another, and the read acquired
+         * nothing; the same split made one static field look like two objects to the race
+         * detectors (#1362). A package-private declaring class in another package cannot be loaded
+         * with {@code LDC} from here, which would throw {@code IllegalAccessError}, so there the
+         * instruction's owner is kept, and {@code TelemetryRegistry.staticOwner} maps it back to the
+         * class the field's identifier names (#1396).
+         */
+        private String staticOwner(String owner, String name) {
+            return staticOwners.computeIfAbsent(owner + '.' + name, key -> {
+                String declaring = declaringOwner(owner, name);
+                return (declaring.equals(owner) || loadableFromHere(declaring)) ? declaring : owner;
+            });
+        }
+
+        /** {@return whether this class may load {@code internalName} as a class constant} */
+        private boolean loadableFromHere(String internalName) {
+            if (packageOf(internalName).equals(packageOf(classInternalName))) {
+                return true;
+            }
+            try {
+                TypeDescription type = typePool.describe(internalName.replace('/', '.')).resolve();
+                return (type.getActualModifiers(false) & Opcodes.ACC_PUBLIC) != 0;
+            } catch (RuntimeException e) { // NOPMD - an unresolvable type is not known to be loadable
+                return false;
+            }
+        }
+
+        private static String packageOf(String internalName) {
+            int slash = internalName.lastIndexOf('/');
+            return slash < 0 ? "" : internalName.substring(0, slash);
+        }
+
         /**
          * {@return whether {@code owner.name} is declared {@code volatile}}
          *
@@ -716,11 +953,38 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V", false);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
+            if (opcode == Opcodes.MONITORENTER) {
+                monitorEnteredInThisMethod = true;
+            }
             if (opcode == Opcodes.MONITORENTER || opcode == Opcodes.MONITOREXIT) {
                 String hook = opcode == Opcodes.MONITORENTER ? "monitorEntered" : "monitorExited";
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                         "(Ljava/lang/Object;)V", false);
+            }
+            boolean guardedElement = weaveFieldInstructions && (methodSynchronized || monitorEnteredInThisMethod);
+            if (opcode == Opcodes.AASTORE && guardedElement) {
+                // The release half of a hand-off through an array slot under a monitor (#1596):
+                // array, index, value -> array, index, array, value, which the hook consumes and
+                // gives the value back, so the store finds what it would have.
+                super.visitInsn(Opcodes.DUP_X2);   // a, i, v -> v, a, i, v
+                super.visitInsn(Opcodes.POP);      //         -> v, a, i
+                super.visitInsn(Opcodes.DUP2_X1);  //         -> a, i, v, a, i
+                super.visitInsn(Opcodes.POP);      //         -> a, i, v, a
+                super.visitInsn(Opcodes.SWAP);     //         -> a, i, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementStore",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
+            } else if (opcode == Opcodes.AALOAD && guardedElement) {
+                // The acquire half: array, index -> array, value, with a copy of the array under
+                // the load for the call after it, which leaves the value as the load left it.
+                super.visitInsn(Opcodes.SWAP);     // a, i -> i, a
+                super.visitInsn(Opcodes.DUP_X1);   //      -> a, i, a
+                super.visitInsn(Opcodes.SWAP);     //      -> a, a, i
+                super.visitInsn(Opcodes.AALOAD);   //      -> a, v
+                super.visitInsn(Opcodes.DUP_X1);   //      -> v, a, v
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementLoad",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                return;
             }
             if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN && methodMonitorLoadable()) {
                 // The release half of visitCode's entry: the monitor, then a call consuming it,
@@ -730,6 +994,9 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;)V", false);
             }
             super.visitInsn(opcode);
+            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+                fallsThrough = false;
+            }
         }
 
         /**
@@ -835,16 +1102,18 @@ final class FieldAccessWeaver {
             String boundField = noteAtomicBinding(name);
             String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
                     : null;
-            if (AtomicStoreTaintAnalysis.isAtomicStore(owner, name, descriptor)) {
+            boolean unrelatedTwin = false;
+            if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
                 boolean derived = atomicStores >= storeVerdicts.size()
                         || storeVerdicts.get(atomicStores);
                 atomicStores++;
                 // A store whose value was never built from a read cannot lose an update that read
                 // would have guarded, so it takes the twin hook that reports it as an update with no
-                // read before it instead (#1187). Each store form has a twin named by appending
+                // read before it instead (#1187). So does an arithmetic update no read of its method
+                // decides (#1611). Each store and update form has a twin named by appending
                 // "Unrelated" to its hook; TelemetryRegistry defines one for every form listed here.
                 if (!derived && hook != null) {
-                    hook = hook + "Unrelated";
+                    unrelatedTwin = true;
                 }
             }
             String slotHook = weaveFieldInstructions && hook == null
@@ -868,7 +1137,9 @@ final class FieldAccessWeaver {
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
+                // The twin takes the hook's own descriptor, which is derived from the hook's name.
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                        unrelatedTwin ? hook + "Unrelated" : hook,
                         spinLockHookDescriptor(owner, hook, descriptor), false);
                 dropResultOfVoidCallSite(owner, hook, descriptor);
             } else if (slotHook != null) {
@@ -915,7 +1186,11 @@ final class FieldAccessWeaver {
             }
             recentConstants.clear();
             if (thisIsUninitialised && opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name)) {
-                thisIsUninitialised = false;
+                if (openNewsBeforeSuperCall > 0) {
+                    openNewsBeforeSuperCall--;
+                } else {
+                    thisIsUninitialised = false;
+                }
             }
         }
 
@@ -962,6 +1237,9 @@ final class FieldAccessWeaver {
             return switch (owner) {
                 case VAR_HANDLE -> varHandleHook(name, descriptor);
                 case INT_UPDATER -> atomicHook(INT_UPDATER_FORMS, name, descriptor, "IntUpdater");
+                case LONG_UPDATER -> atomicHook(LONG_UPDATER_FORMS, name, descriptor, "LongUpdater");
+                case ATOMIC_INTEGER_ARRAY -> atomicHook(ATOMIC_INTEGER_ARRAY_FORMS, name, descriptor, "AtomicIntegerArray");
+                case ATOMIC_LONG_ARRAY -> atomicHook(ATOMIC_LONG_ARRAY_FORMS, name, descriptor, "AtomicLongArray");
                 case ATOMIC_BOOLEAN -> atomicHook(ATOMIC_BOOLEAN_FORMS, name, descriptor, "AtomicBoolean");
                 case ATOMIC_INTEGER -> atomicHook(ATOMIC_INTEGER_FORMS, name, descriptor, "AtomicInteger");
                 case ATOMIC_LONG -> atomicHook(ATOMIC_LONG_FORMS, name, descriptor, "AtomicLong");
@@ -995,7 +1273,7 @@ final class FieldAccessWeaver {
             // (int) when the result is used and void when it is a statement (#658); any other
             // result type is left alone.
             boolean intOrVoid = tail.endsWith(")I") || tail.endsWith(")V");
-            return switch (name) {
+            String intHook = switch (name) {
                 case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
                      "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                         "II)Z".equals(tail) ? name + "Int" : null;
@@ -1009,6 +1287,31 @@ final class FieldAccessWeaver {
                         tail.startsWith("I)") && intOrVoid ? name + "Int" : null;
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         "I)V".equals(tail) ? name + "Int" : null;
+                // The acquiring reads, for publication and the check of a check-then-act (#1275, #1317).
+                case "getVolatile", "getAcquire" -> ")I".equals(tail) ? name + "Int" : null;
+                default -> null;
+            };
+            if (intHook != null) {
+                return intHook;
+            }
+            // The same forms on a long field, for publication and check-then-act only: a long is
+            // never a spinlock flag (#1275, #1317).
+            boolean longOrVoid = tail.endsWith(")J") || tail.endsWith(")V");
+            return switch (name) {
+                case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
+                     "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
+                        "JJ)Z".equals(tail) ? name + "Long" : null;
+                case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
+                        tail.startsWith("JJ)") && longOrVoid ? name + "Long" : null;
+                case "getAndSet", "getAndSetAcquire", "getAndSetRelease",
+                     "getAndAdd", "getAndAddAcquire", "getAndAddRelease",
+                     "getAndBitwiseOr", "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease",
+                     "getAndBitwiseAnd", "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease",
+                     "getAndBitwiseXor", "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease" ->
+                        tail.startsWith("J)") && longOrVoid ? name + "Long" : null;
+                case "set", "setVolatile", "setRelease", "setOpaque" ->
+                        "J)V".equals(tail) ? name + "Long" : null;
+                case "getVolatile", "getAcquire" -> ")J".equals(tail) ? name + "Long" : null;
                 default -> null;
             };
         }
@@ -1021,7 +1324,26 @@ final class FieldAccessWeaver {
          * erased {@code Object} receiver and {@code int} values the registry declares instead.
          */
         private static String spinLockHookDescriptor(String owner, String hook, String descriptor) {
+            if (VAR_HANDLE.equals(owner) && hook.endsWith("Long")) {
+                String prefix = "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;";
+                if ("getVolatileLong".equals(hook) || "getAcquireLong".equals(hook)) {
+                    return prefix + ")J";
+                }
+                if (hook.startsWith("compareAndSet") || hook.startsWith("weakCompareAndSet")) {
+                    return prefix + "JJ)Z";
+                }
+                if (hook.startsWith("compareAndExchange")) {
+                    return prefix + "JJ)J";
+                }
+                if (hook.startsWith("getAnd")) {
+                    return prefix + "J)J";
+                }
+                return prefix + "J)V";
+            }
             if (VAR_HANDLE.equals(owner)) {
+                if ("getVolatileInt".equals(hook) || "getAcquireInt".equals(hook)) {
+                    return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;)I";
+                }
                 if (hook.startsWith("compareAndSet") || hook.startsWith("weakCompareAndSet")) {
                     return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;II)Z";
                 }
@@ -1040,13 +1362,20 @@ final class FieldAccessWeaver {
          *
          * <p>{@code getAndSet}, {@code getAndAdd} and {@code compareAndExchange} are declared to
          * return {@code Object}, so a call used as a statement compiles with a {@code void}
-         * descriptor, while the hook that replaces it returns the {@code int}. One {@code POP}
-         * leaves the stack exactly as the void call would have: stack-neutral and branch-free
-         * (#658).
+         * descriptor, while the hook that replaces it returns the {@code int} or {@code long}. One
+         * {@code POP} for an {@code int} or {@code boolean}, one {@code POP2} for a {@code long},
+         * which takes two stack slots, leaves the stack exactly as the void call would have:
+         * stack-neutral and branch-free (#658). A {@code POP} of a {@code long} left half of it on the
+         * stack, and the class failed verification as it loaded (#1494).
          */
         private void dropResultOfVoidCallSite(String owner, String hook, String descriptor) {
-            if (descriptor.endsWith(")V")
-                    && !spinLockHookDescriptor(owner, hook, descriptor).endsWith(")V")) {
+            if (!descriptor.endsWith(")V")) {
+                return;
+            }
+            String hookDescriptor = spinLockHookDescriptor(owner, hook, descriptor);
+            if (hookDescriptor.endsWith(")J") || hookDescriptor.endsWith(")D")) {
+                super.visitInsn(Opcodes.POP2);
+            } else if (!hookDescriptor.endsWith(")V")) {
                 super.visitInsn(Opcodes.POP);
             }
         }
@@ -1100,6 +1429,9 @@ final class FieldAccessWeaver {
                     case "getAndSet" -> arguments.length == 3 && isReference(result);
                     // The acquiring reads (#741); a plain or opaque get orders nothing.
                     case "getVolatile", "getAcquire" -> arguments.length == 2 && isReference(result);
+                    // The volatile exchange and weak swap (#1336); the one-sided flavours stay unwoven.
+                    case "compareAndExchange" -> arguments.length == 4 && isReference(result);
+                    case "weakCompareAndSet" -> arguments.length == 4 && result.getSort() == Type.BOOLEAN;
                     default -> false;
                 };
                 return matches ? name + "ArrayReferenceHandle" : null;
@@ -1116,6 +1448,8 @@ final class FieldAccessWeaver {
                 case "compareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
                 case "getAndSet" -> arguments.length == 2 && isReference(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 1 && isReference(result);
+                case "compareAndExchange" -> arguments.length == 3 && isReference(result);
+                case "weakCompareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
                 default -> false;
             };
             if (instanceMatches) {
@@ -1127,6 +1461,8 @@ final class FieldAccessWeaver {
                 case "compareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
                 case "getAndSet" -> arguments.length == 1 && isReference(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 0 && isReference(result);
+                case "compareAndExchange" -> arguments.length == 2 && isReference(result);
+                case "weakCompareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
                 default -> false;
             };
             return staticMatches ? name + "StaticReferenceHandle" : null;
@@ -1142,15 +1478,17 @@ final class FieldAccessWeaver {
          * <p>An atomic's hook takes the atomic and then the call's own erased parameters. A
          * {@code VarHandle} hook takes the handle and one {@code Object} per operand (plus the
          * {@code int} index for an array element), and returns {@code Object} for a
-         * {@code getAndSet} or an acquiring read, which {@link #castToCallSiteResult} narrows back.
+         * {@code getAndSet}, an acquiring read or a {@code compareAndExchange} (#1336), which
+         * {@link #castToCallSiteResult} narrows back.
          */
         private static String referenceSlotHookDescriptor(String owner, String hook,
                                                           String descriptor) {
             if (!VAR_HANDLE.equals(owner)) {
                 return "(L" + owner + ";" + descriptor.substring(1);
             }
-            String result = hook.startsWith("get") ? "Ljava/lang/Object;"
-                    : hook.startsWith("compareAndSet") ? "Z" : "V";
+            String result = hook.startsWith("get") || hook.startsWith("compareAndExchange")
+                    ? "Ljava/lang/Object;"
+                    : hook.startsWith("compareAndSet") || hook.startsWith("weakCompareAndSet") ? "Z" : "V";
             if (hook.endsWith("ArrayReferenceHandle")) {
                 return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;I"
                         + "Ljava/lang/Object;".repeat(Type.getArgumentTypes(descriptor).length - 2)
@@ -1242,24 +1580,36 @@ final class FieldAccessWeaver {
         @Override
         public void visitLabel(Label label) {
             monitorFieldStep = 0;
+            noteConstant(null);
+            meetFactsAt(label);
             super.visitLabel(label);
         }
 
         @Override
         public void visitJumpInsn(int opcode, Label label) {
             monitorFieldStep = 0;
+            noteConstant(null);
+            carryFactsTo(label);
+            if (opcode == Opcodes.GOTO) {
+                fallsThrough = false;
+            }
             super.visitJumpInsn(opcode, label);
         }
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
             monitorFieldStep = 0;
+            noteConstant(null);
+            if (thisIsUninitialised && opcode == Opcodes.NEW) {
+                openNewsBeforeSuperCall++;
+            }
             super.visitTypeInsn(opcode, type);
         }
 
         @Override
         public void visitIincInsn(int varIndex, int increment) {
             monitorFieldStep = 0;
+            noteConstant(null);
             super.visitIincInsn(varIndex, increment);
         }
 
@@ -1267,6 +1617,12 @@ final class FieldAccessWeaver {
         public void visitTableSwitchInsn(int min, int max, Label dflt,
                                          Label... labels) {
             monitorFieldStep = 0;
+            noteConstant(null);
+            carryFactsTo(dflt);
+            for (Label target : labels) {
+                carryFactsTo(target);
+            }
+            fallsThrough = false;
             super.visitTableSwitchInsn(min, max, dflt, labels);
         }
 
@@ -1274,12 +1630,19 @@ final class FieldAccessWeaver {
         public void visitLookupSwitchInsn(Label dflt, int[] keys,
                                           Label[] labels) {
             monitorFieldStep = 0;
+            noteConstant(null);
+            carryFactsTo(dflt);
+            for (Label target : labels) {
+                carryFactsTo(target);
+            }
+            fallsThrough = false;
             super.visitLookupSwitchInsn(dflt, keys, labels);
         }
 
         @Override
         public void visitMultiANewArrayInsn(String descriptor, int numDimensions) {
             monitorFieldStep = 0;
+            noteConstant(null);
             super.visitMultiANewArrayInsn(descriptor, numDimensions);
         }
 
@@ -1288,6 +1651,7 @@ final class FieldAccessWeaver {
                                            Handle bootstrapMethodHandle,
                                            Object... bootstrapMethodArguments) {
             monitorFieldStep = 0;
+            noteConstant(null);
             super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
                     bootstrapMethodArguments);
         }
@@ -1416,9 +1780,11 @@ final class FieldAccessWeaver {
          * ordering, and reporting it means telling the author of correct code to fix it.
          *
          * <p>Both halves are visible here, in program order, which is what makes the rule checkable
-         * rather than assumed: a volatile write publishes the plain writes this method already made
-         * to the same owner, and a plain read only counts as ordered when this method has already
-         * read a volatile field of that owner. A class that writes the plain field and never
+         * rather than assumed: a volatile write publishes the plain writes this method made before
+         * it on a path that reaches it, to any object, since the write orders all of them (a node's
+         * fields published by a volatile tail is the same idiom), and a plain read only counts as
+         * ordered when this method has already read a volatile field of that owner on every path
+         * to it (#1416). A class that writes the plain field and never
          * publishes it, or reads it without reading the volatile guard first, is untouched by this
          * and keeps its finding.
          */
@@ -1442,6 +1808,55 @@ final class FieldAccessWeaver {
 
         private void noteConstant(@Nullable Integer constant) {
             pendingConstant = constant;
+        }
+
+        /** The publication facts as a jump leaves them for its target. */
+        private record FlowFacts(List<String> plainWrites, Set<String> volatileReadOwners) {
+        }
+
+        /** Records the facts the current path carries to {@code target}, met with any already there. */
+        private void carryFactsTo(Label target) {
+            if (!fallsThrough || visitedLabels.contains(target)) {
+                return;
+            }
+            FlowFacts here = new FlowFacts(new java.util.ArrayList<>(plainWritesInThisMethod),
+                    new java.util.HashSet<>(ownersWithVolatileReadInThisMethod));
+            factsAtTarget.merge(target, here, (a, b) -> {
+                for (String write : b.plainWrites()) {
+                    if (!a.plainWrites().contains(write)) {
+                        a.plainWrites().add(write);
+                    }
+                }
+                a.volatileReadOwners().retainAll(b.volatileReadOwners());
+                return a;
+            });
+        }
+
+        /**
+         * Sets the facts at {@code label} to the meet of the paths reaching it: the fall-through,
+         * when the instruction before can run on, and every forward jump seen. A label no path
+         * reaches yet, an exception handler or a loop head entered only by a jump back, starts
+         * with nothing known.
+         */
+        private void meetFactsAt(Label label) {
+            visitedLabels.add(label);
+            FlowFacts jumpedIn = factsAtTarget.remove(label);
+            if (!fallsThrough) {
+                plainWritesInThisMethod.clear();
+                ownersWithVolatileReadInThisMethod.clear();
+                if (jumpedIn != null) {
+                    plainWritesInThisMethod.addAll(jumpedIn.plainWrites());
+                    ownersWithVolatileReadInThisMethod.addAll(jumpedIn.volatileReadOwners());
+                }
+            } else if (jumpedIn != null) {
+                for (String write : jumpedIn.plainWrites()) {
+                    if (!plainWritesInThisMethod.contains(write)) {
+                        plainWritesInThisMethod.add(write);
+                    }
+                }
+                ownersWithVolatileReadInThisMethod.retainAll(jumpedIn.volatileReadOwners());
+            }
+            fallsThrough = true;
         }
 
         /**
@@ -1474,6 +1889,8 @@ final class FieldAccessWeaver {
                 fieldsReadInThisMethod.add(identifier);
             }
             boolean isStaticAccess = opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC;
+            // The class a static field's hooks name; an instance field's hooks take its receiver.
+            String hookOwner = isStaticAccess ? staticOwner(owner, name) : owner;
             // An instance field touched before the super constructor has run belongs to an object
             // that cannot have escaped yet: no other thread can hold a reference to something still
             // being constructed, so there is nothing to observe. Recording it anyway would be worse
@@ -1482,13 +1899,14 @@ final class FieldAccessWeaver {
             // every other instance. javac writes captured fields there in every inner class.
             boolean constructionWrite = write && !isStaticAccess && insideConstructor;
             boolean volatileLoad = false;
+            boolean guardedLoad = false;
             if (weaveFieldInstructions && shouldWeave(owner) && !constructionWrite
                     && (isStaticAccess || !thisIsUninitialised)) {
                 boolean isWrite = write;
                 boolean isStatic = isStaticAccess;
                 boolean isVolatile = isVolatile(owner, name);
                 if (isStatic) {
-                    liftStaticReceiver(owner, isWrite, descriptor);
+                    liftStaticReceiver(hookOwner, isWrite, descriptor);
                 } else {
                     liftReceiver(isWrite, descriptor);
                 }
@@ -1509,9 +1927,14 @@ final class FieldAccessWeaver {
                 if (isWrite && !isStatic) {
                     restoreReceiverBelowValue(descriptor);
                 }
+                // A plain reference load where a monitor may be held: the acquire half of a guarded
+                // hand-off (#1247). Only in a synchronized method or after a MONITORENTER in this
+                // method, so a method that takes no monitor pays nothing.
+                guardedLoad = !isVolatile && !isWrite && isReference(descriptor)
+                        && (methodSynchronized || monitorEnteredInThisMethod);
                 if (isVolatile && isWrite) {
-                    emitVolatileStore(owner, isStatic, descriptor, identifier);
-                } else if (isVolatile && !isStatic) {
+                    emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
+                } else if ((isVolatile || guardedLoad) && !isStatic) {
                     // A copy of the receiver waits under the load, for the call after it (#742).
                     super.visitInsn(Opcodes.DUP);
                 }
@@ -1526,8 +1949,13 @@ final class FieldAccessWeaver {
                 emitVolatileStore(owner, false, descriptor, identifier);
             }
             super.visitFieldInsn(opcode, owner, name, descriptor);
+            // The constant belonged to this instruction if to any: what follows stores something
+            // else (#1416).
+            noteConstant(null);
             if (volatileLoad) {
-                emitVolatileLoad(owner, isStaticAccess, descriptor, identifier);
+                emitVolatileLoad(hookOwner, isStaticAccess, descriptor, identifier, "volatileLoad");
+            } else if (guardedLoad) {
+                emitVolatileLoad(hookOwner, isStaticAccess, descriptor, identifier, "guardedLoad");
             }
         }
 
@@ -1593,7 +2021,9 @@ final class FieldAccessWeaver {
 
         /**
          * Hands a volatile read's value to {@code TelemetryRegistry.volatileLoad} just after the
-         * load, which is where the read acquires what the write it saw published (#742, #804).
+         * load, which is where the read acquires what the write it saw published (#742, #804), or
+         * a plain reference load's to {@code guardedLoad}, which acquires what a store of that
+         * object under a lock the reader holds published (#1247): {@code hook} names which.
          *
          * <p>Stack-neutral and branch-free: an instance load left the receiver copied by the
          * {@code DUP} before it under the loaded value, which is moved beneath the pair and copied;
@@ -1601,7 +2031,7 @@ final class FieldAccessWeaver {
          * identifier, and leaves exactly the loaded value.
          */
         private void emitVolatileLoad(String owner, boolean isStatic, String descriptor,
-                                      String identifier) {
+                                      String identifier, String hook) {
             boolean wide = isCategoryTwo(descriptor);
             if (isStatic) {
                 super.visitInsn(wide ? Opcodes.DUP2 : Opcodes.DUP); // v -> v, v
@@ -1616,7 +2046,7 @@ final class FieldAccessWeaver {
                 super.visitInsn(wide ? Opcodes.DUP2_X1 : Opcodes.DUP_X1); // obj, v -> v, obj, v
             }
             super.visitLdcInsn(identifier);
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "volatileLoad",
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                     "(Ljava/lang/Object;" + volatileHookValue(descriptor) + "Ljava/lang/String;)V",
                     false);
         }

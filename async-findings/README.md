@@ -1,0 +1,32 @@
+# async-findings
+
+The famous-OSS probe hunt of 2026-11-28: `@AsyncTest` run against 104 probe builds over widely used
+Java libraries, to find concurrency defects in them and false positives in async-test-lib's own
+detectors. The issues it filed (#1576 onwards) cite these reports.
+
+- [reports/00-index.md](reports/00-index.md): the results table, one row per library, and the
+  numbered reports behind each signal.
+- `probes/<name>/`: one standalone Maven build per probe, with its own `pom.xml` and
+  `src/test/java/com/example/` sources. A `-noagent` probe runs the same test without the agent
+  attached to the library under test, and a `-fix` probe the same test against a candidate fix.
+
+## Running a probe
+
+Each probe depends on the published async-test-lib and async-test-agent at the version its
+`pom.xml` names (1.14.4 for most), attaches the agent with `-javaagent`, and runs in license mock
+mode:
+
+```bash
+mvn -f async-findings/probes/clhm/pom.xml test
+```
+
+These builds are outside the reactor and pin their own versions on purpose: each reproduces a
+finding against the exact library version a report names. They are not part of CI.
+
+## What is not committed
+
+`.gitignore` keeps these on disk only: build output, the run logs the reports quote from, the
+downloaded sources under `src-cache/`, a repackaged eclipse-collections jar, and the patched
+copies of third-party classes (Apache Commons, eclipse-collections, Dropwizard Metrics, Netty,
+Prometheus, Quartz, HdrHistogram, json-path) that the `-fix` probes compile over the library's own.
+So a `-fix` probe does not build from a fresh clone; its report describes the patch.

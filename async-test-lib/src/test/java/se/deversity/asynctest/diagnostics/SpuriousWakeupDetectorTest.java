@@ -68,4 +68,23 @@ class SpuriousWakeupDetectorTest {
         SpuriousWakeupDetector d = new SpuriousWakeupDetector();
         AbstractInstanceDetectorTest.assertNotRetained(Object::new, m -> d.recordWait(m, null, false, Thread.currentThread()));
     }
+
+    @Test
+    void theMessageNamesAFewThreadsAndCountsTheRest() throws InterruptedException {
+        // 1,500 virtual workers made a 35,000-character line in the probe hunt (#1605).
+        SpuriousWakeupDetector detector = new SpuriousWakeupDetector();
+        Object monitor = new Object();
+        for (int i = 0; i < 12; i++) {
+            Thread t = new Thread(() -> detector.recordWait(monitor, "Monitor@1", false, Thread.currentThread()),
+                    "waiter-" + i);
+            t.start();
+            t.join();
+        }
+        SpuriousWakeupDetector.Report report = detector.analyze();
+        String msg = report.violations.get(0);
+        assertTrue(msg.contains("and 7 more"), msg);
+        assertEquals(5, msg.split("waiter-", -1).length - 1, "five threads named: " + msg);
+        assertEquals(12, ((java.util.List<?>) report.structuredViolations.get(0).attributes().get("threadsOutsideLoop")).size(),
+                "the structured finding keeps every thread");
+    }
 }

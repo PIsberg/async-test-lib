@@ -14,7 +14,10 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -42,7 +45,8 @@ class SpinLockHookTableTest {
     void everyAtomicSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
         for (Class<?> owner : List.of(AtomicInteger.class, AtomicBoolean.class,
-                AtomicIntegerFieldUpdater.class)) {
+                AtomicIntegerFieldUpdater.class, AtomicLongFieldUpdater.class,
+                AtomicIntegerArray.class, AtomicLongArray.class)) {
             for (Method method : owner.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())) {
                     continue;
@@ -80,8 +84,11 @@ class SpinLockHookTableTest {
     @DisplayName("every substituted int VarHandle call names a registry hook, for int and void call sites")
     void everyVarHandleSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
-        List<String> shapes = List.of("(Ljava/lang/Object;I)I", "(Ljava/lang/Object;I)V",
-                "(Ljava/lang/Object;II)I", "(Ljava/lang/Object;II)V", "(Ljava/lang/Object;II)Z");
+        List<String> shapes = List.of("(Ljava/lang/Object;)I", "(Ljava/lang/Object;I)I", "(Ljava/lang/Object;I)V",
+                "(Ljava/lang/Object;II)I", "(Ljava/lang/Object;II)V", "(Ljava/lang/Object;II)Z",
+                // The long field shapes (#1275, #1317).
+                "(Ljava/lang/Object;)J", "(Ljava/lang/Object;J)J", "(Ljava/lang/Object;J)V",
+                "(Ljava/lang/Object;JJ)J", "(Ljava/lang/Object;JJ)V", "(Ljava/lang/Object;JJ)Z");
         List<String> names = new ArrayList<>();
         for (Method method : VarHandle.class.getMethods()) {
             if (method.isVarArgs() && Modifier.isNative(method.getModifiers())) {
@@ -107,6 +114,10 @@ class SpinLockHookTableTest {
                 "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease")) {
             assertTrue(substituted.contains(form), "VarHandle." + form
                     + " is a release the weaver observes since #667; substituted: " + substituted);
+        }
+        for (String form : List.of("getVolatile", "getAcquire")) {
+            assertTrue(substituted.contains(form), "VarHandle." + form + " is an acquiring read and the check of "
+                    + "a check-then-act (#1275, #1317); substituted: " + substituted);
         }
     }
 
@@ -161,7 +172,14 @@ class SpinLockHookTableTest {
                 new String[] {"getVolatile", "()" + chunk},
                 new String[] {"getAcquire", "()" + chunk},
                 new String[] {"getVolatile", "([Ljava/lang/Object;I)" + chunk},
-                new String[] {"getAcquire", "([Ljava/lang/Object;I)" + chunk})) {
+                new String[] {"getAcquire", "([Ljava/lang/Object;I)" + chunk},
+                // The volatile exchange and weak swap (#1336): instance, static and array element.
+                new String[] {"compareAndExchange", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSet", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchange", "(" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSet", "(" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"})) {
             FieldAccessWeaver.Substitution substitution =
                     FieldAccessWeaver.referenceSlotSubstitution(handle, call[0], call[1]);
             assertTrue(substitution != null, "VarHandle." + call[0] + call[1] + " must be substituted");
@@ -176,7 +194,11 @@ class SpinLockHookTableTest {
                 new String[] {"set", "(" + receiver + "I)V"},
                 // A plain or opaque read orders nothing, so it is left alone.
                 new String[] {"get", "(" + receiver + ")" + chunk},
-                new String[] {"getOpaque", "(" + receiver + ")" + chunk})) {
+                new String[] {"getOpaque", "(" + receiver + ")" + chunk},
+                // Plain, and still not woven: the one-sided flavours (#1336).
+                new String[] {"weakCompareAndSetPlain", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "(" + receiver + chunk + chunk + ")Z"})) {
             assertTrue(FieldAccessWeaver.referenceSlotSubstitution(handle, untouched[0], untouched[1]) == null,
                     "not a reference slot the weaver observes: VarHandle." + untouched[0] + untouched[1]);
         }
@@ -202,8 +224,18 @@ class SpinLockHookTableTest {
             assertTrue(substituted.contains(form), form + " stores with a volatile write, so the object "
                     + "it stores is published to the get that returns it (#1334); substituted: " + substituted);
         }
+        for (String form : List.of("AtomicReferenceArray.updateAndGet", "AtomicReferenceArray.getAndUpdate",
+                "AtomicReferenceArray.accumulateAndGet", "AtomicReferenceArray.getAndAccumulate",
+                "AtomicReferenceArray.compareAndExchange", "AtomicReferenceArray.weakCompareAndSetVolatile",
+                "AtomicReferenceFieldUpdater.updateAndGet", "AtomicReferenceFieldUpdater.getAndUpdate",
+                "AtomicReferenceFieldUpdater.accumulateAndGet", "AtomicReferenceFieldUpdater.getAndAccumulate")) {
+            assertTrue(substituted.contains(form), form + " stores with a volatile write, so the object "
+                    + "it stores is published to the get that returns it (#1336); substituted: " + substituted);
+        }
         for (String form : List.of("AtomicReference.weakCompareAndSetPlain", "AtomicReference.weakCompareAndSet",
-                "AtomicReference.setPlain", "AtomicReference.getPlain")) {
+                "AtomicReference.setPlain", "AtomicReference.getPlain",
+                "AtomicReferenceArray.weakCompareAndSetPlain", "AtomicReferenceArray.weakCompareAndSet",
+                "AtomicReferenceArray.setPlain", "AtomicReferenceArray.getPlain")) {
             assertTrue(!substituted.contains(form), form + " has plain memory semantics and orders "
                     + "nothing: substituting it as a release would hide an unsafe publication");
         }

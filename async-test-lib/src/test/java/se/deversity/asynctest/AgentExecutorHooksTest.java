@@ -153,6 +153,46 @@ class AgentExecutorHooksTest {
         };
     }
 
+    /** {@return the message of the NullPointerException {@code call} threw, or "returned"} */
+    private static String nullMessage(Callable<?> call) {
+        try {
+            call.call();
+            return "returned";
+        } catch (NullPointerException e) {
+            return String.valueOf(e.getMessage());
+        } catch (Exception e) {
+            return e.getClass().getName();
+        }
+    }
+
+    @Test
+    @DisplayName("a task of a pool handing invokeAll or invokeAny a null task list gets the pool's own exception")
+    void aNullTaskListGoesToTheExecutor() throws Exception {
+        // The hooks read tasks.size() to record the wait before handing the call on (#1415), so a
+        // task of the pool got the hook's NullPointerException, not the one the pool throws.
+        ExecutorService pool = kept(Executors.newFixedThreadPool(2));
+        installed();
+        try {
+            Object answers = AgentConcurrencyUtilHooks.get(AgentConcurrencyUtilHooks.submit(pool,
+                    (Callable<Object>) () -> List.of(
+                            List.of(nullMessage(() -> AgentConcurrencyUtilHooks.invokeAll(pool, null)),
+                                    nullMessage(() -> pool.invokeAll(null))),
+                            List.of(nullMessage(() -> AgentConcurrencyUtilHooks.invokeAll(pool, null, 1, TimeUnit.SECONDS)),
+                                    nullMessage(() -> pool.invokeAll(null, 1, TimeUnit.SECONDS))),
+                            List.of(nullMessage(() -> AgentConcurrencyUtilHooks.invokeAny(pool, null)),
+                                    nullMessage(() -> pool.invokeAny(null))),
+                            List.of(nullMessage(() -> AgentConcurrencyUtilHooks.invokeAny(pool, null, 1, TimeUnit.SECONDS)),
+                                    nullMessage(() -> pool.invokeAny(null, 1, TimeUnit.SECONDS))))));
+            for (Object pair : (List<?>) answers) {
+                List<?> wovenAndDirect = (List<?>) pair;
+                assertEquals(wovenAndDirect.get(1), wovenAndDirect.get(0),
+                        "the woven call must fail as the pool's own call does: " + answers);
+            }
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
     /** A wait on {@code inner} through invokeAll, with a timeout so the deadlock ends (#1175). */
     private static Callable<Object> invokeAllOn(ExecutorService inner) {
         return () -> AgentConcurrencyUtilHooks.invokeAll(inner,
@@ -575,6 +615,66 @@ class AgentExecutorHooksTest {
                     "a task that has not finished has swallowed nothing yet");
         } finally {
             release.countDown();
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    // --- FUTURE_IGNORED: a one-shot scheduled task whose future was dropped (#1281) ------------
+
+    @Test
+    @DisplayName("a discarded schedule(Runnable) whose task threw is reported, as a discarded submit is")
+    void discardedFailingScheduleIsReported() throws Exception {
+        ScheduledExecutorService scheduler = kept(Executors.newSingleThreadScheduledExecutor());
+        installed();
+        try {
+            ScheduledFuture<?> future = AgentConcurrencyUtilHooks.schedule(scheduler, (Runnable) () -> {
+                throw new IllegalStateException("the reminder never went out");
+            }, 1, TimeUnit.MILLISECONDS);
+            AgentConcurrencyUtilHooks.scheduleResultDiscarded(future);
+            awaitDone(future);
+
+            String report = AsyncTestContext.futureIgnoredDetector().analyze().toString();
+            assertTrue(report.contains("Future returned by ScheduledExecutorService.schedule was discarded"),
+                    "the caller popped the future of a one-shot task that threw: " + report);
+            assertTrue(report.contains("the reminder never went out"), report);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a discarded schedule(Callable) whose task threw is reported too")
+    void discardedFailingCallableScheduleIsReported() throws Exception {
+        ScheduledExecutorService scheduler = kept(Executors.newSingleThreadScheduledExecutor());
+        installed();
+        try {
+            ScheduledFuture<Object> future = AgentConcurrencyUtilHooks.schedule(scheduler, () -> {
+                throw new IllegalStateException("the callable never answered");
+            }, 1, TimeUnit.MILLISECONDS);
+            AgentConcurrencyUtilHooks.scheduleResultDiscarded(future);
+            awaitDone(future);
+
+            assertTrue(AsyncTestContext.futureIgnoredDetector().analyze().toString()
+                    .contains("the callable never answered"));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a scheduled task whose future the caller kept draws nothing from the schedule hook")
+    void keptScheduleIsSilent() throws Exception {
+        ScheduledExecutorService scheduler = kept(Executors.newSingleThreadScheduledExecutor());
+        installed();
+        try {
+            ScheduledFuture<?> future = AgentConcurrencyUtilHooks.schedule(scheduler, (Runnable) () -> {
+                throw new IllegalStateException("read through get");
+            }, 1, TimeUnit.MILLISECONDS);
+            awaitDone(future);
+
+            assertFalse(AsyncTestContext.futureIgnoredDetector().analyze().hasIssues(),
+                    "only a popped future is a discarded one; a kept one is the caller's to read");
+        } finally {
             AsyncTestContext.uninstall();
         }
     }

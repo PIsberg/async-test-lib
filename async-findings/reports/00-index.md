@@ -1,0 +1,286 @@
+# Async problems in famous Java libraries, found with @AsyncTest (2026-11-28)
+
+## Result
+
+> **Correction (iteration 24):** the `*-noagent` probe runs cited in reports 08-22 were not agent-free. With `async-test-agent` on the classpath, the runner self-attaches the agent to the test's package (`com.example`), so only the library under test ran unwoven. The library defects stand. Strictly agent-free runs need `-Dasynctest.agent=off`. See [24](24-agent-memory-and-noagent-correction.md).
+
+No defect was confirmed in the four libraries probed. Each probe checked a documented invariant under
+`@AsyncTest`, and every invariant held on every run. The output that needs attention is four detector
+signals from async-test-lib itself. Three look like false positives; one is still unexplained. Each has its
+own report below.
+
+| Library (version) | Invariant probed | Invariant held | Detector signals | Status | Report |
+|---|---|---|---|---|---|
+| commons-pool2 2.13.1 (`GenericObjectPool`) | no object leased to two borrowers; live objects <= maxTotal | yes, every run | AtomicNonAtomicUpdateDetector (PROMPT, HIGH); SpuriousWakeupDetector (FACT) | both unresolved; source reading contradicts the wait claim, the atomic claim is probably a benign pre-check | [01-commons-pool2.md](01-commons-pool2.md) |
+| Ehcache 3.12.0 (`Cache.putIfAbsent`) | one putIfAbsent winner per key | yes, 1800 operations | AtomicityValidator (PROMPT) on Ehcache's own `ConcurrentHashMap$Node.val` | probably false positive; cause not yet verified (see fix section) | [02-ehcache.md](02-ehcache.md) |
+| Jetty util 12.1.15 (`QueuedThreadPool`) | every submitted task runs once; no thread outlives `stop()` | yes, 1800 tasks; 0 qtp threads alive after `stop()` | ThreadLeakDetector (VERDICT), DaemonThreadHygieneDetector (VERDICT) | worker threads are alive at run end by design; not a leak after stop; JDK control silent, unexplained | [03-jetty-qtp.md](03-jetty-qtp.md) |
+| LMAX Disruptor 4.0.0 (multi-producer `RingBuffer`) | every published event delivered exactly once | yes, 1800 events | none | clean | this index |
+| Apache Lucene 10.6.0 (`IndexWriter.addDocument`) | no document lost | yes, 600 documents | lock ordering (no name printed); AtomicityValidator (PROMPT) on `FieldType.omitNorms`, `frozen`; AtomicNonAtomicUpdateDetector (PROMPT, 494 sequences) | three findings probably false positives or no reachable cycle; atomic signal unlocalised | [04-lucene.md](04-lucene.md) |
+| HdrHistogram 2.2.2 (`Recorder` with interval drains) | every recorded value is in a drained interval | yes, 1800 values | **InterruptSwallowingDetector (FACT): `WriterReaderPhaser.flipPhase` drops the interrupt, confirmed by a failing repro**; atomicity on `AbstractHistogramBase` fields (probably constructor writes) | **confirmed defect [P4], low severity; one-method fix verified on the repro** | [05-hdrhistogram.md](05-hdrhistogram.md) |
+| Project Reactor 3.9.0 (`Sinks.many().multicast()`) | every emitted item is received | yes, 1200 items | none | clean | [06-reactor.md](06-reactor.md) |
+| Netty 4.2.21.Final (`DefaultPromise` listeners) | every listener runs once; exactly one completion wins | yes, 1800 listeners and completions | AtomicityValidator (PROMPT) on `DefaultFutureListeners`; probably a false positive (hand-off through the promise monitor) | probably false positive, not controlled | [07-netty.md](07-netty.md) |
+| Logback 1.6.8 (`AsyncAppender`) | no appended event lost | yes, 1800 events | none (after fixing a probe setup error: the logger context needs an MDC adapter) | clean | this index |
+| Micrometer 1.18.0 (`SimpleMeterRegistry` counter and timer) | no increment or recording lost | yes, 1800 each | none | clean | this index |
+| Dropwizard Metrics 4.2.40 (`ExponentiallyDecayingReservoir`, size 4) | reservoir holds at most its bound | **no: holds 6 of a bound of 4, in 4 of 4 agent runs and 2 of 3 no-agent runs**; NonAtomicConcurrentMapUpdateDetector (PROMPT) on the same map | **confirmed defect [P3]; candidate fix passed 5 of 5 agent runs** | [08-dropwizard-metrics.md](08-dropwizard-metrics.md) |
+| RxJava 3.1.12 (`PublishSubject.toSerialized()`) | every emitted value reaches the subscriber | yes, 1200 values | none | clean | this index |
+| Gson 2.15.0 (shared `Gson` instance) | toJson and fromJson on one instance stay consistent | yes, 1800 round trips | none | clean | this index |
+| Resilience4j 2.4.0 (`Bulkhead`, `RateLimiter`, `CircuitBreaker` count window) | bulkhead never over 2 inside and every permit returned; exactly 50 permits per rate-limit period; window buffered <= 10 and successful + failed = buffered | yes, 1800 bodies each (rate limiter granted exactly 50 of 1800 attempts) | none | clean | this index |
+| JCTools 4.0.7 (`MpmcArrayQueue` capacity 8, `NonBlockingHashMap`) | no value polled twice or lost; map size = putIfAbsent winners - removes | yes, 1800 bodies each | none | clean | this index |
+| cache2k 2.6.1.Final (loader `get`, `computeIfAbsent`) | loader runs once per key; every get sees the loaded value | yes, 3600 calls on 32 keys | AtomicityValidator (PROMPT) on `CompactEntry.hitCnt`: real but documented as a deliberate dirty counter; **SpuriousWakeupDetector (FACT): false positive in async-test-lib, reproduced by 3 controls (guarded do/while)** | no cache2k defect; detector FP confirmed | [09-cache2k.md](09-cache2k.md) |
+| Failsafe 3.3.2 (`Bulkhead`, bursty `RateLimiter`, count-based `CircuitBreaker`) | bulkhead of 2 never exceeded and all permits returned; exactly 50 permits per period; breaker window <= 10 and successes + failures = executions | yes, 1800 bodies (after fixing a probe setup error: `withFailureThreshold(failures, capacity)` needs failures <= capacity) | none | clean | this index |
+| Bucket4j 8.23.0 (local `Bucket`, capacity 500, hourly refill) | tokens consumed = capacity, none left | yes, 1800 bodies | none | clean | this index |
+| Conversant Disruptor 1.2.21 (`MultithreadConcurrentQueue`, `DisruptorBlockingQueue`, capacity 8) | no value polled twice or lost | yes, 1800 bodies | AtomicityValidator (PROMPT) on `headCache`, `tailCache`, `waitCache`: plain-long hints that fall back to the authoritative `LongAdder` sum when stale (source comment line 60). Waiters park with a 1 ms timeout, so a stale `waitCache` delays a signal by at most that much | by design, no defect | this index |
+| **Apache Commons JCS 3.2.1 (`CacheAccess.putSafe`)** | at most one putSafe success per key | **no: 1-5 keys won twice per run, 5 of 5 agent runs, 1 of 3 without agent** | AtomicityValidator (PROMPT) on `ElementAttributes.lastAccessTime` only; the defect was found by the invariant, not a detector | **confirmed defect [P2]; check-then-act fix passed 5 of 5** | [10-commons-jcs.md](10-commons-jcs.md) |
+| **Eclipse Collections 13.0.0 (`ConcurrentHashMap` `updateValue`, `getIfAbsentPut`)** | no increment lost; one instance per key | yes, 1800 bodies | **InterruptMonitor and InterruptSwallowingDetector (FACT): `ResizeContainer.waitForAllResizers:1948` swallows the interrupt**, confirmed by a plain no-agent repro (3 of 3) | **confirmed defect [P3], low severity; fix passed 5 of 5** | [12-eclipse-collections.md](12-eclipse-collections.md) |
+| Vavr 1.1.0 (`Lazy`) | each supplier evaluated once; one value per Lazy | yes, 1800 gets over 256 lazies | none | clean | this index |
+| **Apache Commons Configuration 2.15.1 (`BaseConfiguration` + `ReadWriteSynchronizer`)** | reads never throw; every add lands | **no: `getList` throws ConcurrentModificationException, 3 of 3 runs without agent (46-54 each), 1 of 1 with** | SharedCollectionDetector (PROMPT), unlocalised; the invariant pinned the site | **confirmed defect [P1]; read-lock fix passed 5 of 5 with agent, 3 of 3 without** | [11-commons-configuration2.md](11-commons-configuration2.md) |
+| ConcurrentLinkedHashMap 1.4.2 (`maximumWeightedCapacity(16)`) | size <= capacity; winners - removes - evictions = size | yes, every run | ABAProblemDetector (**VERDICT**, HIGH) on `drainStatus` (expected PROCESSING, set to IDLE) in 1 of 3 runs; AtomicityValidator on `ConcurrentHashMapV8.cellsBusy` | VERDICT unresolved: source reading says only the eviction-lock holder sets PROCESSING and CASes it back, so no other thread can make an A-B-A inside that window. 3 controls copying the protocol (E12, E13 with the read path, E14 with a slow drain) were silent, and 2 reruns of the probe were silent. A flaky VERDICT-tier signal worth a look in async-test-lib | this index |
+| OGNL 3.4.17 (`Ognl.getValue`/`setValue` on cold classes) | right values, no exceptions | yes, 1800 bodies | SharedCollectionDetector (PROMPT) **files writes made under `synchronized (cache)` as "concurrent writes"**, reproduced by controls E15 and E16; the real issue is OGNL's unlocked first `HashMap.get` (data race, not shown to fail) | no OGNL defect confirmed; detector misclassification confirmed | [13-ognl.md](13-ognl.md) |
+| Apache Commons JEXL 3.7.1 (shared `JexlEngine`, cache 8) | right results from every thread | yes, 1800 bodies (after a probe setup error: JEXL refuses `b.n = ...` on a global by default; `b.setN(...)` used) | NonAtomicConcurrentMapUpdateDetector (**VERDICT**, 17 findings) on `SoftCache`'s synchronized `LinkedHashMap`: get, parse, put of an expression, read in `Engine.parse`. The pattern is real, but both threads put an equivalent parse of the same source, so the only cost is a duplicate parse. AtomicityValidator on `SimpleNode.value` (per-node resolution cache) | by design; the VERDICT wording "concurrent callers lose updates" overstates a memoizing cache | this index |
+| Commons BeanUtils 1.11.0 (`copyProperties`, `PropertyUtils.getProperty` on cold classes) | every property copied right, no exceptions | yes, 1800 bodies | SharedCollectionDetector (PROMPT) on `WeakFastHashMap`: in slow mode its writes hold `synchronized (map)`, the inner map's monitor, which the detector does not treat as the wrapper's own (a stated limit) | clean; FP class | this index |
+| FreeMarker 2.3.35 (shared `Configuration`, `MruCacheStorage(2, 2)` over 16 templates) | right text from every render | yes, 1800 renders | AtomicityValidator (PROMPT) on `TemplateElement.childBuffer`, `BuiltIn.target`, `CachedTemplate.lastChecked`, not investigated; the first run hit the 5 s budget with 0 rounds done, and `ClassIntrospector.get` reported the interrupt the timeout sent. With a 300 s budget it passed in 28 s, so it was slow, not hung | clean | this index |
+| Guice 7.0.0 (`@Singleton` just-in-time bindings, provider bound in Singleton scope) | each singleton constructed once; every caller gets one instance | yes, 1800 `getInstance` calls on 5 types | AtomicityValidator (PROMPT) on `ConstructorBindingImpl$Factory.constructorInjector`/`provisionCallback`, not investigated | clean | this index |
+| Joda-Time 2.15.1 (`DateTimeFormat.forPattern` cache, `DateTimeZone.forID`) | every print/parse round-trips | yes, 1800 with up to 5000 distinct patterns | NonAtomicConcurrentMapUpdateDetector (**VERDICT**) on `ZoneInfoProvider.iZoneInfoMap`: `getZone` reads, `loadZoneData` reads the zone file and puts, so two threads can both load 'Australia/Sydney'. Equal zones and a duplicate load, no lost state; a memoizing cache like JEXL's. AtomicityValidator on `CachedDateTimeZone$Info.iNextInfo` (lazy chain), not investigated | clean; VERDICT overstates a memoizing cache | this index |
+| XStream 1.4.21 (shared configured instance, toXML/fromXML on cold classes) | every round trip returns an equal object | yes, 1800 round trips | SharedCollectionDetector (PROMPT): "WeakHashMap written by 6 threads" in StringConverter's `synchronizedMap(new WeakCache())`. **False positive, reproduced by E17 vs E18**: a lock held by a wrapper's wrapper is not seen. VERDICT on `CachingMapper`'s class cache: memoization | no XStream defect; detector FP confirmed | [14-xstream.md](14-xstream.md) |
+| Hutool 5.8.48 (`LRUCache` 16 and 10000, `get(key, supplier)`) | capacity held; supplier once per key; one value per key | yes, 1800 bodies | none | clean | this index |
+| fastjson2 2.0.66 (toJSONString/parseObject on cold classes) | every round trip equal | yes, 1800 round trips | NonAtomicConcurrentMapUpdateDetector (**VERDICT**) on the per-class writer/reader cache (memoization, as with JEXL, Joda-Time, XStream); AtomicityValidator on `KotlinUtils.kotlin_metadata_error` (a one-way flag) | clean | this index |
+| Apache Velocity 2.4.1 (shared `VelocityEngine`, resource cache of 4 over 16 templates) | every render right | yes, 1800 renders | AtomicityValidator (PROMPT) on 19 parser and char-stream fields. Velocity pools its parsers in `SimplePool`, whose `get` and `put` are `synchronized`, so a parser passes between threads through a monitor. That is a likely hand-off false positive, not verified | clean | this index |
+| **Jayway JsonPath 3.0.0 (default `LRUCache` behind `JsonPath.read`)** | cache within its limit | **no: `LRUCache(8)` held 25-30 paths, 3 of 3 runs without agent; 9 with agent in 2 of 3** | NonAtomicConcurrentMapUpdateDetector (PROMPT..VERDICT): 'size-then-remove' 241 times and 'get-then-put', which pointed at the cause before the sharper probe proved it | **confirmed defect [P2]; lock-the-whole-operation fix passed 5 of 5 with agent, 3 of 3 without** | [15-jsonpath.md](15-jsonpath.md) |
+| Commons DBCP2 2.14.0 over H2 2.5.252 (pool of 4) | no double lease; <= 4 leased; <= 4 sessions | yes, 1200 borrows | AtomicityValidator (PROMPT) on `DelegatingConnection.closed`, `defaultQueryTimeoutDuration` (pool hand-off, not investigated) | clean | [16](16-tomcat-jdbc-agent-peek.md) |
+| c3p0 0.15.1 over H2 (pool of 4) | same | yes, 1200 borrows | InterruptMonitor and InterruptSwallowingDetector (FACT): `C3P0ImplUtils.runWithContextClassLoaderAndPrivileges:424` logs and drops the interrupt around `t.join()`, real but only on non-default settings (read, not reproduced); SharedCollectionDetector on a HashSet, not traced | clean on the default path; minor swallow | [16](16-tomcat-jdbc-agent-peek.md) |
+| **tomcat-jdbc 11.0.29 over H2 (pool of 4)** | same | **no, but only with the agent: 15 borrows threw UnsupportedOperationException; 3 of 3 runs without the agent pass** | **the agent's `queueIsEmpty` hook calls `peek()`, which `FairBlockingQueue` does not support; reproduced in a 2-thread test of the bare queue.** Interrupt detectors (FACT) flag `FairBlockingQueue.poll:157`, which stores the exception and restores or rethrows it later: FP, reproduced by control E20 | **async-test-lib defect: the agent breaks a correct library**; no tomcat-jdbc defect | [16-tomcat-jdbc-agent-peek.md](16-tomcat-jdbc-agent-peek.md) |
+| MapDB 3.1.0 (in-memory `HTreeMap`, `BTreeMap`) | one putIfAbsent winner per key; every merge increment lands | yes, 1800 bodies | none | clean | this index |
+| Kafka clients 4.4.0 (`Metrics`/`Sensor`: cumulative count, sum, max; get-or-create sensors) | no recording lost | yes, 1800 records plus 1800 into get-or-create sensors | AtomicityValidator (PROMPT) on `Sensor.lastRecordTime`: a `volatile` last-writer-wins timestamp used only for expiry; it can step back by the width of a race, harmless | clean | this index |
+| **Prometheus client_java 1.10.0 (`Counter`, `Histogram`; `clear()`)** | every increment counted; an `inc()` after the run is visible | counting yes; **with concurrent `clear()`: `inc()` throws NPE (3 of 3 runs, with and without agent) and a later `inc()` is lost (agent 3 of 3, no agent 1 of 3)** | AtomicityValidator (PROMPT) on `StatefulMetric.noLabels`, which pointed at the cache before the targeted probe confirmed it | **confirmed defect [P1]; fix passed 5 of 5 with agent and 5 of 5 without, no NPE** | [17-prometheus-client.md](17-prometheus-client.md) |
+| OpenTelemetry Java SDK 1.68.0 (`LongCounter`, `DoubleHistogram`, `InMemoryMetricReader` collections during recording) | cumulative sum and count equal what was recorded | yes, 1800 each | none | clean | this index |
+| HttpCore 5.5 (`StrictConnPool` 2/route 4 total, `LaxConnPool` 2/route) | no double lease; route and total limits; 0 leased and 0 pending at the end; <= 4 connections open | yes, 1800 leases each | AtomicNonAtomicUpdateDetector (PROMPT, HIGH) on `LaxConnPool`'s `releaseSeqNum`, read to compare and bumped with `incrementAndGet()`. **False positive, reproduced by E22 (1465 sequences) vs E21 and E5 (silent)** | clean; detector FP confirmed | [18-httpcore5-log4j2.md](18-httpcore5-log4j2.md) |
+| Log4j 2.26.1 (`LoggerContext.setConfiguration` while 6 threads log) | no event delivered to a stopped appender; delivered = logged | yes | none | clean | [18-httpcore5-log4j2.md](18-httpcore5-log4j2.md) |
+| **Netty 4.2.21 `HashedWheelTimer`** | each task runs at most once; never after a successful cancel; scheduled = ran + cancelled + unprocessed | yes (but 150 s under the agent) | **InterruptMonitor and InterruptSwallowingDetector (FACT) on `HashedWheelTimer.start:372`: the first `newTimeout()` clears the caller's interrupt flag, 50 of 50 attempts without agent, 3 of 3 runs**; `waitForNextTick:613` is the worker's deliberate shutdown signal; DaemonThreadHygiene on the worker, which the probe stops in `@AfterEach` | **confirmed defect [P3], low severity; fix passed 3 of 3** | [19-netty-wheel-timer.md](19-netty-wheel-timer.md) |
+| Netty 4.2.21 `Recycler` (same-thread and cross-thread recycle) | no object held by two holders at once | yes, 7200 gets | none | clean | [19](19-netty-wheel-timer.md) |
+| Kryo 5.7.1 (`Pool` thread-safe, max 4) | no double obtain; <= 4 free; round trips right | yes, 1800 | AtomicityValidator (PROMPT) on `Pool.peak` (statistic) | clean | [19](19-netty-wheel-timer.md) |
+| Prometheus simpleclient 0.16.0 (legacy; `inc()` vs `clear()`) | an `inc()` after the run is visible; nothing throws | yes | AtomicityValidator (PROMPT) on `SimpleCollector.noLabelsChild` | clean: the 1.x race in [17](17-prometheus-client.md) is not in the legacy client | [19](19-netty-wheel-timer.md) |
+| **Quartz 2.5.2 (`RAMJobStore`, schedule one-shot jobs, delete one in three)** | no call throws; no job runs twice; every job not deleted runs | **no: `deleteJob` throws "Unable to unschedule trigger" when the trigger completes mid-delete, 9/10/5 times in 3 runs without agent** | (found by the invariant) | **confirmed defect [P2]; fix passed 3 of 3 with agent, 3 of 3 without** | [20-quartz-vertx.md](20-quartz-vertx.md) |
+| Vert.x 5.2.3 (event bus send from non-Vert.x threads, local counter, `LocalMap`) | each message delivered once; consumer never concurrent; counts exact | yes, 1800 bodies | SharedIteratorDetector (**VERDICT**) on `ConcurrentCyclicSequence`, which implements `Iterator` as a lock-free round-robin built for sharing: **FP, reproduced by E23**; narrowed to `send` by 3 variants | clean; detector FP confirmed | [20-quartz-vertx.md](20-quartz-vertx.md) |
+| Mutiny 3.3.1 (`Multi` emitter from many threads) | each item once; `onItem` serialized | yes, 1800 items | none | clean | [20-quartz-vertx.md](20-quartz-vertx.md) |
+| Hazelcast 5.7.0 (embedded single member: `IMap` putIfAbsent and merge, `PNCounter`, `FlakeIdGenerator`) | one winner per key; merges, increments exact; ids unique | yes, 1200 bodies (the CP `IAtomicLong` is Enterprise-only in 5.7: `UnsupportedOperationException: CP subsystem is a licensed feature`, so `PNCounter` used) | none | clean | this index |
+| Infinispan 16.3.2 (embedded local caches: putIfAbsent, merge, computeIfAbsent, `maxCount(16)`) | one winner per key; merges exact; computeIfAbsent function once per key; bound held | yes, 1200 bodies (185 s under the agent) | AtomicityValidator (PROMPT) on `DataConversion` fields that `injectDependencies` writes again on each functional operation: the same values every time, so likely benign; not reproduced | clean | this index |
+| OkHttp 5.5.1 (async `Dispatcher` maxRequestsPerHost 2, `ConnectionPool` 2 idle, in-process MockWebServer 5.5.1) | every call ok; never more than 2 at the server; dispatcher empty at the end; <= 2 idle connections | yes, 600 calls (97 s) | InterruptMonitor and InterruptSwallowingDetector (FACT) on `TaskRunner.awaitTaskToRun:238`: on OkHttp's own coordinator thread an interrupt means "cancel everything" (`cancelAll()`), a deliberate use like Netty's `waitForNextTick` | clean | this index |
+| greenrobot EventBus 3.3.1 (post, register/unregister, sticky) | every event once to the permanent subscriber; last sticky wins | yes, 1800 bodies | AtomicityValidator and SharedCollectionDetector (PROMPT) on pooled `FindState` objects handed off under `synchronized (FIND_STATE_POOL)`: **FP, reproduced by control E24**; NonAtomicConcurrentMapUpdateDetector (VERDICT) on `METHOD_CACHE` memoization | clean; detector FP class confirmed | [21-eventbus-pooled-handoff.md](21-eventbus-pooled-handoff.md) |
+| ExpiringMap 0.5.11 (maxSize 16, putIfAbsent, 1 ms expiry with listener) | bound held; one winner per key; each listener fired exactly once | yes, 1800 bodies | none | clean | [21](21-eventbus-pooled-handoff.md) |
+| Apache Shiro 3.0.2 (`MemorySessionDAO`) | ids unique; sessions read back; active = created - deleted | yes, 1800 sessions | none | clean | [21](21-eventbus-pooled-handoff.md) |
+| Spring Framework 7.1.0 (`SimpleAsyncTaskExecutor` concurrencyLimit 2, `ConcurrentMapCache.get(key, loader)`, `ConcurrentLruCache(8)`) | <= 2 tasks at once and all complete; loader once per key; LRU bound held; values right | yes, 1200 bodies | none. A canary (an unsynchronized `HashMap` added to the body) drew SharedCollectionDetector, so the silence is real | clean | this index |
+| Tomcat 11.0.29 `LimitLatch(2)` (connection limiter) | <= 2 holders; count back to 0; nothing queued | yes, 1800 | none | clean | this index |
+| Apache Curator 5.9.0 (`InterProcessMutex` shared by 4 threads, `DistributedAtomicLong`) over an in-process ZooKeeper (curator-test `TestingServer`) | one holder at a time; increments under the mutex exact; mutex released; successful atomic increments counted | yes, 200 bodies (curator-test drags in JUnit 5.6.2, which breaks discovery on JUnit 6; excluded in the pom) | AtomicityValidator (PROMPT) on the probe's own counter, which the ZooKeeper lock guards. The detector cannot see that lock, and its message says so; the documented remedy is `AsyncTestContext.holdingLock` | clean | this index |
+| **Dropwizard Metrics 4.2.40 (`MetricRegistry.counter` vs `remove`)** | get-or-create never throws when only one type is used | **no: "already used for a different type of metric", agent 3 of 3 runs, no agent 2 of 9** | (found by the invariant) | **confirmed defect [P3], low severity; retry-loop fix passed 5 of 5 with agent and 6 of 6 without** | [22-dropwizard-registry-remove.md](22-dropwizard-registry-remove.md) |
+| Logback 1.6.8 (live `reset()` and new appender while 5 threads log) | logging never throws; one logger per name; one appender and one delivery afterwards | yes, 1800 bodies | AtomicityValidator (PROMPT) on `Logger.effectiveLevelInt`, `COWArrayList.ourCopy`, `Logger.additive`, not investigated | clean | [22](22-dropwizard-registry-remove.md) |
+| Commons Configuration 2.15.1 (`FileBasedConfigurationBuilder.getConfiguration` vs `resetResult`) | never throws; always the file's content | yes, 1800 bodies | SharedCollectionDetector (PROMPT), not traced | clean | [22](22-dropwizard-registry-remove.md) |
+| Netflix Spectator 1.10.11 (`DefaultRegistry` counters on 16 tagged ids, distribution summary) | no increment or record lost | yes, 1800 | none | clean | [23](23-typesafe-confined-iteration.md) |
+| Netflix Hystrix 1.5.18 (semaphore isolation max 2) | <= 2 inside `run()`; each caller gets its own value or the fallback; successes + fallbacks = calls | yes, 1800 | NonAtomicConcurrentMapUpdateDetector (VERDICT) on `commandContainsFallback` memoization; get-then-`putIfAbsent` caches correctly left alone (E28) | clean | [23](23-typesafe-confined-iteration.md) |
+| Typesafe Config 1.4.10 (`ConfigFactory.load` vs `invalidateCaches`) | never throws; always sees the system property | yes, 1800 | SynchronizedCollectionIterationDetector (**FACT**) on a private `Properties` copy's `entrySet()`: **FP, reproduced by E27 vs E25** | clean; detector FP confirmed | [23-typesafe-confined-iteration.md](23-typesafe-confined-iteration.md) |
+| Apache Commons Logging 1.4.0 (`getLog` vs `release(classLoader)` / `releaseAll()`, as on redeploy) | never throws; never null | yes, 1800 bodies | NonAtomicConcurrentMapUpdateDetector (VERDICT) on `LogFactory.factories` (`getCachedFactory`, build, `cacheFactory`): two first-time callers can each build a factory and the second overwrites the first. The orphan holds no classloader reference anyone keeps, so the only cost is a duplicate build; memoization again | clean | this index |
+| Mustache.java 0.9.14 (shared `DefaultMustacheFactory`, `compile(name)` cached) | one Mustache per name; every render right | yes, 1800 | AtomicityValidator (PROMPT) on `GuardedBinding.prevWrappers` (reflection-wrapper cache), not investigated | clean | this index |
+| Pebble 4.2.0 (shared engine, `getTemplate` while one thread in 15 calls `invalidateAll()`) | every render right; nothing throws | yes, 1800 | AtomicityValidator (PROMPT) on `BodyNode.onlyRenderInheritanceSafeNodes`, written once in `RootNode`'s constructor and read by renders after the template is published through the cache; publication through a concurrent cache is not credited, the same family as the pooled hand-off in [21](21-eventbus-pooled-handoff.md) | clean | this index |
+| Agrona 2.7.2 (`ConcurrentCountersManager` allocate/free with immediate id reuse, `ManyToManyConcurrentArrayQueue(8)`) | no counter id held twice; new counters start at 0 and count their own increments; queue loses and duplicates nothing | yes, 1800 bodies (Agrona 2 needs `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`) | none. Agrona does its memory operations through `Unsafe` on raw buffers, which the agent does not weave, so the detectors are blind here; only the invariant speaks | clean | this index |
+| Ehcache 2.10.9.2 (`addCacheIfAbsent` / `removeCache` while other threads get and put) | `addCacheIfAbsent` never throws; only the documented "not alive" `IllegalStateException` on a removed cache; values right | yes, 1800 bodies (1 "not alive", as documented; 52 s) | none | clean | this index |
+| reload4j 1.2.27 (log4j 1.2 line: `LogManager.resetConfiguration` and reconfigure while 5 threads log) | nothing throws; one appender and one delivery afterwards | yes, 1800 bodies | AtomicityValidator (PROMPT) on `Category.additive`, `Hierarchy.thresholdInt` (plain configuration fields reset by `resetConfiguration`), not investigated | clean | this index |
+| Byte Buddy 1.18.17 (`TypeCache.findOrInsert` with and without a monitor, generating real classes) | with a monitor: one generation per key; both: every caller gets the winning class | yes, 1200 bodies (after a probe error: a negative number in a generated class name) | none | clean | this index |
+| Javassist 3.33.0-GA (shared `ClassPool.get` on 8 JDK classes) | one `CtClass` per name; nothing throws | yes, 1800 | AtomicityValidator (PROMPT) on `CtClassType.count`, a usage counter for the pool's cache compression; lost increments are harmless | clean | this index |
+| Apache Commons VFS 2.10.0 (`ram://`: write, read back and list files) | each file reads back; listing = files created | yes with the library unwoven (6 s); **with the agent the test JVM ran out of heap, even at `-Xmx3g`** | detector state: 19.9 M `AtomicityValidator$FieldAccessRecord` (1.6 GB) and 3.5 M `StringBuilderDetector$BuilderState` | **async-test-lib defect: unbounded retained detector state; reproduced by control E29 (OOM at 512 MB with the agent, 2.7 s pass with `asynctest.agent=off`)** | [24-agent-memory-and-noagent-correction.md](24-agent-memory-and-noagent-correction.md) |
+| H2 2.5.252 (autocommit `UPDATE v = v + 1` and inserts) | no lost increment or insert | yes with the library unwoven (3 of 3, about 3 s); with the agent at 1200 bodies: lock timeouts after 316 s; at 120 bodies: passed, 180 ms per body | LivelockDetector (PROMPT) on threads slowed by the weave | clean; the agent's slowdown pushes H2 past its lock timeout | [24](24-agent-memory-and-noagent-correction.md) |
+| HSQLDB 2.7.4 (same) | no lost increment or insert | yes, 1200 bodies | AtomicityValidator (PROMPT) on index internals (`NodeAVL`, `HashIndex`) guarded by HSQLDB's own locks, not investigated | clean | [24](24-agent-memory-and-noagent-correction.md) |
+
+## Scope and what was not done
+
+- Libraries were chosen from outside `corpus-eval`, which already covers commons-lang3, commons-collections4,
+  Guava, Jackson, Caffeine, Netty buffers, spring-core and HikariCP. Those were not re-probed.
+- Only libraries that run in-process were probed. No database, broker or HTTP server was started, so Kafka,
+  Hibernate, OkHttp, Jedis and Lucene's disk path were not covered.
+- Famous applications (Tomcat, Elasticsearch, Kafka itself) were not scanned. The probes exercise library
+  classes through their public API; a finding in an application's own code would need a source scan first.
+- No issue was filed, no PR was opened, no commit was made. The four probes live under
+  `async-findings/probes/`.
+
+## Method and versions
+
+- async-test-lib built from `origin/main` at `e978994f7` (latest main on 2026-11-28 rerun; the first run used `4b8f7366`, PR #1571 merge). The pom declares version 1.14.4.
+- Rerun on `e978994f7`: all four probes gave the same detector signals as the first run, and every invariant held. The coroutine and agent-hook changes between the two commits did not change these results.
+  Built in worktree `C:/dev/private/.wt-atl-hunt` on branch `hunt/famous-oss-2026-11-28`, installed into the
+  isolated repo `C:/dev/private/.m2-hunt`, so the user's `~/.m2` and the other agent's worktrees were not touched.
+- Each probe is a JUnit 5 class under `com.example`, run with the README's quick-start agent snippet:
+  `-javaagent:...async-test-agent.jar=fields=true;collections=true;includes=com.example;<library package>`,
+  `-Dlicense.mock.mode=true`, `-Dasync-test.report.full=true`.
+- JDK 27.0.1.1 and Maven 3.10.1 locally. CI runs JDK 21, 25, 26 and 27; these runs were on 27 only.
+- Build and test runs were verified from the Maven output. Claims about library source were read from the
+  sources jars, which were downloaded from Maven Central and unpacked under `async-findings/src-cache/`.
+  Nothing was run against a patched library.
+
+## What is verified and what is only read
+
+- Verified by running: every probe's pass or fail, the detector output quoted in each report, the ablation
+  and control results.
+- Read from source, not reproduced: the Ehcache volatile and monitor claims (checked by grep on the 3.12.0
+  sources), the commons-pool2 wait loop and the `addObject` pre-check (checked by reading 2.13.1 sources).
+- Not verified: whether any detector change fixes the signals described. The fix directions are proposals.
+
+
+## Iteration 2 (2026-11-28, same build `e978994f7`)
+
+New libraries this iteration: Lucene 10.6.0, Reactor 3.9.0, HdrHistogram 2.2.2. Each was picked from Maven
+Central metadata for its latest release. The result is the first confirmed defect in this hunt: a small one.
+HdrHistogram's `WriterReaderPhaser.flipPhase` loses the interrupt status. The detector found it, a plain test
+confirmed it, and a one-method change passes the test. The fix belongs upstream, and no issue was filed.
+
+
+## Iteration 3 (2026-11-28, build `e978994f7`, still latest on main)
+
+New libraries this iteration: Netty 4.2.21.Final, Logback 1.6.8, Micrometer 1.18.0. Versions were taken from the
+newest final release in Maven Central metadata. Netty gives one probable false positive. Logback and Micrometer
+are clean. No new defect was confirmed in this iteration.
+
+
+## Iteration 4 (2026-11-28, build `e978994f7`, still latest on main)
+
+New libraries this iteration: RxJava 3.1.12, Gson 2.15.0, Dropwizard Metrics 4.2.40. Dropwizard gives a confirmed defect:
+`ExponentiallyDecayingReservoir` can hold more samples than its bound under concurrent updates. The detector's pattern
+finding was right about the code. Gson and RxJava are clean.
+
+
+## Iteration 5 (2026-11-28, build `fc2e6ad1d`, latest main: PR #1575 merge)
+
+The hunt worktree was moved to the new main and rebuilt into the isolated `.m2-hunt` repo. The other agent's checkout was not touched.
+New libraries this iteration: Resilience4j 2.4.0, JCTools 4.0.7, cache2k 2.6.1.Final, each the latest release in Maven Central metadata. All three libraries are clean.
+The finding is in async-test-lib. SpuriousWakeupDetector, through the agent's back-edge weave, reports a correct guarded `do { wait(); } while (cond)`, which is cache2k's `Entry.waitForProcessing`.
+A copy of that method fires on 1500 threads, and the same method written as `while` is silent. See [09-cache2k.md](09-cache2k.md).
+
+
+## Iteration 6 (2026-11-28, build `fc2e6ad1d`, still latest on main)
+
+New libraries this iteration: Failsafe 3.3.2, Bucket4j 8.23.0, Conversant Disruptor 1.2.21 and Apache Commons JCS 3.2.1, each the latest release on Maven Central.
+Commons JCS has a confirmed defect: `CacheAccess.putSafe` is a check-then-act, so two callers both win one key. It failed in 5 of 5 agent runs and 1 of 3 without the agent. A fix that takes one lock passed 5 of 5. No detector named the defect: the `@AfterEach` invariant caught it under `@AsyncTest` contention.
+The other three libraries are clean. Conversant's atomicity signals are deliberate stale-tolerant hints.
+
+
+## Iteration 7 (2026-11-28, build `fc2e6ad1d`, still latest on main)
+
+New libraries this iteration: Eclipse Collections 13.0.0, Vavr 1.1.0, Apache Commons Configuration 2.15.1 and ConcurrentLinkedHashMap 1.4.2 (Caffeine's predecessor), each the latest release on Maven Central.
+Two confirmed defects, both reproduced without the agent and both with a verified fix:
+- Commons Configuration's `getList` copies the internal list outside the synchronizer's read lock, so it throws `ConcurrentModificationException` under concurrent `addProperty`.
+- Eclipse Collections' `ConcurrentHashMap` resize wait swallows the interrupt.
+
+Vavr is clean. ConcurrentLinkedHashMap's invariants held. It produced one ABA VERDICT that I could not reproduce or explain from source, recorded as unresolved.
+
+
+## Iteration 8 (2026-11-28, build `fc2e6ad1d`, still latest on main)
+
+New libraries this iteration: OGNL 3.4.17 (the latest stable; 3.5.0 is still beta), Apache Commons JEXL 3.7.1, Commons BeanUtils 1.11.0 and FreeMarker 2.3.35. These are expression and template engines with per-class caches, probed cold.
+All four held their invariants. No library defect was confirmed.
+The finding is in async-test-lib. SharedCollectionDetector files a map with lock-guarded writes and unguarded reads (OGNL's `HashMapCache`) as a concurrent-write violation rather than a visibility one. Controls E15 and E16 reproduce it, and the cause is one condition in `analyze()`. See [13-ognl.md](13-ognl.md).
+All four probes needed `timeoutMs = 300_000`: under the full agent, introspection-heavy bodies are slow, and the default 5 s budget times out.
+
+
+## Iteration 9 (2026-11-28, build `1da56ee68`, new main: PR #1584 merge)
+
+Main had moved, so the hunt worktree was rebuilt into `.m2-hunt` on `1da56ee68`. The other agent's checkout was not touched.
+New libraries this iteration: Guice 7.0.0, Joda-Time 2.15.1 and XStream 1.4.21, each the newest final release on Maven Central. All three held their invariants. No library defect was confirmed.
+The finding is a third async-test-lib false positive, again in SharedCollectionDetector. A `WeakHashMap` guarded by a `Collections.synchronizedMap` one wrapper up (XStream's `StringConverter` cache) is reported as written by 6 threads with no lock. See [14-xstream.md](14-xstream.md).
+The JEXL, Joda-Time and XStream caches all draw VERDICT-tier "non-atomic get-then-put" findings for plain memoization, where a duplicate load is the only cost. That pattern is worth one async-test-lib issue rather than three reports.
+
+
+## Iteration 10 (2026-11-28, build `1da56ee68`, still latest on main)
+
+New libraries this iteration: Hutool 5.8.48 (cache), fastjson2 2.0.66, Apache Velocity 2.4.1 and Jayway JsonPath 3.0.0, each the newest final release on Maven Central.
+JsonPath has a confirmed defect, reproduced without the agent: its default path cache updates its map and its LRU queue in separate steps, so under concurrent reads it stops being bounded (8 allowed, 30 held). The detector's 'size-then-remove' finding pointed at it before the targeted probe confirmed it. A fix verified both ways is in [15-jsonpath.md](15-jsonpath.md).
+Hutool, fastjson2 and Velocity are clean.
+
+
+## Iteration 11 (2026-11-28, build `1b9c0134f`, new main: PR #1585 merge)
+
+Main had moved, so the hunt worktree was rebuilt into `.m2-hunt` on `1b9c0134f`. The other agent's checkout was not touched.
+New libraries this iteration: three JDBC pools, Commons DBCP2 2.14.0, c3p0 0.15.1 and tomcat-jdbc 11.0.29, over an in-process H2 2.5.252 database, each the newest final release on Maven Central. All three pools held every invariant without the agent.
+**The headline is an async-test-lib defect: with `collections=true` the agent makes tomcat-jdbc's `getConnection()` throw.** The `Queue.isEmpty` hook adds a `peek()` call, and `FairBlockingQueue` rejects it. It is reproduced on the bare queue in a 2-thread test. A further FACT-tier interrupt false positive (store the exception, handle it later) is reproduced by control E20. See [16-tomcat-jdbc-agent-peek.md](16-tomcat-jdbc-agent-peek.md).
+
+
+## Iteration 12 (2026-11-28, build `1b9c0134f`, still latest on main)
+
+New libraries this iteration: MapDB 3.1.0, Kafka clients 4.4.0 (metrics), Prometheus client_java 1.10.0 and the OpenTelemetry Java SDK 1.68.0, each the newest final release on Maven Central.
+Prometheus has a confirmed defect, reproduced without the agent. `inc()` racing `clear()` throws `NullPointerException`, or caches a removed data point so every later increment disappears. The detector's PROMPT on `StatefulMetric.noLabels` was the lead. See [17-prometheus-client.md](17-prometheus-client.md).
+MapDB, Kafka's metrics and OpenTelemetry are clean.
+
+
+## Iteration 13 (2026-11-28, build `5118acadf`, new main: PR #1588 merge)
+
+Main had moved, so the hunt worktree was rebuilt into `.m2-hunt`. The other agent's checkout was not touched.
+New libraries this iteration: Apache HttpCore 5.5 (both connection pools, driven directly) and Log4j 2.26.1 (live reconfiguration under load). Spring's `ConcurrentReferenceHashMap` and `ConcurrentLruCache` were skipped, since corpus-eval already covers them.
+No library defect. The finding is a fourth async-test-lib false-positive class: AtomicNonAtomicUpdateDetector treats an atomic `incrementAndGet()` after an unrelated `get()` as a check-then-update, as in HttpCore's release sequence number. Control E22 reproduces it. See [18-httpcore5-log4j2.md](18-httpcore5-log4j2.md).
+
+
+## Iteration 14 (2026-11-28, build `5118acadf`, still latest on main)
+
+New libraries this iteration: Netty 4.2.21 `netty-common` (`HashedWheelTimer` and `Recycler`; Netty's `DefaultPromise` was probed in iteration 3), Kryo 5.7.1 and Prometheus simpleclient 0.16.0. commons-lang3's `concurrent` package was skipped, since corpus-eval already covers it.
+Netty has a confirmed defect, deterministic without the agent: `HashedWheelTimer.start()` swallows the caller's interrupt on the first `newTimeout()`. The detectors named the line. See [19-netty-wheel-timer.md](19-netty-wheel-timer.md). The rest is clean.
+
+
+## Iteration 15 (2026-11-28, build `5118acadf`, still latest on main)
+
+New libraries this iteration: Quartz 2.5.2, Vert.x 5.2.3 and Mutiny 3.3.1.
+Quartz has a confirmed defect, reproduced without the agent: `deleteJob` throws when the job's one-shot trigger completes during the call, although the trigger is already gone. A one-condition fix is verified both ways.
+Vert.x and Mutiny are clean. Vert.x draws a fifth async-test-lib false-positive class: a SharedIteratorDetector VERDICT on an `Iterator` whose `next()` is built for concurrent use, reproduced by control E23. See [20-quartz-vertx.md](20-quartz-vertx.md).
+
+
+## Iteration 16 (2026-11-28, build `146fb6060`, new main: PR #1589 merge)
+
+Main had moved, so the hunt worktree was rebuilt into `.m2-hunt`. The other agent's checkout was not touched.
+New libraries this iteration: Hazelcast 5.7.0 and Infinispan 16.3.2, both embedded in-process, and OkHttp 5.5.1 against an in-process MockWebServer. All three held every invariant. No defect, and no new detector false-positive class.
+One recurring pattern is worth one async-test-lib note. The interrupt detectors report, at FACT tier, catches on a library's *own* worker thread where the interrupt is the thread's stop or cancel command: Netty `waitForNextTick` ([19](19-netty-wheel-timer.md)) and OkHttp `TaskRunner.awaitTaskToRun`. These are not swallowed in any harmful sense. The detector cannot tell them from a caller-thread swallow, which is the real defect class found in HdrHistogram, Eclipse Collections and Netty `start()`.
+
+
+## Iteration 17 (2026-11-28, build `146fb6060`, still latest on main)
+
+New libraries this iteration: greenrobot EventBus 3.3.1, jhalterman ExpiringMap 0.5.11 and Apache Shiro 3.0.2. All three are clean.
+The finding is a sixth async-test-lib false-positive class: objects handed between threads through a pool's monitor are reported as concurrently written. Control E24 reproduces it. It also explains the unverified Velocity parser-pool and DBCP2 connection signals from iterations 10 and 11. See [21-eventbus-pooled-handoff.md](21-eventbus-pooled-handoff.md).
+
+
+## Iteration 18 (2026-11-28, build `146fb6060`, still latest on main)
+
+New libraries this iteration: Spring Framework 7.1.0 (`spring-context` executor and cache, and `ConcurrentLruCache`; corpus-eval covers only `ConcurrentReferenceHashMap`, `LinkedMultiValueMap`, `StopWatch` and conversion), Tomcat 11.0.29's `LimitLatch`, and Apache Curator 5.9.0's distributed lock against an in-process ZooKeeper.
+All clean, with no new detector false-positive class. Spring and Tomcat produced no detector output at all, so I added a deliberate race to the Spring probe as a canary. The detector reported it, which shows the silence is genuine.
+
+
+## Iteration 19 (2026-11-28, build `146fb6060`, still latest on main)
+
+This iteration targeted lifecycle races (reset, remove or reconfigure while in use), the class behind several earlier confirmed defects: Prometheus `clear()`, Netty `start()`, Quartz `deleteJob`. New areas: Logback live reconfiguration, Commons Configuration's builder reset, and Dropwizard's registry `remove`.
+Dropwizard has a confirmed defect, reproduced without the agent: `counter(name)` racing `remove(name)` throws a false "different type of metric" error. A fix is verified both ways. See [22-dropwizard-registry-remove.md](22-dropwizard-registry-remove.md). Logback and the Configuration builder are clean.
+
+
+## Iteration 20 (2026-11-28, build `146fb6060`, still latest on main)
+
+New libraries this iteration: Netflix Spectator 1.10.11, Netflix Hystrix 1.5.18 (end of life, still widely deployed) and Typesafe Config 1.4.10 (load against cache invalidation). All clean.
+The finding is a seventh async-test-lib false-positive class, at FACT tier. SynchronizedCollectionIterationDetector reports lock-free iteration of a synchronized wrapper that only one thread ever saw: a private `Properties` copy. Reproduced by control E27, with E25 as the correctly silent twin. See [23-typesafe-confined-iteration.md](23-typesafe-confined-iteration.md).
+
+
+## Iteration 21 (2026-11-28, build `146fb6060`, still latest on main)
+
+New libraries this iteration, all with a lifecycle angle: Commons Logging 1.4.0 (`release`/`releaseAll` while loggers are fetched, as a container does on redeploy), Mustache.java 0.9.14 (cached compile under load) and Pebble 4.2.0 (render while the template cache is invalidated). All clean, with no new false-positive class.
+I checked one signal in source because it could have been a real cross-render bug. Pebble's `onlyRenderInheritanceSafeNodes` flag on the shared template tree is written only once, in the constructor, so one render cannot change another's output.
+Across the hunt, NonAtomicConcurrentMapUpdateDetector has now given a VERDICT on plain memoizing caches in 8 libraries: JEXL, Joda-Time, XStream, fastjson2, EventBus, Hystrix, Commons Logging and JsonPath. JsonPath was the one case where the pattern *was* part of a real defect, because its cache also broke its bound.
+
+
+## Iteration 22 (2026-11-28, build `146fb6060`, still latest on main)
+
+New libraries this iteration: Agrona 2.7.2 (Real Logic's concurrency toolkit under Aeron) and Ehcache 2.10.9.2 (the 2.x line, a separate codebase from the Ehcache 3 probed in iteration 1), both under lifecycle churn. Both clean.
+A limit worth stating: Agrona performs its atomics through `Unsafe` on off-heap buffers, and the agent observes none of that. A silent Agrona run is therefore no evidence about Agrona's internals, only the invariant result is.
+
+
+## Iteration 23 (2026-11-28, build `4098f4dd1`, new main: PR #1591 merge)
+
+Main had moved, so the hunt worktree was rebuilt into `.m2-hunt`. The other agent's checkout was not touched.
+New libraries this iteration: reload4j 1.2.27, Byte Buddy 1.18.17 and Javassist 3.33.0-GA. All clean, with no new false-positive class.
+That is four iterations (19 to 23) with one library defect between them (Dropwizard's registry, iteration 19), down from roughly one per iteration in 6 to 15. The probes that paid off targeted small homegrown caches, pools and lifecycle methods in older libraries. Most well-known candidates of that kind have now been covered.
+
+
+## Iteration 24 (2026-11-28, build `4098f4dd1`, still latest on main)
+
+New libraries this iteration: Apache Commons VFS 2.10.0 (in-memory provider), H2 2.5.252 and HSQLDB 2.7.4 (in-memory, concurrent autocommit updates). All three libraries are correct.
+Two async-test-lib results:
+- **The agent's detectors keep per-object state for thread-confined objects and never drop it.** VFS under the agent ran out of a 3 GB heap. The 20-line control E29 runs out of 512 MB with the agent and passes in 2.7 s with `-Dasynctest.agent=off`. H2's lock timeouts under the agent are the same cost showing as slowness.
+- **Correction:** my `*-noagent` runs were not agent-free, because the runner self-attaches to the test package. The library defects stand, and the plain-JUnit repros were genuinely agent-free. See [24](24-agent-memory-and-noagent-correction.md).

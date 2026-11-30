@@ -62,7 +62,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -73,12 +73,14 @@ jobs:
         # otherwise skips the goal whenever maven.deploy.skip is effectively true,
         # leaving no target/bom.xml for the artifact upload below. The bom attached
         # to GitHub releases is produced and cosign-signed by publish.yml at tag time.
-        run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom -Dcyclonedx.skipNotDeployed=false
+        run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom@cyclonedx-xml -Dcyclonedx.skipNotDeployed=false
 
       - name: Verify the SBOM
         # upload-artifact only warns on a path that does not exist, so a missing or collapsed BOM
         # used to leave this job green. bom.json was absent for exactly that reason until the
-        # plugin's outputFormat was corrected to "all".
+        # plugin's outputFormat was corrected. The plugin-level format is JSON, the one attached
+        # to the deployment; bom.xml comes from the cyclonedx-xml execution, which a bare goal
+        # invocation does not run, hence the second goal@id above (#1391).
         run: .github/scripts/verify-sbom.sh target
 
       - name: Upload SBOM artifact

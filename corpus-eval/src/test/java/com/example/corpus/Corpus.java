@@ -1369,6 +1369,22 @@ final class Corpus {
                     "the same failing submit with the future kept and its exception read "
                             + "through get, so the failure reached the caller"),
 
+            new RecordingSubject("agent_future_failingScheduleDiscarded", JDK,
+                    "java.util.concurrent.ScheduledExecutorService",
+                    DetectorType.FUTURE_IGNORED, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker schedules a one-shot task that throws and drops the future: the "
+                            + "weaver turns the POP after schedule into the discard hook, as for "
+                            + "submit (#1281)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_future_failingScheduleInspected", JDK,
+                    "java.util.concurrent.ScheduledExecutorService",
+                    DetectorType.FUTURE_IGNORED, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same failing scheduled task with the future kept and its exception read "
+                            + "through get"),
+
             new RecordingSubject("agent_future_periodicTaskThrows", JDK,
                     "java.util.concurrent.ScheduledExecutorService",
                     DetectorType.FUTURE_IGNORED, Contract.THREAD_SAFE,
@@ -5264,7 +5280,8 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same tasks through a semaphore of one fewer than the carriers, the "
                             + "mitigation the report prescribes, so the count cannot reach the carrier "
-                            + "count. Needs two available processors"),
+                            + "count. Needs two available processors: on one it is counted and not "
+                            + "run (#1184)"),
 
             new RecordingSubject("recorded_secureRandom_sharedAcrossThreads", JDK,
                     "java.security.SecureRandom",
@@ -5544,6 +5561,34 @@ final class Corpus {
                             + "not thread-safe: the thread-safety Random has is what is missing",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_stringJoiner_onePerThread", JDK,
+                    "java.util.StringJoiner",
+                    DetectorType.STRING_BUILDER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread joins into a StringJoiner of its own, so nothing is shared"),
+
+            new RecordingSubject("idiom_stringJoiner_sharedByEveryThread", JDK,
+                    "java.util.StringJoiner",
+                    DetectorType.STRING_BUILDER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread adds to one StringJoiner, which appends to an internal array "
+                            + "with no lock, like a shared StringBuilder (#1309)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_stringTokenizer_onePerThread", JDK,
+                    "java.util.StringTokenizer",
+                    DetectorType.SHARED_ITERATOR, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread tokenizes with a StringTokenizer of its own"),
+
+            new RecordingSubject("idiom_stringTokenizer_sharedByEveryThread", JDK,
+                    "java.util.StringTokenizer",
+                    DetectorType.SHARED_ITERATOR, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread checks hasMoreTokens and takes nextToken from one tokenizer, "
+                            + "one cursor between them (#1322)",
+                    IssueSeverity.HIGH),
+
             // --- Hand-offs the happens-before model learned in #741: a completion, an executor
             //     submission and its get, an exchange, an AtomicReference set and get. Each correct
             //     row was a known gap until then, and each twin reaches the value another way.
@@ -5676,6 +5721,55 @@ final class Corpus {
                             + "witness a lost exchange returned. Reported before #1334"),
 
             new RecordingSubject("idiom_compareAndExchange_plainFieldCompareThenAssign", JDK,
+                    IDIOM_LANE + "PlainReference",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same loop through a plain field: compare what is there, then assign, "
+                            + "with nothing making the two one step",
+                    IssueSeverity.HIGH),
+
+            // --- The same publication through an array element or a field updater (#1336).
+
+            new RecordingSubject("idiom_arrayUpdateAndGet_buildsTheSuccessorInTheFunction", JDK,
+                    "java.util.concurrent.atomic.AtomicReferenceArray",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread replaces a config element with a successor built inside the "
+                            + "array's updateAndGet, its port set after construction and before the "
+                            + "swap. Reported before #1336, when the array's updateAndGet was not woven"),
+
+            new RecordingSubject("idiom_arrayUpdateAndGet_plainFieldReadThenAssign", JDK,
+                    IDIOM_LANE + "PlainReference",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same replacement through a plain field: read, build, assign, with "
+                            + "nothing ordering one thread's assignment before another's read",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_updaterUpdateAndGet_buildsTheSuccessorInTheFunction", JDK,
+                    "java.util.concurrent.atomic.AtomicReferenceFieldUpdater",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same replacement through an AtomicReferenceFieldUpdater's updateAndGet. "
+                            + "Reported before #1336, when the updater's updateAndGet was not woven"),
+
+            new RecordingSubject("idiom_updaterUpdateAndGet_plainFieldReadThenAssign", JDK,
+                    IDIOM_LANE + "PlainReference",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same replacement through a plain field, with nothing ordering one "
+                            + "thread's assignment before another's read",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_varHandleCompareAndExchange_retriesFromTheWitness", JDK,
+                    "java.lang.invoke.VarHandle",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the compareAndExchange loop through a VarHandle on a volatile field, carrying "
+                            + "on from the witness a lost exchange returned. Reported before #1336, "
+                            + "when a handle's compareAndExchange was not woven"),
+
+            new RecordingSubject("idiom_varHandleCompareAndExchange_plainFieldCompareThenAssign", JDK,
                     IDIOM_LANE + "PlainReference",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -5968,6 +6062,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "the same execute with no lock. A ThreadPoolExecutor's tasks were not observed "
                             + "at all before #1155, so this drew nothing from any detector",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_timerTask_counterUnderALock", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread schedules a java.util.Timer task and bumps the ledger itself, the "
+                            + "task and the thread both under the ledger's lock (#1351)"),
+
+            new RecordingSubject("idiom_timerTask_plainCounter", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same with the timer task's bump outside the lock, so it races the thread "
+                            + "that scheduled it on the timer's own thread. Silent before #1351, when "
+                            + "that thread's accesses were dropped",
                     IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_parallelForEach_countsUnderALock", JDK,
@@ -6383,6 +6493,67 @@ final class Corpus {
                             + "threads that pass the check together admit past the limit (#1249)",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_updaterAdmission_compareAndSetLoop", JDK,
+                    "java.util.concurrent.atomic.AtomicIntegerFieldUpdater",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same admission through an AtomicIntegerFieldUpdater: a get and "
+                            + "compareAndSet loop that re-checks the limit after every lost race"),
+
+            new RecordingSubject("idiom_updaterAdmission_checkThenIncrement", JDK,
+                    "java.util.concurrent.atomic.AtomicIntegerFieldUpdater",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same admission through an AtomicIntegerFieldUpdater: get, then "
+                            + "incrementAndGet, so two threads that pass the check together admit "
+                            + "past the limit. Silent before #1275",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_handleAdmission_compareAndSetLoop", JDK,
+                    "java.lang.invoke.VarHandle",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same admission through a VarHandle on a volatile int: a getVolatile and "
+                            + "compareAndSet loop that re-checks the limit after every lost race"),
+
+            new RecordingSubject("idiom_handleAdmission_checkThenIncrement", JDK,
+                    "java.lang.invoke.VarHandle",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same admission through a VarHandle: getVolatile, then getAndAdd. Silent "
+                            + "before #1275's VarHandle part",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_longHandleAdmission_compareAndSetLoop", JDK,
+                    "java.lang.invoke.VarHandle",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same admission through a VarHandle on a volatile long: a getVolatile and "
+                            + "compareAndSet loop that re-checks the limit after every lost race"),
+
+            new RecordingSubject("idiom_longHandleAdmission_checkThenIncrement", JDK,
+                    "java.lang.invoke.VarHandle",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same admission through a long VarHandle: getVolatile, then getAndAdd. "
+                            + "Silent before #1275's long VarHandle part",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_longUpdaterAdmission_compareAndSetLoop", JDK,
+                    "java.util.concurrent.atomic.AtomicLongFieldUpdater",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same admission through an AtomicLongFieldUpdater: a get and "
+                            + "compareAndSet loop that re-checks the limit after every lost race"),
+
+            new RecordingSubject("idiom_longUpdaterAdmission_checkThenIncrement", JDK,
+                    "java.util.concurrent.atomic.AtomicLongFieldUpdater",
+                    DetectorType.ATOMIC_NON_ATOMIC_UPDATE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same admission through an AtomicLongFieldUpdater: get, then "
+                            + "incrementAndGet. Silent before #1275's long updater part",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_boundedMembership_sizeThenPutUnderTheMonitor", JDK,
                     "java.util.concurrent.ConcurrentHashMap",
                     DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
@@ -6415,6 +6586,22 @@ final class Corpus {
                             + "last one (#1249)",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenCheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "each thread checks isEmpty and then polls, testing the result for null, so "
+                            + "another thread's take between them only changes which job it gets (#1278)"),
+
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenUncheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each thread checks isEmpty and then uses what poll returned untested, so a "
+                            + "thread whose check another thread's take overtook uses a job it never "
+                            + "saw, and would dereference null on the last one (#1278)",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_semaphore_signalsItsWaiters", JDK,
                     "java.util.concurrent.Semaphore",
                     DetectorType.SEMAPHORE, Contract.THREAD_SAFE,
@@ -6428,6 +6615,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "every thread acquires a permit and nothing releases one, so acquisitions "
                             + "exceed releases by one per thread",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_semaphore_signalWithStartingPermits", JDK,
+                    "java.util.concurrent.Semaphore",
+                    DetectorType.SEMAPHORE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the waiters take the starting permits first, then a thread that never holds "
+                            + "one sends a permit per waiter and one more; releases outnumber "
+                            + "acquisitions, but no thread returns a permit it took (#1292)"),
+
+            new RecordingSubject("idiom_semaphore_holderReturnsItsPermitTwice", JDK,
+                    "java.util.concurrent.Semaphore",
+                    DetectorType.SEMAPHORE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread takes a permit and returns it twice, so each holder released "
+                            + "one permit more than it acquired",
                     IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_semaphore_signalledByAThreadTheBodyStarted", JDK,
@@ -6564,6 +6767,21 @@ final class Corpus {
                             + "so two threads setting bits of the same word lose one",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_bitSet_scannedUnderItsOwnMonitor", JDK,
+                    "java.util.BitSet",
+                    DetectorType.SHARED_COLLECTIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "one thread sets a bit and the others scan with previousSetBit, all inside "
+                            + "synchronized on the BitSet (#1306)"),
+
+            new RecordingSubject("idiom_bitSet_scannedWhileSet", JDK,
+                    "java.util.BitSet",
+                    DetectorType.SHARED_COLLECTIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same scan with no lock: previousSetBit reads the words set rewrites, and "
+                            + "it was the readers' only call, so before #1306 nothing saw them",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_futureTask_runByOneThreadAndGotByTheRest", JDK,
                     "java.util.concurrent.FutureTask",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
@@ -6578,6 +6796,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "the same task with the runner writing the result's field after the run "
                             + "completed it, unordered with the other threads' reads",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_futureTask_runByAThreadOfItsOwn", JDK,
+                    "java.util.concurrent.FutureTask",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "one thread starts new Thread(task) around a FutureTask and the others get "
+                            + "its result: get returns only after the callable finished on that "
+                            + "thread, so its writes precede every read (#1350)"),
+
+            new RecordingSubject("idiom_futureTask_readWithoutTheGet", JDK,
+                    "java.util.concurrent.FutureTask",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same task with the others reading what the callable writes without "
+                            + "the get, unordered with the started thread's write",
                     IssueSeverity.HIGH),
 
             // --- A bug on a thread the body starts and joins (#1339): the detectors that judge one
@@ -6895,6 +7129,23 @@ final class Corpus {
                             + "unordered",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_concurrentMap_valueReadThroughSearchValues", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "one thread puts a built value in a ConcurrentHashMap, the others read it "
+                            + "through searchValues(1, ...). The collection orders the build before "
+                            + "each read (#1375)"),
+
+            new RecordingSubject("idiom_concurrentMap_searchValuesValueFilledInLate", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same map with the element's field written after the put "
+                            + "published it: the write and the other threads' reads are "
+                            + "unordered",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_concurrentMap_objectPublishedAsKey", JDK,
                     "java.util.concurrent.ConcurrentHashMap",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
@@ -6992,6 +7243,82 @@ final class Corpus {
                     "one static MessageFormat formats on every thread. Its javadoc states that "
                             + "message formats are not synchronized, and it formats a number "
                             + "argument through a NumberFormat it owns (#1319)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_guardedHandOff_receiverUsesItOutsideTheMonitor", JDK,
+                    IDIOM_LANE + "GuardedBox",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "one thread fills a mail and stores it in a field under a lock; the others "
+                            + "take it under the same lock and read it outside the monitor. A "
+                            + "taker has the mail only because the store put it there (#1247)"),
+
+            new RecordingSubject("idiom_guardedHandOff_takerSkipsTheMonitor", JDK,
+                    IDIOM_LANE + "GuardedBox",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same hand-off with the takers reading the field without the lock: the "
+                            + "racy read of the reference orders nothing",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_guardedHandOff_throughSynchronizedMethods", JDK,
+                    IDIOM_LANE + "GuardedBox",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same hand-off through synchronized put and take methods of the box, "
+                            + "both holding its own monitor (#1247)"),
+
+            new RecordingSubject("idiom_guardedHandOff_giverWritesAfterTheHandOff", JDK,
+                    IDIOM_LANE + "GuardedBox",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same methods with the giver writing the mail again after putting it: "
+                            + "that write comes after what the takers acquired",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread takes a scratch object from a pool array under the array's "
+                            + "monitor, fills it, and puts it back under the same monitor: the "
+                            + "next owner has it only because the last one put it there (#1596)"),
+
+            new RecordingSubject("idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same pool with each owner writing the scratch again after putting it "
+                            + "back: that write comes after what the next owner acquired",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_futureTask_runByAThreadInheritingNothing", JDK,
+                    "java.util.concurrent.FutureTask",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "row 40 with the thread built by new Thread(group, task, name, stackSize, "
+                            + "false), whose task the agent could not reach under the flag (#1442)"),
+
+            new RecordingSubject("idiom_futureTask_inheritingNothingReadWithoutTheGet", JDK,
+                    "java.util.concurrent.FutureTask",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same task and thread with the others reading what the callable writes "
+                            + "without the get",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_iterator_onePerThread", JDK,
+                    "java.util.Iterator",
+                    DetectorType.SHARED_ITERATOR, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread walks one immutable list with a for-each, an iterator of its own"),
+
+            new RecordingSubject("idiom_iterator_sharedByEveryThread", JDK,
+                    "java.util.Iterator",
+                    DetectorType.SHARED_ITERATOR, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread checks hasNext and takes next from one iterator per round, one "
+                            + "cursor between them (#1309)",
                     IssueSeverity.HIGH)
     );
 

@@ -105,12 +105,23 @@ import org.jspecify.annotations.Nullable;
  *       a read between a won swap and its release acquires nothing. An arithmetic update
  *       releases the value it is about to store, so one that loses to a concurrent update
  *       and retries has, until its own store, published to a reader of the winner's value.
+ *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
+ *       exclusive lock, and a load of the same field of the same object under the same lock that
+ *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
+ *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
+ *       begun in its method.
+ *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
+ *       an array and loaded from any element of the same array, under the same lock, returning
+ *       that very object: an object pool kept in an array hands its objects over this way.
  * </ul>
  *
  * <p>Plain lock and monitor hand-offs are deliberately not edges. The detectors judge lock
  * discipline with a lockset, which asks whether the accesses <em>could</em> race under another
  * schedule; ordering them by the one schedule the run happened to take would trade that
- * prediction for a coincidence.
+ * prediction for a coincidence. The one exception is an object handed over through a guarded
+ * field (#1247) or array element (#1596): a reader that loaded it under the lock it was stored
+ * under has it only because the store put it there, so the order is carried by the value in every schedule, as a queue
+ * element's is.
  *
  * <h2>Limits</h2>
  *
@@ -167,6 +178,12 @@ import org.jspecify.annotations.Nullable;
  *       so its {@code close}, which waits for nothing, and its {@code awaitTermination} order
  *       nothing, and neither does a {@code close} reached through {@code AutoCloseable} rather
  *       than {@code ExecutorService} (#1266).
+ *   <li>A guarded hand-off (#1247) is found among the last four guarded stores of that field
+ *       under that lock, as a volatile read is among four releases; a lock guarding the same
+ *       field of many owners can push the store a load returned out of that window, which leaves
+ *       the load with nothing. The owner is compared by identity hash. A load the weaver does not
+ *       see as guarded, in a helper called from inside a {@code synchronized} block of another
+ *       method, or under a {@code java.util.concurrent} lock, takes nothing either.
  *   <li>A {@code Phaser} phase is keyed by the root phaser and the phase number, for the last
  *       four phases of each root: a party that arrived and waits on a phase more than three
  *       behind the root's finds nothing to acquire and keeps its finding. A phase read before
@@ -349,8 +366,11 @@ public final class HappensBefore {
             return;
         }
         ThreadClock me = CLOCKS.get();
-        fieldClock(me, owner, field).release(me.current, value, known, stored, reference);
-        // A volatile field's release is never withdrawn, and it ends the window of the last one.
+        FieldClock clock = fieldClock(me, owner, field);
+        Release installed = clock.release(me.current, value, known, stored, reference);
+        me.lastVolatileClock = installed == null ? null : clock;
+        me.lastVolatileRelease = installed;
+        // An object's release can no longer be retracted once a volatile field has released.
         me.forgetRelease();
         me.published = true;
     }
@@ -481,6 +501,112 @@ public final class HappensBefore {
             }
         }
         acquireStamp(me, published);
+    }
+
+    /**
+     * The release half of a plain reference store made under an exclusive lock (#1247): what the
+     * calling thread did so far is published to a load of the same field of the same object made
+     * under the same lock that returns this very object.
+     *
+     * <p>A reader holding that object has it only because this store put it there, so in every
+     * schedule in which the reader has the object at all, this critical section preceded the
+     * load's. That is what makes this an edge where a monitor hand-off in general is not: the
+     * order is carried by the value, not by the one schedule the run took. A store under no
+     * lock, or under a read lock, publishes nothing. One release per exclusive lock held, keyed by
+     * the lock and the field, with the owner and the object in the value, so a load of the same
+     * object through another owner, another field or another lock takes nothing.
+     *
+     * <p>Call it after the store's access was recorded and before the store, from the hook that
+     * sees the stored reference. Allocates a small record per lock held when the release changes
+     * what was published, and nothing when no lock is held.
+     *
+     * @param owner  the object the field belongs to, the declaring class for a static field;
+     *               {@code null} is ignored
+     * @param field  the field's name, qualified as the agent names it
+     * @param stored the object stored; {@code null} publishes nothing
+     * @since 1.14.5
+     */
+    @API(status = Status.INTERNAL)
+    public static void releaseGuarded(@Nullable Object owner, String field,
+                                      @Nullable Object stored) {
+        if (owner == null || stored == null) {
+            return;
+        }
+        int depth = HeldLocks.depth();
+        long value = guardedValue(owner, stored);
+        for (int i = 0; i < depth; i++) {
+            Object lock = HeldLocks.heldFromTop(i);
+            if (lock != null && !HeldLocks.sharedFromTop(i)) {
+                releaseVolatile(lock, field, value, true, stored, true);
+            }
+        }
+    }
+
+    /**
+     * The acquire half of {@link #releaseGuarded}: a plain reference load made under an exclusive
+     * lock that returned {@code loaded} receives what a store of that object into the same field
+     * of the same owner, made under the same lock, published (#1247).
+     *
+     * <p>Call it right after the load. A load under no lock, of {@code null}, or of an object no
+     * guarded store published, takes nothing, and allocates nothing.
+     *
+     * @param owner  the object the field belongs to, the declaring class for a static field;
+     *               {@code null} is ignored
+     * @param field  the field's name, qualified as the agent names it
+     * @param loaded the object the load returned
+     * @since 1.14.5
+     */
+    @API(status = Status.INTERNAL)
+    public static void acquireGuarded(@Nullable Object owner, String field,
+                                      @Nullable Object loaded) {
+        if (owner == null || loaded == null) {
+            return;
+        }
+        int depth = HeldLocks.depth();
+        if (depth == 0) {
+            return;
+        }
+        long value = guardedValue(owner, loaded);
+        ThreadClock me = CLOCKS.get();
+        for (int i = 0; i < depth; i++) {
+            Object lock = HeldLocks.heldFromTop(i);
+            if (lock == null || HeldLocks.sharedFromTop(i)) {
+                continue;
+            }
+            FieldClock clock = existingFieldClock(me, lock, field);
+            if (clock != null) {
+                acquireStamp(me, clock.publishedBy(value, loaded, true));
+            }
+        }
+    }
+
+    /**
+     * {@return the value a guarded release records: the owner's identity hash above the stored
+     * object's}, so one lock and field shared by several owners keep their stores apart. The
+     * object itself is still compared by identity; only the owner is compared by hash.
+     */
+    private static long guardedValue(Object owner, Object object) {
+        return ((long) System.identityHashCode(owner) << 32)
+                | (System.identityHashCode(object) & 0xFFFF_FFFFL);
+    }
+
+    /**
+     * {@return the clock of {@code owner}'s {@code field} when something has been released to it,
+     * {@code null} otherwise}: {@link #fieldClock} without creating one, for a load that has
+     * nothing to learn from a field nobody released.
+     */
+    private static @Nullable FieldClock existingFieldClock(ThreadClock me, Object owner,
+                                                           String field) {
+        FieldClock[] cache = me.fieldClocks;
+        if (cache != null) {
+            for (FieldClock clock : cache) {
+                if (clock != null && clock.is(owner, field)) {
+                    return clock;
+                }
+            }
+        }
+        SyncClock sync = SYNC.get(new IdentityKey.Weak(owner, null));
+        return sync == null ? null : sync.find(field);
     }
 
     /**
@@ -629,6 +755,122 @@ public final class HappensBefore {
         // Only an object's own clock matches here: a volatile field's release is never withdrawn.
         if (clock != null && clock == SYNC.get(new IdentityKey.Weak(sync, null))) { // NOPMD CompareObjectsWithEquals - the same clock, not an equal one
             clock.compareAndSet(released, before);
+        }
+    }
+
+    /**
+     * {@return an object that stands for {@code owner}'s field {@code field}: the same one for
+     * every call while {@code owner} lives, and never the same one for another object or field}
+     *
+     * <p>For a detector that tracks a slot reached through an updater or a handle as it tracks an
+     * atomic, by identity (#1275). It is the field's clock, which holds {@code owner} weakly, so
+     * keying by it keeps nothing alive the program dropped.
+     *
+     * @param owner the object the field belongs to
+     * @param field the field's name, as the release hooks name it
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL)
+    public static Object fieldKey(Object owner, String field) {
+        return fieldClock(CLOCKS.get(), owner, field);
+    }
+
+    /**
+     * Takes back the calling thread's last {@link #releaseVolatile(Object, String, long)} of
+     * {@code owner}'s {@code field}, for a write that released before it stored and then did not
+     * store: the lost attempt of an atomic update's compare-and-set loop (#1316).
+     *
+     * <p>Exact or nothing, as {@link #retract} is: the field goes back to the release before this
+     * one only while this one is still its latest. Another thread's release made in between was
+     * built on this one and keeps everything it published, so the loser's writes stay ordered
+     * before a read of that thread's value; a release only the loser made, which the reader would
+     * otherwise find by the value the winner stored too, is gone. Call it right after the lost
+     * attempt, before the thread releases anything else.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as the release named it
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL)
+    @SuppressWarnings("ReferenceEquality") // the same clock object, not an equal one
+    public static void withdrawVolatile(@Nullable Object owner, String field) {
+        if (owner == null) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = me.lastVolatileClock;
+        Release installed = me.lastVolatileRelease;
+        me.lastVolatileClock = null;
+        me.lastVolatileRelease = null;
+        if (clock != null && installed != null && clock == fieldClock(me, owner, field)) { // NOPMD CompareObjectsWithEquals - the same clock, not an equal one
+            clock.withdraw(installed);
+        }
+    }
+
+    /**
+     * {@link #release} for one object of a batch, such as an {@code addAll}, that learns only
+     * after the whole call which objects went in (#1425): the release is handed back, so
+     * {@link #withdraw} can take back this one whatever the thread did since. {@link #retract}
+     * cannot: it keeps only the thread's last release, and forgets that once the thread stamps an
+     * access, which an element's own {@code equals} or {@code hashCode} does inside the call.
+     *
+     * @param sync the object the hand-off goes through, compared by identity; {@code null} is
+     *             ignored
+     * @return the release, or {@code null} when it changed nothing and there is nothing to take
+     *         back
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL)
+    @SuppressWarnings("ReferenceEquality") // the same clock object, not an equal one
+    public static @Nullable Withdrawable releaseWithdrawable(@Nullable Object sync) {
+        if (sync == null) {
+            return null;
+        }
+        ThreadClock me = CLOCKS.get();
+        Clock clock = syncClock(sync);
+        releaseInto(me, clock);
+        if (me.lastRelease != clock) { // NOPMD CompareObjectsWithEquals - the same clock, not an equal one
+            return null;
+        }
+        Stamp released = me.lastReleased;
+        return released == null ? null : new Withdrawable(clock, me.beforeLastRelease, released);
+    }
+
+    /**
+     * Takes back a release {@link #releaseWithdrawable} made, for an object the batch did not
+     * hand over after all (#1425).
+     *
+     * <p>Exact or nothing, as {@link #retract} is: the object's clock goes back to what it held
+     * before the release only while it still holds what the release installed. A release another
+     * thread made since has folded this one in, and it stays.
+     *
+     * @param release what {@link #releaseWithdrawable} returned; {@code null} is ignored
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL)
+    public static void withdraw(@Nullable Withdrawable release) {
+        if (release != null) {
+            release.clock.compareAndSet(release.released, release.before);
+        }
+    }
+
+    /**
+     * One release {@link #withdraw} can take back: the clock it changed, what that clock held
+     * before, and what the release installed (#1425).
+     */
+    @API(status = Status.INTERNAL)
+    public static final class Withdrawable {
+
+        private final Clock clock;
+
+        private final @Nullable Stamp before;
+
+        private final Stamp released;
+
+        private Withdrawable(Clock clock, @Nullable Stamp before, Stamp released) {
+            this.clock = clock;
+            this.before = before;
+            this.released = released;
         }
     }
 
@@ -1014,21 +1256,30 @@ public final class HappensBefore {
          * {@code value}, or of the object {@code stored} when {@code reference}. Lock-free, for
          * the reason {@link SyncClock#field} gives.
          */
-        void release(Stamp mine, long value, boolean known, @Nullable Object stored,
-                     boolean reference) {
+        @Nullable Release release(Stamp mine, long value, boolean known, @Nullable Object stored,
+                                  boolean reference) {
             for (;;) {
                 Release seen = latest;
                 Release next = seen == null
                         ? new Release(mine, value, known, stored, reference, null)
                         : seen.then(mine, value, known, stored, reference);
                 if (next == seen) { // NOPMD CompareObjectsWithEquals - then returns its receiver when nothing changed
-                    return;
+                    return null;
                 }
                 if (LATEST.compareAndSet(this, seen, next)) {
                     next.trim(kept());
-                    return;
+                    return next;
                 }
             }
+        }
+
+        /**
+         * Puts the field back to the release before {@code installed} while {@code installed} is
+         * still its latest, for {@link HappensBefore#withdrawVolatile} (#1316). A release made
+         * since has folded {@code installed} into its own clock, and nothing is withdrawn then.
+         */
+        void withdraw(Release installed) {
+            LATEST.compareAndSet(this, installed, installed.previous);
         }
 
         /** {@return the table of threads swapping into the field, created on first use} */
@@ -1341,6 +1592,15 @@ public final class HappensBefore {
         @Nullable Stamp lastReleased;
 
         /**
+         * The volatile field clock this thread's last {@link HappensBefore#releaseVolatile} changed
+         * and the release it installed there, for {@link HappensBefore#withdrawVolatile} (#1316).
+         * Read and written by the owning thread only.
+         */
+        @Nullable FieldClock lastVolatileClock;
+
+        @Nullable Release lastVolatileRelease;
+
+        /**
          * The volatile field clocks this thread used last, a lookup cache for
          * {@link HappensBefore#fieldClock}. Read and written by the owning thread only.
          */
@@ -1450,10 +1710,28 @@ public final class HappensBefore {
             return new Stamp(threads, next);
         }
 
-        /** {@return whether this stamp already knows everything {@code other} knows} */
+        /**
+         * {@return whether this stamp already knows everything {@code other} knows}
+         *
+         * <p>Both thread arrays are ascending, so one walk over the two answers it in
+         * {@code O(n + m)}. A binary search per entry of {@code other} made this and
+         * {@link #countOf} the two hottest frames of the agent's drain on library-heavy probes
+         * (#1643).
+         */
         boolean covers(Stamp other) {
-            for (int i = 0; i < other.threads.length; i++) {
-                if (countOf(other.threads[i]) < other.countAt(i)) {
+            long[] mine = threads;
+            long[] theirs = other.threads;
+            if (theirs.length > mine.length) {
+                // Some thread of other's is missing here, and every count kept is at least 1.
+                return false;
+            }
+            int at = 0;
+            for (int i = 0; i < theirs.length; i++) {
+                long thread = theirs[i];
+                while (at < mine.length && mine[at] < thread) {
+                    at++;
+                }
+                if (at == mine.length || mine[at] != thread || countAt(at) < other.countAt(i)) {
                     return false;
                 }
             }

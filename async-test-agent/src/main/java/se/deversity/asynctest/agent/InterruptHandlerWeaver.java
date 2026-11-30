@@ -198,7 +198,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             static final Label[] NONE = new Label[0];
         }
 
-        /** A point of the walk: an instruction, and the int locals known to hold a non-zero value. */
+        /**
+         * A point of the walk: an instruction, and the locals known to hold a non-zero {@code int}
+         * or, for the one the handler stored its exception in, a non-null reference (#1606).
+         */
         private record Visit(int at, long knownTrue) { }
 
         /** One protected range and its handler. */
@@ -585,7 +588,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     }
                     continue;
                 }
-                long known = knownAfter(at, visit.knownTrue());
+                long known = at == handler ? caughtInto(at, visit.knownTrue()) : knownAfter(at, visit.knownTrue());
                 for (int next : feasibleSuccessors(at, known)) {
                     work.push(new Visit(next, known));
                 }
@@ -593,10 +596,39 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             return false;
         }
 
-        /** {@return the locals known non-zero after the instruction at {@code at}} */
+        /**
+         * {@return the locals known set after the handler's first instruction} When the handler
+         * stores the exception it caught, that local holds it and is not null. A handler that only
+         * keeps the exception and lets the code after the cleanup restore the flag or throw it, as
+         * tomcat-jdbc's {@code FairBlockingQueue.poll} does, is then judged by the branch that
+         * tests the local, not by the one that never runs once it is set (#1606).
+         */
+        private long caughtInto(int at, long known) {
+            Insn insn = insns.get(at);
+            int local = insn.operand();
+            if (insn.opcode() == Opcodes.ASTORE && local >= 0 && local < 64) {
+                return known | (1L << local);
+            }
+            return knownAfter(at, known);
+        }
+
+        /** {@return the locals known non-zero, or non-null, after the instruction at {@code at}} */
         private long knownAfter(int at, long known) {
             Insn insn = insns.get(at);
             int local = insn.operand();
+            if (insn.opcode() == Opcodes.ASTORE) {
+                if (local < 0 || local >= 64) {
+                    return known;
+                }
+                // javac keeps a caught exception in a temporary and copies it to the variable the
+                // source named (ASTORE t, ALOAD t, ASTORE v), so a copy of a known local is known.
+                // Any other reference stored there is not known to be anything.
+                Insn before = at > 0 ? insns.get(at - 1) : null;
+                boolean copiesAKnownLocal = before != null && before.opcode() == Opcodes.ALOAD
+                        && before.operand() >= 0 && before.operand() < 64
+                        && (known & (1L << before.operand())) != 0;
+                return copiesAKnownLocal ? known | (1L << local) : known & ~(1L << local);
+            }
             boolean store = insn.opcode() == Opcodes.ISTORE || insn.opcode() == Opcodes.IINC;
             if (!store || local < 0 || local >= 64) {
                 return known;
@@ -623,6 +655,18 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private List<Integer> feasibleSuccessors(int at, long known) {
             Insn insn = insns.get(at);
             int opcode = insn.opcode();
+            if ((opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL) && at > 0) {
+                Insn load = insns.get(at - 1);
+                int local = load.operand();
+                if (load.opcode() == Opcodes.ALOAD && local >= 0 && local < 64
+                        && (known & (1L << local)) != 0) {
+                    if (opcode == Opcodes.IFNULL) {
+                        return List.of(at + 1);
+                    }
+                    Integer target = labelAt.get(insn.targets()[0]);
+                    return target == null ? List.of() : List.of(target);
+                }
+            }
             if ((opcode == Opcodes.IFEQ || opcode == Opcodes.IFNE) && at > 0) {
                 Insn load = insns.get(at - 1);
                 int local = load.operand();
@@ -657,6 +701,24 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     && !"interrupted".equals(name) && !"isInterrupted".equals(name);
         }
 
+        /**
+         * {@return whether {@code insn} can throw, for the walk, into an enclosing handler}: a call,
+         * other than {@code Thread.currentThread()}. A load, a store or a constant cannot, and an
+         * edge from each of them let a handler that restores the flag reach an outer catch of
+         * anything else, and its return, before its {@code interrupt()} (#1417). A field, array or
+         * arithmetic instruction that throws a runtime exception is left out too: a handler that
+         * restores the flag does not swallow it because a bug elsewhere might, which errs toward
+         * not reporting, as {@link #restoresTheFlag} does.
+         */
+        private static boolean mayThrowIntoAHandler(Insn insn) {
+            int opcode = insn.opcode();
+            if (opcode < Opcodes.INVOKEVIRTUAL || opcode > Opcodes.INVOKEDYNAMIC) {
+                return false;
+            }
+            return !(opcode == Opcodes.INVOKESTATIC && "java/lang/Thread".equals(insn.owner())
+                    && "currentThread".equals(insn.name()));
+        }
+
         /** {@return the indexes control can pass to after the instruction at {@code at}} */
         private List<Integer> successors(int at) {
             List<Integer> next = new ArrayList<>(2);
@@ -673,6 +735,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN);
             if (!ends) {
                 next.add(at + 1);
+            }
+            if (!mayThrowIntoAHandler(insn)) {
+                return next;
             }
             for (Block block : blocks) {
                 if (INTERRUPTED_EXCEPTION.equals(block.type())) {

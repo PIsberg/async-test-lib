@@ -32,7 +32,8 @@ import org.jspecify.annotations.Nullable;
  *   thread took the head the check saw before this thread's act. The remove then throws
  *   {@code NoSuchElementException} on the last element, or takes one the check never saw. Graded
  *   PROMPT: the agent sees the interleaving, not whether the act relied on the check. A
- *   {@code poll} after the check is the safe form and consumes it.
+ *   {@code poll} after the check whose result is tested for null is the safe form and consumes it;
+ *   one whose result the call site dereferences untested is judged as a remove (#1278).
  * 
  * Usage:
  * <pre>{@code
@@ -396,8 +397,26 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
      * @param element whether the act was {@code element}; {@code remove} otherwise
      * @since 1.14.3
      */
-    @SuppressWarnings("ReferenceEquality") // one queue and one element, by identity
     public void agentHeadTaken(Queue<?> queue, @Nullable Object taken, boolean element) {
+        judgeAct(queue, taken, element, element ? "element" : "remove");
+    }
+
+    /**
+     * Records an unchecked {@code poll} as the act half (#1278): a woven {@code poll} whose result
+     * the call site dereferences without testing it for {@code null}, so it relies on the check
+     * as a {@code remove} does, and is judged as {@link #agentHeadTaken} judges one. A poll whose
+     * result is tested goes to {@link #agentPolled} instead, which is the safe form.
+     *
+     * @param queue the queue acted on
+     * @param taken what the poll returned, {@code null} when the queue was empty
+     * @since 1.14.5
+     */
+    public void agentUncheckedPoll(Queue<?> queue, @Nullable Object taken) {
+        judgeAct(queue, taken, false, "poll");
+    }
+
+    @SuppressWarnings("ReferenceEquality") // one queue and one element, by identity
+    private void judgeAct(Queue<?> queue, @Nullable Object taken, boolean element, String act) {
         if (!enabled || queue == null) {
             return;
         }
@@ -424,7 +443,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
         state.count.incrementAndGet();
         state.threadNames.add(Thread.currentThread().getName());
-        state.operations.add((peek ? "peek-then-" : "isEmpty-then-") + (element ? "element" : "remove"));
+        state.operations.add((peek ? "peek-then-" : "isEmpty-then-") + act);
     }
 
     /**

@@ -182,4 +182,17 @@ class JsonReportListenerTest {
 
         AsyncTestListenerRegistry.clearAll();
     }
+
+    // #1586: a severity marker's colour must not reach the report field a dashboard shows.
+    @Test
+    void flush_reportFieldCarriesNoAnsiColour() throws IOException {
+        JsonReportListener listener = new JsonReportListener(tempDir.toString(), false);
+        listener.onStructuredReport("RaceConditionDetector", IssueSeverity.HIGH,
+                IssueSeverity.HIGH.format() + ": race on Counter.value");
+        String json = Files.readString(listener.flush(), java.nio.charset.StandardCharsets.UTF_8);
+        String escapedEsc = "\\" + "u001b";
+        assertFalse(json.toLowerCase(java.util.Locale.ROOT).contains(escapedEsc), "no escaped ESC: " + json);
+        assertFalse(json.indexOf((char) 27) >= 0, "no raw ESC: " + json);
+        assertTrue(json.contains("race on Counter.value"), json);
+    }
 }

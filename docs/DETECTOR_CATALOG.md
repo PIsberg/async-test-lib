@@ -218,7 +218,10 @@ when every caller of a round put the same instance, which loses nothing (#827, j
 since #833). Since #1249 it also reports a `size` or `isEmpty` check then a `put`, which the agent
 cannot tie to the check, and grades each finding: a keyed pair stays `VERDICT` on `CONTEXTUAL`
 evidence and still trips a `minTrust = VERDICT` gate, the keyless pair is `PROMPT` on `HEURISTIC`,
-and the row is `PROMPT`, its weaker path.
+and the row is `PROMPT`, its weaker path. Since #1604 a keyed round the agent saw only as fills
+after a check that found the key absent, every caller putting an equal value, is `PROMPT` on
+`HEURISTIC` too: a memoizing cache's race, which costs a second computation unless the check
+decided other work.
 `FILE_CHANNEL_POSITION_RACE` used to be the third. It judged single accesses, so threads that each
 made one self-contained `read(buffer)` or `write(buffer)` drew the finding, and `FileChannel` runs
 one operation involving the position at a time, so those lose nothing (#755). Since #819 the
@@ -315,7 +318,9 @@ itself, `AsyncTestContext.ownershipTaken(holder.digest)` (#747). Since 1.12.3 th
 verdict also follows the shared `HappensBefore` model: a thread whose use of the instance that
 model orders after the previous thread's, through a latch, a queue or map hand-off, a
 `Thread.start` or a `join` that the agent wove or the test declared, takes the instance over
-instead of sharing it. Two threads using it at once still report, edge or no edge. A take-over
+instead of sharing it. Two threads using it at once still report, edge or no edge. Several threads
+reading it at once do not, and an access ordered after every one of those reads takes it over the
+same way, as a write after a barrier the readers passed (#1499). A take-over
 also starts the lockset again, so unlocked set-up before the hand-off does not count against
 locked use after it, as long as every later access is ordered after the hand-off; one that is
 not brings back the accesses since the latest earlier hand-off it is ordered after, or every
@@ -346,7 +351,7 @@ wondering about the silence, know which kind each detector is. The classificatio
 the two drift or when the agent-fed set stops matching the classes the woven streams are wired
 into.
 
-### Agent-fed (53)
+### Agent-fed (54)
 
 Read the agent's woven streams (field accesses, collection call sites, lock acquisitions) and fire
 on unmodified code, third-party code included, whenever the agent is attached:
@@ -362,7 +367,7 @@ agent and writing a plain test produced silence from them.
 
 The coordination primitives joined last. Sharing is the point of a semaphore or a latch, so 
 what these report is protocol misuse rather than sharing: a permit that never came back, an 
-offer whose false return was discarded, a timed await that expired. They are plumbing, used 
+offer whose false return was discarded, a timed await that expired with no code of the caller's for that case. They are plumbing, used 
 three layers down in the class under test, which is why nobody instruments them by hand and 
 why their detectors were unreachable in practice rather than merely inconvenient.
 
@@ -372,7 +377,9 @@ agent now substitutes `Object.wait`, `notify` and `notifyAll`, which run with th
 and marks the backward jump around a wait, which is what separates `while (!ready) wait()` from
 `if (!ready) wait()`. The loop may be in the caller of the method that waits (#707). A shape that
 enters `wait` before it has read the predicate, `do { wait(); } while (!ready)` among them, is not
-a marked loop.
+a marked loop; the same `do`/`while` behind an entry guard on its predicate,
+`if (ready) return;` or an `if (!ready)` around it, is (#1605). A `SpuriousWakeupDetector` finding
+names five of its threads and counts the rest.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
@@ -459,7 +466,14 @@ interrupt (`acquireUninterruptibly`); now a restore covers only its own path and
 note the interrupt: Guava's `Uninterruptibles` sets a flag, goes on waiting, and restores the
 interrupt in a `finally`, which an earlier version of the rule named on three Guava subjects of
 the corpus. The walk carries which `int` locals a constant made non-zero, so the `finally`'s
-`if (interrupted)` takes only its restoring branch on the paths from the handler. A `run()` that returns on interrupt is a thread's own
+`if (interrupted)` takes only its restoring branch on the paths from the handler. It carries the
+local the handler stored the caught exception in, and copies of it, as known non-null too (#1606):
+tomcat-jdbc's `FairBlockingQueue.poll` keeps the exception, cleans up under its lock, and then
+restores the flag or throws it inside `if (null != interruptedException)`, and the walk now
+follows only that branch. A handler that keeps the exception and only logs it is still named. A handler entered only on a thread that is not one of the run's
+workers, such as Netty's `HashedWheelTimer` worker or OkHttp's task coordinator, is graded a prompt
+rather than a fact: on a thread a library started for itself an interrupt is often that thread's
+stop command (#1612). A location a worker entered stays a fact. A `run()` that returns on interrupt is a thread's own
 policy and is not named. When a method holding a swallowing handler runs on a run's thread, its
 entry names the handler's location to both detectors, once per run; `INTERRUPT_MISHANDLING` is the
 one the default preset runs.
@@ -475,7 +489,13 @@ opens `java.util` to the library under collection weaving so it can be read (#99
 `JdkSynchronizedWrapperShapeCanaryTest` fails the build on a JDK that moves the field. Without that
 opening a synchronized list is judged against itself and a synchronized set or collection is not
 judged, because it may be a map's view and judging it against its own monitor would report the
-documented `synchronized (map)` idiom.
+documented `synchronized (map)` idiom. An iteration the agent saw without the lock is reported only
+when some other thread was seen using the wrapper, or the map its view locks: iterating, checking,
+adding or any other woven call on it (#1608). A private copy one thread fills and walks, as
+Typesafe Config does with every `System.getProperties()` snapshot, has no one to race with. A
+thread that used the wrapper or its map before the detector tracked it is remembered too, for the
+first two such threads of up to 4,096 objects (#1632); a wrapper a test declares with
+`recordWrapperCreated` is reported as before.
 
 `SystemPropertyMutationDetector` hears the woven `System.setProperty` and `clearProperty`, and the
 two JVM defaults no detector covered before: `Locale.setDefault`, recorded under the key
@@ -514,10 +534,18 @@ that waits runs other tasks, and so is any executor whose bound it cannot read.
 
 `AtomicNonAtomicUpdateDetector` hears the woven `get`, `set` and compare-and-set calls on
 `AtomicInteger`, `AtomicLong` and `AtomicReference` (#1157, #1174), and the arithmetic updates on the first two
-(`incrementAndGet`, `getAndIncrement`, the decrements, `addAndGet`, `getAndAdd`, #1249). A get then an
+(`incrementAndGet`, `getAndIncrement`, the decrements, `addAndGet`, `getAndAdd`, #1249), and since #1275 the same reads,
+updates and swaps on a field reached through an `AtomicIntegerFieldUpdater`, an `AtomicLongFieldUpdater` or an `int` or `long`
+instance-field `VarHandle` (`getVolatile` or `getAcquire`, then `getAndAdd`), tracked per object and field and named
+`DeclaringClass.field`. A get then an
 arithmetic update by the same thread is a check-then-act, `if (n.get() < LIMIT) n.incrementAndGet()`: it
 is reported, as a `PROMPT`, when another thread's update landed between the two and no lock was held
-across them, and an update no read preceded is one atomic step and stays silent. A woven get then set is reported once a
+across them, and an update no read preceded is one atomic step and stays silent. On `AtomicInteger`
+and `AtomicLong` an update in a method where no conditional jump or switch tests an atomic read, such
+as HttpCore's `releaseSeqNum` change counter that a release bumps on every path, is woven as a swap and
+stays silent as well (#1611), and so is the same update of a field through an updater or a `VarHandle`
+(#1654); a branch on the read in a helper of the same class that no subclass can
+replace still counts, but a check made in a caller's frame does not. A woven get then set is reported once a
 second thread of the same round has done the same with no lock in common. Each read-then-store pair
 is judged by the locks it held throughout, so a lock-free read elsewhere does not taint an update
 made under a lock. One writer among readers loses nothing, and a compare-and-set spends the read. On
@@ -554,7 +582,7 @@ VERDICT, so a `minTrust = VERDICT` gate keeps failing on it.
 `SharedMessageDigestDetector`, `SharedStatefulCryptoDetector`, `CalendarDetector`, `StringBuilderDetector`,
 `SharedDecimalFormatDetector`, `SharedFormatterDetector`, `SharedDeflaterDetector`,
 `SharedByteBufferDetector`, `SharedCharsetCoderDetector`, `SharedChecksumDetector`,
-`SharedSplittableRandomDetector`, `SemaphoreMisuseDetector`,
+`SharedSplittableRandomDetector`, `SharedIteratorDetector`, `SemaphoreMisuseDetector`,
 `CountDownLatchDetector`, `LatchMisuseDetector`, `BlockingQueueDetector`, `SleepInLockDetector`,
 `MissedSignalDetector`, `SpuriousWakeupDetector`, `ConditionVariableDetector`, `ExplicitGcDetector`, `CompletableFutureObtrudeDetector`,
 `DaemonThreadHygieneDetector`, `ABAProblemDetector`,
@@ -641,7 +669,7 @@ describe a shape in the code rather
 than any particular method, and no substitution can see a shape; the one shape the agent reads,
 an `InterruptedException` handler's, is read by a weaver of its own, above.
 
-### Recording-only (91)
+### Recording-only (90)
 
 Fire only when the test body records what it did, through the detector's `record*`/`register*`
 API, usually reached via `AsyncTestContext`. Attaching the agent changes nothing for these; the
@@ -680,7 +708,7 @@ recording is the feed:
 `ThreadLocalRandomMisuseDetector`,
 `StableValueMisuseDetector`,
 `StructuredTaskScopeMisuseDetector`, `GathererConcurrencyMisuseDetector`,
-`FileChannelPositionRaceDetector`, `SharedIteratorDetector`, `HighContentionAtomicDetector`,
+`FileChannelPositionRaceDetector`, `HighContentionAtomicDetector`,
 `SharedJsonMapperReconfigDetector`, `LazyConstantMisuseDetector`, `FinalFieldMutationDetector`,
 `SharedKdfDetector`, `FutureBlockingDetector`,
 `FlowPublisherConcurrencyDetector`, `ConfinedArenaThreadEscapeDetector`,

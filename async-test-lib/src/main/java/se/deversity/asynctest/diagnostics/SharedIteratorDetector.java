@@ -5,6 +5,8 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -52,6 +54,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * still fires; treat such a finding as a prompt to verify that coordination exists, or to give each
  * thread its own iterator.
  *
+ * <p>An iterator class outside the JDK that keeps its cursor in an atomic or volatile field, and has
+ * no field that is neither final nor volatile, was written to be shared and is not reported
+ * (#1602): Vert.x's {@code ConcurrentCyclicSequence} advances one {@code AtomicInteger} from every
+ * thread that sends on the event bus. The fields are the evidence, so such a class that still
+ * races, a volatile cursor incremented with no lock, goes unreported; a JDK iterator is always
+ * judged.
+ *
  * <p>Cooperative API: call {@link #recordAccess} at each
  * {@code hasNext}/{@code next}/{@code remove}/{@code tryAdvance}/
  * {@code forEachRemaining} call site, passing the iterator instance and the
@@ -79,17 +88,66 @@ public final class SharedIteratorDetector extends AbstractInstanceDetector<Share
     static final class State extends SelfGuard.ThreadTrackedInstance {
         final String label;
         final String kind;
+        /** Whether the instance's class was written to be driven by several threads (#1602). */
+        final boolean writtenToBeShared;
         final Set<String> operations           = ConcurrentHashMap.newKeySet();
 
-        State(String label, String kind) {
+        State(String label, String kind, boolean writtenToBeShared) {
             this.label = label;
             this.kind = kind;
+            this.writtenToBeShared = writtenToBeShared;
         }
     }
 
     @Override
     State newState(Object instance, String label) {
-        return new State(label, kindOf(instance));
+        return new State(label, kindOf(instance), WRITTEN_TO_BE_SHARED.get(instance.getClass()));
+    }
+
+    /**
+     * Whether a class outside the JDK keeps its cursor in a way that shows it was written to be
+     * shared (#1602): it has an atomic ({@code java.util.concurrent.atomic}) or volatile instance
+     * field, and no instance field that is neither final nor volatile. Vert.x's
+     * {@code ConcurrentCyclicSequence}, a final array read through a final {@code AtomicInteger}
+     * cursor, is the case: its javadoc says the counter may be advanced by several threads without
+     * locking, and {@code EventBusImpl} does so on every send. A JDK iterator is confined by
+     * contract whatever its fields, and a class with a plain field, or with no atomic or volatile
+     * field at all (a cursor in a final {@code int[]}), shows no such intent and stays judged.
+     * Computed once per class, on an instance's first sighting.
+     */
+    private static final ClassValue<Boolean> WRITTEN_TO_BE_SHARED = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            if (isJdk(type)) {
+                return false;
+            }
+            boolean concurrentField = false;
+            try {
+                for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field field : c.getDeclaredFields()) {
+                        int modifiers = field.getModifiers();
+                        if (Modifier.isStatic(modifiers)) {
+                            continue;
+                        }
+                        if (Modifier.isVolatile(modifiers)
+                                || field.getType().getName().startsWith("java.util.concurrent.atomic.")) {
+                            concurrentField = true;
+                        } else if (!Modifier.isFinal(modifiers)) {
+                            return false; // a plain mutable field: a cursor like any other
+                        }
+                    }
+                }
+            } catch (LinkageError | SecurityException unreadable) {
+                return false; // fields that cannot be read may hold a plain cursor
+            }
+            return concurrentField;
+        }
+    };
+
+    private static boolean isJdk(Class<?> type) {
+        String name = type.getName();
+        return name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("jdk.")
+                || name.startsWith("sun.") || name.startsWith("com.sun.");
     }
 
     /**
@@ -123,7 +181,7 @@ public final class SharedIteratorDetector extends AbstractInstanceDetector<Share
     public Report analyze() {
         Report r = new Report();
         for (State s : states()) {
-            if (!s.sharedAndUnguarded()) continue;
+            if (!s.sharedAndUnguarded() || s.writtenToBeShared) continue;
             String msg = String.format(
                     "%s '%s' accessed from %d threads (%s) via %s — iterators carry mutable cursor "
                             + "state and are confined to a single thread; unsynchronized concurrent hasNext()/next()/remove()/"

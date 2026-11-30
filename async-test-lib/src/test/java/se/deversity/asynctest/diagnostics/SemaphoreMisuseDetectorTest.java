@@ -348,4 +348,188 @@ public class SemaphoreMisuseDetectorTest {
 
         assertFalse(report.hasIssues(), report.toString());
     }
+
+    private static void onItsOwnThread(Runnable work) {
+        Thread thread = new Thread(work);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A signal that starts with permits and is acquired first (#1292): the waiter takes one, the
+     * signalling thread, which never held any, releases three. No holder returned a permit twice.
+     */
+    @Test
+    void aSignalWithStartingPermitsAcquiredFirstIsNotAnOverRelease() {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore signal = new Semaphore(2);
+        onItsOwnThread(() -> detector.recordAcquire(signal, "signal"));
+        onItsOwnThread(() -> {
+            for (int i = 0; i < 3; i++) {
+                detector.recordRelease(signal, "signal");
+            }
+        });
+
+        SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+        assertTrue(report.overReleases.isEmpty(), "the releasing thread held nothing to return: " + report);
+    }
+
+    /** Acquired on one thread and released on another is a hand-off, which a semaphore allows. */
+    @Test
+    void aPermitHandedToAnotherThreadToReleaseIsNotAnOverRelease() {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore permits = new Semaphore(1);
+        onItsOwnThread(() -> detector.recordAcquire(permits, "permits"));
+        onItsOwnThread(() -> detector.recordRelease(permits, "permits"));
+
+        assertFalse(detector.analyze().hasIssues(), "one permit taken, one returned");
+    }
+
+    /** A thread that took one permit and returned two is an over-release whoever else signals. */
+    @Test
+    void aHolderThatReturnsTwiceIsAnOverReleaseBesideASignal() {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore mixed = new Semaphore(1);
+        onItsOwnThread(() -> {
+            detector.recordAcquire(mixed, "mixed");
+            detector.recordRelease(mixed, "mixed");
+            detector.recordRelease(mixed, "mixed");
+        });
+        onItsOwnThread(() -> detector.recordRelease(mixed, "mixed"));
+
+        SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+        assertEquals(1, report.overReleases.size(), report.toString());
+        assertTrue(report.overReleases.get(0).contains("1 extra release"), report.toString());
+    }
+
+    /** Runs {@code body} on a new thread and waits for it. */
+    private static void onThread(Runnable body) throws InterruptedException {
+        Thread thread = new Thread(body);
+        thread.start();
+        thread.join();
+    }
+
+    /**
+     * #1501: a permit acquired on one thread and returned by another that acquired before. The
+     * returning thread held nothing, so its release counted as returning twice, and with no
+     * registered capacity that alone was a HIGH over-release, though the run acquired and released
+     * the same number of permits.
+     */
+    @org.junit.jupiter.api.Test
+    void aPermitReleasedByAnotherThreadIsNotAnOverRelease() throws InterruptedException {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(1);
+        Thread[] releaser = new Thread[1];
+        java.util.concurrent.CountDownLatch handedOver = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch ownUseDone = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        releaser[0] = new Thread(() -> {
+            semaphore.acquireUninterruptibly(); // an earlier use of its own
+            detector.recordAcquire(semaphore, "pool");
+            detector.recordRelease(semaphore, "pool");
+            semaphore.release();
+            ownUseDone.countDown();
+            try {
+                handedOver.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            detector.recordRelease(semaphore, "pool"); // the permit the other thread took
+            semaphore.release();
+            done.countDown();
+        });
+        releaser[0].start();
+        // The single permit is the releaser's until its own use is over: taken first by the other
+        // thread, the releaser waited for it forever (a hang on a JDK 21 CI runner).
+        org.junit.jupiter.api.Assertions.assertTrue(ownUseDone.await(10, java.util.concurrent.TimeUnit.SECONDS),
+                "the releaser's own use finished");
+        onThread(() -> {
+            semaphore.acquireUninterruptibly();
+            detector.recordAcquire(semaphore, "pool");
+            handedOver.countDown(); // the work, and the permit with it, go to the releaser
+        });
+        org.junit.jupiter.api.Assertions.assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS),
+                "the releaser returned the handed-over permit");
+        releaser[0].join(10_000);
+
+        org.junit.jupiter.api.Assertions.assertTrue(detector.analyze().overReleases.isEmpty(),
+                "two acquisitions and two releases: the second release returned a permit another"
+                        + " thread took, " + detector.analyze().overReleases);
+    }
+
+    @org.junit.jupiter.api.Test
+    void aThreadReturningMoreThanTheRunAcquiredIsAnOverRelease() throws InterruptedException {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(1);
+        onThread(() -> {
+            semaphore.acquireUninterruptibly();
+            detector.recordAcquire(semaphore, "pool");
+            detector.recordRelease(semaphore, "pool");
+            semaphore.release();
+            detector.recordRelease(semaphore, "pool"); // once too often
+            semaphore.release();
+        });
+
+        org.junit.jupiter.api.Assertions.assertFalse(detector.analyze().overReleases.isEmpty(),
+                "one acquisition and two releases");
+    }
+
+    /** #1501: permits a thread drained and returned, after it used one through acquire before. */
+    @org.junit.jupiter.api.Test
+    void drainedPermitsReturnedAreNotAnOverRelease() throws InterruptedException {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(3);
+        onThread(() -> {
+            semaphore.acquireUninterruptibly();
+            detector.recordAcquire(semaphore, "pool");
+            detector.recordRelease(semaphore, "pool");
+            semaphore.release();
+            int drained = semaphore.drainPermits();
+            detector.recordDrain(semaphore, "pool", drained);
+            for (int i = 0; i < drained; i++) {
+                detector.recordRelease(semaphore, "pool");
+            }
+            semaphore.release(drained);
+        });
+
+        SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+        org.junit.jupiter.api.Assertions.assertTrue(report.overReleases.isEmpty(),
+                "the drained permits were the thread's to return: " + report.overReleases);
+        org.junit.jupiter.api.Assertions.assertTrue(report.permitLeaks.isEmpty(), report.permitLeaks.toString());
+    }
+
+    @org.junit.jupiter.api.Test
+    void aPoolDrainedToCloseItIsNotALeak() throws InterruptedException {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(3);
+        onThread(() -> detector.recordDrain(semaphore, "pool", semaphore.drainPermits()));
+
+        org.junit.jupiter.api.Assertions.assertTrue(detector.analyze().permitLeaks.isEmpty(),
+                "draining takes the permits out of use; it acquires nothing anyone owes back");
+    }
+
+    @org.junit.jupiter.api.Test
+    void returningMoreThanWasDrainedIsAnOverRelease() throws InterruptedException {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(2);
+        onThread(() -> {
+            int drained = semaphore.drainPermits();
+            detector.recordDrain(semaphore, "pool", drained);
+            for (int i = 0; i <= drained; i++) { // one more than drained
+                detector.recordRelease(semaphore, "pool");
+                semaphore.release();
+            }
+        });
+
+        org.junit.jupiter.api.Assertions.assertFalse(detector.analyze().overReleases.isEmpty(),
+                "two permits drained, three returned");
+    }
 }

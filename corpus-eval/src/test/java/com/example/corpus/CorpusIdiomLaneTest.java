@@ -7,6 +7,8 @@ import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
 
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -17,6 +19,7 @@ import java.util.BitSet;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -45,7 +48,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.StampedLock;
@@ -685,6 +692,62 @@ class CorpusIdiomLaneTest {
             use(SHARED_SPLITTABLE.nextInt(100));
         });
     }
+    // --- A shared java.util.StringJoiner (#1309) ---------------------------------------------
+
+    private static final Rounds<java.util.StringJoiner> SHARED_JOINERS =
+            new Rounds<>(() -> new java.util.StringJoiner(","));
+
+    /** Every thread joins into a StringJoiner of its own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_stringJoiner_onePerThread() {
+        correct(() -> {
+            java.util.StringJoiner mine = new java.util.StringJoiner(",");
+            mine.add("a").add("b");
+            use(mine.toString().length());
+        });
+    }
+
+    /** Every thread adds to one StringJoiner, which has no lock (#1309). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_stringJoiner_sharedByEveryThread() {
+        broken(() -> {
+            java.util.StringJoiner shared = SHARED_JOINERS.next().shared();
+            shared.add("a").add("b");
+            use(shared.length());
+        });
+    }
+
+    // --- A shared java.util.StringTokenizer (#1322) ------------------------------------------
+
+    private static final Rounds<java.util.StringTokenizer> SHARED_TOKENIZERS =
+            new Rounds<>(() -> new java.util.StringTokenizer("a b c d e f g h i j k l m n o p"));
+
+    /** Every thread tokenizes with a StringTokenizer of its own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_stringTokenizer_onePerThread() {
+        correct(() -> {
+            java.util.StringTokenizer mine = new java.util.StringTokenizer("a b c");
+            while (mine.hasMoreTokens()) {
+                use(mine.nextToken().length());
+            }
+        });
+    }
+
+    /** Every thread takes tokens from one StringTokenizer, which has one cursor (#1322). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_stringTokenizer_sharedByEveryThread() {
+        broken(() -> {
+            java.util.StringTokenizer shared = SHARED_TOKENIZERS.next().shared();
+            try {
+                if (shared.hasMoreTokens()) {
+                    use(shared.nextToken().length());
+                }
+            } catch (java.util.NoSuchElementException overtaken) {
+                use(0); // the check-then-act this row is about, when another thread took the last token
+            }
+        });
+    }
+
     // --- Hand-offs the happens-before model learned in #741: completion, submission, exchange --
 
     private static final class Promise {
@@ -1062,6 +1125,124 @@ class CorpusIdiomLaneTest {
             for (;;) {
                 Config fresh = new Config();
                 fresh.setPort(seen == null ? 1 : seen.getPort() + 1);
+                Config witness = reference.value;
+                if (witness == seen) {
+                    reference.value = fresh;
+                    break;
+                }
+                seen = witness;
+            }
+            use(reference.value.getPort());
+        });
+    }
+
+    // --- The same publication through an array element or a field updater (#1336) ------------
+
+    private static final Rounds<AtomicReferenceArray<Config>> UPDATED_ELEMENTS =
+            new Rounds<>(() -> new AtomicReferenceArray<>(1));
+    private static final Rounds<PlainReference> REPLACED_ELEMENTS = new Rounds<>(PlainReference::new);
+    private static final Rounds<UpdatedHolder> UPDATED_HOLDERS = new Rounds<>(UpdatedHolder::new);
+    private static final Rounds<PlainReference> REPLACED_HOLDERS = new Rounds<>(PlainReference::new);
+
+    /** A config slot reached through an {@code AtomicReferenceFieldUpdater}. */
+    private static final class UpdatedHolder {
+        static final AtomicReferenceFieldUpdater<UpdatedHolder, Config> VALUE =
+                AtomicReferenceFieldUpdater.newUpdater(UpdatedHolder.class, Config.class, "value");
+
+        volatile Config value;
+    }
+
+    /** {@return a successor of {@code old}, its port set after construction} */
+    private static Config successorOf(Config old) {
+        Config fresh = new Config();
+        fresh.setPort(old == null ? 1 : old.getPort() + 1);
+        return fresh;
+    }
+
+    /** Every thread replaces element 0 with a successor it builds inside the array's updateAndGet. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_arrayUpdateAndGet_buildsTheSuccessorInTheFunction() {
+        correct(() -> {
+            AtomicReferenceArray<Config> slots = UPDATED_ELEMENTS.next().shared();
+            Config mine = slots.updateAndGet(0, CorpusIdiomLaneTest::successorOf);
+            use(mine.getPort() + slots.get(0).getPort());
+        });
+    }
+
+    /** The same replacement through a plain field: read, build, assign. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_arrayUpdateAndGet_plainFieldReadThenAssign() {
+        broken(() -> {
+            PlainReference reference = REPLACED_ELEMENTS.next().shared();
+            reference.value = successorOf(reference.value);
+            use(reference.value.getPort());
+        });
+    }
+
+    /** Every thread replaces the holder's config with a successor built inside the updater's updateAndGet. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_updaterUpdateAndGet_buildsTheSuccessorInTheFunction() {
+        correct(() -> {
+            UpdatedHolder holder = UPDATED_HOLDERS.next().shared();
+            Config mine = UpdatedHolder.VALUE.updateAndGet(holder, CorpusIdiomLaneTest::successorOf);
+            use(mine.getPort() + UpdatedHolder.VALUE.get(holder).getPort());
+        });
+    }
+
+    /** The same replacement through a plain field: read, build, assign. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_updaterUpdateAndGet_plainFieldReadThenAssign() {
+        broken(() -> {
+            PlainReference reference = REPLACED_HOLDERS.next().shared();
+            reference.value = successorOf(reference.value);
+            use(reference.value.getPort());
+        });
+    }
+
+    private static final Rounds<HandledHolder> EXCHANGED_HOLDERS = new Rounds<>(HandledHolder::new);
+    private static final Rounds<PlainReference> COMPARED_HOLDERS = new Rounds<>(PlainReference::new);
+
+    /** A config slot reached through a {@code VarHandle} on a volatile field. */
+    private static final class HandledHolder {
+        static final VarHandle VALUE;
+
+        static {
+            try {
+                VALUE = MethodHandles.lookup().findVarHandle(HandledHolder.class, "value", Config.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        volatile Config value;
+    }
+
+    /** The compareAndExchange loop through a VarHandle, carrying on from the witness. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_varHandleCompareAndExchange_retriesFromTheWitness() {
+        correct(() -> {
+            HandledHolder holder = EXCHANGED_HOLDERS.next().shared();
+            Config seen = (Config) HandledHolder.VALUE.getVolatile(holder);
+            for (;;) {
+                Config fresh = successorOf(seen);
+                Config witness = (Config) HandledHolder.VALUE.compareAndExchange(holder, seen, fresh);
+                if (witness == seen) {
+                    break;
+                }
+                seen = witness;
+            }
+            use(((Config) HandledHolder.VALUE.getVolatile(holder)).getPort());
+        });
+    }
+
+    /** The same loop through a plain field: compare what is there, then assign. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_varHandleCompareAndExchange_plainFieldCompareThenAssign() {
+        broken(() -> {
+            PlainReference reference = COMPARED_HOLDERS.next().shared();
+            Config seen = reference.value;
+            for (;;) {
+                Config fresh = successorOf(seen);
                 Config witness = reference.value;
                 if (witness == seen) {
                     reference.value = fresh;
@@ -1763,6 +1944,61 @@ class CorpusIdiomLaneTest {
                 ledger.balance++;
                 done.countDown();
             });
+            done.await();
+        });
+    }
+
+    /** One timer for both rows below: a Timer runs every task on its single thread (#1351). */
+    private static final java.util.Timer COUNTING_TIMER = new java.util.Timer("corpus-counting-timer", true);
+
+    private static final Rounds<Ledger> LOCKED_TIMER_COUNTS = new Rounds<>(Ledger::new);
+    private static final Rounds<Ledger> PLAIN_TIMER_COUNTS = new Rounds<>(Ledger::new);
+
+    /**
+     * Each thread schedules a timer task and bumps the ledger itself, both under the ledger's lock
+     * (#1351): the timer thread and the thread that scheduled the task share the lock.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_counterUnderALock() {
+        correct(() -> {
+            Ledger ledger = LOCKED_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    synchronized (ledger.lock) {
+                        ledger.balance++;
+                    }
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
+            done.await();
+        });
+    }
+
+    /**
+     * The same, with the timer task's bump outside the lock (#1351). The threads' own bumps share
+     * the lock, so the only race is with the timer thread, which the JDK starts and no woven call
+     * hands a task to: silent until the task's run was attributed to the run that scheduled it.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_plainCounter() {
+        broken(() -> {
+            Ledger ledger = PLAIN_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    ledger.balance++;
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
             done.await();
         });
     }
@@ -2828,6 +3064,257 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    /** {@link Admissions} with the count in a volatile field an updater reaches (#1275). */
+    private static final class UpdatedAdmissions {
+        static final AtomicIntegerFieldUpdater<UpdatedAdmissions> ADMITTED =
+                AtomicIntegerFieldUpdater.newUpdater(UpdatedAdmissions.class, "admitted");
+        volatile int admitted;
+        final Admissions handshake = new Admissions();
+    }
+
+    private static final Rounds<UpdatedAdmissions> CAS_UPDATED_ADMISSIONS = new Rounds<>(UpdatedAdmissions::new);
+    private static final Rounds<UpdatedAdmissions> CHECKED_UPDATED_ADMISSIONS = new Rounds<>(UpdatedAdmissions::new);
+
+    /** The compareAndSet loop through an updater: ticket 0's first swap loses and it reads again. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_updaterAdmission_compareAndSetLoop() {
+        correct(() -> {
+            Turn<UpdatedAdmissions> turn = CAS_UPDATED_ADMISSIONS.next();
+            UpdatedAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            boolean first = true;
+            for (;;) {
+                int now = UpdatedAdmissions.ADMITTED.get(admissions);
+                if (first && turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                first = false;
+                if (now >= Admissions.LIMIT || UpdatedAdmissions.ADMITTED.compareAndSet(admissions, now, now + 1)) {
+                    break;
+                }
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** The check-then-increment through an updater: ticket 1's increment lands between ticket 0's check and its own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_updaterAdmission_checkThenIncrement() {
+        broken(() -> {
+            Turn<UpdatedAdmissions> turn = CHECKED_UPDATED_ADMISSIONS.next();
+            UpdatedAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            if (UpdatedAdmissions.ADMITTED.get(admissions) < Admissions.LIMIT) {
+                if (turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                UpdatedAdmissions.ADMITTED.incrementAndGet(admissions);
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** {@link Admissions} with the count in a volatile int a VarHandle reaches (#1275). */
+    private static final class HandledAdmissions {
+        static final VarHandle ADMITTED;
+
+        static {
+            try {
+                ADMITTED = MethodHandles.lookup().findVarHandle(HandledAdmissions.class, "admitted", int.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        volatile int admitted;
+        final Admissions handshake = new Admissions();
+    }
+
+    private static final Rounds<HandledAdmissions> CAS_HANDLED_ADMISSIONS = new Rounds<>(HandledAdmissions::new);
+    private static final Rounds<HandledAdmissions> CHECKED_HANDLED_ADMISSIONS = new Rounds<>(HandledAdmissions::new);
+
+    /** The compareAndSet loop through a VarHandle. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_handleAdmission_compareAndSetLoop() {
+        correct(() -> {
+            Turn<HandledAdmissions> turn = CAS_HANDLED_ADMISSIONS.next();
+            HandledAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            boolean first = true;
+            for (;;) {
+                int now = (int) HandledAdmissions.ADMITTED.getVolatile(admissions);
+                if (first && turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                first = false;
+                if (now >= Admissions.LIMIT
+                        || HandledAdmissions.ADMITTED.compareAndSet(admissions, now, now + 1)) {
+                    break;
+                }
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** The check-then-increment through a VarHandle: getVolatile, then getAndAdd. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_handleAdmission_checkThenIncrement() {
+        broken(() -> {
+            Turn<HandledAdmissions> turn = CHECKED_HANDLED_ADMISSIONS.next();
+            HandledAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            if ((int) HandledAdmissions.ADMITTED.getVolatile(admissions) < Admissions.LIMIT) {
+                if (turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                int ignored = (int) HandledAdmissions.ADMITTED.getAndAdd(admissions, 1);
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** {@link Admissions} with the count in a volatile long a VarHandle reaches (#1275). */
+    private static final class LongHandledAdmissions {
+        static final VarHandle ADMITTED;
+
+        static {
+            try {
+                ADMITTED = MethodHandles.lookup().findVarHandle(LongHandledAdmissions.class, "admitted", long.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        volatile long admitted;
+        final Admissions handshake = new Admissions();
+    }
+
+    private static final Rounds<LongHandledAdmissions> CAS_LONG_HANDLED = new Rounds<>(LongHandledAdmissions::new);
+    private static final Rounds<LongHandledAdmissions> CHECKED_LONG_HANDLED = new Rounds<>(LongHandledAdmissions::new);
+
+    /** The compareAndSet loop through a long VarHandle. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_longHandleAdmission_compareAndSetLoop() {
+        correct(() -> {
+            Turn<LongHandledAdmissions> turn = CAS_LONG_HANDLED.next();
+            LongHandledAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            boolean first = true;
+            for (;;) {
+                long now = (long) LongHandledAdmissions.ADMITTED.getVolatile(admissions);
+                if (first && turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                first = false;
+                if (now >= Admissions.LIMIT
+                        || LongHandledAdmissions.ADMITTED.compareAndSet(admissions, now, now + 1L)) {
+                    break;
+                }
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** The check-then-increment through a long VarHandle: getVolatile, then getAndAdd. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_longHandleAdmission_checkThenIncrement() {
+        broken(() -> {
+            Turn<LongHandledAdmissions> turn = CHECKED_LONG_HANDLED.next();
+            LongHandledAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            if ((long) LongHandledAdmissions.ADMITTED.getVolatile(admissions) < Admissions.LIMIT) {
+                if (turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                long ignored = (long) LongHandledAdmissions.ADMITTED.getAndAdd(admissions, 1L);
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** {@link Admissions} with the count in a volatile long a long updater reaches (#1275). */
+    private static final class LongUpdatedAdmissions {
+        static final AtomicLongFieldUpdater<LongUpdatedAdmissions> ADMITTED =
+                AtomicLongFieldUpdater.newUpdater(LongUpdatedAdmissions.class, "admitted");
+        volatile long admitted;
+        final Admissions handshake = new Admissions();
+    }
+
+    private static final Rounds<LongUpdatedAdmissions> CAS_LONG_ADMISSIONS = new Rounds<>(LongUpdatedAdmissions::new);
+    private static final Rounds<LongUpdatedAdmissions> CHECKED_LONG_ADMISSIONS = new Rounds<>(LongUpdatedAdmissions::new);
+
+    /** The compareAndSet loop through a long updater. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_longUpdaterAdmission_compareAndSetLoop() {
+        correct(() -> {
+            Turn<LongUpdatedAdmissions> turn = CAS_LONG_ADMISSIONS.next();
+            LongUpdatedAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            boolean first = true;
+            for (;;) {
+                long now = LongUpdatedAdmissions.ADMITTED.get(admissions);
+                if (first && turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                first = false;
+                if (now >= Admissions.LIMIT
+                        || LongUpdatedAdmissions.ADMITTED.compareAndSet(admissions, now, now + 1L)) {
+                    break;
+                }
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
+    /** The check-then-increment through a long updater. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_longUpdaterAdmission_checkThenIncrement() {
+        broken(() -> {
+            Turn<LongUpdatedAdmissions> turn = CHECKED_LONG_ADMISSIONS.next();
+            LongUpdatedAdmissions admissions = turn.shared();
+            if (turn.ticket() == 1) {
+                admissions.handshake.awaitAPeersCheck();
+            }
+            if (LongUpdatedAdmissions.ADMITTED.get(admissions) < Admissions.LIMIT) {
+                if (turn.ticket() == 0) {
+                    admissions.handshake.letAPeerOvertake();
+                }
+                LongUpdatedAdmissions.ADMITTED.incrementAndGet(admissions);
+            }
+            if (turn.ticket() == 1) {
+                admissions.handshake.overtook();
+            }
+        });
+    }
+
     // --- 23. Bounded admission on a ConcurrentHashMap (#1249) ---------------------------------
 
     /**
@@ -2905,6 +3392,8 @@ class CorpusIdiomLaneTest {
 
     private static final Rounds<Jobs> CHECKED_TAKES = new Rounds<>(Jobs::new);
     private static final Rounds<Jobs> POLLED_TAKES = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> CHECKED_POLLS = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> UNCHECKED_POLLS = new Rounds<>(Jobs::new);
 
     /**
      * Each thread takes a job with poll and tests the result for null, which no other thread's take
@@ -2953,6 +3442,59 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    /**
+     * The same check, then a poll whose result is tested for null (#1278): the poll is the safe
+     * take, so ticket 1's take between ticket 0's check and its poll only changes which job ticket 0
+     * gets.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenCheckedPoll() {
+        correct(() -> {
+            Turn<Jobs> turn = CHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                Object job = jobs.queue.poll();
+                if (job != null) {
+                    job.hashCode();
+                }
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
+    /**
+     * The same check, then a poll whose result is used untested (#1278): it relies on the check as
+     * remove does, so ticket 0 uses a job its check never saw, and on the last one it would throw
+     * NullPointerException.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenUncheckedPoll() {
+        broken(() -> {
+            Turn<Jobs> turn = UNCHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                jobs.queue.poll().hashCode();
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
     // --- 25. A semaphore as a signal: one thread releases, the others acquire ------------------
 
     private static final Rounds<Semaphore> SIGNALS = new Rounds<>(() -> new Semaphore(0));
@@ -2982,6 +3524,45 @@ class CorpusIdiomLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void idiom_semaphore_takesWhatNobodySends() {
         broken(() -> UNSIGNALLED.next().shared().acquire());
+    }
+
+    /** A semaphore with permits from the start, and the latch that holds its signal back. */
+    private record StartedSignal(Semaphore permits, java.util.concurrent.CountDownLatch taken) {
+    }
+
+    private static final Rounds<StartedSignal> STARTED_SIGNALS = new Rounds<>(() -> new StartedSignal(
+            new Semaphore(THREADS - 1), new java.util.concurrent.CountDownLatch(THREADS - 1)));
+
+    /**
+     * A signal that starts with permits and is acquired first (#1292): every waiter takes one of
+     * the starting permits, then the round's first thread, which never holds one, sends a permit
+     * per waiter and one more ahead of the next. No thread returns a permit it took.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_semaphore_signalWithStartingPermits() {
+        correct(() -> {
+            Turn<StartedSignal> turn = STARTED_SIGNALS.next();
+            if (turn.opensTheRound()) {
+                turn.shared().taken().await();
+                turn.shared().permits().release(THREADS);
+            } else {
+                turn.shared().permits().acquire();
+                turn.shared().taken().countDown();
+            }
+        });
+    }
+
+    private static final Rounds<Semaphore> RETURNED_TWICE = new Rounds<>(() -> new Semaphore(THREADS));
+
+    /** Every thread takes a permit and returns it twice: one release more than it acquired (#1292). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_semaphore_holderReturnsItsPermitTwice() {
+        broken(() -> {
+            Semaphore permits = RETURNED_TWICE.next().shared();
+            permits.acquire();
+            permits.release();
+            permits.release();
+        });
     }
 
     /**
@@ -3322,6 +3903,41 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    // --- 41. A BitSet read only through a call #1305 left unwoven (#1306) ---------------------
+
+    private static final Rounds<BitSet> GUARDED_SCAN = new Rounds<>(BitSet::new);
+    private static final Rounds<BitSet> RACED_SCAN = new Rounds<>(BitSet::new);
+
+    /** One thread sets bits; the others scan backwards with previousSetBit, all under its monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_bitSet_scannedUnderItsOwnMonitor() {
+        correct(() -> {
+            Turn<BitSet> turn = GUARDED_SCAN.next();
+            BitSet flags = turn.shared();
+            synchronized (flags) {
+                if (turn.opensTheRound()) {
+                    flags.set(turn.ticket() % 60);
+                } else {
+                    use(flags.previousSetBit(63));
+                }
+            }
+        });
+    }
+
+    /** The same scan with no lock: the readers see the words the setter is rewriting. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_bitSet_scannedWhileSet() {
+        broken(() -> {
+            Turn<BitSet> turn = RACED_SCAN.next();
+            BitSet flags = turn.shared();
+            if (turn.opensTheRound()) {
+                flags.set(turn.ticket() % 60);
+            } else {
+                use(flags.previousSetBit(63));
+            }
+        });
+    }
+
     // --- 33. A FutureTask the caller runs itself, the Memoizer idiom (#1307) ------------------
 
     private static FutureTask<Limits> limitsTask() {
@@ -3359,6 +3975,46 @@ class CorpusIdiomLaneTest {
                 getUnchecked(turn.shared()).limit = turn.ticket();
             } else {
                 use(getUnchecked(turn.shared()).limit);
+            }
+        });
+    }
+
+    // --- 40. A FutureTask run by new Thread(task), its result read through get (#1350) ------
+
+    /** A task whose callable fills {@code direct} and returns it. */
+    private static final class Started {
+        final Limits direct = new Limits();
+        final FutureTask<Limits> task = new FutureTask<>(() -> {
+            direct.limit = 10;
+            return direct;
+        });
+    }
+
+    private static final Rounds<Started> STARTED = new Rounds<>(Started::new);
+    private static final Rounds<Started> STARTED_UNAWAITED = new Rounds<>(Started::new);
+
+    /** One thread starts a thread around the task; the others get its result and read it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_futureTask_runByAThreadOfItsOwn() {
+        correct(() -> {
+            Turn<Started> turn = STARTED.next();
+            if (turn.opensTheRound()) {
+                new Thread(turn.shared().task).start();
+            } else {
+                use(getUnchecked(turn.shared().task).limit);
+            }
+        });
+    }
+
+    /** The same task, with the others reading what the callable writes without the get. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_futureTask_readWithoutTheGet() {
+        broken(() -> {
+            Turn<Started> turn = STARTED_UNAWAITED.next();
+            if (turn.opensTheRound()) {
+                new Thread(turn.shared().task).start();
+            } else {
+                use(turn.shared().direct.limit);
             }
         });
     }
@@ -3714,6 +4370,42 @@ class CorpusIdiomLaneTest {
             } else {
                 awaitAMapping(turn.shared());
                 use(turn.shared().search(1L, (key, value) -> value).limit);
+            }
+        });
+    }
+
+    private static final Rounds<ConcurrentHashMap<String, Limits>> SEARCHED_VALUES = new Rounds<>(ConcurrentHashMap::new);
+    private static final Rounds<ConcurrentHashMap<String, Limits>> LATE_SEARCHED_VALUES =
+            new Rounds<>(ConcurrentHashMap::new);
+
+    /** One thread puts a built value in a ConcurrentHashMap; the others find it with searchValues(). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_concurrentMap_valueReadThroughSearchValues() {
+        correct(() -> {
+            Turn<ConcurrentHashMap<String, Limits>> turn = SEARCHED_VALUES.next();
+            if (turn.opensTheRound()) {
+                Limits built = new Limits();
+                built.limit = 10;
+                turn.shared().put("limits", built);
+            } else {
+                awaitAMapping(turn.shared());
+                use(turn.shared().searchValues(1L, value -> value).limit);
+            }
+        });
+    }
+
+    /** The same map, with the value filled in after the put that published it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_concurrentMap_searchValuesValueFilledInLate() {
+        broken(() -> {
+            Turn<ConcurrentHashMap<String, Limits>> turn = LATE_SEARCHED_VALUES.next();
+            if (turn.opensTheRound()) {
+                Limits built = new Limits();
+                turn.shared().put("limits", built);
+                built.limit = 10;
+            } else {
+                awaitAMapping(turn.shared());
+                use(turn.shared().searchValues(1L, value -> value).limit);
             }
         });
     }
@@ -4305,6 +4997,266 @@ class CorpusIdiomLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void idiom_sharedMessageFormat_formats() {
         broken(() -> use(SHARED_MESSAGE.format(new Object[] {"cart", 3}).length()));
+    }
+
+    // --- An object handed over through a monitor-guarded field (#1247) ------------------------
+
+    private static final class Mail {
+        int body;
+    }
+
+    private static final class GuardedBox {
+        final Object lock = new Object();
+        Mail mail;
+        final Mail prepared = new Mail();
+
+        /** Stores the mail under the box's own monitor, waking the takers. */
+        synchronized void put(Mail filled) {
+            mail = filled;
+            notifyAll();
+        }
+
+        /** Waits under the box's own monitor for the mail and takes it there. */
+        synchronized Mail take() throws InterruptedException {
+            while (mail == null) {
+                wait();
+            }
+            return mail;
+        }
+    }
+
+    private static final Rounds<GuardedBox> GUARDED_HAND_OFFS = new Rounds<>(GuardedBox::new);
+    private static final Rounds<GuardedBox> UNGUARDED_TAKES = new Rounds<>(GuardedBox::new);
+    private static final Rounds<GuardedBox> METHOD_HAND_OFFS = new Rounds<>(GuardedBox::new);
+    private static final Rounds<GuardedBox> WRITTEN_AFTER_HAND_OFF = new Rounds<>(GuardedBox::new);
+
+    /** Hands the round's prepared mail over under the box's lock, waking the takers. */
+    private static void handOver(GuardedBox box, int ticket) {
+        box.prepared.body = ticket + 1;
+        synchronized (box.lock) {
+            box.mail = box.prepared;
+            box.lock.notifyAll();
+        }
+    }
+
+    /** Waits under the box's lock for the mail and takes it there. */
+    private static Mail takeUnderTheLock(GuardedBox box) throws InterruptedException {
+        synchronized (box.lock) {
+            while (box.mail == null) {
+                box.lock.wait();
+            }
+            return box.mail;
+        }
+    }
+
+    /**
+     * The round's first thread fills a mail and stores it in a field under the box's lock; the
+     * others wait under that lock, take it there, and read it outside the monitor. A taker has the
+     * mail only because the store put it there, so the store's critical section precedes the
+     * take's in every schedule in which the taker holds it.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_guardedHandOff_receiverUsesItOutsideTheMonitor() {
+        correct(() -> {
+            Turn<GuardedBox> turn = GUARDED_HAND_OFFS.next();
+            GuardedBox box = turn.shared();
+            if (turn.opensTheRound()) {
+                handOver(box, turn.ticket());
+            } else {
+                use(takeUnderTheLock(box).body);
+            }
+        });
+    }
+
+    /** The same hand-off, with the takers reading the field without the lock. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_guardedHandOff_takerSkipsTheMonitor() {
+        broken(() -> {
+            Turn<GuardedBox> turn = UNGUARDED_TAKES.next();
+            GuardedBox box = turn.shared();
+            if (turn.opensTheRound()) {
+                handOver(box, turn.ticket());
+            } else {
+                Mail mail = box.mail;
+                for (int spins = 0; mail == null && spins < SPIN_LIMIT; spins++) {
+                    Thread.onSpinWait();
+                    mail = box.mail;
+                }
+                if (mail != null) {
+                    use(mail.body);
+                }
+            }
+        });
+    }
+
+    /**
+     * The same hand-off through synchronized put and take methods of the box, the commoner
+     * spelling: both hold the box's own monitor.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_guardedHandOff_throughSynchronizedMethods() {
+        correct(() -> {
+            Turn<GuardedBox> turn = METHOD_HAND_OFFS.next();
+            GuardedBox box = turn.shared();
+            if (turn.opensTheRound()) {
+                box.prepared.body = turn.ticket() + 1;
+                box.put(box.prepared);
+            } else {
+                use(box.take().body);
+            }
+        });
+    }
+
+    /** The same methods, with the giver writing the mail again after handing it over. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_guardedHandOff_giverWritesAfterTheHandOff() {
+        broken(() -> {
+            Turn<GuardedBox> turn = WRITTEN_AFTER_HAND_OFF.next();
+            GuardedBox box = turn.shared();
+            if (turn.opensTheRound()) {
+                box.prepared.body = turn.ticket() + 1;
+                box.put(box.prepared);
+                box.prepared.body = turn.ticket() + 2;
+            } else {
+                use(box.take().body);
+            }
+        });
+    }
+
+    // --- An object handed over through a pool array under its monitor (#1596) ----------------
+
+    private static final class Scratch {
+        int uses;
+        final List<String> found = new ArrayList<>();
+    }
+
+    /** EventBus's FIND_STATE_POOL: scratch objects in an array read and written under its monitor. */
+    private static final class ScratchPool {
+        private final Scratch[] slots = new Scratch[THREADS];
+
+        Scratch take() {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] != null) {
+                        Scratch taken = slots[i];
+                        slots[i] = null;
+                        return taken;
+                    }
+                }
+            }
+            return new Scratch();
+        }
+
+        void giveBack(Scratch scratch) {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] == null) {
+                        slots[i] = scratch;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static final ScratchPool POOLED_HAND_OFFS = new ScratchPool();
+    private static final ScratchPool USED_AFTER_GIVING_BACK = new ScratchPool();
+
+    /**
+     * Every thread takes a scratch from the pool array under its monitor, fills it, and puts it
+     * back cleared under the same monitor. The next owner has it only because the last one put it
+     * there, so the last owner's writes precede it in every schedule.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor() {
+        correct(() -> {
+            Scratch scratch = POOLED_HAND_OFFS.take();
+            scratch.uses = scratch.uses + 1;
+            scratch.found.add("lookup");
+            use(scratch.found.size());
+            scratch.found.clear();
+            POOLED_HAND_OFFS.giveBack(scratch);
+        });
+    }
+
+    /** The same pool, with each owner writing the scratch again after putting it back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack() {
+        broken(() -> {
+            Scratch scratch = USED_AFTER_GIVING_BACK.take();
+            scratch.uses = scratch.uses + 1;
+            USED_AFTER_GIVING_BACK.giveBack(scratch);
+            scratch.uses = scratch.uses + 1;
+        });
+    }
+
+    // --- A FutureTask run by a thread that inherits no thread-locals (#1442) ------------------
+
+    private static final Rounds<Started> STARTED_INHERITING_NOTHING = new Rounds<>(Started::new);
+    private static final Rounds<Started> STARTED_INHERITING_NOTHING_UNAWAITED = new Rounds<>(Started::new);
+
+    /** Starts the round's task on a thread built with inheritThreadLocals = false. */
+    private static void startInheritingNothing(Started started) {
+        new Thread(null, started.task, "inherits-nothing", 0L, false).start();
+    }
+
+    /**
+     * Row 40 with the thread built by the five-argument constructor, the one that takes
+     * {@code inheritThreadLocals}: the task lies five slots deep there, and was not handed over.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_futureTask_runByAThreadInheritingNothing() {
+        correct(() -> {
+            Turn<Started> turn = STARTED_INHERITING_NOTHING.next();
+            if (turn.opensTheRound()) {
+                startInheritingNothing(turn.shared());
+            } else {
+                use(getUnchecked(turn.shared().task).limit);
+            }
+        });
+    }
+
+    /** The same task and thread, with the others reading what the callable writes without the get. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_futureTask_inheritingNothingReadWithoutTheGet() {
+        broken(() -> {
+            Turn<Started> turn = STARTED_INHERITING_NOTHING_UNAWAITED.next();
+            if (turn.opensTheRound()) {
+                startInheritingNothing(turn.shared());
+            } else {
+                use(turn.shared().direct.limit);
+            }
+        });
+    }
+
+    // --- An Iterator shared by every thread (#1309) ---------------------------------------------
+
+    private static final List<Integer> SIX = List.of(1, 2, 3, 4, 5, 6);
+    private static final Rounds<Iterator<Integer>> SHARED_ITERATORS = new Rounds<>(SIX::iterator);
+
+    /** Every thread walks the list with an iterator of its own, the for-each a reader writes. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_iterator_onePerThread() {
+        correct(() -> {
+            for (int value : SIX) {
+                use(value);
+            }
+        });
+    }
+
+    /** Every thread takes the next element from one iterator per round, which has one cursor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_iterator_sharedByEveryThread() {
+        broken(() -> {
+            Iterator<Integer> shared = SHARED_ITERATORS.next().shared();
+            try {
+                if (shared.hasNext()) {
+                    use(shared.next());
+                }
+            } catch (java.util.NoSuchElementException overtaken) {
+                use(0); // the check-then-act this row is about, when another thread took the last one
+            }
+        });
     }
 
     // --- Harness -----------------------------------------------------------------------------

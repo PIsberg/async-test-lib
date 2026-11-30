@@ -40,8 +40,26 @@ import org.jspecify.annotations.Nullable;
  *       that has stored to local 0 is left alone, since local 0 may no longer be {@code this}.</li>
  * </ul>
  *
- * <p>Both insert one value and a static call that consumes it, after an instruction and before
- * whatever follows: no branch, no new frame, only {@code maxStack} grows, which
+ * <p>And one more, before the constructor rather than after (#1350): the {@code INVOKESPECIAL} of a
+ * {@code new Thread(task)} or {@code new Thread(task, name)} gets a copy of {@code task} handed to
+ * the hook's {@code threadTarget(Object)} first, a {@code DUP} for the first shape and
+ * {@code DUP2, POP} for the second. {@code new Thread(group, task)} and
+ * {@code new Thread(group, task, name)} keep the task in the same place, so they get the same
+ * copies, and {@code new Thread(group, task, name, stackSize)} gets {@code DUP2_X2, POP2, DUP2_X2,
+ * POP}, which lifts the task out from under the two-slot {@code long} and leaves the arguments as
+ * they were (#1401). The superclass call of a direct {@code Thread} subclass, {@code super(task)}
+ * and the rest, runs the same constructors on {@code this} and gets the same copies (#1401); a
+ * deeper subclass is handed over by its {@code Thread} ancestor's constructor, when that is woven.
+ * A {@code FutureTask} run that way is run by {@code Thread.run} inside the JDK, so the target is
+ * the only way the library learns which thread ran it. The constructor that also takes
+ * {@code inheritThreadLocals} puts its task five slots deep, below what a stack instruction
+ * reaches, so the boolean is first handed to {@code inheritThreadLocalsParked(boolean)}, the
+ * stack-size copies hand the task over, and {@code inheritThreadLocalsUnparked()} pushes the
+ * boolean back, with no local and no branch (#1442); a library without those two hooks gets no
+ * call for that constructor. A library without {@code threadTarget} gets none of these calls.
+ *
+ * <p>All of them insert values and a static call that consumes them, around one instruction and
+ * before whatever follows: no branch, no new frame, only {@code maxStack} grows, which
  * {@code COMPUTE_MAXS} covers. No member is added, so this is safe under retransformation with
  * {@code disableClassFormatChanges()}. The counting relies on a {@code new} expression's
  * {@code NEW ... <init>} being emitted in order in one method, which every Java compiler does; a
@@ -66,11 +84,52 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
 
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/Thread;)V";
 
+    /** The name of the hook handed a new thread's target before its constructor (#1350). */
+    static final String TARGET_HOOK = "threadTarget";
+
+    private static final String TARGET_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)V";
+
+    /** The constructor {@code new Thread(task)} calls. */
+    private static final String RUNNABLE_CONSTRUCTOR = "(Ljava/lang/Runnable;)V";
+
+    /** The constructor {@code new Thread(task, name)} calls. */
+    private static final String NAMED_RUNNABLE_CONSTRUCTOR = "(Ljava/lang/Runnable;Ljava/lang/String;)V";
+
+    /** The constructor {@code new Thread(group, task)} calls (#1401). */
+    private static final String GROUP_RUNNABLE_CONSTRUCTOR =
+            "(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;)V";
+
+    /** The constructor {@code new Thread(group, task, name, stackSize)} calls (#1401). */
+    private static final String SIZED_RUNNABLE_CONSTRUCTOR =
+            "(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V";
+
+    /** The constructor {@code new Thread(group, task, name, stackSize, inheritThreadLocals)} calls (#1442). */
+    private static final String INHERITING_RUNNABLE_CONSTRUCTOR =
+            "(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;JZ)V";
+
+    /** The hook that takes the {@code inheritThreadLocals} argument aside (#1442). */
+    static final String PARK_HOOK = "inheritThreadLocalsParked";
+
+    /** The hook that gives it back, for the constructor (#1442). */
+    static final String UNPARK_HOOK = "inheritThreadLocalsUnparked";
+
+    /** The constructor {@code new Thread(group, task, name)} calls (#1401). */
+    private static final String GROUP_NAMED_RUNNABLE_CONSTRUCTOR =
+            "(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;)V";
+
     /** The internal name of the class holding {@link #HOOK}. */
     private final String hookOwner;
 
-    private ThreadConstructionWeaver(String hookOwner) {
+    /** Whether that class has {@link #TARGET_HOOK}; a library from before #1350 does not. */
+    private final boolean takesTargets;
+
+    /** Whether it also has {@link #PARK_HOOK} and {@link #UNPARK_HOOK}; one from before #1442 does not. */
+    private final boolean parksFlags;
+
+    private ThreadConstructionWeaver(String hookOwner, boolean takesTargets, boolean parksFlags) {
         this.hookOwner = hookOwner;
+        this.takesTargets = takesTargets;
+        this.parksFlags = parksFlags;
     }
 
     /**
@@ -79,7 +138,8 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
      * @param threadHooks the class holding the hook, resolved in the weaving class loader; one
      *                    without a public static {@code threadConstructed(Thread)} is a version
      *                    skew between agent and library, refused here rather than woven into a
-     *                    call that would fail inside user code
+     *                    call that would fail inside user code; one without
+     *                    {@code threadTarget(Object)} is an older library, and gets the marker only
      */
     static ThreadConstructionWeaver of(Class<?> threadHooks) {
         try {
@@ -88,7 +148,27 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
             throw new IllegalStateException("no hook " + HOOK + "(Thread) on "
                     + threadHooks.getName() + "; agent and library versions disagree", e);
         }
-        return new ThreadConstructionWeaver(Type.getInternalName(threadHooks));
+        return new ThreadConstructionWeaver(Type.getInternalName(threadHooks), hasTargetHook(threadHooks),
+                hasParkHooks(threadHooks));
+    }
+
+    private static boolean hasParkHooks(Class<?> threadHooks) {
+        try {
+            threadHooks.getMethod(PARK_HOOK, boolean.class);
+            threadHooks.getMethod(UNPARK_HOOK);
+            return true;
+        } catch (NoSuchMethodException olderLibrary) {
+            return false;
+        }
+    }
+
+    private static boolean hasTargetHook(Class<?> threadHooks) {
+        try {
+            threadHooks.getMethod(TARGET_HOOK, Object.class);
+            return true;
+        } catch (NoSuchMethodException olderLibrary) {
+            return false;
+        }
     }
 
     @Override
@@ -129,7 +209,7 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate =
                         super.visitMethod(access, name, descriptor, signature, exceptions);
-                return new MarkingVisitor(delegate, hookOwner,
+                return new MarkingVisitor(delegate, hookOwner, takesTargets, parksFlags,
                         CONSTRUCTOR.equals(name) ? threadSuperclass : null);
             }
         };
@@ -162,6 +242,12 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
 
         private final String hookOwner;
 
+        /** Whether to hand a new thread's target to the hook before its constructor (#1350). */
+        private final boolean takesTargets;
+
+        /** Whether the hooks can set the inheritThreadLocals argument aside (#1442). */
+        private final boolean parksFlags;
+
         /** The superclass whose constructor call marks {@code this}, or null for none. */
         private final @Nullable String markThisAfter;
 
@@ -174,9 +260,12 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
         /** Whether this constructor still has its superclass call, and {@code this}, to mark. */
         private boolean thisUnmarked;
 
-        MarkingVisitor(MethodVisitor delegate, String hookOwner, @Nullable String markThisAfter) {
+        MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean takesTargets,
+                       boolean parksFlags, @Nullable String markThisAfter) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
+            this.takesTargets = takesTargets;
+            this.parksFlags = parksFlags;
             this.markThisAfter = markThisAfter;
             this.thisUnmarked = markThisAfter != null;
         }
@@ -195,7 +284,8 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitVarInsn(int opcode, int varIndex) {
-            if (varIndex == 0 && opcode == Opcodes.ASTORE) {
+            // Any store there, not only a reference: an int in local 0 is not this either (#1416).
+            if (varIndex == 0 && opcode >= Opcodes.ISTORE && opcode <= Opcodes.ASTORE) {
                 thisUnmarked = false;
             }
             super.visitVarInsn(opcode, varIndex);
@@ -204,11 +294,20 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            boolean initialisesANewThread = isConstructorCall(opcode, name)
+                    && THREAD.equals(owner) && openThreads > 0;
+            // A direct subclass's super(task, ...) runs the same constructor on this (#1401).
+            boolean initialisesThisAsAThread = isConstructorCall(opcode, name)
+                    && THREAD.equals(owner) && !initialisesANewThread
+                    && thisUnmarked && THREAD.equals(markThisAfter);
+            if (takesTargets && (initialisesANewThread || initialisesThisAsAThread)) {
+                handOverTarget(descriptor);
+            }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-            if (opcode != Opcodes.INVOKESPECIAL || !CONSTRUCTOR.equals(name)) {
+            if (!isConstructorCall(opcode, name)) {
                 return;
             }
-            if (THREAD.equals(owner) && openThreads > 0) {
+            if (initialisesANewThread) {
                 openThreads--;
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR,
@@ -223,6 +322,50 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR,
                         false);
             }
+        }
+
+        private static boolean isConstructorCall(int opcode, String name) {
+            return opcode == Opcodes.INVOKESPECIAL && CONSTRUCTOR.equals(name);
+        }
+
+        /**
+         * Hands a copy of the target of a {@code new Thread(task)} or {@code new Thread(task,
+         * name)} to the hook, leaving the constructor's arguments as they were (#1350).
+         */
+        private void handOverTarget(String descriptor) {
+            if (RUNNABLE_CONSTRUCTOR.equals(descriptor)
+                    || GROUP_RUNNABLE_CONSTRUCTOR.equals(descriptor)) {
+                super.visitInsn(Opcodes.DUP);                 // task -> task, task
+            } else if (NAMED_RUNNABLE_CONSTRUCTOR.equals(descriptor)
+                    || GROUP_NAMED_RUNNABLE_CONSTRUCTOR.equals(descriptor)) {
+                super.visitInsn(Opcodes.DUP2);                // task, name -> task, name, task, name
+                super.visitInsn(Opcodes.POP);                 //            -> task, name, task
+            } else if (SIZED_RUNNABLE_CONSTRUCTOR.equals(descriptor)) {
+                copyTaskFromUnderNameAndSize();
+            } else if (parksFlags && INHERITING_RUNNABLE_CONSTRUCTOR.equals(descriptor)) {
+                // The flag puts the task five slots down, past what DUP2_X2 reaches, so the hooks
+                // hold it while the stack-size shape copies the task, then give it back (#1442).
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, PARK_HOOK, "(Z)V", false);
+                copyTaskFromUnderNameAndSize();
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, TARGET_HOOK, TARGET_HOOK_DESCRIPTOR,
+                        false);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, UNPARK_HOOK, "()Z", false);
+                return;
+            } else {
+                return;
+            }
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, TARGET_HOOK, TARGET_HOOK_DESCRIPTOR,
+                    false);
+        }
+
+        /** Copies the task out from under a name and a two-slot stack size, leaving them in order. */
+        private void copyTaskFromUnderNameAndSize() {
+            // task, name, size(2) -> size, task, name, size -> size, task, name
+            super.visitInsn(Opcodes.DUP2_X2);
+            super.visitInsn(Opcodes.POP2);
+            // size, task, name -> task, name, size, task, name -> task, name, size, task
+            super.visitInsn(Opcodes.DUP2_X2);
+            super.visitInsn(Opcodes.POP);
         }
     }
 }

@@ -34,7 +34,7 @@
 - **149 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
 - **JUnit native, 5 and 6** — a plain `@TestTemplate`: no JVM flags, no required configuration, and it works from Kotlin, Groovy, Scala and Clojure. Jupiter 5.9.3 through 6.1.2, verified per release ([compatibility table](docs/BUILDING.md#junit-compatibility), [language notes](docs/JVM_LANGUAGES.md)).
 - **Every finding says how far to trust it** — each detector carries a trust tier, so `failOn` can gate a merge on the measured end of the scale while everything else is still reported ([the tiers](docs/DETECTOR_CATALOG.md#trust-tiers), [Evidence](#evidence-what-has-been-measured-and-on-whose-code)).
-- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, and the monitor of `synchronized (owner.field)`, with Byte Buddy, so **58 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
+- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, and the monitor of `synchronized (owner.field)`, with Byte Buddy, so **59 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
 - **CI-ready out of the box** — JUnit XML, machine-readable JSON, SARIF, or plain `AssertionError` fail-gates, straight into GitHub Actions, Jenkins and GitLab CI.
 
 <div align="center">
@@ -110,7 +110,7 @@ above, and the correct idioms the happens-before model does not see yet are list
 with the reason, so that a fix flips them visibly.
 
 The library agent pairs put the woven JDK call inside Guava, Jackson, HikariCP, Spring, commons-lang3
-or Groovy instead of the test file, so 20 of the 53 agent-fed detectors are measured on a call site
+or Groovy instead of the test file, so 20 of the 54 agent-fed detectors are measured on a call site
 nobody here compiled; `EXPLICIT_GC`, `COMPLETABLE_FUTURE_OBTRUDE_ABUSE`, `MISSED_SIGNAL`,
 `ABA_PROBLEM`, `SYNCHRONIZED_NON_FINAL`, `CONCURRENT_MAP_CHECK_THEN_ACT`, `EXECUTOR_SHUTDOWN`,
 `FUTURE_IGNORED`, the three `CompletableFuture` detectors, the two interrupt detectors and
@@ -186,13 +186,13 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-lib</artifactId>
-       <version>1.14.3</version>
+       <version>1.14.4</version>
        <scope>test</scope>
    </dependency>
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-agent</artifactId>
-       <version>1.14.3</version>
+       <version>1.14.4</version>
        <scope>test</scope>
    </dependency>
    ```
@@ -291,8 +291,8 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    }
 
    dependencies {
-       testImplementation("se.deversity.async-test-lib:async-test-lib:1.14.3")
-       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.14.3")
+       testImplementation("se.deversity.async-test-lib:async-test-lib:1.14.4")
+       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.14.4")
    }
 
    tasks.test {
@@ -402,8 +402,8 @@ job, pass `-Dasync-test.detectAll=true` (`mvn test -Dasync-test.detectAll=true`;
 on every `@AsyncTest`: `includes` still select exactly their list and `excludes` still apply.
 
 **What feeds them.** Four read the JVM and the harness directly and need no configuration at
-all. With the agent attached that becomes 57, because the woven streams carry what 53 more
-detectors need without a line of instrumentation. The remaining 91 observe what the test body
+all. With the agent attached that becomes 58, because the woven streams carry what 54 more
+detectors need without a line of instrumentation. The remaining 90 observe what the test body
 records explicitly through `AsyncTestContext`, and the catalog says which of three reasons
 keeps each of them there. When a detector is
 enabled but nothing can feed it, the runner says so once per JVM at INFO rather than letting an
@@ -495,15 +495,18 @@ Gate CI on serious findings while adopting incrementally:
 void checkout_concurrently() { ... }
 ```
 
-Whatever `failOn` says, a body that throws fails the test, and since 1.15.0 so does an
+Whatever `failOn` says, a body that throws fails the test, and since 1.14.4 so does an
 `AssertionError` on a thread the body started that no handler of its own took: it is the test's
 own assertion, on the wrong thread, and used to pass with only a stack trace on stderr (#1253).
 Any other exception that kills such a thread is an `UncaughtExceptionHandlerDetector` finding at
 `HIGH`, which `failOn` gates like any other. A thread is the body's when a worker constructed it
 (or a thread that was), or, with the agent, when a worker started it through a woven
 `Thread.start` or killed a pool thread with a task it handed over through a woven `execute`. A
-thread that dies after its run's analysis has started is not reported, and without the agent a pool
-kept in a static belongs to the run that first built its thread.
+thread that dies after its run's analysis has started is not reported. Without the agent a pool kept
+in a static belongs to the run that first built its thread, so a later run's task that kills it is
+lost: an `AssertionError` there passes that later test. Nothing but the woven `execute` records
+which run handed a task to a pool, so the answer for a pool shared across `@AsyncTest` methods is
+to keep the agent attached, which is the default (#1378).
 
 For a legacy codebase, record the current findings once and ratchet them down:
 
@@ -606,7 +609,7 @@ class AsyncPipelineTest {
 ```
 
 Declare the body `void` and await inside it. JUnit runs no template method that returns a value,
-so `CompletableFuture<Void> hammer_pipeline()` would never run; since 1.15.0 such an `@AsyncTest`
+so `CompletableFuture<Void> hammer_pipeline()` would never run; since 1.14.1 such an `@AsyncTest`
 fails discovery with a message naming the method, instead of passing with nothing tested (#1119).
 The same goes for a `private` or `static` `@AsyncTest`, which JUnit also skips with only a warning,
 and for a Kotlin `suspend fun`, which the runner cannot call (#1146). A method annotated

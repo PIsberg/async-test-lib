@@ -47,6 +47,11 @@ agent option, `arrays=true`, and detectors that now fire on cases they missed, l
 Upgrading in [its changelog entry](CHANGELOG.md). The owner chose on 2026-11-14 to keep the patch
 number.
 
+**The 1.14.4 exception.** 1.14.4 is a patch release carrying minor content a fourth time: two new
+public overloads on `ScopeConfigurationMisuseDetector`, an `AssertionError` on a thread the test
+body started now failing the test, and detectors that now fire on cases they missed, listed under
+Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for 1.14.4 on 2026-11-21.
+
 **What is not covered.** Anything in a package containing `internal`,
 the exact text of a report or an assertion message, and the `async-test-agent` and
 `async-test-analysis` artifacts' internals. The agent's `-javaagent` contract and the analysis
@@ -122,8 +127,15 @@ an older one reads a three-field line as a key that matches nothing, so it suppr
 more. Version-1 files still load and mean what they meant. A detector-wide entry accepted findings
 nobody had reviewed, and that was judged worse than a downgrade that has to regenerate its file.
 
+Version 3 follows the rule. It keeps the version-2 line shape and changes only the fingerprint:
+a digit that follows a letter, a digit, `_` or `$` is part of a name and is kept, where version 2
+turned it into `#`, so an entry for `slot1` accepted `slot2` (#1580). 1.14.5 reads it (the expand
+step) and still writes version 2; a later release writes it (the contract step). A version-2 file
+keeps meaning what it meant.
+
 `BaselineTest.writtenFilesCarryTheFormatVersionAndOlderFilesStillLoad` pins the marker and the
-old-file path. There is no database and no schema migration; this section is the whole
+old-file path; `aVersionThreeEntryForSlot1DoesNotAcceptSlot2` and `aVersionTwoFileKeepsItsMeaning`
+pin the two versions side by side. There is no database and no schema migration; this section is the whole
 data-at-rest rule.
 
 ## Commercial licensing

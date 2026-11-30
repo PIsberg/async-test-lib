@@ -111,6 +111,16 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
     }
 
     /**
+     * A collected builder that one thread wrote and nothing went wrong on has nothing to report but
+     * an activity line, so its state is let go and only counted (#1595). A body that builds strings
+     * in a loop made one state per builder, kept to the end of the run.
+     */
+    @Override
+    boolean keepsAfterCollection(BuilderState state) {
+        return state.sharedRound.get() != null || state.errorCount.get() > 0 || state.mutatingThreads.size() > 1;
+    }
+
+    /**
      * Register a {@code StringBuilder} for monitoring.
      *
      * @param builder the StringBuilder to monitor
@@ -168,6 +178,35 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
      * @param name    the label (should match registration)
      */
     public void recordRead(StringBuilder builder, String name) {
+        recordReadOf(builder, name);
+    }
+
+    /**
+     * Record a {@code StringJoiner} {@code add}, {@code merge} or {@code setEmptyValue}: a joiner
+     * appends to an internal array with no lock, as a builder does, so the same finding applies
+     * (#1309).
+     *
+     * @param joiner the StringJoiner instance
+     * @param name   the label
+     * @since 1.14.4
+     */
+    public void recordJoinerAppend(java.util.StringJoiner joiner, String name) {
+        recordMutation(joiner, name, "append");
+    }
+
+    /**
+     * Record a {@code StringJoiner} {@code toString} or {@code length}, as {@link #recordRead}
+     * (#1309).
+     *
+     * @param joiner the StringJoiner instance
+     * @param name   the label
+     * @since 1.14.4
+     */
+    public void recordJoinerRead(java.util.StringJoiner joiner, String name) {
+        recordReadOf(joiner, name);
+    }
+
+    private void recordReadOf(@Nullable Object builder, String name) {
         if (builder == null) return;
         BuilderState state = resolve(builder, name);
         RoundGuard guard = noteAccess(state, builder, false);
@@ -235,7 +274,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
      * round starts afresh. Skipped, returning {@code null}, once a round has produced the finding:
      * nothing later can change it.
      */
-    private static @Nullable RoundGuard noteAccess(BuilderState state, StringBuilder builder,
+    private static @Nullable RoundGuard noteAccess(BuilderState state, Object builder,
                                                    boolean forWrite) {
         if (state.sharedRound.get() != null) {
             return null;
@@ -266,7 +305,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         }
     }
 
-    private void recordMutation(StringBuilder builder, String name, String type) {
+    private void recordMutation(@Nullable Object builder, String name, String type) {
         if (builder == null) return;
         BuilderState state = resolve(builder, name);
         RoundGuard guard = noteAccess(state, builder, true);
@@ -285,8 +324,9 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         }
     }
 
-    private BuilderState resolve(StringBuilder builder, String name) {
-        return stateFor(builder, name, "StringBuilder");
+    private BuilderState resolve(Object builder, String name) {
+        return stateFor(builder, name,
+                builder instanceof java.util.StringJoiner ? "StringJoiner" : "StringBuilder");
     }
 
     /**
@@ -296,6 +336,12 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
      */
     public StringBuilderReport analyze() {
         StringBuilderReport report = new StringBuilderReport();
+        long released = releasedStates();
+        if (released > 0) {
+            report.totalBuilders += (int) Math.min(Integer.MAX_VALUE, released);
+            report.builderActivity.add(String.format(
+                    "%d builder(s) used by one thread each and since collected: not listed", released));
+        }
 
         for (BuilderState state : states()) {
             int mutators = state.mutatingThreads.size();

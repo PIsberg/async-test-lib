@@ -6,7 +6,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 97. Daemon Thread Hygiene Detector
 * **Severity**: `MEDIUM`
-* **Description**: Flags `Thread` instances created by user code without `setDaemon(true)` that are still alive at detector tear-down. A leaked non-daemon thread keeps the JVM from exiting, and the resulting hang is usually blamed on whatever test happens to be running when CI times out rather than on the actual leaking test.
+* **Description**: Flags `Thread` instances created by user code without `setDaemon(true)` that are still alive at detector tear-down. A leaked non-daemon thread keeps the JVM from exiting, and the resulting hang is usually blamed on whatever test happens to be running when CI times out rather than on the actual leaking test. Analysis runs before the test class's `@AfterEach`, so a thread still alive then is judged again once `@AfterEach` has run, after up to 200 ms for it to finish, and reported only if it is still alive: a non-daemon worker of a fixture-owned pool or timer that teardown stops (Jetty's `QueuedThreadPool`, Netty's `HashedWheelTimer`) is not a finding (#1601), as it is not a leak to the Thread Leak Detector (#1576). `AsyncTestRunner.run` has no teardown and judges at analysis.
 * **Buggy Code**:
   ```java
   void startWorker() {
@@ -117,7 +117,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 102. Shared Stateful Crypto Detector
 * **Severity**: `HIGH`
-* **Description**: Detects `Cipher`, `Mac`, and `Signature` instances shared across threads. Unlike `MessageDigest`, these carry mutable per-operation state across an `init → update* → doFinal` sequence; interleaved calls from different threads mix plaintext/ciphertext blocks or fold bytes from both callers into one running digest, silently breaking confidentiality, integrity, or authenticity. With the agent attached the detector needs no recording call: it sees every overload of `update`, `doFinal`, `sign`, `verify` and `updateAAD` on the three types. `init`, `reset`, `wrap` and `unwrap` are not woven, so a shared primitive is reported where it is used, not where it is initialised.
+* **Description**: Detects `Cipher`, `Mac`, and `Signature` instances shared across threads. Unlike `MessageDigest`, these carry mutable per-operation state across an `init → update* → doFinal` sequence; interleaved calls from different threads mix plaintext/ciphertext blocks or fold bytes from both callers into one running digest, silently breaking confidentiality, integrity, or authenticity. With the agent attached the detector needs no recording call: it sees every overload of `update`, `doFinal`, `sign`, `verify` and `updateAAD` on the three types, and since 1.14.4 every `init`, `initSign`, `initVerify`, `Mac.reset`, `Cipher.wrap` and `Cipher.unwrap` too (#1324), so a primitive several threads only re-key, or a `Cipher` used only to wrap keys, is reported. A primitive handed from thread to thread through a pool is not: no two threads hold it at once. The hooks keep none of their arguments.
 * **Buggy Code**:
   ```java
   private final Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

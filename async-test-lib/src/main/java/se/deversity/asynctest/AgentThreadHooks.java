@@ -1,10 +1,12 @@
 package se.deversity.asynctest;
 
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
 
 import org.apiguardian.api.API;
@@ -71,7 +73,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed replaces nothing and runs inside user constructors, so it performs no call and must not throw; interruptSwallowingMethodEntered replaces nothing either, runs on every entry of the method it was inserted into, and must cost one set lookup once a run has seen its locations. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered replaces nothing either, runs on every entry of the method it was inserted into, and must cost one set lookup once a run has seen its locations. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
 public final class AgentThreadHooks {
 
     /** Explicit {@code setDaemon} decisions seen by a woven call site, by thread identity. */
@@ -91,6 +93,23 @@ public final class AgentThreadHooks {
      */
     private static final Map<Thread, Boolean> CONSTRUCTED_IN_WOVEN_CODE =
             Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * The {@code FutureTask} a woven {@code new Thread(task)} on this thread handed over, waiting
+     * for the constructor to finish and {@link #threadConstructed} to pair it with the thread
+     * (#1350).
+     */
+    private static final ThreadLocal<@Nullable Object> PENDING_TARGET = new ThreadLocal<>();
+
+    /**
+     * Each {@code FutureTask} a woven class constructed a thread around, and that thread (#1350).
+     * Weak both ways: the thread holds its task, so a strong value would keep the key alive.
+     */
+    private static final Map<Object, WeakReference<Thread>> TASK_RUNNERS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Whether {@link #TASK_RUNNERS} was ever written, so a get looks nothing up until it was. */
+    private static volatile boolean taskRunnersSeen;
 
     /**
      * Factories a woven {@code factory()} call took from a platform builder, by identity, with the
@@ -174,6 +193,87 @@ public final class AgentThreadHooks {
      */
     public static void threadConstructed(Thread thread) {
         CONSTRUCTED_IN_WOVEN_CODE.put(thread, Thread.currentThread().isDaemon());
+        Object task = PENDING_TARGET.get();
+        if (task != null) {
+            PENDING_TARGET.remove();
+            willRun(task, thread);
+        }
+    }
+
+    /** Notes that {@code thread} will run {@code task} when that is a {@code FutureTask} (#1350). */
+    private static void willRun(@Nullable Object task, Thread thread) {
+        if (task instanceof FutureTask) {
+            TASK_RUNNERS.put(task, new WeakReference<>(thread));
+            taskRunnersSeen = true;
+        }
+    }
+
+    /**
+     * Called by a woven class just before the constructor of a {@code new Thread(task)} or
+     * {@code new Thread(task, name)} runs, with or without a leading {@code ThreadGroup}, or of a
+     * {@code new Thread(group, task, name, stackSize)}, or before a direct subclass's
+     * {@code super(task, ...)} call to one of them, with {@code task} (#1350, #1401). A {@code FutureTask} run
+     * this way is run by {@code Thread.run} inside the JDK, which nothing weaves, so this is the
+     * only place the library can learn which thread will run it. The pairing completes in
+     * {@link #threadConstructed}. Inserted, not substituted, so there is no call to perform; runs
+     * inside user code, so it must not throw.
+     *
+     * @param target the {@code Runnable} the thread is being constructed around
+     * @since 1.14.4
+     */
+    public static void threadTarget(Object target) {
+        // Set or cleared on every call: a construction that threw never reached threadConstructed,
+        // and its task must not be paired with the next thread built here (#1418).
+        if (target instanceof FutureTask) {
+            PENDING_TARGET.set(target);
+        } else {
+            PENDING_TARGET.remove();
+        }
+    }
+
+    /** The {@code inheritThreadLocals} argument set aside by {@link #inheritThreadLocalsParked} (#1442). */
+    private static final ThreadLocal<Boolean> PARKED_INHERIT = new ThreadLocal<>();
+
+    /**
+     * Sets aside the {@code inheritThreadLocals} argument of a
+     * {@code new Thread(group, task, name, stackSize, inheritThreadLocals)}, so the woven code can
+     * reach the task beneath it and hand it to {@link #threadTarget} (#1442). The agent inserts this
+     * and {@link #inheritThreadLocalsUnparked} around that hand-over, on the constructing thread,
+     * with nothing in between that constructs another thread. Inserted, not substituted; runs inside
+     * user code, so it must not throw.
+     *
+     * @param inherit the argument the constructor is about to be called with
+     * @since 1.14.5
+     */
+    public static void inheritThreadLocalsParked(boolean inherit) {
+        PARKED_INHERIT.set(Boolean.valueOf(inherit));
+    }
+
+    /**
+     * {@return the {@code inheritThreadLocals} argument {@link #inheritThreadLocalsParked} set
+     * aside, for the constructor the woven code calls next (#1442)}; {@code true}, the JDK's
+     * default, if none was set aside, which the woven code never lets happen
+     *
+     * @since 1.14.5
+     */
+    public static boolean inheritThreadLocalsUnparked() {
+        Boolean parked = PARKED_INHERIT.get();
+        PARKED_INHERIT.remove();
+        return parked == null || parked;
+    }
+
+    /**
+     * {@return the thread a woven class constructed around {@code task}, or {@code null}}
+     *
+     * <p>A get that observed the task complete waits for this thread to end and joins it, since
+     * nothing runs on it after the task returns (#1350).
+     */
+    static @Nullable Thread runnerOf(Object task) {
+        if (!taskRunnersSeen) {
+            return null;
+        }
+        WeakReference<Thread> runner = TASK_RUNNERS.get(task);
+        return runner == null ? null : runner.get();
     }
 
     /**
@@ -238,6 +338,7 @@ public final class AgentThreadHooks {
      */
     public static Thread threadBuilderUnstarted(Thread.Builder receiver, Runnable task) {
         Thread thread = receiver.unstarted(task);
+        willRun(task, thread);
         if (!thread.isVirtual()) {
             constructedWithDecision(thread, BUILDER_DAEMON.get(receiver));
         }
@@ -275,7 +376,9 @@ public final class AgentThreadHooks {
      * Weaves {@link ThreadFactory#newThread(Runnable)} (#856): a thread from a factory a woven
      * {@code factory()} call took from a platform builder counts as constructed in the woven class
      * that called this, and takes the builder's daemon decision, as a builder's {@code unstarted}
-     * does. Any other factory is only called.
+     * does. Any other factory is only called. A {@code FutureTask} handed to the factory is
+     * recorded as run by the thread it returned, as a {@code new Thread(task)} is, so a woven
+     * {@code get} on it orders the task before the read (#1401).
      *
      * @param receiver the factory the call site invoked
      * @param task     what the thread will run
@@ -283,6 +386,9 @@ public final class AgentThreadHooks {
      */
     public static @Nullable Thread threadFactoryNewThread(ThreadFactory receiver, Runnable task) {
         Thread thread = receiver.newThread(task);
+        if (thread != null) {
+            willRun(task, thread); // the thread a get on the task can join once it is done (#1401)
+        }
         if (thread != null && !thread.isVirtual()) {
             Optional<Boolean> decision = BUILDER_FACTORIES.get(receiver);
             if (decision != null) {
@@ -339,6 +445,7 @@ public final class AgentThreadHooks {
      */
     public static Thread threadStartVirtual(Runnable task) {
         Thread thread = Thread.ofVirtual().unstarted(task);
+        willRun(task, thread);
         forkAndAttribute(thread);
         thread.start();
         return thread;
@@ -451,13 +558,16 @@ public final class AgentThreadHooks {
      * @since 1.13.2
      */
     public static void interruptSwallowingMethodEntered(String locations) {
+        // A run's worker has a slot; a thread a library started for itself has none (#1612).
+        boolean onAWorker = se.deversity.asynctest.diagnostics.WorkerSlot.current()
+                != se.deversity.asynctest.diagnostics.WorkerSlot.NONE;
         InterruptSwallowingDetector swallowing = AsyncTestContext.currentInterruptSwallowingDetector();
         if (swallowing != null) {
-            swallowing.recordSwallowingHandlers(locations, Thread.currentThread());
+            swallowing.recordSwallowingHandlers(locations, Thread.currentThread(), onAWorker);
         }
         InterruptMonitor mishandling = AsyncTestContext.currentInterruptMonitor();
         if (mishandling != null) {
-            mishandling.recordSwallowingHandlers(locations);
+            mishandling.recordSwallowingHandlers(locations, onAWorker);
         }
     }
 }

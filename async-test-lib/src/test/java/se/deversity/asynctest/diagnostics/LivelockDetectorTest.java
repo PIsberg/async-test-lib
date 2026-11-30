@@ -2,8 +2,12 @@ package se.deversity.asynctest.diagnostics;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -268,5 +272,206 @@ public class LivelockDetectorTest {
 
         assertEquals(viaAnalyzeLivelocks.hasIssues(), viaAnalyze.hasIssues());
         assertEquals(viaAnalyzeLivelocks.toString(), viaAnalyze.toString());
+    }
+
+    // ---- A thread in a deadlock cycle is the deadlock's finding, not starvation (#1387) ----
+
+    @Test
+    void aThreadInADeadlockCycleIsLeftToTheDeadlockDetector() throws InterruptedException {
+        DeadlockDetector deadlocks = new DeadlockDetector();
+        Thread[] pair = deadlockedPair("livelock-1387-a");
+        LivelockDetector detector = new LivelockDetector();
+        detector.deferDeadlockedThreadsTo(deadlocks);
+        for (Thread worker : pair) {
+            detector.workerEnteredBody(worker);
+        }
+
+        detector.roundTimedOut();
+
+        assertTrue(detector.analyze().starvedThreads.isEmpty(),
+                "both workers are in a cycle the deadlock detector reports; calling them starved "
+                        + "counts one defect twice and advises a fair lock for a lock-order bug");
+        assertTrue(deadlocks.analyze().hasIssues(), "precondition: the deadlock detector reports the cycle");
+    }
+
+    @Test
+    void withoutADeadlockDetectorTheBlockedWorkersStayStarved() throws InterruptedException {
+        Thread[] pair = deadlockedPair("livelock-1387-b");
+        LivelockDetector detector = new LivelockDetector();
+        for (Thread worker : pair) {
+            detector.workerEnteredBody(worker);
+        }
+
+        detector.roundTimedOut();
+
+        assertEquals(2, detector.analyze().starvedThreads.size(),
+                "with deadlock detection off the starvation entry is the only signal, so it stays");
+    }
+
+    @Test
+    void aBlockedWorkerOutsideAnyCycleIsStillStarved() throws InterruptedException {
+        DeadlockDetector deadlocks = new DeadlockDetector();
+        CountDownLatch never = new CountDownLatch(1);
+        Thread waiter = new Thread(() -> {
+            try {
+                never.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "livelock-1387-waiter");
+        waiter.setDaemon(true);
+        waiter.start();
+        while (waiter.getState() != Thread.State.WAITING) {
+            Thread.sleep(5);
+        }
+        LivelockDetector detector = new LivelockDetector();
+        detector.deferDeadlockedThreadsTo(deadlocks);
+        detector.workerEnteredBody(waiter);
+
+        detector.roundTimedOut();
+
+        assertTrue(detector.analyze().starvedThreads.contains("livelock-1387-waiter"),
+                "a worker waiting on something no other thread will do is not in a lock cycle");
+        never.countDown();
+    }
+
+    /** Two daemon threads deadlocked on two monitors, returned once the JVM reports both. */
+    private static Thread[] deadlockedPair(String prefix) throws InterruptedException {
+        Object a = new Object();
+        Object b = new Object();
+        CountDownLatch bothHold = new CountDownLatch(2);
+        Thread first = new Thread(() -> lockBoth(a, b, bothHold), prefix + "-1");
+        Thread second = new Thread(() -> lockBoth(b, a, bothHold), prefix + "-2");
+        for (Thread t : new Thread[] {first, second}) {
+            t.setDaemon(true);
+            t.start();
+        }
+        ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            long[] ids = mx.findDeadlockedThreads();
+            if (ids != null && Arrays.stream(ids).filter(id -> id == first.threadId()
+                    || id == second.threadId()).count() == 2) {
+                return new Thread[] {first, second};
+            }
+            Thread.sleep(10);
+        }
+        return fail("the pair never deadlocked");
+    }
+
+    private static void lockBoth(Object x, Object y, CountDownLatch bothHold) {
+        synchronized (x) {
+            bothHold.countDown();
+            try {
+                bothHold.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            synchronized (y) {
+                bothHold.countDown();
+            }
+        }
+    }
+
+    // What a body's captureSnapshot() calls count as starvation (#1414): the latest five snapshots
+    // of a worker still in its body, all BLOCKED or WAITING, with CPU time flat across those five.
+    // A worker that has left its body is not sampled at all.
+
+    private static final int SAMPLES = 6;
+
+    @Test
+    void aWorkerThatRanAndThenWaitedThroughTheLastFiveSamplesIsStarved() throws Exception {
+        // CPU time was compared with the thread's first snapshot, not the first of the five, so
+        // the work it did before it started waiting hid a wait that lasted every recent sample.
+        LivelockDetector detector = new LivelockDetector();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch parked = new CountDownLatch(1);
+        Thread waiter = new Thread(() -> {
+            detector.captureSnapshot();
+            burnCpu(TimeUnit.MILLISECONDS.toNanos(200));
+            parked.countDown();
+            awaitQuietly(release);
+        }, "livelock-1414-waiter");
+        detector.workerEnteredBody(waiter);
+        waiter.start();
+        try {
+            assertTrue(parked.await(10, TimeUnit.SECONDS));
+            awaitWaiting(waiter);
+            sampleFromAPeerInItsBody(detector);
+
+            assertTrue(detector.analyze().starvedThreads.contains("livelock-1414-waiter"),
+                    "WAITING with flat CPU time in each of the latest five snapshots is starvation");
+        } finally {
+            release.countDown();
+            waiter.join(TimeUnit.SECONDS.toMillis(10));
+        }
+    }
+
+    @Test
+    void aWorkerThatLeftItsBodyAndIdlesInThePoolIsNotSampled() throws Exception {
+        // A platform worker that finished its body parks in its pool until the next round. A peer
+        // still in its body sampled it there, WAITING with flat CPU, and reported it starved.
+        LivelockDetector detector = new LivelockDetector();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        Thread finished = new Thread(() -> {
+            detector.workerEnteredBody(Thread.currentThread());
+            detector.captureSnapshot();
+            detector.workerLeftBody(Thread.currentThread());
+            done.countDown();
+            awaitQuietly(release);
+        }, "livelock-1414-idle");
+        finished.start();
+        try {
+            assertTrue(done.await(10, TimeUnit.SECONDS));
+            awaitWaiting(finished);
+            sampleFromAPeerInItsBody(detector);
+
+            assertFalse(detector.analyze().starvedThreads.contains("livelock-1414-idle"),
+                    "a worker idle in its pool between bodies is not starved by the code under test");
+        } finally {
+            release.countDown();
+            finished.join(TimeUnit.SECONDS.toMillis(10));
+        }
+    }
+
+    /** A worker in its body taking {@value #SAMPLES} snapshots, as a body that samples its peers does. */
+    private static void sampleFromAPeerInItsBody(LivelockDetector detector) throws InterruptedException {
+        Thread peer = new Thread(() -> {
+            for (int i = 0; i < SAMPLES; i++) {
+                detector.captureSnapshot();
+            }
+        }, "livelock-1414-peer");
+        detector.workerEnteredBody(peer);
+        peer.start();
+        peer.join(TimeUnit.SECONDS.toMillis(10));
+        detector.workerLeftBody(peer);
+    }
+
+    private static void burnCpu(long nanos) {
+        long end = System.nanoTime() + nanos;
+        long sink = 0;
+        while (System.nanoTime() < end) {
+            sink += System.identityHashCode(new Object());
+        }
+        if (sink == 42) {
+            Thread.yield();
+        }
+    }
+
+    private static void awaitWaiting(Thread thread) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (thread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
