@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **clojure-maven-plugin 1.9.3 to 1.9.4 (#1311).** The plugin was held at 1.9.3 because 1.9.4 declares
+  a Maven 3.9.16 prerequisite and the runner image shipped 3.9.15. The pin and its Dependabot ignore
+  are gone; the Clojure Consumer Fixture legs on this change are what show the image now meets it.
+
 - **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
   code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
   probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
