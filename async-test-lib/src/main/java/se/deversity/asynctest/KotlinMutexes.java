@@ -294,10 +294,13 @@ final class KotlinMutexes {
                                              @Nullable Object owner, @Nullable Object continuation,
                                              Binding binding) {
             JobReader jobs = binding.jobs;
-            if (detector == null || continuation == null || jobs == null || binding.holdsLock == null) {
+            // A tryLock in a non-suspend function has no continuation in scope: the step running on
+            // the thread names the coroutine instead, when fields=true marks steps (#1236).
+            Object named = continuation != null ? continuation : AgentCoroutineHooks.runningContinuation();
+            if (detector == null || named == null || jobs == null || binding.holdsLock == null) {
                 return null;
             }
-            List<Object> waiting = jobs.waiting(continuation);
+            List<Object> waiting = jobs.waiting(named);
             if (waiting.isEmpty()) {
                 return null;
             }

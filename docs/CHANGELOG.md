@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Kotlin `Mutex.tryLock` in a non-suspend helper names its coroutine (#1236).** The agent names
+  the coroutine behind a `tryLock` from the continuation of the function the call is written in,
+  and an ordinary function a coroutine calls has none, so `fun takeIfFree(m: Mutex) = m.tryLock()`
+  followed by a relock of the same mutex by that coroutine hung with nothing reported. With
+  `fields=true`, `AgentCoroutineHooks.coroutineStep` (which runs every coroutine step) now also marks
+  the running continuation on the thread, and the `tryLock` and `select` watches fall back on it when
+  the call site has none. `KotlinMutexReentrancyAfterHelperTryLockTest` in
+  `consumer-fixture-langs/kotlin` pins both directions in its `coroutine-fields` execution: the
+  relock after a helper's `tryLock` is reported (silent before), and a lock after the helper's
+  `tryLock` was released is not. Without `fields=true` nothing changes.
+
 - **A parallel pipeline ended by `spliterator()` lends its lambdas the run (#1240).** Its lambdas ran
   on the common pool's workers unattributed, so a race inside them was dropped. The four woven
   `spliterator()` forms now return a spliterator whose `tryAdvance`, `forEachRemaining` and
