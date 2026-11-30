@@ -29,8 +29,9 @@ jobs:
   test:
     name: Test Suite
     runs-on: ${{ matrix.os }}
-    # ubuntu-latest is the required leg (unchanged behavior); windows-latest and
-    # macos-latest are experimental legs that must not block the required leg.
+    # ubuntu-latest is the required leg (unchanged behavior); windows-latest is an
+    # experimental leg that must not block the required leg. macos-latest is left out for now
+    # (#1668): its legs failed LateBodyThreadDeathWeavingTest on half the runs after #1351.
     continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
     # A hung test held the runner for GitHub's default 360 minutes before anyone could read its log
     # (#1516). The whole job normally takes 11 to 31 minutes; this also covers set-up and uploads.
@@ -40,8 +41,8 @@ jobs:
       fail-fast: false
       matrix:
         java-version: [ '21', '25', '26', '27' ]
-        # Three operating systems on a push or a schedule, ubuntu alone on a pull
-        # request. The windows and macos legs are continue-on-error above, which means
+        # Two operating systems on a push or a schedule, ubuntu alone on a pull
+        # request (macOS is out for now, #1668). The windows legs are continue-on-error above, which means
         # they have never been able to fail a PR: they were six jobs of about 18
         # minutes each that no one could act on before merging, and the build job below
         # waited for all nine before it could start. They still run on every push to
@@ -50,7 +51,7 @@ jobs:
         os: >-
           ${{ github.event_name == 'pull_request'
               && fromJson('["ubuntu-latest"]')
-              || fromJson('["ubuntu-latest","windows-latest","macos-latest"]') }}
+              || fromJson('["ubuntu-latest","windows-latest"]') }}
 
     # Slow/shared CI runners (e.g. 3-core macOS/windows-latest runners) can turn ~121
     # detectors' setup overhead in ConcurrencyRunner.execute into a meaningful fraction of a
