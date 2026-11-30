@@ -1217,6 +1217,121 @@ public final class AgentConcurrencyUtilHooks {
         return poll(receiver, true);
     }
 
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, long)}: the task is recorded before the timer can run
+     * it, so the timer thread is attributed to this run while it runs it (#1351).
+     *
+     * @param timer the timer the call site schedules on, which runs the task on its own thread
+     * @param task  the task handed over, recorded by identity before the timer can run it
+     * @param delay the delay in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, false);
+        timer.schedule(task, delay);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, Date)}, as {@link #timerSchedule(java.util.Timer, java.util.TimerTask, long)}.
+     *
+     * @param timer the timer the call site schedules on, which runs the task on its own thread
+     * @param task  the task handed over, recorded by identity before the timer can run it
+     * @param time  when to run it
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date time) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, false);
+        timer.schedule(task, time);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, long, long)}, a periodic task (#1351).
+     *
+     * @param timer  the timer the call site schedules on, which runs the task on its own thread
+     * @param task   the task handed over, recorded by identity before the timer can run it
+     * @param delay  the delay in milliseconds
+     * @param period the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay, long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.schedule(task, delay, period);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, Date, long)}, a periodic task (#1351).
+     *
+     * @param timer     the timer the call site schedules on, which runs the task on its own thread
+     * @param task      the task handed over, recorded by identity before the timer can run it
+     * @param firstTime when to run it first
+     * @param period    the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date firstTime,
+                                     long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.schedule(task, firstTime, period);
+    }
+
+    /**
+     * Weaves {@code Timer.scheduleAtFixedRate(TimerTask, long, long)}, a periodic task (#1351).
+     *
+     * @param timer  the timer the call site schedules on, which runs the task on its own thread
+     * @param task   the task handed over, recorded by identity before the timer can run it
+     * @param delay  the delay in milliseconds
+     * @param period the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task, long delay,
+                                                long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.scheduleAtFixedRate(task, delay, period);
+    }
+
+    /**
+     * Weaves {@code Timer.scheduleAtFixedRate(TimerTask, Date, long)}, a periodic task (#1351).
+     *
+     * @param timer     the timer the call site schedules on, which runs the task on its own thread
+     * @param task      the task handed over, recorded by identity before the timer can run it
+     * @param firstTime when to run it first
+     * @param period    the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task,
+                                                java.util.Date firstTime, long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.scheduleAtFixedRate(task, firstTime, period);
+    }
+
+    /**
+     * Inserted at the entry of a woven {@code TimerTask} subclass's {@code run()} (#1351): on a
+     * timer thread, for a task a woven schedule recorded, attributes the thread to the scheduler's
+     * run until {@link #timerTaskEnded}. Anywhere else it does nothing.
+     *
+     * @param task the task whose {@code run()} began
+     * @since 1.14.5
+     */
+    public static void timerTaskStarting(java.util.TimerTask task) {
+        AgentHandOffHooks.timerTaskStarting(task);
+    }
+
+    /**
+     * Inserted before each return of a woven {@code TimerTask} subclass's {@code run()}, undoing
+     * {@link #timerTaskStarting} (#1351).
+     *
+     * @param task the task whose {@code run()} returned
+     * @since 1.14.5
+     */
+    public static void timerTaskEnded(java.util.TimerTask task) {
+        AgentHandOffHooks.timerTaskEnded(task);
+    }
+
     private static Object poll(BlockingQueue<Object> receiver, boolean unchecked) {
         ControlledSchedule.point();
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();

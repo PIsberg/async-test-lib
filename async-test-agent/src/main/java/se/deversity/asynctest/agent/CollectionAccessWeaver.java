@@ -35,6 +35,8 @@ import java.util.NavigableMap;
 import java.util.NavigableSet;
 import java.util.SortedSet;
 import java.util.Stack;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.Vector;
 import java.util.Queue;
 import java.util.Set;
@@ -948,6 +950,16 @@ final class CollectionAccessWeaver {
                     .whenResultDiscarded("offerResultDiscarded"),
             Entry.call(BlockingQueue.class, "poll", "poll"),
             Entry.call(BlockingQueue.class, "put", "put", Object.class),
+            // A Timer runs its tasks on a thread the JDK starts, so the task is recorded at the
+            // schedule and TimerTaskWeaver's hooks attribute that thread while it runs it (#1351).
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, long.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, Date.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, long.class, long.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, Date.class, long.class),
+            Entry.call(Timer.class, "scheduleAtFixedRate", "timerScheduleAtFixedRate",
+                    TimerTask.class, long.class, long.class),
+            Entry.call(Timer.class, "scheduleAtFixedRate", "timerScheduleAtFixedRate",
+                    TimerTask.class, Date.class, long.class),
             // The timed forms are what production code reaches for, and neither was woven (#434).
             Entry.call(BlockingQueue.class, "offer", "offer",
                     Object.class, long.class, TimeUnit.class)

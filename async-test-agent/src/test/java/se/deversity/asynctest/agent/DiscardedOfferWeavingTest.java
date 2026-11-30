@@ -159,6 +159,33 @@ class DiscardedOfferWeavingTest {
             q.put(e);
         }
 
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, long delay) {
+            t.schedule(task, delay);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, java.util.Date time) {
+            t.schedule(task, time);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, long delay, long period) {
+            t.schedule(task, delay, period);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, java.util.Date first,
+                                         long period) {
+            t.schedule(task, first, period);
+        }
+
+        public static void timerScheduleAtFixedRate(java.util.Timer t, java.util.TimerTask task, long delay,
+                                                    long period) {
+            t.scheduleAtFixedRate(task, delay, period);
+        }
+
+        public static void timerScheduleAtFixedRate(java.util.Timer t, java.util.TimerTask task,
+                                                    java.util.Date first, long period) {
+            t.scheduleAtFixedRate(task, first, period);
+        }
+
         public static boolean offer(BlockingQueue<Object> q, Object e, long timeout, TimeUnit unit)
                 throws InterruptedException {
             OFFERS.incrementAndGet();

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `java.util.Timer` task's accesses are attributed to the run that scheduled it (#1351).** A
+  timer runs its tasks on a thread the JDK starts in the `Timer` constructor, which no woven call
+  hands a task to, so the thread's accesses were dropped and shared state a timer task updates
+  with no lock drew no finding (two misses in the probe batch of #1348). A task cannot be wrapped
+  the way an executor's is, so the six woven `Timer.schedule` and `scheduleAtFixedRate` forms
+  record the task with the scheduler's clock and a task token, and a new `TimerTaskWeaver`
+  brackets the `run()` of each woven `TimerTask` subclass with `timerTaskStarting` and
+  `timerTaskEnded`: on a timer thread, for a recorded task, the thread receives the scheduler's
+  clock and is attributed to its run until the task returns; a periodic task publishes a fresh
+  token for its next run. A `run()` called anywhere else changes nothing. A task class outside
+  `includes=` is not woven and stays unattributed. `TimerTaskWeavingEndToEndTest` pins both
+  directions (one worker and a timer task bumping a counter: reported unguarded, silent under one
+  lock), `TimerTaskHooksTest` the hooks, `TimerTaskWeaverTest` the woven shape.
+
 - **A check, then a `poll()` used without a null test, is reported like a check then `remove()`
   (#1278).** `if (!queue.isEmpty()) queue.poll().run();` relies on the check as `remove()` does:
   when another consumer takes between the two, it uses a job its check never saw, or dereferences
