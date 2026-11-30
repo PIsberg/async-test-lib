@@ -60,7 +60,20 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
+      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
+      # Shared with the Dependabot regeneration, which runs the same clean test-compile. The library is never cached.
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-guardrails-
 
       # The regeneration, the path list and the diff live in one script that the local
       # pre-commit hook runs too, so the two cannot disagree on which files count (#869).
@@ -140,7 +153,20 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
+      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
+      # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). The library is never cached.
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: maven-${{ runner.os }}-diagrams-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-diagrams-
 
       - name: Snapshot the committed diagrams' structure
         run: sh tools/diagram-structure.sh docs/diagrams/codekarta > "$RUNNER_TEMP/diagram-structure-committed.txt"
