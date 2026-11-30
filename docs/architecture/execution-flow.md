@@ -94,7 +94,8 @@ the runner throws a timeout error enriched with `DeadlockDetector.printThreadDum
 nothing else installs contexts. `uninstall()` is idempotent (extra uninstalls are safe no-ops) and
 the runner relies on that in its outermost `finally`. A leaked ThreadLocal propagates stale detector
 state across invocations, causing false positives or missed detections. `@BeforeEachInvocation` /
-`@AfterEachInvocation` hooks are discovered once per test and invoked around every round.
+`@AfterEachInvocation` hooks are discovered once per test and invoked around every round; a round's
+after-hooks run even when its before-hook threw, which fails the round before any worker starts (#1477).
 
 **Threads the body starts (#1253).** `install` also marks the worker in an inheritable
 thread-local, `BodyThreadFailures`, so every thread a worker constructs belongs to the run, with or
@@ -105,12 +106,19 @@ the last run out restores the handler the first one found, unless something repl
 The handler hands a death to the dying thread's run and then to the default it found, or prints it
 as `ThreadGroup` would, so it never swallows one. An `AssertionError` is queued on the context and
 taken after each round's latch, failing that round, and once more after the last round, before
-analysis; anything else feeds `UncaughtExceptionHandlerDetector`. A run whose analysis has started
+analysis; anything else feeds `UncaughtExceptionHandlerDetector`. With the agent, that last take
+first joins the threads the run started through a woven `Thread.start` and left running, for at
+most 100 ms in all, so one that fails just after the last round still fails the run (#1379); a run
+whose body joins its threads, or starts none, waits for nothing. A run whose analysis has started
 takes nothing. With the agent, a thread a worker starts through a woven `Thread.start` belongs to
 its run through `agentContext()`, including one constructed under a run whose analysis has
 started, and a pool thread killed by a task handed over through a woven
 `execute` belongs to the run that handed the task over: the hand-off wrapper marks the pool thread
-with that run and the throwable, matched by identity when the thread dies.
+with that run and the throwable, matched by identity when the thread dies. Without the agent nothing
+records the hand-off, so a pool thread kept in a static stays with the run whose worker built it,
+and a later run's task that kills it is attributed to that earlier run and dropped. Guessing the
+run in progress instead would blame a test running in parallel; attaching the agent, the default,
+is the supported answer (#1378).
 
 **Replay seeds.** Failures print a `replaySeed` that reproduces the failing round's randomness when
 pasted into `@AsyncTest(replaySeed = N)`. The default `0` draws a fresh seed per round; a non-zero
@@ -133,3 +141,10 @@ rounds run on platform workers: on JDK 21 a virtual worker parked by the schedul
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
 `failOn` gate runs only on the success path — see
 [configuration-resolution.md](configuration-resolution.md).
+
+**Failed assumptions.** A round whose every failure is a `TestAbortedException`, from a JUnit
+`Assumptions.assume*` call in the body or in a `@BeforeEachInvocation` or `@AfterEachInvocation`
+hook, ends the run with that exception, unwrapped, so JUnit reports the test as aborted (skipped), as
+for a `@Test` (#1578). Nothing failed, so no replay seed is printed and no listener hears
+`onTestFailed`; what earlier rounds found is still printed, report-only. A round that mixes an
+abort with any other failure stays a failure. `AsyncTestRunner.run` throws the same abort.

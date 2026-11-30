@@ -2,6 +2,7 @@ package se.deversity.asynctest;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -190,6 +191,91 @@ class AgentHappensBeforeFeedTest {
         return detector.analyzeRaceConditions().hasIssues();
     }
 
+    /**
+     * One thread builds a box, writes it and stores it under {@code "k"} with {@code store}; when it
+     * has ended, a second runs a woven {@code computeIfPresent} on the key whose function reads and
+     * writes the value it is handed, inside the call (#1540).
+     */
+    private static boolean remappingReadReported(Map<Object, Object> map, Consumer<Box> store)
+            throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Thread producer = new Thread(() -> {
+            Box box = new Box();
+            box.value = 1;
+            detector.recordFieldWrite(box, "value");
+            store.accept(box);
+        });
+        producer.start();
+        producer.join();
+        Thread consumer = new Thread(() -> AgentCollectionHooks.mapComputeIfPresent(map, "k", (k, old) -> {
+            Box handed = (Box) old;
+            detector.recordFieldRead(handed, "value");
+            handed.value++;
+            detector.recordFieldWrite(handed, "value");
+            return old;
+        }));
+        consumer.start();
+        consumer.join();
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    /** A map whose compute family is not ConcurrentHashMap's atomic one, so its slots order nothing. */
+    static final class OverridingComputeMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Object computeIfPresent(Object key,
+                java.util.function.BiFunction<? super Object, ? super Object, ?> remapping) {
+            Object old = get(key);
+            Object updated = old == null ? null : remapping.apply(key, old);
+            if (updated != null) {
+                put(key, updated);
+            }
+            return updated;
+        }
+    }
+
+    @Test
+    @DisplayName("a remapping function reads the value it is handed after the store through its slot (#1540)")
+    void wovenRemappingFunctionIsOrderedAfterTheSlotsStore() throws InterruptedException {
+        ConcurrentHashMap<Object, Object> put = new ConcurrentHashMap<>();
+        assertFalse(remappingReadReported(put, b -> AgentCollectionHooks.mapPut(put, "k", b)), "put");
+        ConcurrentHashMap<Object, Object> absent = new ConcurrentHashMap<>();
+        assertFalse(remappingReadReported(absent, b -> AgentCollectionHooks.mapPutIfAbsent(absent, "k", b)),
+                "putIfAbsent");
+        ConcurrentHashMap<Object, Object> merged = new ConcurrentHashMap<>();
+        assertFalse(remappingReadReported(merged, b -> AgentCollectionHooks.mapMerge(merged, "k", b, (o, n) -> o)),
+                "merge of an absent key");
+        ConcurrentHashMap<Object, Object> computed = new ConcurrentHashMap<>();
+        assertFalse(remappingReadReported(computed, b -> AgentCollectionHooks.mapCompute(computed, "k", (k, v) -> b)),
+                "compute");
+        ConcurrentHashMap<Object, Object> ifAbsent = new ConcurrentHashMap<>();
+        assertFalse(remappingReadReported(ifAbsent, b -> AgentCollectionHooks.mapComputeIfAbsent(ifAbsent, "k", k -> b)),
+                "computeIfAbsent");
+    }
+
+    @Test
+    @DisplayName("a slot orders only its own key's stores, on maps whose updates are atomic (#1540)")
+    void aSlotOrdersOnlyItsOwnKey() throws InterruptedException {
+        // The value went in under "a" through the hook and under "k" unwoven: the function on "k"
+        // acquires k's slot, which nothing released, so the read stays a race (#1499).
+        ConcurrentHashMap<Object, Object> twoKeys = new ConcurrentHashMap<>();
+        assertTrue(remappingReadReported(twoKeys, b -> {
+            AgentCollectionHooks.mapPut(twoKeys, "a", b);
+            twoKeys.put("k", b);
+        }), "a store under another key orders nothing for this one");
+        OverridingComputeMap overriding = new OverridingComputeMap();
+        assertTrue(remappingReadReported(overriding, b -> AgentCollectionHooks.mapPut(overriding, "k", b)),
+                "an overriding subclass runs the function outside the map's lock, so it gets no slot");
+        // The box is in the map already; the producer's putIfAbsent of another one is refused and
+        // stores nothing, so the slot release it made must not survive.
+        ConcurrentHashMap<Object, Object> refused = new ConcurrentHashMap<>();
+        assertTrue(remappingReadReported(refused, b -> {
+            refused.put("k", b);
+            AgentCollectionHooks.mapPutIfAbsent(refused, "k", new Box());
+        }), "a refused putIfAbsent stored nothing through the slot");
+    }
+
     /** The last element a for-each over {@code iterable} sees, through the woven call or the plain one. */
     private static Object lastOf(Iterable<Object> iterable, boolean woven) {
         Iterator<Object> each = woven ? AgentCollectionHooks.iterableIterator(iterable) : iterable.iterator();
@@ -318,6 +404,62 @@ class AgentHappensBeforeFeedTest {
                 "the consumer read the constant out of a map the producer never touched, so nothing "
                         + "orders the producer's write before it; a key release on the producer's put "
                         + "would hide that race");
+    }
+
+    @Test
+    @DisplayName("the rest of ConcurrentHashMap's bulk reads receive what they return (#1375)")
+    @SuppressWarnings("unchecked")
+    void wovenBulkReadsReceiveWhatTheyReturn() throws InterruptedException {
+        ConcurrentHashMap<Object, Object> values = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(values, "k", b),
+                () -> AgentCollectionHooks.concurrentMapSearchValues(values, 1L, v -> v)), "put then searchValues");
+        ConcurrentHashMap<Object, Object> keys = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(keys, b, Boolean.TRUE),
+                () -> AgentCollectionHooks.concurrentMapSearchKeys(keys, 1L, k -> k)), "put then searchKeys");
+        ConcurrentHashMap<Object, Object> entries = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(entries, "k", b),
+                () -> AgentCollectionHooks.concurrentMapSearchEntries(entries, 1L,
+                        e -> ((java.util.Map.Entry<Object, Object>) e).getValue())), "put then searchEntries");
+        ConcurrentHashMap<Object, Object> reduced = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(reduced, "k", b),
+                () -> AgentCollectionHooks.concurrentMapReduce(reduced, 1L, (k, v) -> v, (a, c) -> a)),
+                "put then reduce");
+        ConcurrentHashMap<Object, Object> reducedKeys = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(reducedKeys, b, Boolean.TRUE),
+                () -> AgentCollectionHooks.concurrentMapReduceKeys(reducedKeys, 1L, (a, c) -> a)), "put then reduceKeys");
+        ConcurrentHashMap<Object, Object> transformedKeys = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(transformedKeys, b, Boolean.TRUE),
+                () -> AgentCollectionHooks.concurrentMapReduceKeys(transformedKeys, 1L, k -> k, (a, c) -> a)),
+                "put then reduceKeys with a transformer");
+        ConcurrentHashMap<Object, Object> reducedEntries = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(reducedEntries, "k", b),
+                () -> ((java.util.Map.Entry<Object, Object>) AgentCollectionHooks.concurrentMapReduceEntries(
+                        reducedEntries, 1L, (a, c) -> a)).getValue()), "put then reduceEntries");
+        ConcurrentHashMap<Object, Object> transformedEntries = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(transformedEntries, "k", b),
+                () -> AgentCollectionHooks.concurrentMapReduceEntries(transformedEntries, 1L,
+                        e -> ((java.util.Map.Entry<Object, Object>) e).getValue(), (a, c) -> a)),
+                "put then reduceEntries with a transformer");
+        ConcurrentHashMap<Object, Object> unwoven = new ConcurrentHashMap<>();
+        assertTrue(containerHandOffReported(b -> AgentCollectionHooks.mapPut(unwoven, "k", b),
+                () -> unwoven.searchValues(1L, v -> v)), "the unwoven searchValues received nothing");
+    }
+
+    @Test
+    @DisplayName("a value read inside a threshold forEach's action is received (#1375)")
+    void wovenThresholdForEachReceivesWhatTheActionReads() throws InterruptedException {
+        ConcurrentHashMap<Object, Object> walked = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(walked, "k", b), () -> {
+            AtomicReference<Object> seen = new AtomicReference<>();
+            AgentConcurrencyUtilHooks.concurrentMapForEach(walked, 1L, (k, v) -> seen.set(v));
+            return seen.get();
+        }), "put then forEach(1, action)");
+        ConcurrentHashMap<Object, Object> values = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(values, "k", b), () -> {
+            AtomicReference<Object> seen = new AtomicReference<>();
+            AgentConcurrencyUtilHooks.concurrentMapForEachValue(values, 1L, seen::set);
+            return seen.get();
+        }), "put then forEachValue(1, action)");
     }
 
     @Test
@@ -780,6 +922,65 @@ class AgentHappensBeforeFeedTest {
         assertTrue(directRunReported(true, false), "an unwoven get acquired nothing");
     }
 
+    /** {@return a task whose callable writes a new box's value, recorded, and returns the box} */
+    private static FutureTask<Object> boxWritingTask(RaceConditionDetector detector) {
+        return new FutureTask<>(() -> {
+            Box box = new Box();
+            box.value = 1;
+            detector.recordFieldWrite(box, "value");
+            return box;
+        });
+    }
+
+    /**
+     * The test thread hands a {@code FutureTask} to {@code new Thread(task)}, starts it, gets the
+     * result and reads what the callable wrote (#1350). {@code targetSeen} is whether the woven
+     * constructor handed the task over, as the weaver does from a woven class.
+     */
+    private static boolean threadRunTaskReported(boolean targetSeen) throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        FutureTask<Object> task = boxWritingTask(detector);
+        if (targetSeen) {
+            AgentThreadHooks.threadTarget(task);
+        }
+        Thread runner = new Thread(task);
+        AgentThreadHooks.threadConstructed(runner);
+        AgentThreadHooks.threadStart(runner);
+        Box got = (Box) AgentConcurrencyUtilHooks.get(task);
+        detector.recordFieldRead(got, "value");
+        runner.join();
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a FutureTask run by a woven Thread.Builder start or startVirtualThread orders its callable before a get (#1350)")
+    void aFutureTaskRunByABuiltThreadPublishes() throws Exception {
+        for (int how = 0; how < 3; how++) {
+            RaceConditionDetector detector = new RaceConditionDetector();
+            FutureTask<Object> task = boxWritingTask(detector);
+            Thread runner = switch (how) {
+                case 0 -> AgentThreadHooks.threadBuilderStart(Thread.ofPlatform(), task);
+                case 1 -> AgentThreadHooks.threadBuilderStart(Thread.ofVirtual(), task);
+                default -> AgentThreadHooks.threadStartVirtual(task);
+            };
+            Box got = (Box) AgentConcurrencyUtilHooks.get(task);
+            detector.recordFieldRead(got, "value");
+            runner.join();
+            assertFalse(detector.analyzeRaceConditions().hasIssues(),
+                    "start " + how + ": the woven start was handed the task, so its thread is known");
+        }
+    }
+
+    @Test
+    @DisplayName("a FutureTask run by new Thread(task) orders its callable before a get (#1350)")
+    void aFutureTaskRunByItsOwnThreadPublishes() throws Exception {
+        assertFalse(threadRunTaskReported(true),
+                "get returned after the task completed on the thread constructed around it, so "
+                        + "everything the callable did happens before the read");
+        assertTrue(threadRunTaskReported(false),
+                "without the constructor handing the task over, nothing knows which thread ran it");
+    }
+
     /**
      * One thread writes a field and then stores into a primitive atomic, another reads the atomic
      * and then the field (#1315). {@code store} and {@code load} are the woven or the unwoven call.
@@ -802,6 +1003,70 @@ class AgentHappensBeforeFeedTest {
         reader.start();
         reader.join();
         return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a lost attempt of an atomic update withdraws the release it made (#1316)")
+    void aLostAttemptWithdrawsItsRelease() throws InterruptedException {
+        assertTrue(lostAttemptReported(true),
+                "the updater's first attempt lost the swap to another thread's store of the same "
+                        + "value, so a get that saw that value must not be ordered after the updater");
+        assertFalse(lostAttemptReported(false),
+                "the updater's attempt stored the value the get saw, so its release orders the read");
+    }
+
+    /**
+     * A thread writes the box and runs a woven {@code getAndUpdate} on a count holding 0. With
+     * {@code lost}, the first time the function runs another thread stores 1 through a woven
+     * {@code set}, so the attempt to store the function's 1 releases it and then loses the swap;
+     * the second time, with the count holding the other thread's 1, a reader gets the count and
+     * reads the box. Without {@code lost} the attempt stores 1 itself and the reader runs after
+     * it. Nothing else orders the reader after the box's write (#1316).
+     */
+    private static boolean lostAttemptReported(boolean lost) throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        AtomicInteger count = new AtomicInteger();
+        AtomicReference<String> setUpWrong = new AtomicReference<>();
+        Runnable read = () -> onItsOwnThread(() -> {
+            if (TelemetryRegistry.getAtomicInteger(count) != 1) {
+                setUpWrong.set("the reader did not see 1");
+            }
+            detector.recordFieldRead(box, "value");
+        });
+        AtomicInteger calls = new AtomicInteger();
+        Thread updater = new Thread(() -> {
+            box.value = 1;
+            detector.recordFieldWrite(box, "value");
+            TelemetryRegistry.getAndUpdateAtomicInteger(count, c -> {
+                int call = calls.incrementAndGet();
+                if (lost && call == 1) {
+                    onItsOwnThread(() -> TelemetryRegistry.setAtomicInteger(count, 1));
+                } else if (lost && call == 2) {
+                    read.run();
+                }
+                return c == 0 ? 1 : c + 10;
+            });
+            if (!lost) {
+                read.run();
+            }
+        });
+        updater.start();
+        updater.join();
+        assertNull(setUpWrong.get());
+        assertEquals(lost ? 2 : 1, calls.get(), "the update did not take the intended attempts");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    /** Runs {@code body} on a new, unwoven thread and waits for it: the start orders nothing. */
+    private static void onItsOwnThread(Runnable body) {
+        Thread thread = new Thread(body);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
@@ -1356,6 +1621,112 @@ class AgentHappensBeforeFeedTest {
                         + "consumer through nothing: the addAll must not have released it");
         assertFalse(batchElementReported(true),
                 "the queue took the first box and the consumer took it out: the hand-off orders them");
+    }
+
+    @Test
+    @DisplayName("an addAll that adds nothing to a set publishes none of its elements (#1425)")
+    void aSetAddAllThatAddsNothingPublishesNothing() throws InterruptedException {
+        assertTrue(setBatchElementReported(true, 0),
+                "the set already held an equal first tag, so the producer's write of this one "
+                        + "reached the consumer through nothing: the addAll must not have released it");
+        assertTrue(setBatchElementReported(true, 1),
+                "the set already held an equal second tag, so the addAll must not have released it");
+    }
+
+    @Test
+    @DisplayName("an addAll into a set that throws part way publishes only what went in (#1425)")
+    void aSetAddAllThatThrowsPartWayPublishesOnlyWhatWentIn() throws InterruptedException {
+        assertTrue(setBatchElementReported(false, 1),
+                "the addAll threw before the second tag went in, so the producer's write of it "
+                        + "reached the consumer through nothing: its release must be withdrawn");
+        assertFalse(setBatchElementReported(false, 0),
+                "the first tag went in before the throw, so its release stays and orders the read");
+    }
+
+    /** An element whose equality is its id, so a set can hold an equal one that is another object. */
+    static final class Tag {
+        final int id;
+        int value;
+
+        Tag(int id) {
+            this.id = id;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Tag tag && tag.id == id;
+        }
+
+        @Override
+        public int hashCode() {
+            return id;
+        }
+    }
+
+    /**
+     * A producer writes two tags and adds both to a concurrent set through the woven {@code addAll}.
+     * With {@code alreadyHeld} the set holds an equal tag for each, so the call adds nothing and
+     * returns {@code false}; otherwise a {@code null} between the two makes it throw after the
+     * first went in. The consumer reads tag {@code read} through a concurrent map the main thread
+     * published it through before either thread ran, which orders nothing between the two of
+     * them, so only a release the {@code addAll} left in place can order the read (#1425).
+     */
+    private static boolean setBatchElementReported(boolean alreadyHeld, int read)
+            throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Set<Object> set = ConcurrentHashMap.newKeySet();
+        Tag[] tags = {new Tag(1), new Tag(2)};
+        List<Object> batch;
+        if (alreadyHeld) {
+            set.add(new Tag(1));
+            set.add(new Tag(2));
+            batch = List.of(tags[0], tags[1]);
+        } else {
+            batch = Arrays.asList(tags[0], null, tags[1]);
+        }
+        Map<Object, Object> registry = new ConcurrentHashMap<>();
+        AgentCollectionHooks.mapPut(registry, "tag", tags[read]);
+        CountDownLatch handed = new CountDownLatch(1);
+        AtomicReference<String> setUpWrong = new AtomicReference<>();
+        Thread producer = new Thread(() -> {
+            for (Tag tag : tags) {
+                tag.value = 1;
+                detector.recordFieldWrite(tag, "value");
+            }
+            try {
+                if (AgentCollectionHooks.collectionAddAll(set, batch) || !alreadyHeld) {
+                    setUpWrong.set("the addAll changed the set or did not throw");
+                }
+            } catch (NullPointerException partWay) {
+                if (alreadyHeld || !set.contains(tags[0]) || set.contains(tags[1])) {
+                    setUpWrong.set("the addAll did not stop between the two tags");
+                }
+            }
+            handed.countDown(); // unwoven, so it orders nothing as far as the model knows
+        });
+        Thread consumer = new Thread(() -> {
+            Object received;
+            try {
+                handed.await();
+                received = AgentCollectionHooks.mapGet(registry, "tag");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            Tag tag = tags[read];
+            if (received != tag) {
+                setUpWrong.set("the consumer did not receive the tag it reads");
+            }
+            detector.recordFieldRead(tag, "value");
+            tag.value++;
+            detector.recordFieldWrite(tag, "value");
+        });
+        producer.start();
+        consumer.start();
+        producer.join();
+        consumer.join();
+        assertNull(setUpWrong.get());
+        return detector.analyzeRaceConditions().hasIssues();
     }
 
     @Test

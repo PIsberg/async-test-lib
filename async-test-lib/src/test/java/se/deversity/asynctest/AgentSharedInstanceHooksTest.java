@@ -307,6 +307,159 @@ class AgentSharedInstanceHooksTest {
                 "one StringBuilder per thread, through the same hooks, is correct code");
     }
 
+    @Test
+    @DisplayName("a StringJoiner two threads add to through the hooks is reported; one each is not (#1309)")
+    void stringJoiner() {
+        AsyncTestContext shared = newContext();
+        java.util.StringJoiner one = new java.util.StringJoiner(",");
+        onTwoThreads(shared, true, () -> joinEverything(one));
+        assertTrue(with(shared, () -> AsyncTestContext.stringBuilderDetector().analyze().hasIssues()),
+                "one StringJoiner added to by two threads through the hooks must be reported, as a "
+                        + "StringBuilder is: add appends to an internal array with no lock");
+
+        AsyncTestContext confined = newContext();
+        onTwoThreads(confined, false, () -> {
+            java.util.StringJoiner mine = new java.util.StringJoiner(",");
+            assertEquals("a,b,c", joinEverything(mine), "every hook delegated");
+        });
+        assertFalse(with(confined, () -> AsyncTestContext.stringBuilderDetector().analyze().hasIssues()),
+                "one StringJoiner per thread, through the same hooks, is correct code");
+    }
+
+    @Test
+    @DisplayName("a StringTokenizer or BreakIterator two threads drive through the hooks is reported; one each is not (#1322)")
+    void tokenizersAndBreakIterators() {
+        AsyncTestContext shared = newContext();
+        java.util.StringTokenizer tokens = new java.util.StringTokenizer("a b c d e f g h");
+        java.text.BreakIterator words = java.text.BreakIterator.getWordInstance(java.util.Locale.ROOT);
+        onTwoThreads(shared, true, () -> {
+            tokenizeEverything(tokens);
+            breakEverything(words);
+        });
+        assertTrue(with(shared, () -> AsyncTestContext.sharedIteratorDetector().analyze().hasIssues()),
+                "one tokenizer and one break iterator driven by two threads hold one cursor between them");
+
+        AsyncTestContext confined = newContext();
+        onTwoThreads(confined, false, () -> {
+            assertEquals(3, tokenizeEverything(new java.util.StringTokenizer("a b c d e f g h")),
+                    "every tokenizer hook delegated");
+            assertEquals("one two", breakEverything(java.text.BreakIterator.getWordInstance(java.util.Locale.ROOT)),
+                    "every break iterator hook delegated");
+        });
+        assertFalse(with(confined, () -> AsyncTestContext.sharedIteratorDetector().analyze().hasIssues()),
+                "one tokenizer and one break iterator per thread, through the same hooks, is correct code");
+    }
+
+    @Test
+    @DisplayName("an Iterator two threads drive through the hooks is reported; one each is not (#1309)")
+    void iterators() {
+        AsyncTestContext shared = newContext();
+        java.util.Iterator<Integer> one = new java.util.ArrayList<>(java.util.Collections.nCopies(64, 1)).iterator();
+        // Steps only: two threads racing remove() as well can leave the cursor equal to the
+        // shrunken size, and a hasNext that answers false is deliberately not recorded, so one
+        // thread recorded nothing on a loaded runner (JDK 26 leg of #1475).
+        onTwoThreads(shared, true, () -> {
+            for (int step = 0; step < 4; step++) {
+                if (AgentSharedInstanceHooks.iteratorHasNext(one)) {
+                    AgentSharedInstanceHooks.iteratorNext(one);
+                }
+            }
+        });
+        assertTrue(with(shared, () -> AsyncTestContext.sharedIteratorDetector().analyze().hasIssues()),
+                "one iterator driven by two threads holds one cursor between them");
+
+        AsyncTestContext confined = newContext();
+        onTwoThreads(confined, false, () -> assertEquals(62, iterateEverything(
+                        new java.util.ArrayList<>(java.util.Collections.nCopies(64, 1)).iterator()),
+                "every iterator hook delegated: two elements taken, one of them removed"));
+        assertFalse(with(confined, () -> AsyncTestContext.sharedIteratorDetector().analyze().hasIssues()),
+                "one iterator per thread, through the same hooks, is correct code");
+    }
+
+    @Test
+    @DisplayName("one empty iterator every thread asks hasNext of is not reported: it has no cursor (#1309)")
+    void aSharedEmptyIteratorIsNoFinding() {
+        AsyncTestContext shared = newContext();
+        java.util.Iterator<Object> empty = java.util.Collections.emptyIterator();
+        onTwoThreads(shared, false, () -> assertFalse(AgentSharedInstanceHooks.iteratorHasNext(empty)));
+        assertFalse(with(shared, () -> AsyncTestContext.sharedIteratorDetector().analyze().hasIssues()),
+                "Collections.emptyIterator() is one stateless instance for every caller, as Jackson's and"
+                        + " Guava's empty iterators are");
+    }
+
+    /** Every Iterator hook once, on {@code values}; returns how many elements were left to take. */
+    private static int iterateEverything(java.util.Iterator<Integer> values) {
+        quietly(() -> {
+            if (AgentSharedInstanceHooks.iteratorHasNext(values)) {
+                AgentSharedInstanceHooks.iteratorNext(values);
+                AgentSharedInstanceHooks.iteratorRemove(values);
+            }
+            if (AgentSharedInstanceHooks.iteratorHasNext(values)) {
+                AgentSharedInstanceHooks.iteratorNext(values);
+            }
+        });
+        int left = 0;
+        while (values.hasNext()) {
+            values.next();
+            left++;
+        }
+        return left;
+    }
+
+    /** Every StringTokenizer hook once, on {@code tokens}; returns how many tokens were left. */
+    private static int tokenizeEverything(java.util.StringTokenizer tokens) {
+        if (AgentSharedInstanceHooks.tokenizerHasMoreTokens(tokens)) {
+            AgentSharedInstanceHooks.tokenizerNextToken(tokens);
+        }
+        if (AgentSharedInstanceHooks.tokenizerHasMoreElements(tokens)) {
+            AgentSharedInstanceHooks.tokenizerNextElement(tokens);
+        }
+        if (AgentSharedInstanceHooks.tokenizerHasMoreTokens(tokens)) {
+            AgentSharedInstanceHooks.tokenizerNextToken(tokens, " ");
+        }
+        quietly(() -> {
+            if (AgentSharedInstanceHooks.tokenizerCountTokens(tokens) > 4) {
+                AgentSharedInstanceHooks.tokenizerNextToken(tokens);
+                AgentSharedInstanceHooks.tokenizerNextToken(tokens);
+            }
+        });
+        return AgentSharedInstanceHooks.tokenizerCountTokens(tokens);
+    }
+
+    /** Every BreakIterator hook once, on {@code words}; returns the text it was set to. */
+    private static String breakEverything(java.text.BreakIterator words) {
+        AgentSharedInstanceHooks.breakSetText(words, new java.text.StringCharacterIterator("x y"));
+        AgentSharedInstanceHooks.breakSetText(words, "one two");
+        quietly(() -> {
+            AgentSharedInstanceHooks.breakFirst(words);
+            AgentSharedInstanceHooks.breakNext(words);
+            AgentSharedInstanceHooks.breakNext(words, 1);
+            AgentSharedInstanceHooks.breakPrevious(words);
+            AgentSharedInstanceHooks.breakLast(words);
+            AgentSharedInstanceHooks.breakFollowing(words, 1);
+            AgentSharedInstanceHooks.breakPreceding(words, 2);
+            AgentSharedInstanceHooks.breakCurrent(words);
+            AgentSharedInstanceHooks.breakIsBoundary(words, 3);
+        });
+        java.text.CharacterIterator text = AgentSharedInstanceHooks.breakGetText(words);
+        StringBuilder read = new StringBuilder();
+        for (char c = text.first(); c != java.text.CharacterIterator.DONE; c = text.next()) {
+            read.append(c);
+        }
+        return read.toString();
+    }
+
+    /** Every StringJoiner hook once, on {@code joiner}; returns what toString returned. */
+    private static String joinEverything(java.util.StringJoiner joiner) {
+        java.util.StringJoiner other = new java.util.StringJoiner(",").add("c");
+        assertSame(joiner, AgentSharedInstanceHooks.joinerSetEmptyValue(joiner, "none"), "returns the receiver");
+        assertSame(joiner, AgentSharedInstanceHooks.joinerAdd(joiner, "a"), "returns the receiver");
+        AgentSharedInstanceHooks.joinerAdd(joiner, "b");
+        assertSame(joiner, AgentSharedInstanceHooks.joinerMerge(joiner, other), "returns the receiver");
+        assertTrue(AgentSharedInstanceHooks.joinerLength(joiner) > 0, "length delegated");
+        return AgentSharedInstanceHooks.joinerToString(joiner);
+    }
+
     /** Every append hook once, on {@code sb}; returns the last hook's result. */
     private static StringBuilder appendEverything(StringBuilder sb) {
         AgentSharedInstanceHooks.append(sb, "s");
@@ -502,7 +655,7 @@ class AgentSharedInstanceHooksTest {
                 .filter(m -> Modifier.isStatic(m.getModifiers()))
                 .filter(m -> m.getDeclaringClass() == AgentSharedInstanceHooks.class)
                 .count();
-        assertEquals(145, hooks,
+        assertEquals(188, hooks,
                 "the shared-instance hooks and the calls in this class are one list, written by "
                         + "hand because each family needs its own receiver and arguments. If this "
                         + "count moved, the new hook belongs in the family test above, or it is "

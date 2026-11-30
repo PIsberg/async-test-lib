@@ -131,6 +131,19 @@ public final class AgentCollectionHooks {
         if (receiver == null) {
             return;
         }
+        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+            // Which threads use a wrapper, or the map its views lock, decides whether an
+            // iteration of it without the lock had anyone to race with (#1608).
+            SynchronizedCollectionIterationDetector iterations =
+                    AsyncTestContext.currentSynchronizedCollectionIterationDetector();
+            if (iterations != null) {
+                iterations.agentTouched(receiver);
+            }
+            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
+            if (synchronizedWrapper(receiver)) {
+                SharedCollectionDetector.wrapperCallStarting(receiver);
+            }
+        }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
         // its implementor has to keep, wherever it lives: Guava's cache implements ConcurrentMap
         // and guards itself with striped locks, so an Eraser intersection over the whole structure
@@ -562,6 +575,8 @@ public final class AgentCollectionHooks {
         // The key first: retract withdraws only this thread's last release, which must be the
         // value's. A refused key's release stays, and orders nothing it should not: the map holds
         // either an equal object this call never touched or this same one, published by its put.
+        // The slot first of all: a refused key stored nothing, so its slot release is withdrawn.
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
         boolean published = publishing(receiver, value);
         boolean stored = false;
@@ -570,6 +585,9 @@ public final class AgentCollectionHooks {
             stored = present == null;
             return received(receiver, present);
         } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
             if (published && !stored) {
                 HappensBefore.retract(value);
             }
@@ -913,6 +931,158 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * Weaves {@code ConcurrentHashMap.searchValues(long, Function)}: what the search returns, most
+     * often one of the values, is received by the caller, as {@link #concurrentMapSearch} (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the search across the pool
+     * @param searchFunction       the function that returns non-null for a match
+     * @return the first non-null result, or null
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapSearchValues(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - searchValues is declared by ConcurrentHashMap
+            Function<Object, Object> searchFunction) {
+        ControlledSchedule.point();
+        record(receiver, "searchValues", false);
+        return received(receiver, receiver.searchValues(parallelismThreshold, searchFunction));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.searchKeys(long, Function)}, as {@link #concurrentMapSearchValues}:
+     * a key the map published is received (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the search across the pool
+     * @param searchFunction       the function that returns non-null for a match
+     * @return the first non-null result, or null
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapSearchKeys(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - searchKeys is declared by ConcurrentHashMap
+            Function<Object, Object> searchFunction) {
+        ControlledSchedule.point();
+        record(receiver, "searchKeys", false);
+        return received(receiver, receiver.searchKeys(parallelismThreshold, searchFunction));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.searchEntries(long, Function)}, as
+     * {@link #concurrentMapSearchValues} (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the search across the pool
+     * @param searchFunction       the function that returns non-null for a match
+     * @return the first non-null result, or null
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapSearchEntries(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - searchEntries is declared by ConcurrentHashMap
+            Function<Map.Entry<Object, Object>, Object> searchFunction) {
+        ControlledSchedule.point();
+        record(receiver, "searchEntries", false);
+        return received(receiver, receiver.searchEntries(parallelismThreshold, searchFunction));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.reduce(long, BiFunction, BiFunction)}: the reduction is
+     * received, as {@link #concurrentMapReduceValues} (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the work across the pool
+     * @param transformer          what each key and value become
+     * @param reducer              the function combining two transformed results
+     * @return the reduction, or null when nothing was transformed
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapReduce(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - reduce is declared by ConcurrentHashMap
+            BiFunction<Object, Object, Object> transformer, BiFunction<Object, Object, Object> reducer) {
+        ControlledSchedule.point();
+        record(receiver, "reduce", false);
+        return received(receiver, receiver.reduce(parallelismThreshold, transformer, reducer));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.reduceKeys(long, BiFunction)}: the reduction, one of the
+     * keys when the reducer picks, is received (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the work across the pool
+     * @param reducer              the function combining two keys
+     * @return the reduction, or null when the map is empty
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapReduceKeys(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - reduceKeys is declared by ConcurrentHashMap
+            BiFunction<Object, Object, Object> reducer) {
+        ControlledSchedule.point();
+        record(receiver, "reduceKeys", false);
+        return received(receiver, receiver.reduceKeys(parallelismThreshold, reducer));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.reduceKeys(long, Function, BiFunction)}, as
+     * {@link #concurrentMapReduceKeys(java.util.concurrent.ConcurrentHashMap, long, BiFunction)} (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the work across the pool
+     * @param transformer          what each key becomes
+     * @param reducer              the function combining two transformed keys
+     * @return the reduction, or null when nothing was transformed
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapReduceKeys(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - reduceKeys is declared by ConcurrentHashMap
+            Function<Object, Object> transformer, BiFunction<Object, Object, Object> reducer) {
+        ControlledSchedule.point();
+        record(receiver, "reduceKeys", false);
+        return received(receiver, receiver.reduceKeys(parallelismThreshold, transformer, reducer));
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.reduceEntries(long, BiFunction)}: the reduction is one of
+     * the map's entries, so its key and value, which the map published, are received (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the work across the pool
+     * @param reducer              the function combining two entries
+     * @return the reduction, or null when the map is empty
+     * @since 1.14.4
+     */
+    public static Map.@Nullable Entry<Object, Object> concurrentMapReduceEntries(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - reduceEntries is declared by ConcurrentHashMap
+            BiFunction<Map.Entry<Object, Object>, Map.Entry<Object, Object>, ? extends Map.Entry<Object, Object>> reducer) {
+        ControlledSchedule.point();
+        record(receiver, "reduceEntries", false);
+        Map.Entry<Object, Object> entry = receiver.reduceEntries(parallelismThreshold, reducer);
+        if (entry != null) {
+            received(receiver, entry.getKey());
+            received(receiver, entry.getValue());
+        }
+        return entry;
+    }
+
+    /**
+     * Weaves {@code ConcurrentHashMap.reduceEntries(long, Function, BiFunction)}: the reduction is
+     * received, as {@link #concurrentMapReduceValues} (#1375).
+     *
+     * @param receiver             the map
+     * @param parallelismThreshold the size from which the map splits the work across the pool
+     * @param transformer          what each entry becomes
+     * @param reducer              the function combining two transformed entries
+     * @return the reduction, or null when nothing was transformed
+     * @since 1.14.4
+     */
+    public static @Nullable Object concurrentMapReduceEntries(
+            java.util.concurrent.ConcurrentHashMap<Object, Object> receiver, long parallelismThreshold, // NOPMD LooseCoupling - reduceEntries is declared by ConcurrentHashMap
+            Function<Map.Entry<Object, Object>, Object> transformer, BiFunction<Object, Object, Object> reducer) {
+        ControlledSchedule.point();
+        record(receiver, "reduceEntries", false);
+        return received(receiver, receiver.reduceEntries(parallelismThreshold, transformer, reducer));
+    }
+
+    /**
      * Weaves {@code Collection.toArray()}, which hands out every element at once: all of them are
      * received by the caller (#1294).
      *
@@ -1099,6 +1269,7 @@ public final class AgentCollectionHooks {
     public static void bitSetAnd(BitSet receiver, BitSet other) {
         ControlledSchedule.point();
         record(receiver, "and", true);
+        record(other, "and", false);
         receiver.and(other);
     }
 
@@ -1111,6 +1282,7 @@ public final class AgentCollectionHooks {
     public static void bitSetOr(BitSet receiver, BitSet other) {
         ControlledSchedule.point();
         record(receiver, "or", true);
+        record(other, "or", false);
         receiver.or(other);
     }
 
@@ -1123,6 +1295,7 @@ public final class AgentCollectionHooks {
     public static void bitSetXor(BitSet receiver, BitSet other) {
         ControlledSchedule.point();
         record(receiver, "xor", true);
+        record(other, "xor", false);
         receiver.xor(other);
     }
 
@@ -1135,6 +1308,7 @@ public final class AgentCollectionHooks {
     public static void bitSetAndNot(BitSet receiver, BitSet other) {
         ControlledSchedule.point();
         record(receiver, "andNot", true);
+        record(other, "andNot", false);
         receiver.andNot(other);
     }
 
@@ -1227,18 +1401,173 @@ public final class AgentCollectionHooks {
         return receiver.isEmpty();
     }
 
+    /**
+     * Weaves {@code BitSet.previousSetBit(int)}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @param fromIndex the index the search starts at, inclusive
+     * @return what the call it replaced returns
+     */
+    public static int bitSetPreviousSetBit(BitSet receiver, int fromIndex) {
+        ControlledSchedule.point();
+        record(receiver, "previousSetBit", false);
+        return receiver.previousSetBit(fromIndex);
+    }
+
+    /**
+     * Weaves {@code BitSet.previousClearBit(int)}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @param fromIndex the index the search starts at, inclusive
+     * @return what the call it replaced returns
+     */
+    public static int bitSetPreviousClearBit(BitSet receiver, int fromIndex) {
+        ControlledSchedule.point();
+        record(receiver, "previousClearBit", false);
+        return receiver.previousClearBit(fromIndex);
+    }
+
+    /**
+     * Weaves {@code BitSet.intersects(BitSet)}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @param other the bit set compared with the receiver, which is only read
+     * @return what the call it replaced returns
+     */
+    public static boolean bitSetIntersects(BitSet receiver, BitSet other) {
+        ControlledSchedule.point();
+        record(receiver, "intersects", false);
+        record(other, "intersects", false);
+        return receiver.intersects(other);
+    }
+
+    /**
+     * Weaves {@code BitSet.size()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static int bitSetSize(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "size", false);
+        return receiver.size();
+    }
+
+    /**
+     * Weaves {@code BitSet.stream()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static java.util.stream.IntStream bitSetStream(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "stream", false);
+        return receiver.stream();
+    }
+
+    /**
+     * Weaves {@code BitSet.toLongArray()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static long[] bitSetToLongArray(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "toLongArray", false);
+        return receiver.toLongArray();
+    }
+
+    /**
+     * Weaves {@code BitSet.toByteArray()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static byte[] bitSetToByteArray(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "toByteArray", false);
+        return receiver.toByteArray();
+    }
+
+    /**
+     * Weaves {@code BitSet.equals(Object)}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @param other the object compared with the receiver
+     * @return what the call it replaced returns
+     */
+    public static boolean bitSetEquals(BitSet receiver, @Nullable Object other) {
+        ControlledSchedule.point();
+        record(receiver, "equals", false);
+        return receiver.equals(other);
+    }
+
+    /**
+     * Weaves {@code BitSet.hashCode()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static int bitSetHashCode(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "hashCode", false);
+        return receiver.hashCode();
+    }
+
+    /**
+     * Weaves {@code BitSet.clone()}, a read of the shared words (#1306).
+     *
+     * @param receiver the bit set the call was made on
+     * @return what the call it replaced returns
+     */
+    public static Object bitSetClone(BitSet receiver) {
+        ControlledSchedule.point();
+        record(receiver, "clone", false);
+        return receiver.clone();
+    }
+
     /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
         record(receiver, "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
-        // release comes before the put, so every get that can return the value finds it.
-        if (value != null && HappensBefore.publishesElements(receiver)) {
-            HappensBefore.release(value);
-        }
+        // release comes before the put, so every get that can return the value finds it. The key
+        // first, as in putIfAbsent: retract withdraws only this thread's last release, which must
+        // be the value's when the put throws and stores nothing (#1418). The slot before both.
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
-        return receiver.put(key, value);
+        boolean published = publishing(receiver, value);
+        boolean stored = false;
+        try {
+            Object previous = receiver.put(key, value);
+            stored = true;
+            return previous;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(value);
+            }
+        }
+    }
+
+    /**
+     * Releases the (map, key) slot of a {@code ConcurrentHashMap} store, before it, and {@return
+     * the release, for the caller to withdraw if nothing was stored, or {@code null} for none}
+     * (#1540). A remapping function for the same key acquires the slot before it reads the value
+     * it is handed, which orders it after the store as the map's per-key lock does. The slot, not
+     * the value: one value stored under two keys must not order a function on one key after an
+     * update through the other, which the per-key lock does not exclude (#1499). Only the maps
+     * {@link AtomicMapUpdateTokens} gives a token to, so an overriding subclass orders nothing.
+     */
+    private static HappensBefore.@Nullable Withdrawable publishingSlot(Map<?, ?> receiver,
+                                                                       @Nullable Object key) {
+        if (!HappensBefore.publishesElements(receiver)) {
+            return null;
+        }
+        return HappensBefore.releaseWithdrawable(AtomicMapUpdateTokens.tokenFor(receiver, key));
     }
 
     /**
@@ -1315,14 +1644,30 @@ public final class AgentCollectionHooks {
         return false;
     }
 
-    /** {@return {@code remapping}, releasing what it returns before the map stores it (#1294)} */
+    /**
+     * {@return {@code remapping}, releasing what it returns before the map stores it (#1294)}
+     *
+     * <p>The function acquires {@code slot}, the (map, key) token every store to the key releases,
+     * before it reads the value it is handed, and releases it with what it returns (#1540). Not
+     * the value itself: the model matches a release to an acquire by the object, so one value
+     * stored under two keys would order a function on the second key after another thread's
+     * update through the first, a race the per-key lock does not exclude
+     * (AtomicMapUpdateWeavingTest, #1499). A map with no token orders nothing through its slots.
+     */
     private static BiFunction<Object, Object, Object> publishing(Map<Object, Object> receiver,
-            BiFunction<Object, Object, Object> remapping) {
+            BiFunction<Object, Object, Object> remapping, @Nullable Object slot) {
         if (remapping == null || !HappensBefore.publishesElements(receiver)) {
             return remapping;
         }
         return (key, old) -> {
+            if (old != null && slot != null) {
+                // The value it is handed was stored through this slot (#1540).
+                HappensBefore.acquire(slot);
+            }
             Object stored = remapping.apply(key, old);
+            if (stored != null && slot != null) {
+                HappensBefore.release(slot);
+            }
             HappensBefore.release(stored);
             return stored;
         };
@@ -1493,17 +1838,20 @@ public final class AgentCollectionHooks {
 
     // The atomic per-key updates (#1245). A ConcurrentHashMap runs the whole call under a lock
     // inside the JDK the lockset cannot see, so the call holds a per-(map, key) stand-in for it,
-    // and a value mutated inside the function reads as guarded. Any other map is called as is.
+    // and a value mutated inside the function reads as guarded. Any other map is called as is,
+    // and recorded as the write it is: on a plain map they are as unsafe as a put (#1499). The
+    // record skips the maps that synchronize themselves, so the stand-in's maps are not recorded.
 
     /** Weaves {@code Map.compute}. @param receiver the map @param key the key @param remapping the function @return the new value */
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "compute", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
             publishingKey(receiver, key);
-            return received(receiver, receiver.compute(key, publishing(receiver, remapping)));
+            return received(receiver, receiver.compute(key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -1513,10 +1861,11 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "computeIfPresent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping)));
+            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -1526,6 +1875,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
+        record(receiver, "computeIfAbsent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -1534,6 +1884,9 @@ public final class AgentCollectionHooks {
             if (mapping != null && HappensBefore.publishesElements(receiver)) {
                 publishing = absent -> {
                     Object stored = mapping.apply(absent);
+                    if (stored != null && token != null) {
+                        HappensBefore.release(token); // a store through the slot (#1540)
+                    }
                     HappensBefore.release(stored);
                     return stored;
                 };
@@ -1549,17 +1902,30 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        record(receiver, "merge", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
             // An absent key stores the value itself, so it is released first; a present one
             // stores what the function returns, and the value's release is withdrawn if no other
             // release followed it. The key goes first, so the value's stays the last to withdraw.
+            // An absent key stores the value through the slot without calling the function (#1540).
+            HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
             publishingKey(receiver, key);
             boolean published = publishing(receiver, value);
-            Object merged = receiver.merge(key, value, publishing(receiver, remapping));
-            if (published && merged != value) { // NOPMD CompareObjectsWithEquals - the same object went in, or it did not
-                HappensBefore.retract(value);
+            boolean completed = false;
+            Object merged = null;
+            try {
+                merged = receiver.merge(key, value, publishing(receiver, remapping, token));
+                completed = true;
+            } finally {
+                // A merge that threw, from the map or the function, stored nothing (#1418).
+                if (!completed) {
+                    HappensBefore.withdraw(slot);
+                }
+                if (published && (!completed || merged != value)) { // NOPMD CompareObjectsWithEquals - the same object went in, or it did not
+                    HappensBefore.retract(value);
+                }
             }
             return received(receiver, merged);
         } finally {
@@ -1636,7 +2002,10 @@ public final class AgentCollectionHooks {
      * ones after it are never offered (#806). A queue with an {@code addAll} of its own keeps it,
      * since it may link the batch in a way no loop here reproduces; when that call throws part way,
      * as {@code LinkedBlockingDeque}'s does past its capacity, every offered element the queue
-     * does not hold afterwards withdraws its release ({@link #withdrawWhatDidNotGoIn}).
+     * does not hold afterwards withdraws its release ({@link #withdrawWhatDidNotGoIn}). Any other
+     * collection that publishes its elements withdraws every release when its {@code addAll}
+     * returns {@code false}, and the release of every element it does not hold when the call
+     * throws part way (#1425).
      *
      * @param receiver the collection
      * @param elements the elements to add
@@ -1687,16 +2056,56 @@ public final class AgentCollectionHooks {
                 }
             }
         }
-        if (elements != null && HappensBefore.publishesElements(receiver)) {
-            try {
-                for (Object element : elements) {
-                    HappensBefore.release(element);
-                }
-            } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
-                // addAll below reads the same source and reports what is wrong with it.
+        if (elements == null || !HappensBefore.publishesElements(receiver)) {
+            return receiver.addAll(elements);
+        }
+        Object[] released = null;
+        HappensBefore.@Nullable Withdrawable[] releases = null;
+        try {
+            released = elements.toArray();
+            releases = new HappensBefore.Withdrawable[released.length];
+            for (int i = 0; i < released.length; i++) {
+                releases[i] = HappensBefore.releaseWithdrawable(released[i]);
+            }
+        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
+            // addAll below reads the same source and reports what is wrong with it.
+        }
+        boolean changed = false;
+        boolean completed = false;
+        try {
+            changed = receiver.addAll(elements);
+            completed = true;
+            return changed;
+        } finally {
+            if (!changed && released != null && releases != null) {
+                withdrawFromBatch(receiver, released, releases, completed);
             }
         }
-        return receiver.addAll(elements);
+    }
+
+    /**
+     * Withdraws the releases of a non-queue {@code addAll} for the elements that did not go in
+     * (#1425): every one when the call returned {@code false}, since the collection did not
+     * change, and every one {@code receiver} does not hold by identity when the call threw part
+     * way. Runs only on those paths; what the walk throws is dropped, and the caller sees the
+     * original result or exception.
+     */
+    private static void withdrawFromBatch(Collection<Object> receiver, Object[] elements,
+                                          HappensBefore.@Nullable Withdrawable[] releases,
+                                          boolean completed) {
+        try {
+            java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            if (!completed) {
+                held.addAll(receiver);
+            }
+            for (int i = 0; i < releases.length; i++) {
+                if (!held.contains(elements[i])) {
+                    HappensBefore.withdraw(releases[i]);
+                }
+            }
+        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
+            // A collection that cannot be walked keeps every release, as it did before #1425.
+        }
     }
 
     /**
@@ -1820,9 +2229,13 @@ public final class AgentCollectionHooks {
         record(receiver, "offer", true);
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
-        boolean accepted = receiver.offer(element);
-        if (!accepted) {
-            TelemetryRegistry.ownershipRefused(element, receiver);
+        boolean accepted = false;
+        try {
+            accepted = receiver.offer(element);
+        } finally {
+            if (!accepted) { // refused, or the call threw: nothing was handed over (#742, #1418)
+                TelemetryRegistry.ownershipRefused(element, receiver);
+            }
         }
         return accepted;
     }
@@ -1847,6 +2260,42 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
+    /**
+     * Weaves {@code Queue.poll} where the call site dereferences the result without testing it for
+     * {@code null} (#1278): the act half of a check-then-act, as {@code remove} is, rather than the
+     * safe take {@link #queuePoll} records.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver) {
+        return queuePollUnchecked(receiver, null);
+    }
+
+    /**
+     * {@link #queuePollUnchecked(Queue)} with the enclosing method's own monitor, as
+     * {@link #queuePoll(Queue, Object)} takes it (#796).
+     *
+     * @param receiver the queue
+     * @param monitor  the enclosing method's own monitor, counted when this thread holds it;
+     *                 {@code null} for none
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver,
+                                                      @Nullable Object monitor) {
+        ControlledSchedule.point();
+        record(receiver, "poll", true);
+        Object taken = receiver.poll();
+        BlockingQueueDetector detector = queueDetector(receiver);
+        if (detector != null) {
+            detector.agentUncheckedPoll(receiver, taken);
+        }
+        TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
+        return taken;
+    }
+
     /** Weaves {@code Queue.isEmpty} (#1249). @param receiver the queue @return whether it was empty */
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();
@@ -1855,10 +2304,19 @@ public final class AgentCollectionHooks {
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which
-            // leaves no check pending.
-            detector.agentHeadCheck(receiver, empty ? null : receiver.peek(), false);
+            // leaves no check pending. The peek is a call the user's code did not make, so it is
+            // made only on a JDK queue, whose peek is documented to neither throw nor change
+            // anything. Another BlockingQueue may forbid it (tomcat-jdbc's FairBlockingQueue
+            // throws UnsupportedOperationException, #1598), and its isEmpty then records no check.
+            detector.agentHeadCheck(receiver, empty || !isJdkClass(receiver) ? null : receiver.peek(), false);
         }
         return empty;
+    }
+
+    /** {@return whether {@code receiver} is an instance of a JDK class, whose documented behaviour the hooks can rely on} */
+    private static boolean isJdkClass(Object receiver) {
+        String name = receiver.getClass().getName();
+        return name.startsWith("java.") || name.startsWith("javax.");
     }
 
     /** Weaves {@code Queue.element} (#1249). @param receiver the queue @return the head */
@@ -1920,9 +2378,13 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
-        boolean accepted = receiver.offerFirst(element);
-        if (!accepted) {
-            TelemetryRegistry.ownershipRefused(element, receiver);
+        boolean accepted = false;
+        try {
+            accepted = receiver.offerFirst(element);
+        } finally {
+            if (!accepted) { // refused, or the call threw: nothing was handed over (#742, #1418)
+                TelemetryRegistry.ownershipRefused(element, receiver);
+            }
         }
         return accepted;
     }
@@ -1938,9 +2400,13 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
-        boolean accepted = receiver.offerLast(element);
-        if (!accepted) {
-            TelemetryRegistry.ownershipRefused(element, receiver);
+        boolean accepted = false;
+        try {
+            accepted = receiver.offerLast(element);
+        } finally {
+            if (!accepted) { // refused, or the call threw: nothing was handed over (#742, #1418)
+                TelemetryRegistry.ownershipRefused(element, receiver);
+            }
         }
         return accepted;
     }

@@ -70,6 +70,18 @@ three times by default: `DEFAULT_HTTP_RETRY_HANDLER_COUNT` is `3` in `maven-reso
 `retryHandler.requestSentEnabled`, which governs a request whose bytes already went out. Setting
 the count to 3 changes nothing; that flag is the fix.
 
+**A 429 from Central is retried six times, not three (#1548).** Maven Central answers a burst from a
+parallel matrix with 429 Too Many Requests, and a plugin the restored cache lacks then fails the job
+in its first minute: four jobs on 2026-11-27, `cyclonedx-maven-plugin` 2.9.3 each time. The
+resolver retries 429 and 503 with a backoff of 5 s times the attempt number, obeying a
+`Retry-After` header, so three retries wait 30 s in all and six wait 105 s. The count is set under
+both names: resolver 2, which Maven 3.10 ships, reads `aether.transport.http.retryHandler.count`
+and ignores `aether.connector.http.retryHandler.count`, the name resolver 1.9 (Maven 3.9) reads.
+That was measured, not read: against a local server answering 429, Maven 3.10.1 made 4 attempts
+with only the old name and 7 with the new one. The same measurement means the
+`aether.connector.http.retryHandler.requestSentEnabled` line below does nothing on Maven 3.10, and
+resolver 2 has no such setting to move it to.
+
 Both property families are set because Maven 3.9 resolves through
 `maven-resolver-transport-http`, which reads `aether.connector.http.*` and contains no reference
 to any `maven.wagon.*` key (`maven-core` 3.9.9 maps none across), while Maven 3.8 ships only the
@@ -82,10 +94,10 @@ after a `cd` or under `working-directory:`. Maven finds `.mvn` by walking up fro
 directory, not from the `-f` argument, so `mvn -f examples/pom.xml` from the root still inherits
 it but a step that moves first does not.
 
-**CI builds on JDK 21, 25 and 26.** The JDK 26 static-analysis blocker is gone — `pmd.version` is
+**CI builds on JDK 21, 25, 26 and 27.** The JDK 26 static-analysis blocker is gone — `pmd.version` is
 now pinned to 7.28.0 (7.26.0 was the first to report 0 `LooseCoupling` violations where 7.17.0 reported 243), and the
-test suite runs on 26 in `tests.yml` and the e2e consumer fixture. See
-[docs/quality-gates/platforms.md](quality-gates/platforms.md#build-with-jdk-21-25-or-26) for what was measured.
+test suite runs on 26 and 27 in `tests.yml`, the e2e consumer fixture and the corpus. See
+[docs/quality-gates/platforms.md](quality-gates/platforms.md#build-with-jdk-21-25-26-or-27) for what was measured.
 
 `forkEvery = 1` means each test class gets its own JVM. Nested classes matching `*$*` are excluded
 from direct discovery — they run only via JUnit's `EngineTestKit` in meta-tests such as
@@ -256,6 +268,8 @@ Gradle-built agent.
 
 Coverage is generated automatically when running tests:
 
-- **Maven**: `target/site/jacoco/jacoco.xml`
+- **Maven**: `target/site/jacoco/jacoco.xml` in each module, and after `verify`, the library and the
+  agent combined in `async-test-agent/target/site/jacoco-aggregate/jacoco.xml`, which is what CI uploads
+  (#1482)
 - **Gradle**: `build/reports/jacoco/test/jacocoTestReport.xml`
 

@@ -124,12 +124,13 @@ the order the pieces appear in a run, not alphabetical.
 | [BUILDING.md](BUILDING.md) | Building from source with Maven and Gradle |
 | [QUALITY_GATES.md](QUALITY_GATES.md) | What must stay green — static analysis, coverage, mutation testing, japicmp, and the build quirks behind them. Hub for the rows below |
 | [quality-gates/test-suite.md](quality-gates/test-suite.md) | Test conventions and the license guard |
-| [quality-gates/platforms.md](quality-gates/platforms.md) | Building on JDK 21, 25 or 26, and which operating systems a change is tested on |
+| [quality-gates/platforms.md](quality-gates/platforms.md) | Building on JDK 21, 25, 26 or 27, and which operating systems a change is tested on |
 | [quality-gates/static-analysis.md](quality-gates/static-analysis.md) | find-sec-bugs, NullAway, the other promoted checks, and the API gates |
 | [quality-gates/ci-coverage.md](quality-gates/ci-coverage.md) | What the E2E check actually covers, and what a docs-only change runs |
 | [quality-gates/mutation-fuzzing-benchmarks.md](quality-gates/mutation-fuzzing-benchmarks.md) | The PIT mutation gate and JVM-global versus instance state, the Jazzer fuzzing job, and the benchmarking gate |
 | [quality-gates/examples-and-demos.md](quality-gates/examples-and-demos.md) | Running the disabled example demonstrations, and the demo recording |
 | [quality-gates/review-lanes.md](quality-gates/review-lanes.md) | The guardrail jobs and the AI review lanes behind the invariants |
+| [quality-gates/new-code-gate.md](quality-gates/new-code-gate.md) | SonarQube's agentic-AI quality gate, condition by condition, and how SonarQube Cloud is turned on |
 | [architecture/guardrails.md](architecture/guardrails.md) | How the `@AI*` guardrails are generated, the three vibetags config files, and why Gradle needs `-Avibetags.root` |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Every third-party library, why it is used, and how far it travels toward a consumer's classpath |
 | [WORKFLOW.md](WORKFLOW.md) | Running the load-tests subproject, capturing release baselines, and what `load-tests.yml` runs in CI |
@@ -167,6 +168,7 @@ document says so rather than being edited in place.
 
 | Document | Purpose |
 |----------|---------|
+| [../async-findings/README.md](../async-findings/README.md) | The famous-OSS probe hunt of 2026-11-28: 104 probe builds over widely used Java libraries, the results index and one report per signal, which the issues from #1576 on cite. Outside the reactor and CI; each probe pins the library versions its report names |
 | [analysis/agent-feed-audit.md](analysis/agent-feed-audit.md) | Which agent-fed detector already reports five recording-only bug classes on unmodified code (none fully does), measured and pinned by `AgentFeedOverlapAuditTest`, and the seam for each port |
 | [analysis/detector-accuracy-eval.md](analysis/detector-accuracy-eval.md) | Measured detector behavior on buggy code vs its synchronized twin, enforced by `DetectorAccuracyEvalTest` |
 | [analysis/corpus-eval.md](analysis/corpus-eval.md) | Measured detector behavior on 139 subjects with a documented thread-safety contract, with the exposure denominator every rate is over, produced by the standalone `corpus-eval` module and its own `corpus.yml` workflow |

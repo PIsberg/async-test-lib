@@ -28,6 +28,42 @@ public class WaitLoopShapesSample {
         }
     }
 
+    /**
+     * A predicate loop whose deadline test, the body's last statement, javac compiles to a
+     * conditional jump straight back to the head, so no goto closes it (#1551). The loop's own
+     * exit test stands before the wait. One back-edge mark.
+     */
+    public void deadlineLoop() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            while (!ready) {
+                monitor.wait(5);
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * The deadline loop with more of the body after its test: a goto closes it, and the deadline's
+     * return leaves past that goto (#1555). One mark, and the wait confirms itself on return.
+     */
+    public void deadlineLoopWithMoreBody() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            int polls = 0;
+            while (!ready) {
+                monitor.wait(5);
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+                polls++;
+            }
+            bail = polls > 0;
+        }
+    }
+
     /** The same poll written as do/while: waits before it reads the predicate. No mark. */
     public void doWhileLoop() throws InterruptedException {
         synchronized (monitor) {
@@ -109,6 +145,112 @@ public class WaitLoopShapesSample {
                 } while (!ready && System.nanoTime() < deadline);
                 break;
             }
+        }
+    }
+
+    /**
+     * A do/while behind an entry guard that returns when the predicate already holds: the thread
+     * reads the predicate before it ever waits, and again on every wakeup (#1605). One mark.
+     */
+    public void guardedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
+        }
+    }
+
+    /** cache2k's {@code Entry.waitForProcessing}: the same guard, the wait in a try (#1605). One mark. */
+    public void guardedDoWhileCatchingTheInterrupt() {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            boolean interrupted = false;
+            do {
+                try {
+                    monitor.wait(10);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            } while (!ready);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** The guard as an if that wraps the do/while: entered only while the predicate fails. One mark. */
+    public void wrappedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (!ready) {
+                do {
+                    monitor.wait(10);
+                } while (!ready);
+            }
+        }
+    }
+
+    private Object item;
+
+    /** The return guard on a null test: lands on the loop on IFNULL, as the back-edge repeats. One mark. */
+    public void nullGuardedDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item != null) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (item == null);
+        }
+    }
+
+    /** The wrapping guard on a null test: jumps past the loop on IFNONNULL, the back-edge's opposite. One mark. */
+    public void wrappedNullDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item == null) {
+                do {
+                    monitor.wait(10);
+                } while (item == null);
+            }
+        }
+    }
+
+    /** The same while the item is present: jumps past on IFNULL, the opposite of IFNONNULL. One mark. */
+    public void wrappedNonNullDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (item != null) {
+                do {
+                    monitor.wait(10);
+                } while (item != null);
+            }
+        }
+    }
+
+    /** An if in front of the do/while that falls into it either way: it guards nothing. No mark. */
+    public void unrelatedIfThenDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (bail) {
+                bail = false;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
+        }
+    }
+
+    /** A return guard on another condition than the loop's: the wait still comes first. No mark. */
+    public void otherGuardThenDoWhile() throws InterruptedException {
+        synchronized (monitor) {
+            if (!bail) {
+                return;
+            }
+            do {
+                monitor.wait(10);
+            } while (!ready);
         }
     }
 

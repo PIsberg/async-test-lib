@@ -32,11 +32,14 @@ jobs:
     # ubuntu-latest is the required leg (unchanged behavior); windows-latest and
     # macos-latest are experimental legs that must not block the required leg.
     continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
+    # A hung test held the runner for GitHub's default 360 minutes before anyone could read its log
+    # (#1516). The whole job normally takes 11 to 31 minutes; this also covers set-up and uploads.
+    timeout-minutes: 90
 
     strategy:
       fail-fast: false
       matrix:
-        java-version: [ '21', '25', '26' ]
+        java-version: [ '21', '25', '26', '27' ]
         # Three operating systems on a push or a schedule, ubuntu alone on a pull
         # request. The windows and macos legs are continue-on-error above, which means
         # they have never been able to fail a PR: they were six jobs of about 18
@@ -72,13 +75,14 @@ jobs:
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: block
-          # Only the JDKs the runner image already caches are free. 26 is not cached, so
-          # setup-java downloads it from a GitHub release asset, and without this host the
+          # Only the JDKs the runner image already caches are free. 26 and 27 are not cached, so
+          # setup-java downloads them from a GitHub release asset, and without this host the
           # step fails before a single test runs.
           allowed-endpoints: >
             agent.api.stepsecurity.io:443
             api.adoptium.net:443
             api.github.com:443
+            api.sonarcloud.io:443
             cli.codecov.io:443
             codecov.io:443
             github.com:443
@@ -90,15 +94,21 @@ jobs:
             repo.maven.apache.org:443
             repo1.maven.org:443
             results-receiver.actions.githubusercontent.com:443
+            scanner.sonarcloud.io:443
+            sonarcloud.io:443
             storage.googleapis.com:443
             uploader.codecov.io:443
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      
+        with:
+          # The coverage leg measures new code against the pull request's base (the duplication
+          # gate below, and SonarQube Cloud), which needs the history back to the merge base.
+          fetch-depth: ${{ env.UPLOADS_COVERAGE == 'true' && '0' || '1' }}
+
       - name: Set up Java
         id: setup-java
-        # JDK 26 is on no runner image yet, so this leg resolves and downloads it from
+        # JDKs 26 and 27 are on no runner image yet, so these legs resolve and download them from
         # api.adoptium.net on every run, while 21 and 25 come from the image cache. The action
         # has no retry of its own, so one DNS blip fails the job before a line of code runs:
         # "Error: Java setup process failed due to: getaddrinfo EAI_AGAIN api.adoptium.net",
@@ -107,21 +117,36 @@ jobs:
         # A genuine outage or a wrong version still fails the job, because the retry does not
         # carry continue-on-error.
         continue-on-error: true
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
 
       - name: Set up Java (retry after a transient resolver failure)
         if: steps.setup-java.outcome == 'failure'
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
+
+      # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: setup-java's shared entry
+      # was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
+      # from Central on every leg at once and Central answered 429 (#1570). The coverage leg runs
+      # JaCoCo and the others skip it, so it keeps an entry of its own. The library is never cached.
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-tests-${{ env.UPLOADS_COVERAGE == 'true' && 'coverage' || 'plain' }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-tests-
 
       - name: Run library tests and install artifact
+        # 11 to 21 minutes on Ubuntu, up to 30 on Windows and macOS; a starved runner took 59 and
+        # passed (PR #1515). 75 lets that through and stops a hang with its log readable (#1516).
+        timeout-minutes: 75
         # Two per-class JVMs at a time on Ubuntu (#898): every class still gets its own JVM, so
         # nothing is shared, and the soak recorded in the pom comment ran on Ubuntu.
         # The skip is quoted: Windows runs this step in PowerShell, which splits a bare
@@ -143,20 +168,28 @@ jobs:
         if: env.UPLOADS_COVERAGE == 'true'
         shell: bash
         run: |
-          if [ -f ./async-test-lib/target/site/jacoco/jacoco.xml ]; then
-            echo "✓ Coverage file found"
-            wc -c ./async-test-lib/target/site/jacoco/jacoco.xml
+          # The combined library-and-agent report is what Codecov and Sonar read (#1482).
+          if [ -f ./async-test-lib/target/site/jacoco/jacoco.xml ] \
+             && [ -f ./async-test-agent/target/site/jacoco-aggregate/jacoco.xml ]; then
+            echo "✓ Coverage files found"
+            wc -c ./async-test-lib/target/site/jacoco/jacoco.xml ./async-test-agent/target/site/jacoco-aggregate/jacoco.xml
           else
             echo "✗ Coverage file NOT found at ./async-test-lib/target/site/jacoco/jacoco.xml"
             echo "Checking target directory structure:"
             ls -la ./async-test-lib/target/ || echo "target/ directory not found"
             ls -la ./async-test-lib/target/site/ || echo "target/site/ directory not found"
             ls -la ./async-test-lib/target/site/jacoco/ || echo "target/site/jacoco/ directory not found"
+            ls -la ./async-test-agent/target/site/ || echo "async-test-agent/target/site/ directory not found"
             exit 1
           fi
 
       - name: Import Codecov GPG key
         if: env.UPLOADS_COVERAGE == 'true'
+        # A keyserver that never answers held this step with no limit but the job's six hours
+        # (#1372). Every command here already falls through to a warning, so a timeout is let
+        # through the same way: a timed-out step fails its job unless continue-on-error says not.
+        timeout-minutes: 3
+        continue-on-error: true
         shell: bash
         run: |
           gpg --keyserver hkps://keys.openpgp.org --recv-keys 27034E7FDB850E0BBC2C62FF806BB28AED779869 || \
@@ -165,14 +198,60 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: env.UPLOADS_COVERAGE == 'true'
+        # The action's wrapper hung twice in its signature check after downloading the CLI,
+        # holding the required Test Suite check pending for up to six hours (#1372).
+        # fail_ci_if_error: false covers a failed upload but not a timed-out step, which fails the
+        # job; continue-on-error lets that through too, as a failed upload already is.
+        timeout-minutes: 5
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: ./async-test-lib/target/site/jacoco/jacoco.xml
+          # The library and the agent in one report: the agent's tests exercise the library's
+          # agent hooks, and uploading the library's own report alone left that coverage out, so
+          # agent work read 48% to 77% patch coverage (#1482). The analysis module reports itself.
+          files: ./async-test-agent/target/site/jacoco-aggregate/jacoco.xml,./async-test-analysis/target/site/jacoco/jacoco.xml
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false
           verbose: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Check duplication on new code
+        # SonarQube's "duplication on new code is at most 3%" condition, measured here from the
+        # CPD report each module's verify writes and the lines the pull request adds under
+        # src/main/java (docs/quality-gates/new-code-gate.md). Pull requests only: a push has no
+        # base to tell new code from old.
+        if: env.UPLOADS_COVERAGE == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" .github/scripts/duplication_gate.py --self-test
+          "$py" .github/scripts/duplication_gate.py --base "origin/$BASE_REF" --max-percent 3 \
+            async-test-lib/target/cpd.xml async-test-agent/target/cpd.xml async-test-analysis/target/cpd.xml
+
+      - name: Check whether SonarQube Cloud is configured
+        id: sonar-config
+        if: env.UPLOADS_COVERAGE == 'true'
+        shell: bash
+        env:
+          CONFIGURED: ${{ secrets.SONAR_TOKEN != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [ "$CONFIGURED" != "true" ]; then
+            echo "::notice::SonarQube Cloud analysis skipped: no SONAR_TOKEN secret (docs/quality-gates/new-code-gate.md)."
+          fi
+
+      - name: Analyze with SonarQube Cloud
+        # Sonar posts its own quality gate as a separate check through its GitHub app, so this
+        # step only sends the analysis: an outage there must not fail the library's test leg.
+        if: env.UPLOADS_COVERAGE == 'true' && steps.sonar-config.outputs.configured == 'true'
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: mvn -B sonar:sonar "-Djacoco.skip=true"
 
   os-sensitive:
     name: OS-Sensitive Tests
@@ -198,7 +277,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -233,14 +312,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java-version: [ '21', '25', '26' ]
+        java-version: [ '21', '25', '26', '27' ]
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: block
-          # 26 is not cached in the runner image, so setup-java fetches it from a GitHub
+          # 26 and 27 are not cached in the runner image, so setup-java fetches them from a GitHub
           # release asset; without this host the step fails before anything is built.
           allowed-endpoints: >
             agent.api.stepsecurity.io:443
@@ -258,7 +337,7 @@ jobs:
 
       - name: Set up Java
         id: setup-java
-        # JDK 26 is on no runner image yet, so this leg resolves and downloads it from
+        # JDKs 26 and 27 are on no runner image yet, so these legs resolve and download them from
         # api.adoptium.net on every run, while 21 and 25 come from the image cache. The action
         # has no retry of its own, so one DNS blip fails the job before a line of code runs:
         # "Error: Java setup process failed due to: getaddrinfo EAI_AGAIN api.adoptium.net",
@@ -267,19 +346,29 @@ jobs:
         # A genuine outage or a wrong version still fails the job, because the retry does not
         # carry continue-on-error.
         continue-on-error: true
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
 
       - name: Set up Java (retry after a transient resolver failure)
         if: steps.setup-java.outcome == 'failure'
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
+
+      # The entry a plain Test Suite leg saved after its full install, which runs first (needs: test), so
+      # this job's plugins are restored rather than fetched from Central (#1570).
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-tests-
 
       - name: Compile and build
         run: mvn clean package -DskipTests
@@ -331,7 +420,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'

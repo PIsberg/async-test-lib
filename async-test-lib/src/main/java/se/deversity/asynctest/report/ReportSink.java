@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -16,8 +18,27 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * thread, write them at most once, and never let a failed write fail the build being reported on.
  * The listeners are {@code public final} API, so they share this by holding one rather than by
  * extending anything (#701).
+ *
+ * <p>One sink per output file, JVM-wide (#1581). Every listener for one file holds the same sink,
+ * so two test classes that each register one in {@code @BeforeAll} write one report holding every
+ * finding, rather than each writing the file from its own list at shutdown, the last one winning.
  */
 final class ReportSink {
+
+    /** The sink for each output file, by its absolute path. */
+    private static final ConcurrentMap<Path, ReportSink> SINKS = new ConcurrentHashMap<>();
+
+    /**
+     * {@return the sink for {@code fileName} in {@code outputDir}, made on first use and shared by
+     * every listener for that file after it}
+     */
+    static ReportSink forFile(String outputDir, String fileName, String formatName, Writer writer) {
+        Path file = Paths.get(outputDir).toAbsolutePath().normalize().resolve(fileName);
+        return SINKS.computeIfAbsent(file, ignored -> new ReportSink(outputDir, fileName, formatName, writer));
+    }
+
+    /** One finding as the last listener on this thread added it, to tell a repeat delivery from a repeat finding. */
+    private record LastAdd(Object listener, String detectorName, IssueSeverity severity, String report) { }
 
     /** Renders {@code findings} into {@code file}; the only part a format owns. */
     @FunctionalInterface
@@ -27,6 +48,8 @@ final class ReportSink {
 
     private final List<DetectorFinding> findings = new CopyOnWriteArrayList<>();
     private final AtomicBoolean flushed = new AtomicBoolean(false);
+    private final AtomicBoolean hooked = new AtomicBoolean(false);
+    private final ThreadLocal<@Nullable LastAdd> lastAdd = new ThreadLocal<>();
     private final String outputDir;
     private final String fileName;
     private final String formatName;
@@ -43,12 +66,30 @@ final class ReportSink {
         this.writer = writer;
     }
 
-    /** Flushes at JVM exit. Called after construction, so the hook never sees a half-built sink. */
+    /**
+     * Flushes at JVM exit, with one hook per file however many listeners ask. Called after
+     * construction, so the hook never sees a half-built sink.
+     */
     void flushOnShutdown(String threadName) {
-        Runtime.getRuntime().addShutdownHook(new Thread(this::flush, threadName));
+        if (hooked.compareAndSet(false, true)) {
+            Runtime.getRuntime().addShutdownHook(new Thread(this::flush, threadName));
+        }
     }
 
-    void add(String detectorName, IssueSeverity severity, String report) {
+    /**
+     * Adds one finding {@code listener} was handed. The registry hands each report to every listener
+     * in turn on one thread, so a second listener for this file handed the very finding the last one
+     * on this thread just added is the same delivery, and is not added twice. The same listener
+     * handed the same text again is a finding of its own, and is.
+     */
+    @SuppressWarnings("ReferenceEquality") // identity is the point: the same listener instance or another
+    void add(Object listener, String detectorName, IssueSeverity severity, String report) {
+        LastAdd last = lastAdd.get();
+        if (last != null && last.listener() != listener && last.severity() == severity // NOPMD - CompareObjectsWithEquals: identity of the listener instance is the point
+                && last.detectorName().equals(detectorName) && last.report().equals(report)) {
+            return;
+        }
+        lastAdd.set(new LastAdd(listener, detectorName, severity, report));
         findings.add(new DetectorFinding(detectorName, severity, report, System.currentTimeMillis()));
     }
 

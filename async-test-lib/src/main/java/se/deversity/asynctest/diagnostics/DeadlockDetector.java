@@ -13,7 +13,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongPredicate;
 import java.util.stream.Collectors;
+
+import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
@@ -41,7 +45,17 @@ import se.deversity.asynctest.report.Violation;
  * deadlock, which is what {@link #canSeeVirtualThreadDeadlocks()} exists to let callers say, and
  * what the runner announces once per JVM at INFO ({@code runner.detector.inert}). Setting
  * {@code @AsyncTest(useVirtualThreads = false)} gets the finding on any JDK. See issue #367 and
- * {@code examples/06-deadlock}, measured both ways.
+ * {@code examples/06-deadlock}, measured both ways. A {@code ReentrantLock} cycle among virtual
+ * threads is closed from the same dump on JDK 25 and later, which name a parked thread's lock
+ * owner (#1384).
+ *
+ * <p><strong>Whose deadlock.</strong> Runs overlap when test classes execute in parallel, and a
+ * cycle that forms during one run is visible to every run in the JVM. The runner therefore tells
+ * each detector which threads are its run's ({@link #attributeTo}): a new cycle is reported when
+ * one of its members is a worker of this run or a thread the run started, or when no other run was
+ * in progress, so its threads can only be this run's. Otherwise it is the other run's to report,
+ * and reporting it here failed a clean test under {@code failOn = CRITICAL} (#1385). Without the
+ * runner, as when the detector is created by hand, every new cycle is reported.
  */
 public class DeadlockDetector {
 
@@ -75,6 +89,42 @@ public class DeadlockDetector {
      */
     private volatile boolean virtualScanEnabled;
 
+    /** Whether a thread id is one of the run's threads; null reports every new cycle (#1385). */
+    private volatile @Nullable LongPredicate runThreads;
+
+    /** Whether another run was in progress at some moment of this one (#1385). */
+    private volatile BooleanSupplier otherRunsOverlapped = () -> false;
+
+    /**
+     * Limits {@link #analyze()} to cycles this run can own (#1385).
+     *
+     * <p>A new cycle is reported when one of its members satisfies {@code runThreads}, or when
+     * {@code otherRunsOverlapped} answers {@code false}, so no other run could own it: a deadlock
+     * between threads the body started, which the runner can only attribute with the agent, stays
+     * reported whenever the run had the JVM to itself.
+     *
+     * @param runThreads          whether a thread id is a worker of the run or a thread it started
+     * @param otherRunsOverlapped whether another run was in progress at some moment of this one
+     */
+    public void attributeTo(LongPredicate runThreads, BooleanSupplier otherRunsOverlapped) {
+        this.runThreads = runThreads;
+        this.otherRunsOverlapped = otherRunsOverlapped;
+    }
+
+    /** {@return whether a new cycle with these members is this run's to report} */
+    private boolean belongsToThisRun(long[] members) {
+        LongPredicate owns = runThreads;
+        if (owns == null) {
+            return true;
+        }
+        for (long id : members) {
+            if (owns.test(id)) {
+                return true;
+            }
+        }
+        return !otherRunsOverlapped.getAsBoolean();
+    }
+
     /**
      * Whether a deadlock between virtual threads is visible on this JVM.
      *
@@ -105,16 +155,33 @@ public class DeadlockDetector {
         preexistingVirtualCycles = cycleKeys(VirtualThreadLockGraph.scan());
     }
 
-    /** {@return each cycle reduced to the set of thread names in it} */
-    private static Set<Set<String>> cycleKeys(
-            Optional<List<VirtualThreadLockGraph.Cycle>> scan) {
+    /** {@return each cycle reduced to its {@link #memberKey}} */
+    static Set<Set<String>> cycleKeys(Optional<List<VirtualThreadLockGraph.Cycle>> scan) {
         Set<Set<String>> keys = new HashSet<>();
         scan.ifPresent(cycles -> {
             for (VirtualThreadLockGraph.Cycle cycle : cycles) {
-                keys.add(Set.copyOf(cycle.threadNames()));
+                keys.add(memberKey(cycle));
             }
         });
         return keys;
+    }
+
+    /**
+     * {@return the cycle's members, each as its name and thread id}
+     *
+     * <p>Names alone collided: every unnamed virtual thread is named "", so one leaked deadlock
+     * between two of them hid every later one between two others, and two tests reusing thread
+     * names hid each other's (#1503). The id tells them apart, and the name keeps a dump that
+     * gives no id where it was.
+     */
+    static Set<String> memberKey(VirtualThreadLockGraph.Cycle cycle) {
+        Set<String> members = new HashSet<>();
+        List<String> names = cycle.threadNames();
+        List<String> ids = cycle.threadIds();
+        for (int i = 0; i < names.size(); i++) {
+            members.add(names.get(i) + "#" + (i < ids.size() ? ids.get(i) : ""));
+        }
+        return Set.copyOf(members);
     }
     /**
      * Creates a DeadlockDetector.
@@ -132,7 +199,9 @@ public class DeadlockDetector {
         }
     }
     /**
-     * Prints thread dump to the report output.
+     * Prints the thread dump a timed-out run shows: every thread's stack, then a lock analysis that
+     * draws each deadlock cycle the JVM reports and, when it reports none, lists the threads that
+     * were blocked or waiting.
      */
     public static void printThreadDump() {
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
@@ -142,113 +211,137 @@ public class DeadlockDetector {
         System.err.println("   ENHANCED THREAD DUMP WITH LOCK ANALYSIS");
         System.err.println("=======================================================\n");
 
-        // Get detailed thread info with locks
         ThreadInfo[] threadInfos = threadMXBean.dumpAllThreads(true, true);
+        long[] deadlockedThreads = threadMXBean.findDeadlockedThreads();
+        boolean deadlocked = deadlockedThreads != null && deadlockedThreads.length > 0;
 
-        // Print severity
-        System.err.println(IssueSeverity.CRITICAL.format() + ": Application threads are deadlocked");
-        System.err.println("Impact: " + IssueSeverity.CRITICAL.getDescription());
-        System.err.println();
+        // Only a cycle the JVM reports is a deadlock. Said before asking, the CRITICAL line opened
+        // every timeout's dump, a slow but correct body included, and contradicted both the
+        // run's own timeout headline and the "no circular deadlocks" verdict below it (#1491).
+        if (deadlocked) {
+            System.err.println(IssueSeverity.CRITICAL.format() + ": Application threads are deadlocked");
+            System.err.println("Impact: " + IssueSeverity.CRITICAL.getDescription());
+            System.err.println();
+        }
 
-        // Print raw thread dump first
         System.err.println("=== RAW THREAD DUMP ===\n");
         for (ThreadInfo threadInfo : threadInfos) {
             System.err.println(threadInfo.toString());
         }
 
         System.err.println("\n=== LOCK ANALYSIS ===\n");
-
-        // Analyze deadlocks and lock chains
-        long[] deadlockedThreads = threadMXBean.findDeadlockedThreads();
-        if (deadlockedThreads != null && deadlockedThreads.length > 0) {
-            System.err.println("*** CIRCULAR DEADLOCK DETECTED ***");
-            System.err.println("Deadlocked threads: " + Arrays.toString(deadlockedThreads));
-            System.err.println();
-
-            // Get detailed info on deadlocked threads
-            Map<Long, ThreadInfo> threadMap = new HashMap<>();
-            for (ThreadInfo ti : threadInfos) {
-                threadMap.put(ti.getThreadId(), ti);
-            }
-
-            System.err.println("┌────────────────────────────────────────────────────────┐");
-            System.err.println("│               CIRCULAR DEADLOCK GRAPH                  │");
-            System.err.println("└────────────────────────────────────────────────────────┘");
-
-            Set<Long> visited = new HashSet<>();
-            int cycleNum = 1;
-            for (long threadId : deadlockedThreads) {
-                if (visited.contains(threadId)) {
-                    continue;
-                }
-
-                List<ThreadInfo> cycle = new ArrayList<>();
-                long currentId = threadId;
-                Set<Long> path = new java.util.LinkedHashSet<>();
-                while (currentId >= 0 && !path.contains(currentId)) {
-                    ThreadInfo ti = threadMap.get(currentId);
-                    if (ti == null) break;
-                    cycle.add(ti);
-                    path.add(currentId);
-                    currentId = ti.getLockOwnerId();
-                }
-
-                if (path.contains(currentId)) {
-                    int startIdx = 0;
-                    for (int i = 0; i < cycle.size(); i++) {
-                        if (cycle.get(i).getThreadId() == currentId) {
-                            startIdx = i;
-                            break;
-                        }
-                    }
-                    List<ThreadInfo> activeCycle = cycle.subList(startIdx, cycle.size());
-                    for (ThreadInfo ti : activeCycle) {
-                        visited.add(ti.getThreadId());
-                    }
-
-                    System.err.println("Cycle #" + cycleNum + ":");
-                    cycleNum++;
-                    for (ThreadInfo ti : activeCycle) {
-                        System.err.println(String.format("  [Thread-%d \"%s\"]", ti.getThreadId(), ti.getThreadName()));
-                        System.err.println(String.format("     │   waiting for lock: %s", ti.getLockName()));
-                        System.err.println(String.format("     ▼   held by lock owner: Thread-%d", ti.getLockOwnerId()));
-                    }
-                    ThreadInfo first = activeCycle.get(0);
-                    System.err.println(String.format("  [Thread-%d \"%s\"] (CYCLE START)", first.getThreadId(), first.getThreadName()));
-                    System.err.println();
-                }
-            }
-            
-            // Also print original detailed thread information for completeness
-            System.err.println("=== DETAILED DEADLOCKED THREAD INFOS ===\n");
-            for (long threadId : deadlockedThreads) {
-                ThreadInfo ti = threadMap.get(threadId);
-                if (ti != null) {
-                    printLockChain(ti, threadMap);
-                }
-            }
+        if (deadlocked) {
+            printDeadlock(deadlockedThreads, threadInfos);
         } else {
-            System.err.println("No circular deadlocks detected, but test timed out.");
-            System.err.println("Possible causes: Thread starvation, livelock, or infinite loops.\n");
-            
-            // Print threads that are BLOCKED or WAITING
-            System.err.println("--- Blocked/Waiting Threads ---");
-            for (ThreadInfo ti : threadInfos) {
-                if (ti.getThreadState() == Thread.State.BLOCKED ||
-                    ti.getThreadState() == Thread.State.WAITING ||
-                    ti.getThreadState() == Thread.State.TIMED_WAITING) {
-                    System.err.println(ti.getThreadName() + " (" + ti.getThreadState() + ")");
-                    if (ti.getLockName() != null) {
-                        System.err.println("  Waiting on: " + ti.getLockName());
-                    }
-                    if (ti.getLockOwnerId() >= 0) {
-                        System.err.println("  Lock owner: Thread-" + ti.getLockOwnerId());
-                    }
+            printTimeoutWithoutDeadlock(threadInfos);
+        }
+
+        System.err.println("\n=======================================================\n");
+    }
+
+    /** Draws each cycle among {@code deadlockedThreads}, then every deadlocked thread's lock chain. */
+    private static void printDeadlock(long[] deadlockedThreads, ThreadInfo[] threadInfos) {
+        System.err.println("*** CIRCULAR DEADLOCK DETECTED ***");
+        System.err.println("Deadlocked threads: " + Arrays.toString(deadlockedThreads));
+        System.err.println();
+
+        Map<Long, ThreadInfo> threadMap = new HashMap<>();
+        for (ThreadInfo ti : threadInfos) {
+            threadMap.put(ti.getThreadId(), ti);
+        }
+
+        System.err.println("┌────────────────────────────────────────────────────────┐");
+        System.err.println("│               CIRCULAR DEADLOCK GRAPH                  │");
+        System.err.println("└────────────────────────────────────────────────────────┘");
+
+        Set<Long> drawn = new HashSet<>();
+        int cycleNum = 1;
+        for (long threadId : deadlockedThreads) {
+            if (drawn.contains(threadId)) {
+                continue;
+            }
+            List<ThreadInfo> cycle = cycleThrough(threadId, threadMap);
+            if (cycle.isEmpty()) {
+                continue;
+            }
+            for (ThreadInfo ti : cycle) {
+                drawn.add(ti.getThreadId());
+            }
+            printCycle(cycleNum, cycle);
+            cycleNum++;
+        }
+
+        System.err.println("=== DETAILED DEADLOCKED THREAD INFOS ===\n");
+        for (long threadId : deadlockedThreads) {
+            ThreadInfo ti = threadMap.get(threadId);
+            if (ti != null) {
+                printLockChain(ti, threadMap);
+            }
+        }
+    }
+
+    /**
+     * {@return the cycle that following lock owners from {@code threadId} runs into, starting at the
+     * first thread the walk meets twice, or an empty list when the walk ends without closing} A
+     * thread that waits on a cycle without being part of it leads into the cycle and is not in it.
+     */
+    private static List<ThreadInfo> cycleThrough(long threadId, Map<Long, ThreadInfo> threadMap) {
+        List<ThreadInfo> walk = new ArrayList<>();
+        Set<Long> seen = new java.util.LinkedHashSet<>();
+        long currentId = threadId;
+        while (currentId >= 0 && !seen.contains(currentId)) {
+            ThreadInfo ti = threadMap.get(currentId);
+            if (ti == null) {
+                break;
+            }
+            walk.add(ti);
+            seen.add(currentId);
+            currentId = ti.getLockOwnerId();
+        }
+        if (!seen.contains(currentId)) {
+            return List.of();
+        }
+        int start = 0;
+        for (int i = 0; i < walk.size(); i++) {
+            if (walk.get(i).getThreadId() == currentId) {
+                start = i;
+                break;
+            }
+        }
+        return walk.subList(start, walk.size());
+    }
+
+    private static void printCycle(int number, List<ThreadInfo> cycle) {
+        System.err.println("Cycle #" + number + ":");
+        for (ThreadInfo ti : cycle) {
+            System.err.println(String.format("  [Thread-%d \"%s\"]", ti.getThreadId(), ti.getThreadName()));
+            System.err.println(String.format("     │   waiting for lock: %s", ti.getLockName()));
+            System.err.println(String.format("     ▼   held by lock owner: Thread-%d", ti.getLockOwnerId()));
+        }
+        ThreadInfo first = cycle.get(0);
+        System.err.println(String.format("  [Thread-%d \"%s\"] (CYCLE START)", first.getThreadId(), first.getThreadName()));
+        System.err.println();
+    }
+
+    /** Lists the threads that were blocked or waiting when a run timed out with no deadlock to draw. */
+    private static void printTimeoutWithoutDeadlock(ThreadInfo[] threadInfos) {
+        System.err.println("No circular deadlocks detected, but test timed out.");
+        System.err.println("Possible causes: Thread starvation, livelock, or infinite loops.\n");
+
+        System.err.println("--- Blocked/Waiting Threads ---");
+        for (ThreadInfo ti : threadInfos) {
+            if (ti.getThreadState() == Thread.State.BLOCKED
+                    || ti.getThreadState() == Thread.State.WAITING
+                    || ti.getThreadState() == Thread.State.TIMED_WAITING) {
+                System.err.println(ti.getThreadName() + " (" + ti.getThreadState() + ")");
+                if (ti.getLockName() != null) {
+                    System.err.println("  Waiting on: " + ti.getLockName());
+                }
+                if (ti.getLockOwnerId() >= 0) {
+                    System.err.println("  Lock owner: Thread-" + ti.getLockOwnerId());
                 }
             }
         }
-        
-        System.err.println("\n=======================================================\n");
     }
 
     private static void printLockChain(ThreadInfo thread, Map<Long, ThreadInfo> threadMap) {
@@ -336,21 +429,54 @@ public class DeadlockDetector {
      * Queries the JVM via JMX and returns a report suitable for use in {@link se.deversity.asynctest.DetectorRegistry}.
      *
      * <p>Deadlocks that already existed when this detector was constructed are excluded,
-     * so a report with issues always means the monitored test introduced a new deadlock.
+     * so a report with issues always means the monitored test introduced a new deadlock. So are
+     * new ones another run owns ({@link #attributeTo}).
      *
      * @return the findings this detector collected during the run
      */
     public DeadlockReport analyze() {
-        long[] current = ManagementFactory.getThreadMXBean().findDeadlockedThreads();
-        if (current != null) {
-            for (long id : current) {
-                if (!preexistingDeadlockedThreads.contains(id)) {
-                    return DetectorFailurePolicy.checkedReport(this, new DeadlockReport(true));
-                }
-            }
+        if (reportablePlatformDeadlock().length > 0) {
+            return DetectorFailurePolicy.checkedReport(this, new DeadlockReport(true));
         }
         return DetectorFailurePolicy.checkedReport(this, new DeadlockReport(false, freshVirtualCycles()));
     }
+
+    /**
+     * {@return the ids of the threads in every cycle {@link #analyze()} would report now}
+     *
+     * <p>For {@code LivelockDetector}, which at a round timeout leaves these threads to this
+     * detector rather than calling them starved: one deadlock is one finding (#1387).
+     */
+    Set<Long> threadsInReportedCycles() {
+        Set<Long> ids = new HashSet<>();
+        for (long id : reportablePlatformDeadlock()) {
+            ids.add(id);
+        }
+        for (VirtualThreadLockGraph.Cycle cycle : reportableVirtualCycles()) {
+            for (long id : idsOf(cycle.threadIds())) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * {@return the ids of the platform threads deadlocked since this detector was created, when
+     * the cycle is this run's to report, else an empty array}
+     */
+    private long[] reportablePlatformDeadlock() {
+        long[] current = ManagementFactory.getThreadMXBean().findDeadlockedThreads();
+        if (current == null) {
+            return NO_THREADS;
+        }
+        long[] fresh = Arrays.stream(current)
+                .filter(id -> !preexistingDeadlockedThreads.contains(id))
+                .toArray();
+        return fresh.length > 0 && belongsToThisRun(fresh) ? fresh : NO_THREADS;
+    }
+
+    /** No thread ids: no deadlock this detector reports. */
+    private static final long[] NO_THREADS = new long[0];
 
     /**
      * {@return the virtual-thread cycles this run introduced, as report lines}
@@ -360,6 +486,20 @@ public class DeadlockDetector {
      * the runner announces the second at INFO rather than letting it read as the third.
      */
     private List<String> freshVirtualCycles() {
+        List<String> lines = new ArrayList<>();
+        for (VirtualThreadLockGraph.Cycle cycle : reportableVirtualCycles()) {
+            lines.add(String.format("%s, each waiting for a monitor or lock the next one holds (%s)",
+                    String.join(" -> ", cycle.threadNames()),
+                    String.join(", ", cycle.monitors())));
+        }
+        return lines;
+    }
+
+    /**
+     * {@return the virtual-thread cycles this run introduced and owns, or none when the scan is
+     * off or this JVM cannot answer}
+     */
+    private List<VirtualThreadLockGraph.Cycle> reportableVirtualCycles() {
         if (!virtualScanEnabled) {
             return List.of();
         }
@@ -367,16 +507,22 @@ public class DeadlockDetector {
         if (scan.isEmpty()) {
             return List.of();
         }
-        List<String> lines = new ArrayList<>();
+        List<VirtualThreadLockGraph.Cycle> reportable = new ArrayList<>();
         for (VirtualThreadLockGraph.Cycle cycle : scan.get()) {
-            if (preexistingVirtualCycles.contains(Set.copyOf(cycle.threadNames()))) {
-                continue;
+            if (!preexistingVirtualCycles.contains(memberKey(cycle))
+                    && belongsToThisRun(idsOf(cycle.threadIds()))) {
+                reportable.add(cycle);
             }
-            lines.add(String.format("%s, each waiting for a monitor the next one holds (%s)",
-                    String.join(" -> ", cycle.threadNames()),
-                    String.join(", ", cycle.monitors())));
         }
-        return lines;
+        return reportable;
+    }
+
+    /** {@return the dump's tids as thread ids, any that is not a number left out} */
+    private static long[] idsOf(List<String> tids) {
+        return tids.stream()
+                .filter(tid -> !tid.isEmpty() && tid.chars().allMatch(Character::isDigit))
+                .mapToLong(Long::parseLong)
+                .toArray();
     }
 
     public static class DeadlockReport {

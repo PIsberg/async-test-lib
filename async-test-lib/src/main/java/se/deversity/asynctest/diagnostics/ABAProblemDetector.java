@@ -108,7 +108,7 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * toggle, or one taken by the thread that did the toggling. Such cycles are still counted in
  * {@link ABAReport#variablesWithCycles} and shown as context beside a finding.
  */
-public class ABAProblemDetector {
+public class ABAProblemDetector implements RoundScoped {
 
     /** Labels for objects the test gave no name, numbered per kind within this detector (#860). */
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
@@ -514,6 +514,7 @@ public class ABAProblemDetector {
      *
      * @since 1.12.3
      */
+    @Override
     public void markInvocationStart() {
         for (AtomicValueHistory history : trackedVariables.values()) {
             history.reads.clear();
@@ -1135,8 +1136,9 @@ public class ABAProblemDetector {
         }
 
         /**
-         * Applies a change the calling thread made to every other thread's premise, and counts a
-         * change that undoes the one before it. Call holding {@link #lock}.
+         * Applies a change the calling thread made to every other thread's premise, retires the
+         * calling thread's own premise, and counts a change that undoes the one before it. Call
+         * holding {@link #lock}.
          */
         private void changed(@Nullable Object old, @Nullable Object neu) {
             changed(old, 0, neu, 0);
@@ -1151,7 +1153,13 @@ public class ABAProblemDetector {
             long me = Thread.currentThread().threadId();
             for (int i = 0; i < premiseCount; i++) {
                 Premise other = premises[i];
-                if (other.thread == me || !other.live || other.cameBack) {
+                if (other.thread == me) {
+                    // A thread's own store supersedes what it read: a compare-and-set it makes
+                    // next follows that store, not the read (#1600).
+                    other.live = false;
+                    continue;
+                }
+                if (!other.live || other.cameBack) {
                     continue;
                 }
                 boolean wasTheirs = old == other.value && oldStamp == other.stamp; // NOPMD CompareObjectsWithEquals - identity
@@ -1240,7 +1248,9 @@ public class ABAProblemDetector {
             if (type.isArray()) {
                 return Shape.MUTABLE;
             }
-            if (type.isEnum() || type == String.class || type == Boolean.class || type == Character.class
+            // An enum constant with a body is an instance of an anonymous subclass, for which
+            // isEnum() is false (#1600); it is still one object for the life of its class.
+            if (Enum.class.isAssignableFrom(type) || type == String.class || type == Boolean.class || type == Character.class
                     || Number.class.isAssignableFrom(type) && type.getName().startsWith("java.")) {
                 return Shape.VALUE;
             }

@@ -1,6 +1,7 @@
 package se.deversity.asynctest.runner;
 
 import org.jspecify.annotations.Nullable;
+import org.opentest4j.TestAbortedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.deversity.vibetags.annotations.AIAudit;
@@ -20,18 +21,15 @@ import se.deversity.asynctest.benchmark.BenchmarkRecorder;
 import se.deversity.asynctest.benchmark.BenchmarkRegressionException;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
-import se.deversity.asynctest.diagnostics.DetectorDefaultSeverity;
-import se.deversity.asynctest.diagnostics.DetectorTrust;
+import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
-import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
 import se.deversity.asynctest.diagnostics.Phase1DetectorSet;
-import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadStressConfig;
-import se.deversity.asynctest.report.Baseline;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -57,6 +55,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Orchestrates the N-invocations × M-threads test execution pattern for
@@ -104,7 +103,7 @@ public class ConcurrencyRunner {
     /** Set by {@link #executeForCodeIn(ReflectiveInvocationContext, AsyncTestConfig, Class, String)} for the length of its {@link #execute} call. */
     private static final ThreadLocal<String> DISPLAY_NAME = new ThreadLocal<>();
 
-    private static String displayNameOf(Method testMethod) {
+    static String displayNameOf(Method testMethod) {
         String base = DISPLAY_NAME.get();
         return base != null && !base.isBlank() ? base : testMethod.getName();
     }
@@ -117,9 +116,13 @@ public class ConcurrencyRunner {
 
     /**
      * What {@link #afterTeardown} needs: the run's executor detector, holding its "never shut
-     * down" verdicts, and whether the run reached the failOn gate, which only then applies to them.
+     * down" verdicts (#996), its thread-leak detector, holding its "still alive" ones (#1576), and
+     * its daemon-hygiene detector, holding its own "still alive" ones (#1601), each absent when
+     * disabled, and whether the run reached the failOn gate, which only then applies to them.
      */
-    private record PendingTeardown(ExecutorShutdownDetector detector, AsyncTestConfig config,
+    private record PendingTeardown(@Nullable ExecutorShutdownDetector detector,
+                                   @Nullable ThreadLeakDetector threads,
+                                   @Nullable DaemonThreadHygieneDetector daemons, AsyncTestConfig config,
                                    Method testMethod, boolean gate) { }
 
     /**
@@ -167,7 +170,6 @@ public class ConcurrencyRunner {
     static final java.util.concurrent.atomic.AtomicBoolean PARTIAL_SELECTION_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
-
     /**
      * Latches the one-shot announcement that {@code DeadlockDetector} cannot see the runner's
      * own workers.
@@ -190,7 +192,6 @@ public class ConcurrencyRunner {
     static final java.util.concurrent.atomic.AtomicBoolean DEADLOCK_INERT_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
-
     /** See {@link #resolveTimeoutMultiplier()}. */
     private static final String TIMEOUT_MULTIPLIER_PROPERTY = "async-test.timeout.multiplier";
 
@@ -199,12 +200,6 @@ public class ConcurrencyRunner {
 
     /** See {@link #resolveQuiesceGraceMillis()}. */
     private static final String QUIESCE_GRACE_PROPERTY = "async-test.quiesce.grace.ms";
-
-    /**
-     * {@code -Dasync-test.report.full=true} prints PROMPT and ADVISORY reports in full on a
-     * passing run; by default each is one line (see {@link #analyzeAndGate}).
-     */
-    static final String FULL_REPORT_PROPERTY = "async-test.report.full";
 
     /** Default for {@link #resolveQuiesceGraceMillis()}. */
     private static final long DEFAULT_QUIESCE_GRACE_MS = 2_000L;
@@ -257,38 +252,25 @@ public class ConcurrencyRunner {
         // a ConcurrentHashMap hit after the first invocation per JVM.
         LicenseGuard.check(config);
 
-        // Determine actual thread count (stress mode overrides threads param). Computed
-        // before the benchmark recorder so the recorder can label baselines with the
-        // thread count actually used, not the possibly-overridden config.threads.
-        final int actualThreads;
-        if (config.virtualThreadStressMode != null && !"OFF".equals(config.virtualThreadStressMode)) {
-            actualThreads = VirtualThreadStressConfig.StressLevel
-                .valueOf(config.virtualThreadStressMode).threadCount;
-        } else {
-            actualThreads = config.threads;
-        }
+        // Before the benchmark recorder, so its baselines carry the thread count actually used.
+        final int actualThreads = threadCountFor(config);
         // A controlled schedule runs one worker at a time, so virtual workers buy it nothing, and
         // on JDK 21 a virtual worker the schedule parks inside synchronized pins its carrier: with
         // enough of them the worker granted the next turn has no carrier left to run on.
         final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule;
 
-        // Benchmarking setup
-        BenchmarkRecorder benchmarkRecorder = null;
+        @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking
+                ? newBenchmarkRecorder(invocationContext, config, actualThreads)
+                : null;
         @Nullable BenchmarkRegressionException benchmarkRegression = null;
-        if (config.enableBenchmarking) {
-            Object testInstance = invocationContext.getTarget().orElse(null);
-            String testClass = testInstance != null ? testInstance.getClass().getName() : "unknown";
-            String testMethod = displayNameOf(invocationContext.getExecutable());
-            benchmarkRecorder = new BenchmarkRecorder(config, testClass, testMethod, actualThreads);
-        }
 
         // Phase 2 context — shared across all threads for this test run
         AsyncTestContext phase2Context = new AsyncTestContext(config);
 
         // Memoizes phase2Context.analyzeAll() so it runs at most once per execute(),
         // regardless of how many report/gate call sites need the result — see the
-        // Phase2Analysis Javadoc.
-        Phase2Analysis phase2Analysis = new Phase2Analysis(phase2Context,
+        // RunReporter.Phase2Analysis Javadoc.
+        RunReporter.Phase2Analysis phase2Analysis = new RunReporter.Phase2Analysis(phase2Context,
                 invocationContext.getExecutable().getName());
 
         // Phase 1 + Phase 3 detectors — grouped in a value-holder to avoid
@@ -296,6 +278,123 @@ public class ConcurrencyRunner {
         // detectors reuse phase2Context's DetectorRegistry-backed instances instead of
         // constructing disconnected duplicates (see Phase1DetectorSet.from javadoc).
         Phase1DetectorSet phase1 = Phase1DetectorSet.from(config, phase2Context);
+
+        // Attach the agent before isRunning() is consulted below, so a user with the agent artifact
+        // on the test classpath (or -Dasynctest.agent=...) gets the pipeline running for this very
+        // run rather than the next one. Self-attach retransforms already-loaded classes, so test
+        // classes loaded before this point are still woven.
+        @Nullable Class<?> codeUnderTest = CODE_UNDER_TEST.get();
+        AgentAutoAttach.attachIfRequested(codeUnderTest != null ? codeUnderTest : invocationContext.getTargetClass());
+        AtomicityValidator telemetryTarget = phase2Context.sharedAtomicityValidator();
+        boolean telemetryRunning = telemetryTarget != null && TelemetryRegistry.isRunning();
+        // The JVM's jdk.VirtualThreadPinned events are filtered by the same worker set, plus the
+        // threads the workers started when the agent attributes them (#983). Only a virtual thread
+        // can pin, so platform workers leave the feed off unless the agent is there to attribute
+        // a virtual thread the body starts.
+        @Nullable VirtualThreadPinningDetector pinningTarget =
+                virtualWorkers || TelemetryRegistry.isRunning()
+                        ? phase2Context.sharedVirtualThreadPinningDetector()
+                        : null;
+        // The deadlock detector reads the same set to tell this run's deadlock from one that forms
+        // in another run in progress at the same time (#1385).
+        @Nullable Set<Long> workerThreadIds = (telemetryRunning || pinningTarget != null || config.detectDeadlocks)
+                ? ConcurrentHashMap.newKeySet()
+                : null;
+
+        announceBlindSpots(config, telemetryTarget != null, virtualWorkers,
+                invocationContext.getExecutable().getName());
+
+        validateMemoryModelIfRequested();
+
+        ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads);
+
+        // setAccessible once per test, not once per invocation round
+        Method testMethod = invocationContext.getExecutable();
+        testMethod.setAccessible(true);
+
+        // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
+        // down" verdict waits for afterTeardown when JUnit will call it (#996), and so does the
+        // "still alive" verdict on a thread teardown stops (#1576), and the daemon-hygiene finding on
+        // a non-daemon one (#1601). Left on this thread ungated
+        // now, so a failed run still reports them, and gated once the run passes the gate.
+        boolean teardownFollows = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get());
+        @Nullable ExecutorShutdownDetector heldShutdowns =
+                teardownFollows ? phase2Context.sharedExecutorShutdownDetector() : null;
+        @Nullable ThreadLeakDetector heldThreads =
+                teardownFollows ? phase2Context.sharedThreadLeakDetector() : null;
+        if (heldShutdowns != null) {
+            heldShutdowns.holdUnclosedUntilTeardown();
+        }
+        @Nullable DaemonThreadHygieneDetector heldDaemons =
+                teardownFollows ? phase2Context.sharedDaemonThreadHygieneDetector() : null;
+        if (heldThreads != null) {
+            heldThreads.holdAliveUntilTeardown();
+        }
+        if (heldDaemons != null) {
+            heldDaemons.holdAliveUntilTeardown();
+        }
+        boolean heldForTeardown = heldShutdowns != null || heldThreads != null || heldDaemons != null;
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, false));
+        }
+
+        // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
+        Object testInstance = invocationContext.getTarget().orElse(null);
+        List<Method> beforeInvocationMethods =
+                findLifecycleMethods(testInstance, BeforeEachInvocation.class, true);
+        List<Method> afterInvocationMethods =
+                findLifecycleMethods(testInstance, AfterEachInvocation.class, false);
+
+        // Single choke point where config.timeoutMs becomes the effective budget: every
+        // downstream timing value (deadlineNanos below, each round's remainingMs, the
+        // CyclicBarrier await in createBarrier, and the CompletionStage wait in
+        // RoundRunner.invokeBody) is derived from effectiveTimeoutMs, never from
+        // config.timeoutMs directly, so scaling happens exactly once per execute() call.
+        double timeoutMultiplier = resolveTimeoutMultiplier();
+        long effectiveTimeoutMs = scaledTimeoutMs(config.timeoutMs, timeoutMultiplier);
+
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(effectiveTimeoutMs);
+
+        narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
+                timeoutMultiplier, effectiveTimeoutMs);
+
+        // Replay-seed source: explicit @AsyncTest(replaySeed=N) makes every
+        // round use N; default 0 generates a fresh seed per round so failures
+        // are reproducible after the runner logs the value.
+        java.util.random.RandomGenerator seedSource = (config.replaySeed != 0L)
+                ? null
+                : new java.util.Random();
+        long currentSeed = 0L;
+        // The last controlled round's schedule, read by the failure report: whether the printed
+        // seed replays the round's interleaving depends on whether any worker escaped it.
+        ControlledSchedule.@Nullable Summary lastSchedule = null;
+        boolean unpointedLogged = false;
+
+        RoundRunner rounds = new RoundRunner(invocationContext, testMethod, actualThreads, executor,
+                phase1, phase2Context, virtualWorkers, workerThreadIds);
+
+        // Set by the pre-round deadline check below, read by the catch block: the error it
+        // throws has already been through RunReporter.timeoutError() — listeners notified, thread dump
+        // printed, detector reports flushed. Its message then satisfies
+        // isTimeoutLike, so without this flag the catch sent it through timeoutError a
+        // second time and one timeout produced two onTimeout callbacks and two copies of
+        // every report. (RunReporter.Phase2Analysis already memoized the analysis itself; nothing
+        // around it was memoized.)
+        boolean timeoutAlreadyReported = false;
+
+        // How far the run got, for what a timeout says about it (#1386). Replaced at each round's
+        // start; read on the timeout paths below.
+        RunProgress progress = new RunProgress(0, config.invocations, effectiveTimeoutMs);
+
+        // Opened immediately before the try whose finally closes it, so nothing can throw in
+        // between and leave a JFR recording running for the life of the JVM. start() never
+        // throws: without a usable JFR it returns null and the detector keeps its recorded feed.
+        @Nullable JfrPinningStream pinningStream = (pinningTarget != null && workerThreadIds != null)
+                ? JfrPinningStream.start(pinningTarget, workerThreadIds, phase2Context.spawnedThreadIds(),
+                        testMethod.getName())
+                : null;
+        phase2Analysis.drainBeforeAnalysis(pinningStream);
 
         // Attach the agent's only consumer for the duration of this run.
         //
@@ -316,221 +415,33 @@ public class ConcurrencyRunner {
         // JVM would take it from each other; the per-run filter means the loser under-reports
         // rather than mis-attributing another run's threads.
         //
-        // Attach before isRunning() is consulted below, so a user with the agent artifact on the
-        // test classpath (or -Dasynctest.agent=...) gets the pipeline running for this very run
-        // rather than the next one. Self-attach retransforms already-loaded classes, so test classes loaded before
-        // this point are still woven.
-        @Nullable Class<?> codeUnderTest = CODE_UNDER_TEST.get();
-        AgentAutoAttach.attachIfRequested(codeUnderTest != null ? codeUnderTest : invocationContext.getTargetClass());
-        AtomicityValidator telemetryTarget = phase2Context.sharedAtomicityValidator();
-        boolean telemetryRunning = telemetryTarget != null && TelemetryRegistry.isRunning();
-        // The JVM's jdk.VirtualThreadPinned events are filtered by the same worker set, plus the
-        // threads the workers started when the agent attributes them (#983). Only a virtual thread
-        // can pin, so platform workers leave the feed off unless the agent is there to attribute
-        // a virtual thread the body starts.
-        @Nullable VirtualThreadPinningDetector pinningTarget =
-                virtualWorkers || TelemetryRegistry.isRunning()
-                        ? phase2Context.sharedVirtualThreadPinningDetector()
+        // The callback slot is JVM-wide, so the bridge is activated immediately before the try
+        // whose finally detaches it, like the stream above: nothing can throw in between and
+        // leave it registered once this run is over.
+        @Nullable TelemetryBridge telemetryBridge =
+                (telemetryRunning && telemetryTarget != null && workerThreadIds != null)
+                        ? TelemetryBridge.activateWithFilter(telemetryTarget, workerThreadIds::contains)
                         : null;
-        @Nullable Set<Long> workerThreadIds = (telemetryRunning || pinningTarget != null)
-                ? ConcurrentHashMap.newKeySet()
-                : null;
-        TelemetryBridge telemetryBridge = null;
-        if (telemetryRunning && telemetryTarget != null && workerThreadIds != null) {
-            telemetryBridge = TelemetryBridge.activateWithFilter(telemetryTarget, workerThreadIds::contains);
-        }
-
-        // The atomicity detector is enabled but the agent's telemetry pipeline is not
-        // running: nothing auto-records field accesses, so the validator only sees what
-        // the test body records explicitly. Said once per JVM (the latch above), at INFO:
-        // this silent gap is the most common reason a bare @AsyncTest detects less than
-        // its detector count suggests, and the user it affects does not have DEBUG on.
-        if (telemetryTarget != null && !TelemetryRegistry.isRunning()
-                && AGENT_ABSENCE_LOGGED.compareAndSet(false, true)) {
-            log.info("runner.agent.absent test={} detector=AtomicityValidator "
-                    + "hint=\"field accesses are not auto-recorded; start the test JVM with "
-                    + "-javaagent:async-test-agent-<version>.jar (the README quick start has the "
-                    + "build snippet), or record accesses explicitly via AsyncTestContext\"",
-                invocationContext.getExecutable().getName());
-        }
-
-        // The daemon-hygiene detector is enabled, and every thread the body creates inherits the
-        // daemon flag of a worker that is daemon in either thread mode — so the detector's rule
-        // ("skip anything that was already daemon") has nothing left to judge for those threads.
-        // Not conditioned on useVirtualThreads any more: that was the documented way to make the
-        // detector work until the platform workers became daemon too (#479), and announcing it
-        // only for virtual threads left the user who followed that advice with silence. Said
-        // once per JVM, at INFO, for the same reason as runner.agent.absent above: the user
-        // this affects does not have DEBUG on, and silence here reads as a clean bill of health.
-        // With Thread.setDaemon woven the detector judges the decision rather than the flag
-        // (#731), so the limitation this announces does not hold and saying it would be wrong.
-        if (config.detectDaemonThreadHygiene
-                && !AgentThreadHooks.isThreadWeavingInstalled()
-                && DAEMON_HYGIENE_INERT_LOGGED.compareAndSet(false, true)) {
-            log.info("runner.detector.inert test={} detector=DaemonThreadHygieneDetector "
-                    + "reason=\"the runner's workers are daemon threads in both thread modes "
-                    + "(#479) and a thread inherits the daemon flag of the thread that created "
-                    + "it, so a thread the body constructs is already daemon, and this detector "
-                    + "only reports non-daemon threads\" hint=\"attach the agent with "
-                    + "collections=true, which sees Thread.start and setDaemon, or record a "
-                    + "thread whose factory "
-                    + "sets the flag itself, such as Executors.defaultThreadFactory() or any JDK "
-                    + "thread pool, or one created outside the body; otherwise read the report as "
-                    + "'not observed' rather than 'clean'\"",
-                invocationContext.getExecutable().getName());
-        }
-
-        // The deadlock detector is enabled, the runner is on virtual threads, and this JVM
-        // cannot answer the question for them: findDeadlockedThreads() reports platform threads
-        // and the JSON thread dump does not name monitors here either. Said once per JVM at INFO,
-        // for the same reason as the two announcements above: a clean deadlock report is the most
-        // reassuring output this library produces, and here it is not evidence of anything.
-        //
-        // The capability check is what keeps this honest in both directions. On a JDK whose dump
-        // does name monitors the detector reads the cycle out of it (issue #367) and nothing is
-        // announced, because nothing is inert.
-        if (config.detectDeadlocks && virtualWorkers
-                && !DeadlockDetector.canSeeVirtualThreadDeadlocks()
-                && DEADLOCK_INERT_LOGGED.compareAndSet(false, true)) {
-            log.info("runner.detector.inert test={} detector=DeadlockDetector "
-                    + "reason=\"findDeadlockedThreads() reports platform threads, and this "
-                    + "JVM's thread dump does not name monitors either, so a cycle between the "
-                    + "virtual workers cannot be seen here\" hint=\"set "
-                    + "@AsyncTest(useVirtualThreads = false) on the test whose deadlock is "
-                    + "between the runner's own threads, or read a clean report as 'not "
-                    + "observed' rather than 'no deadlock'\"",
-                invocationContext.getExecutable().getName());
-        }
-
-        // Validating the JVM's own memory model is opt-in, and off by default.
-        //
-        // It cost every test method ~70ms of sleeps and seven platform threads to check axioms
-        // the JLS already guarantees, so on a working JVM it cannot find anything true. What it
-        // could find was something false: the checks below wait a fixed interval instead of
-        // joining, so a loaded CI runner that does not schedule the writer in time produced
-        // "JMM validation of test framework failed" at WARN — which this project's logging
-        // contract reserves for "a human must act" — on precisely the machines where somebody is
-        // already hunting a flaky concurrency failure. Kept behind a flag because it is genuinely
-        // useful when bringing the library up on an unfamiliar JVM or an emulated architecture.
-        if (Boolean.getBoolean("asynctest.validate.jmm")) {
-            MemoryModelValidator jmmValidator = new MemoryModelValidator();
-            MemoryModelValidator.ValidationResult jmmResult = jmmValidator.validate();
-            if (!jmmResult.isValid()) {
-                log.warn("JMM validation of test framework failed: {}", jmmResult);
-            } else {
-                log.debug("runner.jmm ok=true");
-            }
-        }
-
-        // Workers carry the async-test-worker- prefix so thread dumps, deadlock reports
-        // and the quiesce stack dump read as the harness's own workers instead of
-        // anonymous pool-N-thread-M entries.
-        ExecutorService executor = virtualWorkers
-            ? Executors.newThreadPerTaskExecutor(namedWorkerFactory(Thread.ofVirtual().factory()))
-            : Executors.newFixedThreadPool(actualThreads,
-                namedWorkerFactory(Executors.defaultThreadFactory()));
-
-        // setAccessible once per test, not once per invocation round
-        Method testMethod = invocationContext.getExecutable();
-        testMethod.setAccessible(true);
-
-        // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
-        // down" verdict waits for afterTeardown when JUnit will call it (#996). Left on this thread
-        // ungated now, so a failed run still reports it, and gated once the run passes the gate.
-        @Nullable ExecutorShutdownDetector heldShutdowns = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get())
-                ? phase2Context.sharedExecutorShutdownDetector() : null;
-        if (heldShutdowns != null) {
-            heldShutdowns.holdUnclosedUntilTeardown();
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, false));
-        }
-
-        // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
-        Object testInstance = invocationContext.getTarget().orElse(null);
-        List<Method> beforeInvocationMethods =
-                findLifecycleMethods(testInstance, BeforeEachInvocation.class, true);
-        List<Method> afterInvocationMethods =
-                findLifecycleMethods(testInstance, AfterEachInvocation.class, false);
-
-        // Single choke point where config.timeoutMs becomes the effective budget: every
-        // downstream timing value (deadlineNanos below, each round's remainingMs, the
-        // CyclicBarrier await in createBarrier, and the CompletionStage wait in
-        // runSingleInvocationRound) is derived from effectiveTimeoutMs, never from
-        // config.timeoutMs directly, so scaling happens exactly once per execute() call.
-        double timeoutMultiplier = resolveTimeoutMultiplier();
-        long effectiveTimeoutMs = (timeoutMultiplier == 1.0)
-            ? config.timeoutMs
-            : Math.max(1L, Math.round(config.timeoutMs * timeoutMultiplier));
-
-        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(effectiveTimeoutMs);
-
-        // One event carrying every value that decides how this test runs. When a test behaves
-        // differently on CI than locally, this line is the difference: the multiplier, the
-        // thread count actually used (stress mode overrides the annotation) and whether the
-        // executor is virtual are all resolved here and nowhere else. The selection is here too:
-        // since 1.13.0 the same bare annotation runs 12 detectors where it ran 146 (#956).
-        if (log.isDebugEnabled()) {
-            log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
-                    + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
-                    + "replaySeed={} schedule={} benchmarking={} detectors={} selection={}",
-                testMethod.getName(), actualThreads, config.invocations, config.timeoutMs,
-                timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
-                config.virtualThreadStressMode, config.replaySeed,
-                config.controlledSchedule ? "controlled" : "os", config.enableBenchmarking,
-                config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
-        }
-        // The same selection at INFO, once per JVM (the latch above), and only when it left
-        // detectors out: a passing run is otherwise silent about how many looked (#956).
-        if (!PARTIAL_SELECTION_LOGGED.get()
-                && config.enabledDetectors().size() < DetectorType.values().length
-                && PARTIAL_SELECTION_LOGGED.compareAndSet(false, true)) {
-            log.info("runner.selection.partial test={} detectors={} of={} selection={} "
-                    + "hint=\"not every detector ran; -Dasync-test.detectAll=true runs all of them "
-                    + "for one build without editing an annotation\"",
-                testMethod.getName(), config.enabledDetectors().size(),
-                DetectorType.values().length, selectionLabel(config.enabledDetectors()));
-        }
-
-        // Replay-seed source: explicit @AsyncTest(replaySeed=N) makes every
-        // round use N; default 0 generates a fresh seed per round so failures
-        // are reproducible after the runner logs the value.
-        java.util.random.RandomGenerator seedSource = (config.replaySeed != 0L)
-                ? null
-                : new java.util.Random();
-        long currentSeed = 0L;
-        // The last controlled round's schedule, read by the failure report: whether the printed
-        // seed replays the round's interleaving depends on whether any worker escaped it.
-        ControlledSchedule.@Nullable Summary lastSchedule = null;
-        boolean unpointedLogged = false;
-
-        // Set by the pre-round deadline check below, read by the catch block: the error it
-        // throws has already been through timeoutError() — listeners notified, thread dump
-        // printed, detector reports flushed. Its message then satisfies
-        // isTimeoutLike, so without this flag the catch sent it through timeoutError a
-        // second time and one timeout produced two onTimeout callbacks and two copies of
-        // every report. (Phase2Analysis already memoized the analysis itself; nothing
-        // around it was memoized.)
-        boolean timeoutAlreadyReported = false;
-
-        // Opened immediately before the try whose finally closes it, so nothing can throw in
-        // between and leave a JFR recording running for the life of the JVM. start() never
-        // throws: without a usable JFR it returns null and the detector keeps its recorded feed.
-        @Nullable JfrPinningStream pinningStream = (pinningTarget != null && workerThreadIds != null)
-                ? JfrPinningStream.start(pinningTarget, workerThreadIds, phase2Context.spawnedThreadIds(),
-                        testMethod.getName())
-                : null;
-        phase2Analysis.drainBeforeAnalysis(pinningStream);
 
         // A thread the body starts that dies of an uncaught exception is the run's to report
         // (#1253). Process-wide state, so counted and restored in the finally below; installed
         // immediately before that try for the reason the stream above is opened there.
         BodyThreadFailures.install();
+        // Whether another run overlapped this one decides whose a deadlock with no thread known to
+        // be this run's is (#1385). Process-wide and counted like the handler above, so entered
+        // right before the same try and exited in its finally.
+        RunOverlap overlap = RunOverlap.enter();
+        if (workerThreadIds != null) {
+            phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
+        }
         try {
             for (int i = 0; i < config.invocations; i++) {
                 long remainingMs = remainingMillis(deadlineNanos);
+                progress = new RunProgress(i, config.invocations, remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    throw timeoutError(effectiveTimeoutMs, null, phase2Analysis,
-                            config.detectDeadlocks);
+                    throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
+                            config.detectDeadlocks, progress);
                 }
 
                 // Seed for this round — fixed from annotation, or freshly drawn.
@@ -542,81 +453,39 @@ public class ConcurrencyRunner {
                     benchmarkStart = benchmarkRecorder.recordInvocationStart();
                 }
 
-                // Round-epoch happens-before: the previous round's workers all finished
-                // before latch.await returned, and this thread's submissions start the
-                // next round, so rounds are totally ordered through the runner thread.
-                // Flushing telemetry first attributes agent-captured accesses still in
-                // the ring to the round that produced them (no-op without the agent);
-                // the epoch bumps then let the record-based detectors refuse to pair
-                // accesses from different rounds — those pairs cannot race.
-                TelemetryRegistry.flush();
-                if (phase1.visibility != null) {
-                    phase1.visibility.markInvocationStart();
-                }
-                if (phase1.race != null) {
-                    phase1.race.markInvocationStart();
-                }
-                if (phase1.atomicity != null) {
-                    phase1.atomicity.markInvocationStart();
-                }
-                phase2Context.markInvocationStart();
-                // Before this round's workers start: the stream reports only a site that pinned
-                // in two rounds, and the workers already started are the earlier rounds'.
-                if (pinningStream != null) {
-                    pinningStream.markRound();
-                }
+                markRoundStart(phase2Context, pinningStream);
                 // Before the workers exist, so every one of them sees this round's rendezvous.
                 phase2Context.openRendezvousForRound(actualThreads, remainingMs);
                 AsyncTestListenerRegistry.fireInvocationStarted(i, actualThreads);
                 long roundStartNanos = System.nanoTime();
                 log.debug("runner.round.start test={} round={} seed={} remainingMs={}",
                     testMethod.getName(), i, currentSeed, remainingMs);
-                invokeLifecycleMethods(testInstance, beforeInvocationMethods);
-                // The after-hooks deliberately do NOT run in a bare finally.
-                //
-                // Java only auto-suppresses in try-with-resources: when a finally block throws,
-                // the in-flight exception is discarded outright. So a teardown hook that failed
-                // used to replace the round's RoundTimeoutError — taking its thread dump and its
-                // suppressed per-worker causes with it, and leaving the user a message about a
-                // teardown method instead. That fired precisely when the diagnosis mattered most,
-                // because after-hooks typically reset the state a timed-out round corrupted, so a
-                // corrupt round and a throwing hook are correlated, not independent.
-                //
-                // Recording the hook failure as suppressed on the original keeps both: the
-                // caller still sees the round failure it needs to act on, with the teardown
-                // failure attached underneath.
-                Throwable roundFailure = null;
+                // A failing before-hook fails the round but still gets its after-hooks, as JUnit
+                // runs @AfterEach after a failing @BeforeEach: a hook that opened something before it
+                // threw is cleaned up (#1477). The workers never start for that round.
+                Throwable roundFailure = runBeforeHooks(testInstance, beforeInvocationMethods);
                 // Opened immediately before the try whose finally closes it, so nothing can throw
                 // in between and leave the JVM-wide open count raised for every later hook call.
-                @Nullable ControlledSchedule schedule = config.controlledSchedule
+                @Nullable ControlledSchedule schedule = config.controlledSchedule && roundFailure == null
                     ? ControlledSchedule.open(actualThreads, currentSeed)
                     : null;
                 try {
-                    runSingleInvocationRound(invocationContext, actualThreads,
-                        executor, phase1, phase2Context, remainingMs,
-                        virtualWorkers, workerThreadIds, testMethod, schedule);
+                    if (roundFailure == null) {
+                        rounds.run(remainingMs, schedule);
+                    }
                 } catch (Throwable t) { // NOPMD - rethrown below; caught only to order teardown
                     roundFailure = t;
                 } finally {
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
-                        schedule.close();
-                        lastSchedule = schedule.summary();
-                        log.debug("runner.schedule.round test={} round={} seed={} steps={} switches={} "
-                                + "escapes={} fallbacks={}", testMethod.getName(), i, currentSeed,
-                            lastSchedule.steps(), lastSchedule.switches(), lastSchedule.escapes(),
-                            lastSchedule.fallbacks());
+                        lastSchedule = closeSchedule(schedule, testMethod.getName(), i, currentSeed);
                         if (lastSchedule.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
-                            log.info("runner.schedule.unpointed test={} reason=\"no worker reached a "
-                                    + "scheduling point, so the controlled schedule ran each body whole "
-                                    + "and interleaved nothing\" hint=\"run with the agent's fields=true or "
-                                    + "collections=true, or call AsyncTestContext.schedulePoint() "
-                                    + "where a worker may be interrupted\"", testMethod.getName());
+                            announceUnpointedSchedule(testMethod.getName());
                         }
                     }
-                    // Quiesce before teardown when the round failed. runSingleInvocationRound
+                    // Quiesce before teardown when the round failed. RoundRunner.run
                     // throws right after future.cancel(true), and cancellation only requests
                     // interruption: workers can still be unwinding inside the test body. Running
                     // after-hooks then would tear down state a live worker is still touching, and
@@ -625,15 +494,7 @@ public class ConcurrencyRunner {
                     if (roundFailure != null) {
                         quiesceWorkers(executor, testMethod);
                     }
-                    try {
-                        invokeLifecycleMethods(testInstance, afterInvocationMethods);
-                    } catch (Throwable hookFailure) { // NOPMD - broad: any hook failure, same policy
-                        if (roundFailure == null) {
-                            roundFailure = hookFailure;
-                        } else {
-                            roundFailure.addSuppressed(hookFailure);
-                        }
-                    }
+                    roundFailure = runAfterHooks(testInstance, afterInvocationMethods, roundFailure);
                 }
                 if (roundFailure != null) {
                     throw roundFailure;
@@ -648,6 +509,9 @@ public class ConcurrencyRunner {
                 }
             }
             // A thread the body started without joining it can fail after its round was checked.
+            // Give the ones the agent saw started a moment to end first, so one that fails just
+            // after the last round is not missed (#1379).
+            joinBriefly(phase2Context.spawnedThreadsAlive());
             List<Throwable> late = new ArrayList<>(phase2Context.takeBodyThreadAssertions());
             if (!late.isEmpty()) {
                 throw buildMultiFailureError(late);
@@ -655,7 +519,7 @@ public class ConcurrencyRunner {
         } catch (AssertionError e) {
             if (timeoutAlreadyReported) {
                 // Thrown by the pre-round deadline check above, which already went through
-                // timeoutError(): re-reporting it here would duplicate the onTimeout event,
+                // RunReporter.timeoutError(): re-reporting it here would duplicate the onTimeout event,
                 // the thread dump and every detector report for a single timeout. (No
                 // quiescence needed either: the deadline check runs between rounds, when
                 // every worker of the previous round has already counted down the latch.)
@@ -674,120 +538,42 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod);
             if (isTimeoutLike(e)) {
-                throw timeoutError(effectiveTimeoutMs, e, phase2Analysis,
-                        config.detectDeadlocks);
+                throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
+                        progressAfter(e, progress));
             }
-            reportFailure(e, currentSeed, lastSchedule, phase2Analysis);
+            // A listener's error from the reports rides on the run's own failure (#1579).
+            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
             throw e;
+        } catch (TestAbortedException aborted) {
+            // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
+            // a @Test (#1578): no failure event and no replay seed, since nothing failed. What the
+            // rounds before it found is still printed, report-only, as on any run that stops early.
+            quiesceWorkers(executor, testMethod);
+            RunReporter.printPhase2Reports(phase2Analysis).forEach(aborted::addSuppressed);
+            throw aborted;
         } catch (Throwable t) {
             // Same quiescence rule as the AssertionError branch: this path is reachable
             // with every worker of the round still alive (e.g. the runner thread itself
             // interrupted out of latch.await by a JUnit-level timeout), and the reports
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod);
-            reportFailure(t, currentSeed, lastSchedule, phase2Analysis);
-            throw unwrap(t);
+            Throwable thrown = unwrap(t);
+            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
+            throw thrown;
         } finally {
             BodyThreadFailures.uninstall();
-            executor.shutdownNow();
-            try {
-                executor.awaitTermination(1, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-
-            // Drain, then detach — in that order, and after the executor is down.
-            //
-            // close() clears the callback, so anything still sitting in the ring buffer at
-            // that point is discarded on the next drain. analyzeAndGate() runs after this
-            // finally block, so detaching before flushing threw away the accesses from the
-            // last round of every passing test. Shutting the executor down first means there
-            // are no producers left to publish behind the flush.
-            //
-            // Each step is guarded on its own, matching the rule the worker cleanup follows:
-            // a failure in one must not skip the next.
+            overlap.exit();
+            shutDownWorkers(executor);
+            // After the executor is down, so no producer is left to publish behind the flush.
             if (telemetryBridge != null) {
-                try {
-                    TelemetryRegistry.flush();
-                } catch (RuntimeException e) {
-                    log.warn("Telemetry flush failed: {}", e.toString(), e);
-                }
-                try {
-                    telemetryBridge.close();
-                } catch (RuntimeException e) {
-                    log.warn("Telemetry bridge detach failed: {}", e.toString(), e);
-                }
-                // Accesses from threads the body handed work to in a way the agent does not see:
-                // a thread started in unwoven code, a task given to a ThreadPoolExecutor's
-                // execute. A woven start, submit, stage or other execute is attributed (#745, #741). The bridge cannot attribute the rest to a
-                // round, so it drops them - and a clean atomicity report then covers the workers
-                // and their woven hand-offs and nothing else. Said at INFO, per test rather than
-                // once per JVM, because it is an observation about this test's body and not a
-                // property of the configuration: the reader has to know which test it applies to
-                // (#500).
-                long unattributed = telemetryBridge.droppedNonWorkerEvents();
-                if (unattributed > 0) {
-                    log.info("runner.telemetry.unattributed test={} events={} "
-                            + "reason=\"the agent captured field accesses on threads that no "
-                            + "worker started or handed a task through a woven call, so they "
-                            + "belong to no round and carry no atomicity evidence\" "
-                            + "hint=\"start threads with Thread.start or submit tasks to a JDK "
-                            + "executor from the @AsyncTest workers, or read a clean atomicity "
-                            + "report as covering the workers only\"",
-                        testMethod.getName(), unattributed);
-                }
+                detachTelemetry(telemetryBridge, testMethod.getName());
             }
-
-            // Usually already closed by the analysis on a reporting path; close() is idempotent,
-            // and this call is the one that guarantees the recording ends with the run.
+            announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
             if (pinningStream != null) {
-                pinningStream.close();
-                // Said per test at INFO for the reason the telemetry line above is: it is about
-                // this body. JFR reports every virtual thread in the JVM, so the count also holds
-                // pins of another test running in parallel, which is why they are not attributed.
-                long unattributedPins = pinningStream.unattributedEvents();
-                if (unattributedPins > 0) {
-                    log.info("runner.pinning.unattributed test={} events={} "
-                            + "reason=\"the JVM reported virtual-thread pins on threads that are not "
-                            + "this run's workers or threads they started through woven code: "
-                            + "threads started in code the agent does not weave, or a test running in "
-                            + "parallel, so they are not this run's findings\" "
-                            + "hint=\"attach the agent with collections=true so threads the body "
-                            + "starts are attributed, or pin in the @AsyncTest workers themselves\"",
-                        testMethod.getName(), unattributedPins);
-                }
-                // DEBUG: a pin inside the agent's transformer, on a class the body defined (#984).
-                if (pinningStream.instrumentationEvents() > 0) {
-                    log.debug("runner.pinning.instrumentation test={} events={}",
-                        testMethod.getName(), pinningStream.instrumentationEvents());
-                }
-                // DEBUG: a JDK lock the JVM contended on while it loaded or initialized a class (#1028).
-                if (pinningStream.criticalSectionEvents() > 0) {
-                    log.debug("runner.pinning.critical-section test={} events={}",
-                        testMethod.getName(), pinningStream.criticalSectionEvents());
-                }
-                // DEBUG: a JDK lock contended under the JVM's own upcall, call-site linkage (#1248).
-                if (pinningStream.vmUpcallEvents() > 0) {
-                    log.debug("runner.pinning.vm-upcall test={} events={}",
-                        testMethod.getName(), pinningStream.vmUpcallEvents());
-                }
-                // DEBUG, not INFO: nearly every run has some, from class loading on first use.
-                if (pinningStream.singleRoundSites() > 0) {
-                    log.debug("runner.pinning.single-round test={} sites={}",
-                        testMethod.getName(), pinningStream.singleRoundSites());
-                }
+                closePinningStream(pinningStream, testMethod.getName());
             }
-
             if (benchmarkRecorder != null) {
-                try {
-                    benchmarkRecorder.complete();
-                } catch (BenchmarkRegressionException e) {
-                    // failOnBenchmarkRegression's verdict, not a cleanup failure: held for the
-                    // success path below, so a body failure or a failOn finding still outranks it.
-                    benchmarkRegression = e;
-                } catch (Exception e) {
-                    log.warn("Benchmark completion failed: {}", e.toString(), e);
-                }
+                benchmarkRegression = completeBenchmark(benchmarkRecorder);
             }
         }
 
@@ -797,12 +583,201 @@ public class ConcurrencyRunner {
         // shut down — no shared mutable state is touched concurrently. The failOn
         // gate is intentionally success-path-only; failure/timeout paths above are
         // report-only (see reportFailure and timeoutError).
-        analyzeAndGate(config, testMethod, phase2Analysis);
-        if (heldShutdowns != null) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, true));
+        RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, true));
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
+        }
+    }
+
+    /**
+     * {@return how many workers each round runs: the stress level's count when virtual-thread
+     * stress mode is on, which overrides {@code threads}, otherwise {@code config.threads}}
+     *
+     * @param config the run's configuration
+     */
+    private static int threadCountFor(AsyncTestConfig config) {
+        if (config.virtualThreadStressMode != null && !"OFF".equals(config.virtualThreadStressMode)) {
+            return VirtualThreadStressConfig.StressLevel
+                .valueOf(config.virtualThreadStressMode).threadCount;
+        }
+        return config.threads;
+    }
+
+    /**
+     * {@return a recorder labelled with the test's class, its display name and the thread count
+     * actually used, which is not {@code config.threads} under stress mode}
+     */
+    private static BenchmarkRecorder newBenchmarkRecorder(ReflectiveInvocationContext<Method> invocationContext,
+                                                          AsyncTestConfig config, int actualThreads) {
+        Object testInstance = invocationContext.getTarget().orElse(null);
+        String testClass = testInstance != null ? testInstance.getClass().getName() : "unknown";
+        String testMethod = displayNameOf(invocationContext.getExecutable());
+        return new BenchmarkRecorder(config, testClass, testMethod, actualThreads);
+    }
+
+    /**
+     * Says, once per JVM each and at INFO, when an enabled detector is going to see less than its
+     * name promises in this JVM.
+     *
+     * <p>INFO rather than DEBUG because the user each one affects does not have DEBUG on, and a
+     * clean report from a detector that could not look reads as a clean bill of health. Each latch
+     * is process-wide, so a suite of tests with the same gap hears about it once.
+     *
+     * @param config         the run's configuration
+     * @param atomicityOn    whether the run has an atomicity validator to feed
+     * @param virtualWorkers whether the round's workers are virtual threads
+     * @param testName       the test method's name, for {@code test=}
+     */
+    private static void announceBlindSpots(AsyncTestConfig config, boolean atomicityOn,
+                                           boolean virtualWorkers, String testName) {
+        // The atomicity detector is enabled but the agent's telemetry pipeline is not
+        // running: nothing auto-records field accesses, so the validator only sees what
+        // the test body records explicitly. This silent gap is the most common reason a bare
+        // @AsyncTest detects less than its detector count suggests.
+        if (atomicityOn && !TelemetryRegistry.isRunning()
+                && AGENT_ABSENCE_LOGGED.compareAndSet(false, true)) {
+            log.info("runner.agent.absent test={} detector=AtomicityValidator "
+                    + "hint=\"field accesses are not auto-recorded; start the test JVM with "
+                    + "-javaagent:async-test-agent-<version>.jar (the README quick start has the "
+                    + "build snippet), or record accesses explicitly via AsyncTestContext\"",
+                testName);
+        }
+
+        // The daemon-hygiene detector is enabled, and every thread the body creates inherits the
+        // daemon flag of a worker that is daemon in either thread mode — so the detector's rule
+        // ("skip anything that was already daemon") has nothing left to judge for those threads.
+        // Not conditioned on useVirtualThreads any more: that was the documented way to make the
+        // detector work until the platform workers became daemon too (#479), and announcing it
+        // only for virtual threads left the user who followed that advice with silence.
+        // With Thread.setDaemon woven the detector judges the decision rather than the flag
+        // (#731), so the limitation this announces does not hold and saying it would be wrong.
+        if (config.detectDaemonThreadHygiene
+                && !AgentThreadHooks.isThreadWeavingInstalled()
+                && DAEMON_HYGIENE_INERT_LOGGED.compareAndSet(false, true)) {
+            log.info("runner.detector.inert test={} detector=DaemonThreadHygieneDetector "
+                    + "reason=\"the runner's workers are daemon threads in both thread modes "
+                    + "(#479) and a thread inherits the daemon flag of the thread that created "
+                    + "it, so a thread the body constructs is already daemon, and this detector "
+                    + "only reports non-daemon threads\" hint=\"attach the agent with "
+                    + "collections=true, which sees Thread.start and setDaemon, or record a "
+                    + "thread whose factory "
+                    + "sets the flag itself, such as Executors.defaultThreadFactory() or any JDK "
+                    + "thread pool, or one created outside the body; otherwise read the report as "
+                    + "'not observed' rather than 'clean'\"",
+                testName);
+        }
+
+        // The deadlock detector is enabled, the runner is on virtual threads, and this JVM
+        // cannot answer the question for them: findDeadlockedThreads() reports platform threads
+        // and the JSON thread dump does not name monitors here either. A clean deadlock report is
+        // the most reassuring output this library produces, and here it is not evidence of
+        // anything.
+        //
+        // The capability check is what keeps this honest in both directions. On a JDK whose dump
+        // does name monitors the detector reads the cycle out of it (issue #367) and nothing is
+        // announced, because nothing is inert.
+        if (config.detectDeadlocks && virtualWorkers
+                && !DeadlockDetector.canSeeVirtualThreadDeadlocks()
+                && DEADLOCK_INERT_LOGGED.compareAndSet(false, true)) {
+            log.info("runner.detector.inert test={} detector=DeadlockDetector "
+                    + "reason=\"findDeadlockedThreads() reports platform threads, and this "
+                    + "JVM's thread dump does not name monitors either, so a cycle between the "
+                    + "virtual workers cannot be seen here\" hint=\"set "
+                    + "@AsyncTest(useVirtualThreads = false) on the test whose deadlock is "
+                    + "between the runner's own threads, or read a clean report as 'not "
+                    + "observed' rather than 'no deadlock'\"",
+                testName);
+        }
+    }
+
+    /**
+     * Validates the JVM's own memory model when {@code -Dasynctest.validate.jmm=true}; off by
+     * default.
+     *
+     * <p>It cost every test method ~70ms of sleeps and seven platform threads to check axioms
+     * the JLS already guarantees, so on a working JVM it cannot find anything true. What it
+     * could find was something false: the checks wait a fixed interval instead of joining, so a
+     * loaded CI runner that does not schedule the writer in time produced "JMM validation of
+     * test framework failed" at WARN — which this project's logging contract reserves for "a
+     * human must act" — on precisely the machines where somebody is already hunting a flaky
+     * concurrency failure. Kept behind a flag because it is genuinely useful when bringing the
+     * library up on an unfamiliar JVM or an emulated architecture.
+     */
+    private static void validateMemoryModelIfRequested() {
+        if (!Boolean.getBoolean("asynctest.validate.jmm")) {
+            return;
+        }
+        MemoryModelValidator.ValidationResult jmmResult = new MemoryModelValidator().validate();
+        if (!jmmResult.isValid()) {
+            log.warn("JMM validation of test framework failed: {}", jmmResult);
+        } else {
+            log.debug("runner.jmm ok=true");
+        }
+    }
+
+    /**
+     * {@return the executor the rounds submit their workers to: one virtual thread per task, or
+     * a fixed pool of {@code actualThreads} platform threads}
+     *
+     * <p>Workers carry the {@code async-test-worker-} prefix so thread dumps, deadlock reports
+     * and the quiesce stack dump read as the harness's own workers instead of anonymous
+     * {@code pool-N-thread-M} entries. Neither executor starts a thread before the first
+     * submission, so one that is never used holds nothing.
+     */
+    private static ExecutorService newWorkerExecutor(boolean virtualWorkers, int actualThreads) {
+        return virtualWorkers
+            ? Executors.newThreadPerTaskExecutor(namedWorkerFactory(Thread.ofVirtual().factory()))
+            : Executors.newFixedThreadPool(actualThreads,
+                namedWorkerFactory(Executors.defaultThreadFactory()));
+    }
+
+    /**
+     * {@return {@code timeoutMs} scaled by {@code multiplier}, never below one millisecond, or
+     * {@code timeoutMs} itself when the multiplier is exactly {@code 1.0}}
+     */
+    private static long scaledTimeoutMs(long timeoutMs, double multiplier) {
+        return (multiplier == 1.0)
+            ? timeoutMs
+            : Math.max(1L, Math.round(timeoutMs * multiplier));
+    }
+
+    /**
+     * Logs {@code runner.config}, the one event carrying every value that decides how this test
+     * runs, and, once per JVM at INFO, {@code runner.selection.partial} when the selection left
+     * detectors out.
+     *
+     * <p>When a test behaves differently on CI than locally, {@code runner.config} is the
+     * difference: the multiplier, the thread count actually used (stress mode overrides the
+     * annotation) and whether the executor is virtual are all resolved in {@link #execute} and
+     * nowhere else. The selection is there too: since 1.13.0 the same bare annotation runs 12
+     * detectors where it ran 146 (#956), and a passing run is otherwise silent about how many
+     * looked.
+     */
+    private static void narrateRunConfig(AsyncTestConfig config, String testName, int actualThreads,
+                                         boolean virtualWorkers, double timeoutMultiplier,
+                                         long effectiveTimeoutMs) {
+        if (log.isDebugEnabled()) {
+            log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
+                    + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
+                    + "replaySeed={} schedule={} benchmarking={} detectors={} selection={}",
+                testName, actualThreads, config.invocations, config.timeoutMs,
+                timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
+                config.virtualThreadStressMode, config.replaySeed,
+                config.controlledSchedule ? "controlled" : "os", config.enableBenchmarking,
+                config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
+        }
+        if (!PARTIAL_SELECTION_LOGGED.get()
+                && config.enabledDetectors().size() < DetectorType.values().length
+                && PARTIAL_SELECTION_LOGGED.compareAndSet(false, true)) {
+            log.info("runner.selection.partial test={} detectors={} of={} selection={} "
+                    + "hint=\"not every detector ran; -Dasync-test.detectAll=true runs all of them "
+                    + "for one build without editing an annotation\"",
+                testName, config.enabledDetectors().size(),
+                DetectorType.values().length, selectionLabel(config.enabledDetectors()));
         }
     }
 
@@ -874,131 +849,6 @@ public class ConcurrencyRunner {
     }
 
     /**
-     * Post-run detector analysis for tests whose body passed.
-     *
-     * <p>Before 1.7.0 detector findings were only reported when the test body had
-     * already failed or timed out; a passing test never surfaced findings. This
-     * method closes that gap: every enabled detector is analyzed, findings are
-     * printed and fired to listeners, and findings at or above
-     * {@link AsyncTestConfig#failOn} fail the test — unless suppressed by the
-     * baseline file ({@code -Dasync-test.baseline=<path>}) or recorded to it in
-     * update mode ({@code -Dasync-test.baseline.update=true}).
-     *
-     * <p>On the console, a block none of whose findings is FACT or VERDICT grade prints as one
-     * line ({@link #foldedLine}) unless {@value #FULL_REPORT_PROPERTY} is {@code true} or the
-     * block fails the run. A detectAll run enables every detector, and printed in full those
-     * blocks buried the findings the library stands behind. Listeners get the full text always.
-     *
-     * <p>Only called on the success path (see {@link #execute}); failure/timeout paths
-     * call {@link #printPhase2Reports} directly and never reach the failOn gate below.
-     */
-    private static void analyzeAndGate(AsyncTestConfig config,
-                                       Method testMethod,
-                                       Phase2Analysis phase2Analysis) {
-        Map<String, String> reports = new LinkedHashMap<>();
-        for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
-            reports.putIfAbsent(finding.getKey(), "\n" + finding.getValue());
-        }
-        if (reports.isEmpty()) {
-            return;
-        }
-
-        reportAndGate(config, testMethod, reports, phase2Analysis.grades(), phase2Analysis.severities(),
-                phase2Analysis.messages(), true);
-    }
-
-    /**
-     * {@link #analyzeAndGate}'s reporting half, for any set of reports: prints each, hands it to the
-     * listeners, and, when {@code gate} is set, fails the test on the ones at or above failOn that
-     * no baseline accepts. {@link #afterTeardown} reuses it for the verdicts held past
-     * {@code @AfterEach}, ungated when the run had already failed.
-     */
-    private static void reportAndGate(AsyncTestConfig config, Method testMethod, Map<String, String> reports,
-                                      Map<String, List<GradedFindings.Grade>> graded,
-                                      Map<String, IssueSeverity> structured,
-                                      Map<String, List<String>> findingMessages, boolean gate) {
-        String testId = testMethod.getDeclaringClass().getName() + "#" + displayNameOf(testMethod);
-        Baseline baseline = Baseline.fromSystemProperties();
-
-        boolean fingerprinting = baseline.size() > 0 || Baseline.updateMode();
-        boolean fullReports = Boolean.getBoolean(FULL_REPORT_PROPERTY);
-        int folded = 0;
-        int suppressed = 0;
-        List<String> failing = new ArrayList<>();
-        Map<String, List<String>> failingFingerprints = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : reports.entrySet()) {
-            List<GradedFindings.Grade> grades = graded.getOrDefault(e.getKey(), List.of());
-            List<String> fingerprints = fingerprinting
-                    ? Baseline.fingerprints(e.getValue(), grades) : List.of();
-            List<String> uncovered = new ArrayList<>();
-            for (String fingerprint : fingerprints) {
-                if (!baseline.covers(testId, e.getKey(), fingerprint)) {
-                    uncovered.add(fingerprint);
-                }
-            }
-            if (fingerprinting && uncovered.isEmpty()) {
-                suppressed++;
-                continue;
-            }
-            if (baseline.contains(testId, e.getKey())) {
-                // An entry from before findings had fingerprints: it still accepts the whole
-                // detector, but the user is told it is now hiding something it was not recorded for.
-                suppressed++;
-                log.info("baseline.detector-wide.suppressed test={} detector={} uncovered={} "
-                        + "hint=\"a detector-wide baseline entry hides findings it was not recorded for; "
-                        + "delete that line and rerun with -D{}=true to accept only the current ones\"",
-                    testId, e.getKey(), uncovered.size(), Baseline.UPDATE_PROPERTY);
-                continue;
-            }
-            // Gate only on what the baseline does not already accept: a covered verdict must not
-            // fail the run because a new prompt beside it made the block print.
-            List<GradedFindings.Grade> gated = grades.isEmpty() || !fingerprinting ? grades
-                    : grades.stream().filter(g -> uncovered.contains(Baseline.fingerprint(g.summary()))).toList();
-            IssueSeverity structuredSeverity = structured.get(e.getKey());
-            boolean trips = gate && trips(config, e.getKey(), e.getValue(), structuredSeverity, gated);
-            // A block that fails the run always prints in full: the assertion says "full reports above".
-            if (!fullReports && !trips && foldsOnConsole(e.getKey(), grades)) {
-                System.err.println(foldedLine(e.getKey(), e.getValue(), grades,
-                        findingMessages.getOrDefault(e.getKey(), List.of())));
-                folded++;
-            } else {
-                System.err.println(trustBanner(e.getKey(), grades));
-                System.err.println(e.getValue());
-            }
-            AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
-            if (trips) {
-                failing.add(e.getKey());
-                failingFingerprints.put(e.getKey(), fingerprints);
-            }
-        }
-        if (folded > 0) {
-            System.err.println("[AsyncTest] " + folded + " PROMPT/ADVISORY report(s) shown as one line each;"
-                    + " rerun with -D" + FULL_REPORT_PROPERTY + "=true to print them in full");
-        }
-        if (suppressed > 0) {
-            log.info("[AsyncTest] {} baselined finding(s) suppressed for {}", suppressed, testId);
-        }
-        if (failing.isEmpty()) {
-            return;
-        }
-
-        if (Baseline.updateMode()) {
-            int added = Baseline.record(testId, failingFingerprints);
-            log.warn("[AsyncTest] Baseline update mode: recorded {} finding(s) for {} instead of failing",
-                    added, testId);
-            return;
-        }
-
-        AssertionError error = new AssertionError(
-            "[AsyncTest] " + failing.size() + " detector finding(s) at or above failOn=" + config.failOn
-            + " for " + testId + ": " + String.join(", ", failing)
-            + ". Full reports above. To accept known findings, run with -D" + Baseline.PATH_PROPERTY
-            + "=<file> (add -D" + Baseline.UPDATE_PROPERTY + "=true once to record them).");
-        AsyncTestListenerRegistry.fireTestFailed(error);
-        throw error;
-    }
-
-    /**
      * {@link #execute} for a caller that will call {@link #afterTeardown} once the test instance's
      * {@code @AfterEach} methods have run, as the JUnit interceptor does: the "never shut down"
      * verdict on an executor the run declared then waits until teardown (#996).
@@ -1034,13 +884,27 @@ public class ConcurrencyRunner {
     public static void executeForCodeIn(ReflectiveInvocationContext<Method> invocationContext,
                                         AsyncTestConfig config, Class<?> codeUnderTest,
                                         @Nullable String displayName) throws Throwable {
+        // Saved and put back rather than removed: the shrink a failing history's gate runs is a
+        // nested run on this same thread, inside the outer run's reporting, and removing the
+        // outer run's name there sent its gate and baseline key out as #run (#1504).
+        @Nullable Class<?> outerCode = CODE_UNDER_TEST.get();
+        @Nullable String outerName = DISPLAY_NAME.get();
         CODE_UNDER_TEST.set(codeUnderTest);
         DISPLAY_NAME.set(displayName);
         try {
             execute(invocationContext, config);
         } finally {
-            DISPLAY_NAME.remove();
-            CODE_UNDER_TEST.remove();
+            restore(DISPLAY_NAME, outerName);
+            restore(CODE_UNDER_TEST, outerCode);
+        }
+    }
+
+    /** Puts {@code outer} back in {@code local}, or empties it when there was nothing to put back. */
+    private static <T> void restore(ThreadLocal<T> local, @Nullable T outer) {
+        if (outer == null) {
+            local.remove();
+        } else {
+            local.set(outer);
         }
     }
 
@@ -1056,18 +920,16 @@ public class ConcurrencyRunner {
      */
     public static void executeForCodeIn(ReflectiveInvocationContext<Method> invocationContext,
                                         AsyncTestConfig config, Class<?> codeUnderTest) throws Throwable {
-        CODE_UNDER_TEST.set(codeUnderTest);
-        try {
-            execute(invocationContext, config);
-        } finally {
-            CODE_UNDER_TEST.remove();
-        }
+        // No name of its own, so a nested run does not take over an outer run's name either.
+        executeForCodeIn(invocationContext, config, codeUnderTest, null);
     }
 
     /**
      * Reports the executors the last {@link #executeBeforeTeardown} on this thread declared and the
-     * test's {@code @AfterEach} methods did not shut down either, and applies the failOn gate to
-     * them when the run itself passed it (#996). Does nothing when there was no such run.
+     * test's {@code @AfterEach} methods did not shut down either (#996), and the threads its body
+     * started that those methods did not stop either (#1576), non-daemon ones included (#1601),
+     * and applies the failOn gate to them
+     * when the run itself passed it. Does nothing when there was no such run.
      *
      * @since 1.13.2
      */
@@ -1077,24 +939,62 @@ public class ConcurrencyRunner {
         if (pending == null) {
             return;
         }
-        ExecutorShutdownDetector.ExecutorShutdownReport report = pending.detector().analyzeAfterTeardown();
-        if (!report.hasIssues()) {
-            return;
+        Map<String, String> reports = new LinkedHashMap<>();
+        Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
+        Map<String, IssueSeverity> severities = new LinkedHashMap<>();
+        Map<String, List<String>> messages = new LinkedHashMap<>();
+        ExecutorShutdownDetector executors = pending.detector();
+        if (executors != null) {
+            ExecutorShutdownDetector.ExecutorShutdownReport report = executors.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ExecutorShutdownDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
         }
-        String name = ExecutorShutdownDetector.class.getSimpleName();
-        IssueSeverity severity = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::severity)
-                .findFirst()
-                .orElse(IssueSeverity.MEDIUM);
-        List<String> messages = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::message).toList();
-        reportAndGate(pending.config(), pending.testMethod(), Map.of(name, "\n" + report),
-                Map.of(), Map.of(name, severity), Map.of(name, messages), pending.gate());
+        ThreadLeakDetector threads = pending.threads();
+        if (threads != null) {
+            ThreadLeakDetector.ThreadLeakReport report = threads.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ThreadLeakDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, report.grades(), reports, grades, severities, messages);
+            }
+        }
+        DaemonThreadHygieneDetector daemons = pending.daemons();
+        if (daemons != null) {
+            DaemonThreadHygieneDetector.Report report = daemons.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(DaemonThreadHygieneDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
+        }
+        if (!reports.isEmpty()) {
+            RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
+                    messages, pending.gate());
+        }
+    }
+
+    /**
+     * Adds one detector's held findings to the maps {@link RunReporter#reportAndGate} reads, as
+     * {@code DetectorRegistry.ifIssue} adds a run's: the most severe structured finding is the
+     * report's severity (#1419), and grades are clamped to the detector's evidence cap.
+     */
+    private static void held(String name, String report, List<se.deversity.asynctest.report.Violation> findings,
+                             @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> graded,
+                             Map<String, String> reports,
+                             Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades,
+                             Map<String, IssueSeverity> severities, Map<String, List<String>> messages) {
+        reports.put(name, "\n" + report);
+        if (graded != null) {
+            grades.put(name, se.deversity.asynctest.diagnostics.DetectorTrust.clampToCap(name, graded));
+        }
+        severities.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::severity)
+                .min(java.util.Comparator.naturalOrder()).orElse(IssueSeverity.MEDIUM));
+        messages.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::message).toList());
     }
 
     /**
      * Abstraction over CyclicBarrier and SpinContentionBarrier.
-     * Lets runSingleInvocationRound stay barrier-implementation-agnostic.
+     * Lets {@link RoundRunner} stay barrier-implementation-agnostic.
      *
      * <p>Declares the union of checked exceptions from both implementations:
      * {@link InterruptedException} (both), {@link BrokenBarrierException}
@@ -1105,9 +1005,17 @@ public class ConcurrencyRunner {
      * for the CyclicBarrier lambda to type-check).
      */
     @FunctionalInterface
-    private interface ContentionBarrier {
+    interface ContentionBarrier {
         void arrive() throws InterruptedException, BrokenBarrierException, TimeoutException;
     }
+
+    /**
+     * Test seam (#1507): the barrier the rounds of a run started on this thread are built with,
+     * given the round's worker count, or nothing for {@link #createBarrier}'s. A thread-local, so a
+     * test that sets it changes only its own run, whatever runs beside it.
+     */
+    static final ThreadLocal<java.util.function.IntFunction<ContentionBarrier>> BARRIER_FOR_TEST =
+            new ThreadLocal<>();
 
     /**
      * Creates a {@link ContentionBarrier} for {@code threads} participants.
@@ -1129,13 +1037,14 @@ public class ConcurrencyRunner {
      * the timed {@code await}, the first stranded peer to hit {@code timeoutMs} breaks
      * the barrier for all the others too (they each get {@link BrokenBarrierException}
      * immediately rather than waiting out their own timeout), so the round fails fast
-     * with a clear diagnosis instead of hanging silently.
+     * instead of hanging silently. It fails as a timeout that says how many workers never got
+     * past the barrier, not with the barrier's exceptions as worker failures (#1507).
      *
      * <p>{@link SpinContentionBarrier} has no timed {@code await} overload to mirror
      * this with (see its class Javadoc — it's a hand-tuned lock-free spin, not
      * something to graft a deadline onto here). Its periodic
      * {@link Thread#interrupted()} check still responds promptly to the
-     * {@code Future.cancel(true)} calls added to {@code runSingleInvocationRound} for
+     * {@code Future.cancel(true)} calls {@link RoundRunner} makes for
      * the same scenario, so stranded spin-barrier workers are still reclaimed at the
      * round-timeout boundary rather than only at the final {@code shutdownNow()}.
      *
@@ -1160,144 +1069,431 @@ public class ConcurrencyRunner {
         return () -> cyclic.await(timeoutMs, TimeUnit.MILLISECONDS);
     }
 
-    private static void runSingleInvocationRound(ReflectiveInvocationContext<Method> context,
-                                                 int threads,
-                                                 ExecutorService executor,
-                                                 Phase1DetectorSet phase1,
-                                                 AsyncTestContext phase2Context,
-                                                 long roundTimeoutMs,
-                                                 boolean useVirtualThreads,
-                                                 @Nullable Set<Long> workerThreadIds,
-                                                 Method method,
-                                                 @Nullable ControlledSchedule schedule) throws Throwable {
+    /**
+     * Runs one test's rounds. Each round submits {@code threads} workers that meet at a start
+     * barrier, run the body once under the run's {@link AsyncTestContext}, and count down a latch
+     * the runner thread waits on for the round's budget.
+     *
+     * <p>Holds what stays the same for every round of one {@link #execute} call; what one round's
+     * workers share lives in a {@link Round}. Every field is final and set before the first
+     * submission, which publishes it to the workers.
+     */
+    private static final class RoundRunner {
+        private final ReflectiveInvocationContext<Method> context;
+        private final Method method;
+        private final int threads;
+        private final ExecutorService executor;
+        private final Phase1DetectorSet phase1;
+        private final AsyncTestContext phase2Context;
+        private final boolean useVirtualThreads;
+        private final @Nullable Set<Long> workerThreadIds;
 
-        ContentionBarrier barrier = createBarrier(threads, roundTimeoutMs, useVirtualThreads);
-        List<Throwable> failures = new CopyOnWriteArrayList<>();
-        CountDownLatch latch = new CountDownLatch(threads);
-
-        Object target = context.getTarget().orElse(null);
-        Object[] args = context.getArguments().toArray();
-
-        // Futures are retained (not ignored) so a round timeout below can cancel(true)
-        // any worker still stuck, instead of leaving it to linger until execute()'s
-        // outer executor.shutdownNow(). Worker completion itself is still tracked via
-        // the CountDownLatch; exceptions are still caught inside the lambda into
-        // `failures`, so nothing here changes normal (non-timeout) behavior.
-        List<Future<?>> workerFutures = new ArrayList<>(threads);
-        for (int t = 0; t < threads; t++) {
-            // The one identity a worker keeps across rounds when its thread does not (#693).
-            final int workerSlot = t;
-            workerFutures.add(executor.submit(() -> {
-                // latch.countDown() MUST always run, regardless of any failure in
-                // install / test body / uninstall. Without this guarantee
-                // the runner blocks on latch.await() until timeoutMs, turning any
-                // bug in worker cleanup into a fake "deadlock detected" report.
-                // Join the set the telemetry bridge filters on, so accesses this worker makes
-                // are attributed to this run. Done first: a failure below still leaves the id
-                // registered, which only ever means one extra id in a set that dies with the run.
-                if (workerThreadIds != null) {
-                    workerThreadIds.add(Thread.currentThread().threadId());
-                }
-
-                boolean installed = false;
-                try {
-                    AsyncTestContext.install(phase2Context, workerSlot);
-                    installed = true;
-                    try {
-                        barrier.arrive();
-                        // After the barrier, so every worker joins the schedule; left in a finally,
-                        // so a body that throws hands the round on and clears the thread's slot
-                        // before a pooled thread runs the next round.
-                        if (schedule != null) {
-                            schedule.enter(workerSlot);
-                        }
-                        if (phase1.livelock != null) {
-                            phase1.livelock.workerEnteredBody(Thread.currentThread());
-                        }
-                        try {
-                            Object result = method.invoke(target, args);
-                            // Async test body support: if the method returns a CompletionStage,
-                            // wait for it to complete (or fail) before counting this worker done.
-                            // Without this, the test would "succeed" the instant invoke() returned,
-                            // long before the async work finished — defeating the whole point of
-                            // running stress tests on async code.
-                            if (result instanceof CompletionStage<?> stage) {
-                                stage.toCompletableFuture()
-                                     .get(roundTimeoutMs, TimeUnit.MILLISECONDS);
-                            }
-                        } finally {
-                            if (phase1.livelock != null) {
-                                phase1.livelock.workerLeftBody(Thread.currentThread());
-                            }
-                            if (schedule != null) {
-                                schedule.leave();
-                            }
-                        }
-                    } catch (Throwable ex) {
-                        failures.add(unwrap(ex));
-                        // A worker that failed will never reach the round's rendezvous; release the
-                        // peers waiting there, and any still on their way, instead of letting them
-                        // wait out the round and report a timeout that hides this failure.
-                        phase2Context.breakRendezvous();
-                    }
-                } catch (Throwable installErr) {
-                    failures.add(installErr);
-                } finally {
-                    // Symmetry rule (CLAUDE.md): only uninstall if install succeeded.
-                    // Each cleanup step is independently guarded so one failure can't
-                    // suppress the next.
-                    if (installed) {
-                        try {
-                            AsyncTestContext.uninstall();
-                        } catch (Throwable uninstallErr) {
-                            failures.add(uninstallErr);
-                        }
-                    }
-                    latch.countDown();
-                }
-            }));
+        RoundRunner(ReflectiveInvocationContext<Method> context, Method method, int threads,
+                    ExecutorService executor, Phase1DetectorSet phase1, AsyncTestContext phase2Context,
+                    boolean useVirtualThreads, @Nullable Set<Long> workerThreadIds) {
+            this.context = context;
+            this.method = method;
+            this.threads = threads;
+            this.executor = executor;
+            this.phase1 = phase1;
+            this.phase2Context = phase2Context;
+            this.useVirtualThreads = useVirtualThreads;
+            this.workerThreadIds = workerThreadIds;
         }
 
-        boolean completed = latch.await(roundTimeoutMs, TimeUnit.MILLISECONDS);
-        // An assertion that failed on a thread a worker started is this round's failure (#1253): a
-        // body that joined the thread has seen it die, and the death was recorded before that.
-        failures.addAll(phase2Context.takeBodyThreadAssertions());
-        if (!completed) {
-            // Interrupt any worker still stuck (e.g. blocked on a now-broken barrier, or
-            // never reached it at all) instead of leaving it to run until execute()'s
-            // outer executor.shutdownNow(). cancel(true) on an already-finished future
-            // is a documented no-op, so this is safe regardless of how many of the
-            // `threads` workers are actually still outstanding.
+        /**
+         * Runs one round and returns once every worker has finished without failing.
+         *
+         * @param roundTimeoutMs what is left of the run's budget for this round
+         * @param schedule       the round's controlled schedule, or {@code null} for the OS's
+         * @throws RoundTimeoutError when a worker is still running at the deadline, with the
+         *                           failures of the workers that did finish attached as suppressed
+         * @throws AssertionError    the workers' failures combined, when any failed
+         */
+        void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule) throws InterruptedException {
+            java.util.function.IntFunction<ContentionBarrier> forTest = BARRIER_FOR_TEST.get();
+            ContentionBarrier barrier = forTest != null ? forTest.apply(threads)
+                    : createBarrier(threads, roundTimeoutMs, useVirtualThreads);
+            Round round = new Round(barrier, threads,
+                    roundTimeoutMs, schedule, context.getTarget().orElse(null), context.getArguments().toArray());
+            // Futures are retained (not ignored) so a round timeout can cancel(true) any worker
+            // still stuck, instead of leaving it to linger until execute()'s outer
+            // executor.shutdownNow(). Worker completion itself is tracked by the round's latch;
+            // exceptions are caught inside the worker into the round's failures.
+            List<Future<?>> workers = new ArrayList<>(threads);
+            for (int t = 0; t < threads; t++) {
+                // The one identity a worker keeps across rounds when its thread does not (#693).
+                final int workerSlot = t;
+                workers.add(executor.submit(() -> runWorker(workerSlot, round)));
+            }
+            awaitWorkers(round, workers);
+        }
+
+        /**
+         * One worker's turn in a round, on the worker's own thread.
+         *
+         * <p>{@code latch.countDown()} must always run, whatever fails in install, the body or
+         * uninstall. Without that guarantee the runner blocks on {@code latch.await()} until the
+         * round times out, turning any bug in worker cleanup into a fake "deadlock detected" report.
+         */
+        private void runWorker(int workerSlot, Round round) {
+            // Join the set the telemetry bridge filters on, so accesses this worker makes are
+            // attributed to this run. Done first: a failure below still leaves the id registered,
+            // which only ever means one extra id in a set that dies with the run.
+            if (workerThreadIds != null) {
+                workerThreadIds.add(Thread.currentThread().threadId());
+            }
+            boolean installed = false;
+            try {
+                AsyncTestContext.install(phase2Context, workerSlot);
+                installed = true;
+                runBodyOnce(workerSlot, round);
+            } catch (Throwable notRun) { // install failed, or recording a body failure did
+                round.failures.add(notRun);
+            } finally {
+                // Symmetry rule (CLAUDE.md): only uninstall if install succeeded. Each cleanup step
+                // is independently guarded so one failure can't suppress the next.
+                if (installed) {
+                    try {
+                        AsyncTestContext.uninstall();
+                    } catch (Throwable uninstallErr) {
+                        round.failures.add(uninstallErr);
+                    }
+                }
+                round.latch.countDown();
+            }
+        }
+
+        /**
+         * Meets the round's other workers at the start barrier, then runs the body once.
+         *
+         * <p>A failure is recorded, not thrown, and releases the peers waiting at the round's
+         * rendezvous, and any still on their way: a worker that failed will never reach it, and they
+         * would otherwise wait out the round and report a timeout that hides this failure.
+         */
+        private void runBodyOnce(int workerSlot, Round round) {
+            try {
+                try {
+                    round.barrier.arrive();
+                } catch (TimeoutException | BrokenBarrierException atBarrier) {
+                    // The round's budget ran out at its start barrier, on this worker's wait or on a
+                    // peer's that broke it: the round timed out, and the barrier's exceptions are
+                    // the runner's own, not the test's failures (#1507). No body ran here.
+                    round.expiredAtBarrier.set(true);
+                    return;
+                }
+                round.pastBarrier.incrementAndGet();
+                // After the barrier, so every worker joins the schedule; left in a finally, so a
+                // body that throws hands the round on and clears the thread's slot before a pooled
+                // thread runs the next round.
+                if (round.schedule != null) {
+                    round.schedule.enter(workerSlot);
+                }
+                if (phase1.livelock != null) {
+                    phase1.livelock.workerEnteredBody(Thread.currentThread());
+                }
+                round.inBody.add(Thread.currentThread());
+                try {
+                    invokeBody(round);
+                } finally {
+                    round.inBody.remove(Thread.currentThread());
+                    if (phase1.livelock != null) {
+                        phase1.livelock.workerLeftBody(Thread.currentThread());
+                    }
+                    if (round.schedule != null) {
+                        round.schedule.leave();
+                    }
+                }
+            } catch (Throwable ex) {
+                round.failures.add(unwrap(ex));
+                phase2Context.breakRendezvous();
+            }
+        }
+
+        /**
+         * Invokes the body, and when it returns a {@link CompletionStage}, waits for the stage
+         * too.
+         *
+         * <p>Without the wait an async body would "succeed" the instant {@code invoke()} returned,
+         * long before the async work finished, which defeats the point of stress-testing async
+         * code.
+         */
+        private void invokeBody(Round round)
+                throws ReflectiveOperationException, InterruptedException, ExecutionException, TimeoutException {
+            Object result = method.invoke(round.target, round.args);
+            if (result instanceof CompletionStage<?> stage) {
+                stage.toCompletableFuture()
+                     .get(round.timeoutMs, TimeUnit.MILLISECONDS);
+            }
+        }
+
+        /** Waits for the round's workers, and throws what the round ends with when it failed. */
+        private void awaitWorkers(Round round, List<Future<?>> workers) throws InterruptedException {
+            boolean completed = round.latch.await(round.timeoutMs, TimeUnit.MILLISECONDS);
+            // An assertion that failed on a thread a worker started is this round's failure (#1253): a
+            // body that joined the thread has seen it die, and the death was recorded before that.
+            round.failures.addAll(phase2Context.takeBodyThreadAssertions());
+            // A round whose start barrier ran out is a timeout even when every worker finished
+            // before this wait began, which they do once the barrier breaks (#1507).
+            if (!completed || round.expiredAtBarrier.get()) {
+                throw timedOut(round, workers);
+            }
+            if (!round.failures.isEmpty()) {
+                // A round whose every failure is a failed assumption aborts, as a @Test does (#1578).
+                TestAbortedException aborted = abortedOnly(round.failures);
+                if (aborted != null) {
+                    throw aborted;
+                }
+                throw buildMultiFailureError(round.failures);
+            }
+        }
+
+        /**
+         * Stops a round that outlived its budget and {@return the error that says how far it got}
+         *
+         * <p>Interrupts any worker still stuck (blocked on a now-broken barrier, or never reached
+         * it) instead of leaving it to run until {@code execute()}'s outer
+         * {@code executor.shutdownNow()}. {@code cancel(true)} on a finished future is a documented
+         * no-op, so this is safe however many workers are still outstanding.
+         */
+        private AssertionError timedOut(Round round, List<Future<?>> workers) {
+            // Read before the cancels below: a cancelled worker counts the latch down too, and
+            // read after them a hung round reported "2/2 threads completed" (#1386).
+            int finished = threads - (int) round.latch.getCount();
+            int passedBarrier = round.pastBarrier.get();
             // Say so before interrupting: a body that catches this interrupt and records it has
             // not left its work on its own, and a detector must not read it as though it had (#598).
             phase2Context.markRoundTimedOut();
             // Before the interrupts, so what is sampled is what the bodies were doing.
+            boolean workersParked = everyWorkerParked(round.inBody);
             if (phase1.livelock != null) {
                 phase1.livelock.roundTimedOut();
             }
-            for (Future<?> future : workerFutures) {
-                future.cancel(true);
+            for (Future<?> worker : workers) {
+                worker.cancel(true);
             }
             AssertionError roundTimeout = new RoundTimeoutError(
-                "Invocation round timed out: " + (threads - (int) latch.getCount()) + "/" + threads
-                    + " threads completed within " + roundTimeoutMs + "ms. "
-                    + "A thread may be stuck before the test body (e.g. broken barrier)."
-                    + (failures.isEmpty() ? "" : " " + failures.size()
-                        + " worker failure(s) from this round are attached as suppressed."));
-            // The workers that DID finish often carry the diagnosis: a worker that threw
-            // before the barrier is the most common reason its peers never arrived, and
-            // throwing here without them reported only a thread count. `failures` is a
-            // CopyOnWriteArrayList, so cancelled workers appending concurrently race
-            // harmlessly against this snapshot iteration.
-            for (Throwable failure : failures) {
+                    roundTimeoutMessage(threads, finished, passedBarrier, round.timeoutMs)
+                            + attachedFailures(round.failures.size()), workersParked);
+            // The workers that DID finish often carry the diagnosis: a worker that threw before
+            // the barrier is the most common reason its peers never arrived, and throwing without
+            // them reported only a thread count. The failures list is copy-on-write, so cancelled
+            // workers appending concurrently race harmlessly against this snapshot iteration.
+            for (Throwable failure : round.failures) {
                 roundTimeout.addSuppressed(failure);
             }
-            throw roundTimeout;
+            return roundTimeout;
+        }
+    }
+
+    /**
+     * What one round's workers share: the barrier that releases them together, the latch the
+     * runner thread waits on, the failures they record, and what the runner reads if the round
+     * times out.
+     *
+     * <p>Built on the runner thread before the first submission, which publishes it to the
+     * workers; they touch only its concurrent members.
+     */
+    private static final class Round {
+        final ContentionBarrier barrier;
+        final long timeoutMs;
+        final @Nullable ControlledSchedule schedule;
+        final @Nullable Object target;
+        final Object[] args;
+        final List<Throwable> failures = new CopyOnWriteArrayList<>();
+        final CountDownLatch latch;
+        /**
+         * Workers that got past the start barrier, so a timed-out round can say whether any never
+         * reached the body rather than guessing (#1386).
+         */
+        final AtomicInteger pastBarrier = new AtomicInteger();
+        /** Whether a worker's start-barrier wait ran out or found it broken: a timeout (#1507). */
+        final java.util.concurrent.atomic.AtomicBoolean expiredAtBarrier =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        /** The workers inside the body right now, sampled if the round runs out (#1393). */
+        final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
+
+        Round(ContentionBarrier barrier, int threads, long timeoutMs, @Nullable ControlledSchedule schedule,
+              @Nullable Object target, Object[] args) {
+            this.barrier = barrier;
+            this.latch = new CountDownLatch(threads);
+            this.timeoutMs = timeoutMs;
+            this.schedule = schedule;
+            this.target = target;
+            this.args = args;
+        }
+    }
+
+    /**
+     * The longest a run waits, in total, for the threads its body started and left running before
+     * its last check (#1379). A body that leaves a thread running on purpose pays this once per
+     * run; one that joins its threads, or starts none, pays nothing.
+     */
+    static final long STARTED_THREAD_GRACE_MS = 100;
+
+    /**
+     * Joins {@code started} until each has ended or {@link #STARTED_THREAD_GRACE_MS} has passed
+     * across all of them. A thread's uncaught-exception handler runs before it ends, so a death
+     * inside the window has been recorded when this returns.
+     */
+    static void joinBriefly(List<Thread> started) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STARTED_THREAD_GRACE_MS);
+        for (Thread thread : started) {
+            long leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (leftMs <= 0) {
+                return;
+            }
+            try {
+                thread.join(leftMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** How many times, and how far apart, a timed-out round's workers are sampled (#1393). */
+    private static final int PARKED_SAMPLES = 5;
+    private static final long PARKED_SAMPLE_GAP_MS = 10;
+
+    /**
+     * {@return whether every worker still in the body was BLOCKED or WAITING, with no timeout, in
+     * each of a few samples} That is a round that will not finish however much budget it gets,
+     * which the arithmetic on the budget cannot tell from one that simply ran out (#1393). A
+     * worker sleeping or in a timed wait is TIMED_WAITING and still going somewhere, so it keeps
+     * the verdict to the budget, and so does a round with no worker left in the body.
+     */
+    static boolean everyWorkerParked(Set<Thread> inBody) {
+        if (inBody.isEmpty()) {
+            return false;
+        }
+        for (int sample = 0; sample < PARKED_SAMPLES; sample++) {
+            for (Thread worker : inBody) {
+                Thread.State state = worker.getState();
+                if (state != Thread.State.BLOCKED && state != Thread.State.WAITING
+                        && state != Thread.State.TERMINATED) {
+                    return false;
+                }
+            }
+            try {
+                Thread.sleep(PARKED_SAMPLE_GAP_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !inBody.isEmpty();
+    }
+
+    /**
+     * {@return what a timed-out round says about itself (#1386)}
+     *
+     * <p>The broken-barrier hint is given only when a worker never got past the barrier: every
+     * hang the hint used to accompany had its workers inside the body. A round whose workers all
+     * finished in the moment between its deadline and the count being read says that, instead of
+     * "2/2 threads completed" beside a hint that one may be stuck.
+     *
+     * @param threads        the round's workers
+     * @param finished       how many had finished when the deadline passed
+     * @param passedBarrier  how many had got past the start barrier
+     * @param roundTimeoutMs the time the round was given
+     */
+    static String roundTimeoutMessage(int threads, int finished, int passedBarrier, long roundTimeoutMs) {
+        int heldAtBarrier = threads - passedBarrier;
+        if (finished >= threads && heldAtBarrier <= 0) {
+            return "Invocation round timed out after " + roundTimeoutMs + "ms, though all " + threads
+                    + " workers finished just after it ran out.";
+        }
+        return "Invocation round timed out: " + finished + "/" + threads + " threads completed within "
+                + roundTimeoutMs + "ms."
+                + (heldAtBarrier > 0 ? " " + heldAtBarrier + " worker(s) never got past the start barrier "
+                        + "(a worker that failed before it, or a broken barrier)." : "");
+    }
+
+    /** {@return the note that a timed-out round's worker failures ride along as suppressed, or ""} */
+    static String attachedFailures(int failureCount) {
+        return failureCount == 0 ? ""
+                : " " + failureCount + " worker failure(s) from this round are attached as suppressed.";
+    }
+
+    /**
+     * How far a run got before its budget ran out, which decides what its timeout says (#1386).
+     *
+     * <p>{@code timeoutMs} is the budget for the whole run. A correct body that makes steady
+     * progress and outgrows it is not a deadlock, and saying so sent readers looking for a hang
+     * that was not there. A round that had well over the time earlier rounds took, and still did
+     * not finish, is.
+     *
+     * @param roundsCompleted   rounds that finished before the one that ran out
+     * @param invocations       rounds the run asked for
+     * @param lastRoundBudgetMs what was left of the budget when the last round started, zero or
+     *                          less when it ran out between rounds
+     */
+    record RunProgress(int roundsCompleted, int invocations, long lastRoundBudgetMs,
+                       boolean workersParked) {
+
+        /** A round with less than this many average rounds' worth of budget left ran out, not hung. */
+        private static final int ROOMY_ROUNDS = 4;
+
+        RunProgress(int roundsCompleted, int invocations, long lastRoundBudgetMs) {
+            this(roundsCompleted, invocations, lastRoundBudgetMs, false);
         }
 
-        if (!failures.isEmpty()) {
-            throw buildMultiFailureError(failures);
+        /** {@return this progress, for a round whose unfinished workers were all parked (#1393)} */
+        RunProgress withWorkersParked() {
+            return new RunProgress(roundsCompleted, invocations, lastRoundBudgetMs, true);
         }
+
+        /** {@return the first sentence of the run's timeout} */
+        String headline(long timeoutMs) {
+            String done = roundsCompleted + " of " + invocations + " rounds completed";
+            if (workersParked) {
+                // Evidence beats the arithmetic: the round would not have finished with more budget.
+                return "Test timed out after " + timeoutMs + "ms. Possible deadlock, starvation, or visibility issue. "
+                        + done + "; every worker still in the body was blocked or waiting with no timeout.";
+            }
+            if (budgetRanOut(timeoutMs)) {
+                return ranOutOfBudget(timeoutMs, done);
+            }
+            return "Test timed out after " + timeoutMs + "ms. Possible deadlock, starvation, or visibility issue. "
+                    + done + ".";
+        }
+
+        private String ranOutOfBudget(long timeoutMs, String done) {
+            long spentMs = timeoutMs - Math.max(lastRoundBudgetMs, 0);
+            return "Test timed out after " + timeoutMs + "ms: the budget ran out while the run was making progress, "
+                    + done + " in " + spentMs + " ms"
+                    + (lastRoundBudgetMs > 0 ? " and the next had " + lastRoundBudgetMs + " ms left" : "")
+                    + ". timeoutMs covers the whole run, not one round: raise it or lower invocations. A round"
+                    + " that hangs looks the same when little budget is left, so if raising it does not help,"
+                    + " look for a hang.";
+        }
+
+        private boolean budgetRanOut(long timeoutMs) {
+            if (lastRoundBudgetMs <= 0) {
+                return true;
+            }
+            if (roundsCompleted == 0) {
+                return false;
+            }
+            long averageRoundMs = (timeoutMs - lastRoundBudgetMs) / roundsCompleted;
+            return lastRoundBudgetMs < ROOMY_ROUNDS * averageRoundMs;
+        }
+    }
+
+    /**
+     * {@return the first failure when every one is a failed assumption, or {@code null}} (#1578)
+     *
+     * <p>Thrown unwrapped, it reaches JUnit as the abort it is, and the test is reported skipped
+     * rather than failed. A round that mixes an abort with any other failure stays a failure.
+     */
+    private static @Nullable TestAbortedException abortedOnly(List<Throwable> failures) {
+        for (Throwable failure : failures) {
+            if (!(failure instanceof TestAbortedException)) {
+                return null;
+            }
+        }
+        return failures.isEmpty() ? null : (TestAbortedException) failures.get(0);
     }
 
     private static AssertionError buildMultiFailureError(List<Throwable> failures) {
@@ -1363,6 +1559,12 @@ public class ConcurrencyRunner {
         return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
     }
 
+    /** {@return {@code progress}, marked parked when the round that ran out found its workers so (#1393)} */
+    private static RunProgress progressAfter(AssertionError timeout, RunProgress progress) {
+        return timeout instanceof RoundTimeoutError round && round.workersParked
+                ? progress.withWorkersParked() : progress;
+    }
+
     /**
      * True only for the runner's own timeout marker, {@link RoundTimeoutError}.
      *
@@ -1393,111 +1595,18 @@ public class ConcurrencyRunner {
     @SuppressWarnings("PMD.DoNotExtendJavaLangError")
     static final class RoundTimeoutError extends AssertionError {
         private static final long serialVersionUID = 1L;
+
+        /** Whether the round's unfinished workers were all parked when it ran out (#1393). */
+        final boolean workersParked;
+
         RoundTimeoutError(String message) {
+            this(message, false);
+        }
+
+        RoundTimeoutError(String message, boolean workersParked) {
             super(message);
+            this.workersParked = workersParked;
         }
-    }
-
-    /**
-     * Reports a failed round that was not a timeout: the seed to replay it with, the
-     * {@code onTestFailed} event, then the detector reports.
-     *
-     * <p>Report-only. The {@code failOn} gate ({@link #analyzeAndGate}) intentionally runs only
-     * on the success path: a test that already failed does not need a second, synthetic
-     * failure from detector findings on top of its own. The caller quiesces the workers first.
-     */
-    private static void reportFailure(Throwable failure, long seed,
-                                      ControlledSchedule.@Nullable Summary schedule,
-                                      Phase2Analysis phase2Analysis) {
-        // Surface the seed of the failing round, and say what pasting it into
-        // @AsyncTest(replaySeed=N) replays: on its own only the seed's random choices, under a
-        // controlled schedule the interleaving too, unless a worker escaped the schedule.
-        System.err.println(replayHint(seed, schedule));
-        AsyncTestListenerRegistry.fireTestFailed(failure);
-        printPhase2Reports(phase2Analysis);
-    }
-
-    /**
-     * The line a failing run prints about its seed. It used to say the seed reproduced the
-     * failure, which only a controlled schedule with no escapes makes true.
-     */
-    static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule) {
-        String head = "[AsyncTest] Failure with replaySeed=" + seed + "L — ";
-        if (schedule == null) {
-            return head + "paste into @AsyncTest(replaySeed=...) to replay the seed's random choices;"
-                    + " add controlledSchedule = true to replay the interleaving too.";
-        }
-        if (schedule.escapes() == 0) {
-            return head + "paste into @AsyncTest(replaySeed=..., controlledSchedule = true) to replay"
-                    + " this interleaving.";
-        }
-        return head + "under controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
-                + " stopped without reaching a scheduling point (blocked, slept or waited) and left the"
-                + " schedule, so a replay may interleave differently.";
-    }
-
-    /**
-     * Reports a timeout exactly once — listeners notified, thread dump printed, detector
-     * reports flushed — and returns the {@link RoundTimeoutError} to throw.
-     *
-     * <p>Callers that throw the returned error from inside {@link #execute}'s try block must
-     * set {@code timeoutAlreadyReported} first: the returned type satisfies
-     * {@link #isTimeoutLike}, so the enclosing {@code catch (AssertionError)} would
-     * otherwise route it through here a second time.
-     *
-     * <p>The message carries {@link #findingSummary}, which is the only place a timed-out run
-     * says whether any detector had an answer: the {@code failOn} gate is success-path-only,
-     * so the reports flushed above are all a reader gets, and in a parallel build they are
-     * hundreds of interleaved lines from the failure. See {@link #findingSummary}.
-     */
-    private static AssertionError timeoutError(long timeoutMs,
-                                               @Nullable Throwable cause,
-                                               Phase2Analysis phase2Analysis,
-                                               boolean detectDeadlocks) {
-        AsyncTestListenerRegistry.fireTimeout(timeoutMs);
-        if (detectDeadlocks) {
-            DeadlockDetector.printThreadDump();
-            DeadlockDetector.printLearningAndFix();
-        }
-        // Report-only: this is a failure/timeout path, so the failOn gate in
-        // analyzeAndGate (success-path-only) is never reached for this run.
-        printPhase2Reports(phase2Analysis);
-        AssertionError error = new RoundTimeoutError(
-            "Test timed out after " + timeoutMs + "ms. Possible deadlock, starvation, or visibility issue."
-            + findingSummary(phase2Analysis));
-        if (cause != null) {
-            error.initCause(cause);
-        }
-        return error;
-    }
-
-    /**
-     * One sentence naming the detectors that had something to say before the timeout.
-     *
-     * <p><strong>Why the failure needs this.</strong> {@link #analyzeAndGate} runs on the
-     * success path only, so a run that timed out never reaches the {@code failOn} gate and
-     * its failure is the timeout, not the finding. The findings are printed to stderr by the
-     * caller, but a reader looking at a failing build sees the assertion message first and
-     * often only that, and under {@code -T 1C} the reports belong to whichever module happened
-     * to be writing at the time. Naming the detectors in the message is what makes "the round
-     * timed out" and "here is what was detected" the same sentence.
-     *
-     * <p>The empty case is reported explicitly rather than omitted. "No enabled detector
-     * produced a finding" is a different diagnosis from "a detector fired and you missed it",
-     * and silence cannot distinguish them: it is exactly the ambiguity that let 21 example
-     * demonstrations name a detector in their {@code @Disabled} reason while failing on a
-     * timeout, with nothing to say which of them had a finding waiting (issue #363).
-     *
-     * <p>Names only, not reports. The reports are already on stderr in full, and an assertion
-     * message that inlined them would push the timeout itself off the top of the console.
-     */
-    private static String findingSummary(Phase2Analysis phase2Analysis) {
-        Set<String> named = phase2Analysis.get().keySet();
-        if (named.isEmpty()) {
-            return " No enabled detector produced a finding before the timeout.";
-        }
-        return " " + named.size() + " detector finding(s) recorded before the timeout: "
-                + String.join(", ", named) + ". Full reports above.";
     }
 
     /**
@@ -1613,265 +1722,235 @@ public class ConcurrencyRunner {
         };
     }
 
-    /**
-     * The one line a reader sees before a finding's own report: which detector, and how far to
-     * trust it.
-     *
-     * <p>A detectAll run enables every detector, and without this line a recorded deadlock and a
-     * pattern the library cannot fully model print identically. A reader who cannot rank findings
-     * treats the whole report as noise, so the rank goes first, above the detail.
-     *
-     * <p>Written to {@code System.err} beside the report rather than prepended to it: the report
-     * string is what listeners receive and what tests assert on, and it stays untouched.
-     */
-    static String trustBanner(String detectorName, TrustTier tier) {
-        return "[AsyncTest] " + detectorName + " trust=" + tier + " " + trustHint(tier);
-    }
-
-    private static String trustHint(TrustTier tier) {
-        return switch (tier) {
-            case VERDICT -> "(a finding means the code is wrong; decided from observed state or visible"
-                    + " synchronization, and measured on the bug and on its correct twin)";
-            case FACT -> "(the report states what was observed or recorded; whether it is a bug is your call)";
-            case PROMPT -> "(a prompt to verify; synchronization the library cannot see may make this correct)";
-            case ADVISORY -> "(a performance or hygiene note, not a correctness claim)";
-        };
-    }
-
-    /**
-     * Whether this detector's output should fail the run.
-     *
-     * <p>A detector that graded its findings is judged finding by finding: the run fails when
-     * <em>any one</em> of them clears both thresholds. Judging the block as a whole is what made a
-     * verdict-grade finding inherit the weakest tier its detector can produce, so a verdict-only
-     * gate missed real bugs. Ungraded detectors keep the per-detector answer, which is still right
-     * for a detector whose findings are all the same kind.
-     */
-    private static boolean trips(AsyncTestConfig config, String detectorName, String report,
-                                 @Nullable IssueSeverity structuredSeverity,
-                                 List<GradedFindings.Grade> grades) {
-        if (grades.isEmpty()) {
-            return config.failOn.triggeredBy(DetectorDefaultSeverity.of(detectorName, report, structuredSeverity))
-                    && DetectorTrust.tierOfDetector(detectorName).atLeast(config.minTrust);
-        }
-        return grades.stream().anyMatch(grade ->
-                config.failOn.triggeredBy(grade.severity()) && grade.tier().atLeast(config.minTrust));
-    }
-
-    /**
-     * The banner for a detector whose report may grade its findings one by one.
-     *
-     * <p>The head line claims no more than the weakest finding under it supports: it names the
-     * lowest tier, and the span when the grades differ ({@code trust=PROMPT..VERDICT}). It used to
-     * name the best tier, so a block holding one observed mutation and one structural note was
-     * headed "a finding means the code is wrong", and the note inherited that sentence. Each
-     * graded finding then gets a line of its own with its tier and severity, so the reader can
-     * tell which line is the verdict. The {@code failOn} gate is unaffected: {@link #trips} still
-     * judges every finding on its own grade.
-     *
-     * <p>An ungraded detector gets the one-line banner of its detector-wide tier.
-     */
-    static String trustBanner(String detectorName, List<GradedFindings.Grade> grades) {
-        if (grades.isEmpty()) {
-            return trustBanner(detectorName, DetectorTrust.tierOfDetector(detectorName));
-        }
-        TrustTier lowest = grades.get(0).tier();
-        TrustTier highest = lowest;
-        for (GradedFindings.Grade grade : grades) {
-            lowest = grade.tier().compareTo(lowest) < 0 ? grade.tier() : lowest;
-            highest = grade.tier().compareTo(highest) > 0 ? grade.tier() : highest;
-        }
-        String span = lowest == highest ? lowest.toString() : lowest + ".." + highest;
-        StringBuilder banner = new StringBuilder("[AsyncTest] ").append(detectorName)
-                .append(" trust=").append(span).append(' ').append(trustHint(lowest));
-        for (GradedFindings.Grade grade : grades) {
-            banner.append(System.lineSeparator()).append("[AsyncTest]   finding trust=")
-                    .append(grade.tier()).append(" severity=").append(grade.severity())
-                    .append(": ").append(grade.summary());
-        }
-        return banner.toString();
-    }
-
-    /**
-     * Whether a passing run prints this block as one line: when none of its findings is FACT or
-     * VERDICT grade. A block holding a verdict among prompts prints in full, so folding never
-     * hides a finding the library stands behind.
-     */
-    static boolean foldsOnConsole(String detectorName, List<GradedFindings.Grade> grades) {
-        TrustTier best = grades.stream()
-                .map(GradedFindings.Grade::tier)
-                .max(java.util.Comparator.naturalOrder())
-                .orElseGet(() -> DetectorTrust.tierOfDetector(detectorName));
-        return !best.atLeast(TrustTier.FACT);
-    }
-
-    /**
-     * One line for a folded block: detector, tier, finding count and the first finding's headline.
-     *
-     * <p>A graded report names its findings in its grades, and a report that keeps structured
-     * findings names them in their messages. Only a report with neither, which since #801 is a
-     * third-party detector's, is read by its text: one {@code "  - "} bullet per finding, or a
-     * single finding headed by its first line. The bullets were the rule for every report until
-     * #773, and they also list context and advice, so a folded line could count "Fix" text as
-     * findings and lead with it.
-     */
-    static String foldedLine(String detectorName, String report, List<GradedFindings.Grade> grades,
-                             List<String> findingMessages) {
-        int count;
-        String headline;
-        TrustTier tier;
-        if (grades.isEmpty() && !findingMessages.isEmpty()) {
-            count = findingMessages.size();
-            headline = findingMessages.get(0).strip();
-            tier = DetectorTrust.tierOfDetector(detectorName);
-        } else if (grades.isEmpty()) {
-            List<String> bullets = report.lines().filter(l -> l.startsWith("  - ")).toList();
-            count = Math.max(1, bullets.size());
-            headline = bullets.isEmpty()
-                    ? report.lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("")
-                    : bullets.get(0).substring(4).strip();
-            tier = DetectorTrust.tierOfDetector(detectorName);
-        } else {
-            count = grades.size();
-            headline = grades.get(0).summary();
-            tier = grades.stream().map(GradedFindings.Grade::tier)
-                    .min(java.util.Comparator.naturalOrder()).orElseThrow();
-        }
-        if (headline.length() > FOLDED_HEADLINE_LIMIT) {
-            headline = headline.substring(0, FOLDED_HEADLINE_LIMIT) + "...";
-        }
-        return "[AsyncTest] " + detectorName + " trust=" + tier + " findings=" + count + ": " + headline;
-    }
-
-    private static final int FOLDED_HEADLINE_LIMIT = 160;
-
-    /**
-     * Prints every finding in full on the failure and timeout paths.
-     *
-     * <p>Deliberately not folded the way {@link #analyzeAndGate} folds PROMPT and ADVISORY blocks:
-     * here the test has already failed on its own evidence, so a prompt-grade finding is no longer
-     * noise but a candidate cause, and only failing tests reach this path, which bounds the output.
-     */
-    private static void printPhase2Reports(Phase2Analysis phase2Analysis) {
-        Map<String, List<GradedFindings.Grade>> graded = phase2Analysis.grades();
-        Map<String, IssueSeverity> structured = phase2Analysis.severities();
-        for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
-            List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
-            System.err.println("\n" + trustBanner(finding.getKey(), grades));
-            System.err.println(finding.getValue());
-            AsyncTestListenerRegistry.fireDetectorReport(finding.getKey(), finding.getValue(),
-                    structured.get(finding.getKey()), grades);
-        }
-    }
-
-    /**
-     * Memoizes {@link AsyncTestContext#analyzeAll()} so it runs at most once per
-     * {@link #execute}, no matter how many of the report/gate call sites
-     * ({@link #printPhase2Reports}, {@link #timeoutError}, {@link #analyzeAndGate})
-     * need the result.
-     *
-     * <p>{@code analyzeAll} is not guaranteed idempotent for stateful legacy detectors —
-     * some accumulate state (deduplicators, violation lists) across calls rather than
-     * computing purely from immutable snapshots — so calling it twice in the same run
-     * risked double-counting or diverging findings between the two callers. Before this
-     * cache existed, the pre-round deadline check in {@link #execute} could trigger
-     * exactly that: it throws via {@link #timeoutError} (one {@code analyzeAll} call),
-     * and since the resulting {@link AssertionError}'s message satisfies
-     * {@link #isTimeoutLike}, the surrounding {@code catch (AssertionError e)} block
-     * re-wrapped it via a second {@code timeoutError} call — running {@code analyzeAll}
-     * a second time for the same test run.
-     *
-     * <p>Not synchronized: {@link #execute} only ever calls {@code get()} from the
-     * single caller thread, after all worker threads for the current round have
-     * finished (see the class Javadoc on {@link AsyncTestContext#analyzeAll()}).
-     */
-    private static final class Phase2Analysis {
-        private final AsyncTestContext ctx;
-        private final String testName;
-        private @Nullable Map<String, String> reports;
-        private @Nullable JfrPinningStream pinningStream;
-
-        Phase2Analysis(AsyncTestContext ctx, String testName) {
-            this.ctx = ctx;
-            this.testName = testName;
-        }
-
-        /** Sets the stream {@link #get()} stops before analyzing; {@code null} when there is none. */
-        void drainBeforeAnalysis(@Nullable JfrPinningStream stream) {
-            this.pinningStream = stream;
-        }
-
-        /**
-         * {@return the per-finding grades of this run, keyed by detector}
-         *
-         * <p>Runs {@link #get()} first: the grades are a by-product of the analysis pass, so
-         * reading them before it has run would report the previous pass's, or nothing at all.
-         */
-        Map<String, List<GradedFindings.Grade>> grades() {
-            get();
-            return ctx.findingGrades();
-        }
-
-        /** {@return the structured severities of this run, keyed by detector; runs {@link #get()} first} */
-        Map<String, IssueSeverity> severities() {
-            get();
-            return ctx.findingSeverities();
-        }
-
-        /** {@return the structured finding messages of this run, keyed by detector; runs {@link #get()} first} */
-        Map<String, List<String>> messages() {
-            get();
-            return ctx.findingMessages();
-        }
-
-        /** {@return the findings of this run, keyed by the detector that produced each} */
-        Map<String, String> get() {
-            Map<String, String> memo = reports;
-            if (memo == null) {
-                // Last chance for agent-captured accesses still in the ring buffer to reach
-                // the detectors. The periodic drain runs every millisecond, so without this the
-                // final round could contribute events or not depending on timing. No-op when
-                // the registry is not running, i.e. whenever the agent is not attached.
-                TelemetryRegistry.flush();
-                // JFR delivers pins in batches and had delivered none of them before stop() in
-                // the 2026-10-10 probe, so the analysis sees them only after this. Every report
-                // path comes through here, the failure and timeout reports included.
-                JfrPinningStream pins = pinningStream;
-                if (pins != null) {
-                    pins.close();
-                }
-                memo = ctx.analyzeAllNamed();
-                reports = memo;
-                logNotes(testName, ctx.detectorNotes());
-            }
-            return memo;
-        }
-    }
-
-    /** At most this many {@code runner.detector.note} events per detector per run. */
-    static final int NOTE_EVENTS_PER_DETECTOR = 3;
-
-    /**
-     * Logs the notes of detectors whose report had no finding, one INFO event per distinct note.
-     *
-     * <p>Such a report is never printed, so a note in it (a hint that asks the caller to change a
-     * recording, such as an undecided {@code SynchronizedNonFinalDetector} slot) reached nobody
-     * (#816). A note is not a finding, so it goes to the diagnostic channel at INFO rather than
-     * into the report or at WARN. Here, in the memoized analysis, it is said once per run on
-     * every path, and at most {@value #NOTE_EVENTS_PER_DETECTOR} times per detector; the
-     * {@code notes=} field keeps the total so a reader knows when lines were left out.
-     */
-    private static void logNotes(String testName, Map<String, List<String>> notes) {
-        for (Map.Entry<String, List<String>> e : notes.entrySet()) {
-            List<String> lines = e.getValue();
-            for (int i = 0; i < Math.min(lines.size(), NOTE_EVENTS_PER_DETECTOR); i++) {
-                log.info("runner.detector.note test={} detector={} notes={} note=\"{}\"",
-                        testName, e.getKey(), lines.size(), lines.get(i).replace("\"", "\\\""));
-            }
-        }
-    }
-
     // ---- Per-invocation lifecycle helpers ----
+
+    /** Stops the round's workers, waiting up to a second for them to end. */
+    private static void shutDownWorkers(ExecutorService executor) {
+        executor.shutdownNow();
+        try {
+            executor.awaitTermination(1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Drains the telemetry ring into the run, then detaches the bridge, then says how many events
+     * it could not attribute to a worker.
+     *
+     * <p>Drain, then detach, in that order: {@code close()} clears the callback, so anything still
+     * sitting in the ring buffer at that point is discarded on the next drain.
+     * {@code RunReporter.analyzeAndGate()} runs after the cleanup, so detaching before flushing threw away the
+     * accesses from the last round of every passing test. Each step is guarded on its own, so a
+     * failed flush still detaches.
+     *
+     * <p>The unattributed events are accesses from threads the body handed work to in a way the
+     * agent does not see: a thread started in unwoven code, a task given to a
+     * {@code ThreadPoolExecutor}'s {@code execute}. A woven start, submit, stage or other execute is
+     * attributed (#745, #741). The bridge cannot attribute the rest to a round, so it drops them,
+     * and a clean atomicity report then covers the workers and their woven hand-offs and nothing
+     * else. Said at INFO, per test rather than once per JVM, because it is an observation about
+     * this test's body and not a property of the configuration: the reader has to know which test
+     * it applies to (#500).
+     */
+    private static void detachTelemetry(TelemetryBridge telemetryBridge, String testName) {
+        try {
+            TelemetryRegistry.flush();
+        } catch (RuntimeException e) {
+            log.warn("Telemetry flush failed: {}", e.toString(), e);
+        }
+        try {
+            telemetryBridge.close();
+        } catch (RuntimeException e) {
+            log.warn("Telemetry bridge detach failed: {}", e.toString(), e);
+        }
+        long unattributed = telemetryBridge.droppedNonWorkerEvents();
+        if (unattributed > 0) {
+            log.info("runner.telemetry.unattributed test={} events={} "
+                    + "reason=\"the agent captured field accesses on threads that no "
+                    + "worker started or handed a task through a woven call, so they "
+                    + "belong to no round and carry no atomicity evidence\" "
+                    + "hint=\"start threads with Thread.start or submit tasks to a JDK "
+                    + "executor from the @AsyncTest workers, or read a clean atomicity "
+                    + "report as covering the workers only\"",
+                testName, unattributed);
+        }
+    }
+
+    /**
+     * Says, per test at INFO, how many array element accesses {@code arrays=true} did not record.
+     *
+     * <p>{@code arrays=true} records the first {@value TelemetryRegistry#MAX_TRACKED_ARRAY_INDEX}
+     * elements of an array; an access past them is dropped, which can only hide a race (#1262).
+     * Per test, like {@code runner.telemetry.unattributed}, because it is about this body; the
+     * atomicity report carries the same count when it has findings to print.
+     */
+    private static void announceUntrackedArrayAccesses(long untrackedArrayAccesses, String testName) {
+        if (untrackedArrayAccesses > 0) {
+            log.info("runner.telemetry.arrays-untracked test={} accesses={} tracked={} "
+                    + "reason=\"arrays=true records the first {} elements of an array, and "
+                    + "these accesses were past them, so no race on those elements is reported\" "
+                    + "hint=\"read a clean atomicity report as covering the first {} elements "
+                    + "of each array only\"",
+                testName, untrackedArrayAccesses, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX,
+                TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX);
+        }
+    }
+
+    /**
+     * Ends the run's JFR pinning recording and says what it saw that is not this run's finding.
+     *
+     * <p>Usually already closed by the analysis on a reporting path; {@code close()} is idempotent,
+     * and this call is the one that guarantees the recording ends with the run. The unattributed
+     * count is said per test at INFO because it is about this body: JFR reports every virtual
+     * thread in the JVM, so the count also holds pins of another test running in parallel, which
+     * is why they are not attributed. The rest are DEBUG diagnostics of the feed itself.
+     */
+    private static void closePinningStream(JfrPinningStream pinningStream, String testName) {
+        pinningStream.close();
+        long unattributedPins = pinningStream.unattributedEvents();
+        if (unattributedPins > 0) {
+            log.info("runner.pinning.unattributed test={} events={} "
+                    + "reason=\"the JVM reported virtual-thread pins on threads that are not "
+                    + "this run's workers or threads they started through woven code: "
+                    + "threads started in code the agent does not weave, or a test running in "
+                    + "parallel, so they are not this run's findings\" "
+                    + "hint=\"attach the agent with collections=true so threads the body "
+                    + "starts are attributed, or pin in the @AsyncTest workers themselves\"",
+                testName, unattributedPins);
+        }
+        // A pin inside the agent's transformer, on a class the body defined (#984).
+        if (pinningStream.instrumentationEvents() > 0) {
+            log.debug("runner.pinning.instrumentation test={} events={}",
+                testName, pinningStream.instrumentationEvents());
+        }
+        // A JDK lock the JVM contended on while it loaded or initialized a class (#1028).
+        if (pinningStream.criticalSectionEvents() > 0) {
+            log.debug("runner.pinning.critical-section test={} events={}",
+                testName, pinningStream.criticalSectionEvents());
+        }
+        // A JDK lock contended under the JVM's own upcall, call-site linkage (#1248).
+        if (pinningStream.vmUpcallEvents() > 0) {
+            log.debug("runner.pinning.vm-upcall test={} events={}",
+                testName, pinningStream.vmUpcallEvents());
+        }
+        // DEBUG, not INFO: nearly every run has some, from class loading on first use.
+        if (pinningStream.singleRoundSites() > 0) {
+            log.debug("runner.pinning.single-round test={} sites={}",
+                testName, pinningStream.singleRoundSites());
+        }
+    }
+
+    /**
+     * Completes the benchmark and {@return the regression {@code failOnBenchmarkRegression}
+     * found, or {@code null}}
+     *
+     * <p>A regression is a verdict, not a cleanup failure: {@link #execute} throws it only on the
+     * success path, after the gate, so a body failure or a {@code failOn} finding still outranks
+     * it. Any other failure to complete is logged and does not fail the run.
+     */
+    private static @Nullable BenchmarkRegressionException completeBenchmark(BenchmarkRecorder benchmarkRecorder) {
+        try {
+            benchmarkRecorder.complete();
+        } catch (BenchmarkRegressionException e) {
+            return e;
+        } catch (Exception e) {
+            log.warn("Benchmark completion failed: {}", e.toString(), e);
+        }
+        return null;
+    }
+
+    /**
+     * Tells every round-scoped detector that a round begins, before its workers exist.
+     *
+     * <p>Round-epoch happens-before: the previous round's workers all finished before
+     * {@code latch.await} returned, and the runner thread's submissions start the next round, so
+     * rounds are totally ordered through the runner thread. Flushing telemetry first attributes
+     * agent-captured accesses still in the ring to the round that produced them (a no-op without
+     * the agent); the context's round start then lets the record-based detectors refuse to pair
+     * accesses from different rounds, which cannot race. The phase-1 detectors are the context's
+     * own registry instances, so that one call reaches them too.
+     */
+    private static void markRoundStart(AsyncTestContext phase2Context, @Nullable JfrPinningStream pinningStream) {
+        TelemetryRegistry.flush();
+        phase2Context.markInvocationStart();
+        // Before this round's workers start: the stream reports only a site that pinned
+        // in two rounds, and the workers already started are the earlier rounds'.
+        if (pinningStream != null) {
+            pinningStream.markRound();
+        }
+    }
+
+    /**
+     * Closes a round's controlled schedule, releasing any worker still waiting for a turn, and
+     * {@return its summary, which the failure report reads to say whether the seed replays}
+     */
+    private static ControlledSchedule.Summary closeSchedule(ControlledSchedule schedule, String testName,
+                                                            int round, long seed) {
+        schedule.close();
+        ControlledSchedule.Summary summary = schedule.summary();
+        log.debug("runner.schedule.round test={} round={} seed={} steps={} switches={} "
+                + "escapes={} fallbacks={}", testName, round, seed,
+            summary.steps(), summary.switches(), summary.escapes(),
+            summary.fallbacks());
+        return summary;
+    }
+
+    /** Says once per run, at INFO, that a controlled schedule had no point to interleave at. */
+    private static void announceUnpointedSchedule(String testName) {
+        log.info("runner.schedule.unpointed test={} reason=\"no worker reached a "
+                + "scheduling point, so the controlled schedule ran each body whole "
+                + "and interleaved nothing\" hint=\"run with the agent's fields=true or "
+                + "collections=true, or call AsyncTestContext.schedulePoint() "
+                + "where a worker may be interrupted\"", testName);
+    }
+
+    /**
+     * Runs the round's {@code @BeforeEachInvocation} hooks and {@return the first hook failure, or
+     * {@code null}} The hooks after a failing one do not run, as with JUnit's {@code @BeforeEach}.
+     */
+    private static @Nullable Throwable runBeforeHooks(@Nullable Object testInstance, List<Method> hooks) {
+        try {
+            invokeLifecycleMethods(testInstance, hooks);
+            return null;
+        } catch (Throwable hookFailure) { // NOPMD - broad: any hook failure ends the round, as before
+            return hookFailure;
+        }
+    }
+
+    /**
+     * Runs the round's {@code @AfterEachInvocation} hooks and {@return the failure the round
+     * ends with: {@code roundFailure} with a hook failure attached as suppressed, the hook
+     * failure when the round itself passed, or {@code null}}
+     *
+     * <p>The after-hooks deliberately do not run in a bare {@code finally}. Java only
+     * auto-suppresses in try-with-resources: when a {@code finally} block throws, the in-flight
+     * exception is discarded outright. So a teardown hook that failed used to replace the round's
+     * {@code RoundTimeoutError}, taking its thread dump and its suppressed per-worker causes with
+     * it and leaving the user a message about a teardown method instead. That fired precisely when
+     * the diagnosis mattered most, because after-hooks typically reset the state a timed-out round
+     * corrupted, so a corrupt round and a throwing hook are correlated, not independent. Every
+     * hook runs, whatever an earlier one threw: the first failure is the one returned when the
+     * round passed, and the rest are attached to it as suppressed (#1504).
+     */
+    private static @Nullable Throwable runAfterHooks(@Nullable Object testInstance, List<Method> hooks,
+                                                     @Nullable Throwable roundFailure) {
+        Throwable failure = roundFailure;
+        // One at a time, as JUnit runs @AfterEach: a hook that throws must not skip the ones after
+        // it, which are the superclass teardowns that close what the subclass hooks assumed (#1504).
+        for (Method hook : hooks) {
+            try {
+                invokeLifecycleMethods(testInstance, List.of(hook));
+            } catch (Throwable hookFailure) { // NOPMD - broad: any hook failure, same policy
+                if (failure == null) {
+                    failure = hookFailure;
+                } else {
+                    failure.addSuppressed(hookFailure);
+                }
+            }
+        }
+        return failure;
+    }
 
     /**
      * Discovers the {@code @BeforeEachInvocation} / {@code @AfterEachInvocation} hooks of
@@ -1932,6 +2011,11 @@ public class ConcurrencyRunner {
                 m.invoke(target);   // made accessible once, by findLifecycleMethods
             } catch (InvocationTargetException e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
+                if (cause instanceof TestAbortedException aborted) {
+                    // An assumption in a per-invocation hook aborts, as one in @BeforeEach does (#1578).
+                    throw aborted; // NOPMD - PreserveStackTrace: the hook's own abort, with its own stack; only the reflection wrapper is dropped
+
+                }
                 throw new RuntimeException("@" + (m.isAnnotationPresent(BeforeEachInvocation.class)
                     ? "BeforeEachInvocation" : "AfterEachInvocation")
                     + " method '" + m.getName() + "' threw: " + cause.getMessage(), cause);

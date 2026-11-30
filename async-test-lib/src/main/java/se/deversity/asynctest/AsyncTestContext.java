@@ -3,8 +3,10 @@ package se.deversity.asynctest;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
+import se.deversity.asynctest.diagnostics.RoundScoped;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
@@ -164,6 +166,7 @@ import se.deversity.vibetags.annotations.AIPublicAPI;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 import se.deversity.asynctest.report.Violation;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
 import java.time.Duration;
@@ -256,6 +259,20 @@ public final class AsyncTestContext {
      * Concurrent: the workers add while the pinning feed reads.
      */
     private final java.util.Set<Long> spawnedThreadIds = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The threads behind {@link #spawnedThreadIds}, held weakly so a run keeps none alive, for the
+     * runner's short join before its last check (#1379).
+     */
+    private final java.util.Queue<WeakReference<Thread>> spawnedThreads =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /**
+     * Array element accesses a thread working for this run made past the first 256 elements, which
+     * {@code arrays=true} does not record (#1262).
+     */
+    private final java.util.concurrent.atomic.LongAdder untrackedArrayAccesses =
+            new java.util.concurrent.atomic.LongAdder();
 
     /**
      * Third-party detectors contributed through the public {@link se.deversity.asynctest.spi.Detector}
@@ -750,6 +767,34 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: registry-backed {@link ThreadLeakDetector} for this context, or {@code null} when
+     * {@link DetectorType#THREAD_LEAKS} is not enabled. Public only so {@code ConcurrencyRunner}, in
+     * another package, can hold its "still alive" verdict until the test's {@code @AfterEach}
+     * methods have run (#1576); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP",
+            justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
+    public @Nullable ThreadLeakDetector sharedThreadLeakDetector() {
+        return threadLeakDetector;
+    }
+
+    /**
+     * Internal: registry-backed {@link DaemonThreadHygieneDetector} for this context, or
+     * {@code null} when {@link DetectorType#DAEMON_THREAD_HYGIENE} is not enabled. Public only so
+     * {@code ConcurrencyRunner}, in another package, can hold its "still alive" findings until the
+     * test's {@code @AfterEach} methods have run (#1601); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    public @Nullable DaemonThreadHygieneDetector sharedDaemonThreadHygieneDetector() {
+        return daemonThreadHygieneDetector;
+    }
+
+    /**
      * Internal: registry-backed {@link VirtualThreadPinningDetector} for this context, or
      * {@code null} when {@link DetectorType#VIRTUAL_THREAD_PINNING} is not enabled.
      *
@@ -838,7 +883,30 @@ public final class AsyncTestContext {
         }
         SPAWNED.put(child.threadId(), new WeakReference<>(context));
         context.spawnedThreadIds.add(child.threadId());
+        context.spawnedThreads.add(new WeakReference<>(child));
         SelfGuard.Scope.spawned(child, context.sharingScope);
+    }
+
+    /**
+     * Internal: the threads this run's threads started through a woven {@code Thread.start} that
+     * are still alive, empty without the agent. The runner joins them briefly before its last
+     * check, so an assertion one fails just after the last round still fails the run (#1379).
+     *
+     * <p>Public only so the runner, in another package, can call it; not part of the stable public
+     * API.
+     *
+     * @return the started threads still alive, other than the calling one
+     * @since 1.14.4
+     */
+    public List<Thread> spawnedThreadsAlive() {
+        List<Thread> alive = new ArrayList<>();
+        for (WeakReference<Thread> reference : spawnedThreads) {
+            Thread thread = reference.get();
+            if (thread != null && thread.isAlive() && thread != Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
+                alive.add(thread);
+            }
+        }
+        return alive;
     }
 
     /**
@@ -854,6 +922,61 @@ public final class AsyncTestContext {
      */
     public java.util.Set<Long> spawnedThreadIds() {
         return java.util.Collections.unmodifiableSet(spawnedThreadIds);
+    }
+
+    /**
+     * Internal: counts an array element access {@code arrays=true} did not record because the
+     * element is past the first 256, against the run the calling thread works for, if any
+     * (#1262). Called by {@code TelemetryRegistry}; not part of the stable public API.
+     *
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL, since = "1.14.4")
+    public static void arrayAccessUntracked() {
+        AsyncTestContext run = agentContext();
+        if (run != null) {
+            run.untrackedArrayAccesses.increment();
+        }
+    }
+
+    /**
+     * Internal: {@return how many array element accesses this run's threads made that
+     * {@code arrays=true} did not record (#1262)} For the runner's report; not part of the stable
+     * public API.
+     *
+     * @since 1.14.4
+     */
+    @API(status = Status.INTERNAL, since = "1.14.4")
+    public long untrackedArrayAccesses() {
+        return untrackedArrayAccesses.sum();
+    }
+
+    /**
+     * Internal: tells this run's deadlock detector, when enabled, which threads are the run's, so
+     * a deadlock that forms in another run in progress at the same time is left to that run
+     * (#1385). A thread is the run's when it is in {@code workerThreadIds} or was started by one
+     * of the run's threads through a woven {@code Thread.start}.
+     *
+     * <p>Public only so the runner, in another package, can call it; not part of the stable public
+     * API.
+     *
+     * @param workerThreadIds     the ids of the run's workers, growing while the run goes on
+     * @param otherRunsOverlapped whether another run was in progress at some moment of this one
+     * @since 1.14.4
+     */
+    public void attributeDeadlocks(java.util.Set<Long> workerThreadIds,
+                                   java.util.function.BooleanSupplier otherRunsOverlapped) {
+        java.util.function.LongPredicate runThreads =
+                id -> workerThreadIds.contains(id) || spawnedThreadIds.contains(id);
+        DeadlockDetector deadlocks = registry.deadlockDetector;
+        if (deadlocks != null) {
+            deadlocks.attributeTo(runThreads, otherRunsOverlapped);
+        }
+        // Its live sample walks the whole JVM the same way (#1503).
+        StaticInitDeadlockDetector staticInits = registry.staticInitDeadlockDetector;
+        if (staticInits != null) {
+            staticInits.attributeTo(runThreads, otherRunsOverlapped);
+        }
     }
 
     /**
@@ -978,9 +1101,9 @@ public final class AsyncTestContext {
      * another package, can call it; not part of the stable public API.
      *
      * @return the failures in the order the threads died, each wrapping the thread's own error
-     * @since 1.15.0
+     * @since 1.14.4
      */
-    @API(status = Status.INTERNAL, since = "1.15.0")
+    @API(status = Status.INTERNAL, since = "1.14.4")
     public List<AssertionError> takeBodyThreadAssertions() {
         List<AssertionError> taken = new ArrayList<>();
         AssertionError failure = bodyThreadAssertions.poll();
@@ -1133,125 +1256,13 @@ public final class AsyncTestContext {
         // Every lock-aware detector (the Shared* family and the others built on SelfGuard) judges
         // sharing within one round; this is the round boundary they read.
         sharingScope.markInvocationStart();
-        if (sharedCollectionDetector != null) {
-            sharedCollectionDetector.markInvocationStart();
-        }
-        if (registry.threadLocalMonitor != null) {
-            registry.threadLocalMonitor.markInvocationStart();
-        }
-        if (registry.synchronizedCollectionIterationDetector != null) {
-            registry.synchronizedCollectionIterationDetector.markInvocationStart();
-        }
-        if (registry.atomicNonAtomicUpdateDetector != null) {
-            registry.atomicNonAtomicUpdateDetector.markInvocationStart();
-        }
-        if (registry.busyWaitDetector != null) {
-            registry.busyWaitDetector.markInvocationStart();
-        }
-        if (registry.sharedMemorySegmentRaceDetector != null) {
-            registry.sharedMemorySegmentRaceDetector.markInvocationStart();
-        }
-        if (completableFutureCancellationPropagationDetector != null) {
-            completableFutureCancellationPropagationDetector.markInvocationStart();
-        }
-        if (registry.lockDowngradeDetector != null) {
-            registry.lockDowngradeDetector.markInvocationStart();
-        }
-        // Optimistic reads and failed validations a pooled worker left open; the next round's
-        // lock acquisition on the same thread must not read as their fallback (#588).
-        if (stampedLockDetector != null) {
-            stampedLockDetector.markInvocationStart();
-        }
-        // An await a pooled worker recorded and never exited belongs to its round; its await in
-        // the next round is a new wait, not the same one (#593).
-        if (conditionVariableDetector != null) {
-            conditionVariableDetector.markInvocationStart();
-        }
-        // In-flight computations a thrown supplier or mapping function abandoned. Worker threads
-        // are pooled, so without this the stale entry follows the thread into the next round and
-        // reads as reentrancy or as recursion there (#498).
-        if (lazyConstantMisuseDetector != null) {
-            lazyConstantMisuseDetector.markInvocationStart();
-        }
-        // An integration a pooled worker opened and never exited belongs to its round; another
-        // thread entering the same gatherer state next round is not an overlap with it (#846).
-        if (gathererConcurrencyMisuseDetector != null) {
-            gathererConcurrencyMisuseDetector.markInvocationStart();
-        }
-        if (lazyCollectionMisuseDetector != null) {
-            lazyCollectionMisuseDetector.markInvocationStart();
-        }
-        if (stableValueMisuseDetector != null) {
-            stableValueMisuseDetector.markInvocationStart();
-        }
-        if (concurrentMapComputeRecursionDetector != null) {
-            concurrentMapComputeRecursionDetector.markInvocationStart();
-        }
-        // A predicate check confirms only a wait from its own round; a pooled worker's check in
-        // the next round is that round's own test before its wait, not a re-test (#635).
-        if (missedSignalDetector != null) {
-            missedSignalDetector.markInvocationStart();
-        }
-        // A woven back-edge confirms only a wakeup from its own round (#1255).
-        if (spuriousWakeupHazardDetector != null) {
-            spuriousWakeupHazardDetector.markInvocationStart();
-        }
-        // An unsignalled wait return is excused only by a second wait from the same thread; a
-        // pooled worker's wait in the next round is a fresh body execution, not that re-check (#590).
-        if (wakeupDetector != null) {
-            wakeupDetector.markInvocationStart();
-        }
-        // Two threads count as sharing a subject only inside one round: with virtual threads each
-        // body execution has a fresh thread id, so ids gathered across rounds that never overlap
-        // would read as sharing, and the same body on one pooled platform thread would not.
-        if (sharedSecureRandomDetector != null) {
-            sharedSecureRandomDetector.markInvocationStart();
-        }
-        if (highContentionAtomicDetector != null) {
-            highContentionAtomicDetector.markInvocationStart();
-        }
-        if (recordMutableComponentLeakDetector != null) {
-            recordMutableComponentLeakDetector.markInvocationStart();
-        }
-        if (finalFieldMutationDetector != null) {
-            finalFieldMutationDetector.markInvocationStart();
-        }
-        if (lambdaLostUpdateDetector != null) {
-            lambdaLostUpdateDetector.markInvocationStart();
-        }
-        if (lazyInitRaceDetector != null) {
-            lazyInitRaceDetector.markInvocationStart();
-        }
-        // A change recorded after a compare-and-set can still be an A-B-A that it missed, until
-        // the round ends; a later round's changes came after it (#779).
-        if (abaProblemDetector != null) {
-            abaProblemDetector.markInvocationStart();
-        }
-        // A pooled worker's seek slot would otherwise hold its channel until that worker seeks
-        // again, if it ever does (#831).
-        if (fileChannelPositionRaceDetector != null) {
-            fileChannelPositionRaceDetector.markInvocationStart();
-        }
-        // A task body that threw before its exit would otherwise keep a pooled worker inside a
-        // ForkJoinTask for the rest of the run (#940).
-        if (forkJoinTaskBlockingDetector != null) {
-            forkJoinTaskBlockingDetector.markInvocationStart();
-        }
-        // Likewise a CompletableFuture callback that threw before its exit, on a reused pool
-        // thread (#941).
-        if (cfBlockingCallbackDetector != null) {
-            cfBlockingCallbackDetector.markInvocationStart();
-        }
-        // A monitor a throwing body never released, a pending VarHandle read, and a blocking
-        // section that never ended each belong to the round that recorded them (#964).
-        if (nestedMonitorLockoutDetector != null) {
-            nestedMonitorLockoutDetector.markInvocationStart();
-        }
-        if (varHandleNonAtomicUpdateDetector != null) {
-            varHandleNonAtomicUpdateDetector.markInvocationStart();
-        }
-        if (virtualThreadCarrierExhaustionDetector != null) {
-            virtualThreadCarrierExhaustionDetector.markInvocationStart();
+        // Every detector of this run whose evidence belongs to one round closes it here. Each
+        // says why on its own markInvocationStart; implementing RoundScoped is the registration,
+        // so there is no list here for a new detector to be left off (#698).
+        for (Object detector : registry.instances().values()) {
+            if (detector instanceof RoundScoped roundScoped) {
+                roundScoped.markInvocationStart();
+            }
         }
     }
 
@@ -1538,6 +1549,11 @@ public final class AsyncTestContext {
      */
     public Map<String, String> analyzeAllNamed() {
         stopLending();
+        AtomicityValidator atomicity = registry.atomicityValidator;
+        if (atomicity != null) {
+            atomicity.noteUntrackedArrayAccesses(untrackedArrayAccesses.sum(),
+                    TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX);
+        }
         Map<String, String> reports = registry.analyzeAllNamed();
         appendExternalFindings(reports);
         appendRunChecks(reports);
@@ -2486,6 +2502,12 @@ public final class AsyncTestContext {
     static @Nullable SharedDeflaterDetector currentSharedDeflaterDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.sharedDeflaterDetector;
+    }
+
+    /** {@return the {@link SharedIteratorDetector} for the calling thread's test, or {@code null}} */
+    static @Nullable SharedIteratorDetector currentSharedIteratorDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.sharedIteratorDetector;
     }
 
     /** {@return the {@link SharedSplittableRandomDetector} for the calling thread's test, or {@code null}} */
@@ -3960,11 +3982,23 @@ public final class AsyncTestContext {
         return require(DetectorType.ATOMICITY_VIOLATIONS, c -> c.atomicityValidator);
     }
 
+    /**
+     * {@return the run the calling thread works for, or {@code null}} A worker's installed context
+     * first; else, as {@link #agentContext()} resolves it, a run that lent the thread a task or
+     * started it through a woven {@code Thread.start}; else the open run the thread was constructed
+     * under, which needs no agent (#1388). A thread whose run is over gets {@code null}.
+     */
+    private static @Nullable AsyncTestContext runOfCallingThread() {
+        AsyncTestContext context = agentContext();
+        return context != null ? context : BodyThreadFailures.openRunOfCallingThread();
+    }
+
     private static <T> T require(DetectorType type, Function<AsyncTestContext, T> fn) {
-        AsyncTestContext ctx = CURRENT.get();
+        AsyncTestContext ctx = runOfCallingThread();
         if (ctx == null) {
             throw new IllegalStateException(
-                "AsyncTestContext is not active — this accessor can only be called inside an @AsyncTest method.");
+                "AsyncTestContext is not active — this accessor can only be called inside an @AsyncTest method,"
+                + " or on a thread it started while the run is still going.");
         }
         T val = fn.apply(ctx);
         if (val == null) {

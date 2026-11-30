@@ -558,4 +558,111 @@ public class StringBuilderDetectorTest {
         StringBuilderDetector d = new StringBuilderDetector();
         AbstractInstanceDetectorTest.assertNotRetained(StringBuilder::new, b -> d.recordAppend(b, null));
     }
+
+    // ---- #1595: retained state for builders that never left their thread ----
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1595: inside a run, a dropped builder is not kept alive")
+    void aDroppedBuilderInsideARunIsNotRetained() throws Exception {
+        StringBuilderDetector d = new StringBuilderDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        AbstractInstanceDetectorTest.assertNotRetained(StringBuilder::new, b -> {
+            SelfGuard.Scope.bind(scope);
+            try {
+                d.recordAppend(b, null);
+            } finally {
+                SelfGuard.Scope.unbind();
+            }
+        });
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1595: builders one thread used and dropped leave no state behind, and are still counted")
+    void confinedDroppedBuildersLeaveNoState() throws Exception {
+        StringBuilderDetector d = new StringBuilderDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.lang.ref.WeakReference<StringBuilder> last = recordConfined(d, scope, 500);
+        for (int i = 0; i < 50 && (last.get() != null || d.states().size() > 2); i++) {
+            System.gc();
+            Thread.sleep(20);
+            recordConfined(d, scope, 1); // a first sighting is when collected states are let go
+        }
+        assertNull(last.get(), "the builders were not collected");
+        assertTrue(d.states().size() <= 2, "states kept for builders no other thread touched: " + d.states().size());
+        StringBuilderDetector.StringBuilderReport report = d.analyze();
+        assertFalse(report.hasIssues(), report.toString());
+        assertTrue(report.toString().contains("used by one thread each"), report.toString());
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1595: a builder two threads wrote in one round keeps its finding after it dies")
+    void aSharedBuilderKeepsItsFindingAfterItDies() throws Exception {
+        StringBuilderDetector d = new StringBuilderDetector();
+        SelfGuard.Scope scope = new SelfGuard.Scope();
+        java.lang.ref.WeakReference<StringBuilder> shared = sharedBetweenTwoThreads(d, scope);
+        for (int i = 0; i < 50 && shared.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull(shared.get(), "the builder was not collected");
+        recordConfined(d, scope, 1);
+        assertEquals(1, d.analyze().sharedBuilderViolations.size(), "the evidence must outlive the builder");
+        java.lang.ref.Reference.reachabilityFence(scope);
+    }
+
+    /** Records {@code n} builders on one fresh thread, each dropped, and {@return a weak reference to the last} */
+    private static java.lang.ref.WeakReference<StringBuilder> recordConfined(StringBuilderDetector d,
+            SelfGuard.Scope scope, int n) throws InterruptedException {
+        @SuppressWarnings("unchecked")
+        java.lang.ref.WeakReference<StringBuilder>[] last = new java.lang.ref.WeakReference[1];
+        Thread t = new Thread(() -> {
+            SelfGuard.Scope.bind(scope);
+            try {
+                for (int i = 0; i < n; i++) {
+                    StringBuilder b = new StringBuilder();
+                    d.recordAppend(b, null);
+                    b.append(i);
+                    d.recordRead(b, null);
+                    last[0] = new java.lang.ref.WeakReference<>(b);
+                }
+            } finally {
+                SelfGuard.Scope.unbind();
+            }
+        });
+        t.start();
+        t.join();
+        return last[0];
+    }
+
+    /** Two threads append to one builder in one round, then drop it; {@return a weak reference to it} */
+    private static java.lang.ref.WeakReference<StringBuilder> sharedBetweenTwoThreads(StringBuilderDetector d,
+            SelfGuard.Scope scope) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<StringBuilder> holder =
+                new java.util.concurrent.atomic.AtomicReference<>(new StringBuilder());
+        java.lang.ref.WeakReference<StringBuilder> ref = new java.lang.ref.WeakReference<>(holder.get());
+        java.util.concurrent.CyclicBarrier both = new java.util.concurrent.CyclicBarrier(2);
+        Thread[] workers = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            workers[i] = new Thread(() -> {
+                SelfGuard.Scope.bind(scope);
+                try {
+                    both.await();
+                    d.recordAppend(holder.get(), "shared");
+                    both.await();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    SelfGuard.Scope.unbind();
+                }
+            });
+            workers[i].start();
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+        holder.set(null);
+        return ref;
+    }
 }

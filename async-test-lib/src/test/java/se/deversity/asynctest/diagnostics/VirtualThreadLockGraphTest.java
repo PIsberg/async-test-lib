@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,6 +52,122 @@ class VirtualThreadLockGraphTest {
         assertEquals(2, cycle.monitors().size(), "and the two monitors they are stuck on: " + cycle);
         assertEquals(2, cycle.monitors().stream().distinct().count(),
                 "two different monitors, or the walk followed the same edge twice: " + cycle);
+    }
+
+    @Test
+    @DisplayName("a JDK 27 dump, whose thread ids are numbers, still yields both its cycles and its threads")
+    void readsTheNumericIdsOfAJdk27Dump() {
+        // Captured on JDK 27.0.1.1 (#1410): two virtual threads parked on each other's
+        // ReentrantLock, and two blocked on each other's monitor. Format version 2 writes "tid"
+        // and parkBlocker's "owner" as JSON numbers where JDK 21 to 26 wrote strings, and a parser
+        // that read only strings found no thread at all: no cycle, and an empty sample for
+        // StaticInitDeadlockDetector.
+        String dump = fixture("virtual-thread-deadlock-jdk27.json");
+
+        Optional<List<VirtualThreadLockGraph.Cycle>> scan = VirtualThreadLockGraph.scanDump(dump);
+        assertTrue(scan.isPresent(), "this dump names monitors and lock owners");
+        VirtualThreadLockGraph.Cycle locks = cycleNaming(scan.get(), "lock-one");
+        assertTrue(locks.threadNames().contains("lock-two"), "both members: " + locks);
+        assertTrue(locks.threadIds().containsAll(List.of("44", "46")),
+                "the ids, read from numbers, the runner attributes a cycle by: " + locks);
+        VirtualThreadLockGraph.Cycle monitors = cycleNaming(scan.get(), "monitor-one");
+        assertTrue(monitors.threadNames().contains("monitor-two"), "both members: " + monitors);
+
+        List<VirtualThreadLockGraph.DumpedThread> threads =
+                VirtualThreadLockGraph.scanDumpForThreads(dump).orElseThrow();
+        assertTrue(threads.stream().anyMatch(t -> "lock-one".equals(t.name()) && t.virtual()),
+                "the threads themselves, for the static-initializer sample: " + threads.size());
+    }
+
+    @Test
+    @DisplayName("a ReentrantLock deadlock is closed through parkBlocker.owner, alone and mixed with a monitor")
+    void closesParkedCyclesThroughTheBlockersOwner() {
+        // Captured on JDK 26.0.2 (#1384): two virtual threads each parked on the ReentrantLock the
+        // other holds, and a mixed pair, a virtual thread parked on a lock held by a platform
+        // thread that is blocked on a monitor the virtual one holds. Neither cycle has a
+        // blockedOn edge on both sides, so a graph of monitors alone closes neither.
+        Optional<List<VirtualThreadLockGraph.Cycle>> scan =
+                VirtualThreadLockGraph.scanDump(fixture("virtual-thread-reentrantlock-deadlock-jdk26.json"));
+
+        assertTrue(scan.isPresent(), "this dump names monitors and lock owners");
+        List<VirtualThreadLockGraph.Cycle> cycles = scan.get();
+        assertEquals(2, cycles.size(), "the lock pair and the mixed pair: " + cycles);
+
+        VirtualThreadLockGraph.Cycle locks = cycleNaming(cycles, "async-test-worker-0");
+        assertTrue(locks.threadNames().contains("async-test-worker-1"), "both members: " + locks);
+        assertTrue(locks.threadIds().containsAll(List.of("42", "44")),
+                "the ids the runner attributes a cycle by: " + locks);
+        assertTrue(locks.monitors().stream().allMatch(m -> m.contains("ReentrantLock")),
+                "the two locks are named as what each thread waits for: " + locks);
+
+        VirtualThreadLockGraph.Cycle mixed = cycleNaming(cycles, "mixed-virtual");
+        assertTrue(mixed.threadNames().contains("mixed-platform"), "both members: " + mixed);
+        assertTrue(mixed.monitors().stream().anyMatch(m -> m.contains("ReentrantLock"))
+                        && mixed.monitors().stream().anyMatch(m -> m.startsWith("java.lang.Object@")),
+                "one lock edge and one monitor edge: " + mixed);
+    }
+
+    @Test
+    @DisplayName("a parked thread whose blocker names no owner adds no edge")
+    void aParkBlockerWithoutAnOwnerClosesNothing() {
+        String withoutOwners = fixture("virtual-thread-reentrantlock-deadlock-jdk26.json")
+                .replaceAll(",\\s*\"owner\":\\s*\"\\d+\"", "");
+        assertFalse(withoutOwners.contains("\"owner\": \""), "precondition: every lock owner removed");
+
+        Optional<List<VirtualThreadLockGraph.Cycle>> scan = VirtualThreadLockGraph.scanDump(withoutOwners);
+
+        assertTrue(scan.isPresent());
+        assertTrue(scan.get().isEmpty(),
+                "a parked thread whose lock owner is unknown waits for nobody we can name: " + scan.get());
+    }
+
+    @Test
+    @DisplayName("a thread parked with a timeout adds no edge, so a tryLock back-off is not a deadlock")
+    void aTimedParkClosesNothing() {
+        String timed = fixture("virtual-thread-reentrantlock-deadlock-jdk26.json")
+                .replace("\"state\": \"WAITING\"", "\"state\": \"TIMED_WAITING\"");
+        assertTrue(timed.contains("TIMED_WAITING"), "precondition: the parked threads now wait with a timeout");
+
+        Optional<List<VirtualThreadLockGraph.Cycle>> scan = VirtualThreadLockGraph.scanDump(timed);
+
+        assertTrue(scan.isPresent());
+        assertTrue(scan.get().isEmpty(),
+                "tryLock(timeout) on each other's lock parks the same way and gives up on its own: " + scan.get());
+    }
+
+    /** #1365: a null value is absent, not the next string in the object. */
+    @Test
+    void aNullFieldReadsAsAbsent() {
+        VirtualThreadLockGraph.DumpedThread thread = onlyThread(
+                "{\"tid\": \"7\", \"name\": \"w\", \"state\": \"RUNNABLE\", \"blockedOn\": null, "
+                        + "\"waitingOn\": \"java.lang.Object@1\", \"stack\": []}");
+
+        assertNull(thread.blockedOn(), "blockedOn is null in the dump: " + thread);
+    }
+
+    /** #1365: a key's name inside another field's value is not that key. */
+    @Test
+    void aKeyNameInsideAValueIsNotTheKey() {
+        VirtualThreadLockGraph.DumpedThread thread = onlyThread(
+                "{\"tid\": \"7\", \"name\": \"blockedOn\", \"state\": \"RUNNABLE\", \"stack\": []}");
+
+        assertEquals("blockedOn", thread.name());
+        assertNull(thread.blockedOn(), "no blockedOn key in this object: " + thread);
+        assertEquals("RUNNABLE", thread.state());
+    }
+
+    private static VirtualThreadLockGraph.DumpedThread onlyThread(String threadObject) {
+        String dump = "{\"threadDump\": {\"threadContainers\": [{\"container\": \"<root>\", \"threads\": ["
+                + threadObject + "]}]}}";
+        List<VirtualThreadLockGraph.DumpedThread> threads = VirtualThreadLockGraph.scanDumpForThreads(dump)
+                .orElseThrow(() -> new AssertionError("the dump has a state, so it parses"));
+        assertEquals(1, threads.size(), "one thread: " + threads);
+        return threads.get(0);
+    }
+
+    private static VirtualThreadLockGraph.Cycle cycleNaming(List<VirtualThreadLockGraph.Cycle> cycles, String name) {
+        return cycles.stream().filter(c -> c.threadNames().contains(name)).findFirst()
+                .orElseThrow(() -> new AssertionError("no cycle names " + name + ": " + cycles));
     }
 
     @Test

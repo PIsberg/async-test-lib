@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * @since 0.7.0
  */
-public class ScopedValueMisuseDetector {
+public class ScopedValueMisuseDetector implements RoundScoped {
 
     private static final int HIGH_BINDING_COUNT_THRESHOLD = 8;
 
@@ -67,6 +67,19 @@ public class ScopedValueMisuseDetector {
     private final AtomicInteger totalBindings  = new AtomicInteger(0);
     private final AtomicInteger totalGetCalls  = new AtomicInteger(0);
     private final AtomicInteger unboundGetCount = new AtomicInteger(0);
+
+    /**
+     * Ends the round's bindings. A binding whose round threw before it was exited stays recorded,
+     * and a pooled platform worker reused in the next round carried it there, where its own
+     * binding read as a nested rebind (#1419). The runner calls this once the previous round's
+     * workers have finished.
+     *
+     * @since 1.14.4
+     */
+    @Override
+    public void markInvocationStart() {
+        activeBindings.clear();
+    }
 
     /**
      * Record that a {@code ScopedValue.where(sv, val).run()} binding has been entered

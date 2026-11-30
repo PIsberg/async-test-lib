@@ -9,6 +9,24 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class InterruptMonitorTest {
 
+    /**
+     * #1364: reset() exists so an instance can serve the next run. A handler location the agent
+     * handed over before the reset must be reported again when it runs again after it.
+     */
+    @Test
+    void aSwallowingHandlerIsReportedAgainAfterReset() {
+        InterruptMonitor monitor = new InterruptMonitor();
+        monitor.recordSwallowingHandlers("Worker.run:42");
+        assertTrue(monitor.analyze().hasIssues(), "precondition: the first run reports it");
+
+        monitor.reset();
+        assertFalse(monitor.analyze().hasIssues(), "reset clears the findings");
+        monitor.recordSwallowingHandlers("Worker.run:42");
+
+        assertTrue(monitor.analyze().ignoredInterrupts.stream().anyMatch(f -> f.contains("Worker.run:42")),
+                "the same handler ran again in the next run");
+    }
+
     @Test
     void noEventsReturnNoIssues() {
         InterruptMonitor monitor = new InterruptMonitor();
@@ -129,5 +147,24 @@ public class InterruptMonitorTest {
 
         assertEquals(viaAnalyzeInterruptHandling.hasIssues(), viaAnalyze.hasIssues());
         assertEquals(viaAnalyzeInterruptHandling.toString(), viaAnalyze.toString());
+    }
+
+    // #1612: the same distinction for INTERRUPT_MISHANDLING, the one the default preset runs.
+    @Test
+    void aSwallowOnALibrarysOwnThreadIsAPrompt() {
+        InterruptMonitor monitor = new InterruptMonitor();
+        monitor.recordSwallowingHandlers("com.example.Pool.lease:10", true);
+        monitor.recordSwallowingHandlers("com.example.Timer.waitForNextTick:20", false);
+        monitor.recordSwallowingHandlers("com.example.Timer.start:30", false);
+        monitor.recordSwallowingHandlers("com.example.Timer.start:30", true);
+        InterruptMonitor.InterruptReport report = monitor.analyze();
+        java.util.Map<String, TrustTier> byLocation = new java.util.HashMap<>();
+        for (GradedFindings.Grade grade : report.grades()) {
+            String location = grade.summary().replaceAll(".* at ([^ ]+) is .*", "$1");
+            byLocation.put(location, grade.tier());
+        }
+        assertEquals(java.util.Map.of("com.example.Pool.lease:10", TrustTier.FACT,
+                "com.example.Timer.waitForNextTick:20", TrustTier.PROMPT,
+                "com.example.Timer.start:30", TrustTier.FACT), byLocation, report.toString());
     }
 }

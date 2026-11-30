@@ -153,6 +153,13 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         final int number;
 
         /**
+         * Whether a pair of this round was anything but a fill the agent saw on a miss: a check
+         * that found the key present, or a hand-recorded check-then-act (#1604). Only moves from
+         * false to true, so a round once a verdict stays one.
+         */
+        private volatile boolean notOnlyMissFills;
+
+        /**
          * The one instance every caller of this round so far put, {@link #MIXED} once two differed
          * or one recorded no value, {@code null} before the first call. It only moves forward, from
          * {@code null} to one instance to {@code MIXED}, so a round once unexcused stays reported.
@@ -174,6 +181,57 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 }
                 seen = putValue.get();
             }
+        }
+
+        /** Stands for a round whose miss fills put unequal values, or where one put nothing. */
+        private static final Object UNEQUAL = new Object();
+
+        /**
+         * The value every miss fill of this round so far put, by equality, {@link #UNEQUAL} once
+         * two differed, {@code null} before the first (#1604). Moves only forward, like
+         * {@link #putValue}.
+         */
+        private final AtomicReference<@Nullable Object> fillValue = new AtomicReference<>();
+
+        /**
+         * Notes one pair: whether it was a woven fill after a check that found the key absent, and
+         * what it put, which a memoizing cache computes equal on every caller (#1604).
+         */
+        @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
+        void noteFill(boolean missFill, @Nullable Object value) {
+            if (!missFill) {
+                notOnlyMissFills = true;
+                return;
+            }
+            Object seen = fillValue.get();
+            while (seen != UNEQUAL) { // NOPMD CompareObjectsWithEquals - sentinel
+                Object next = value == null || (seen != null && !sameFill(seen, value)) ? UNEQUAL
+                        : seen == null ? value : seen;
+                if (next == seen || fillValue.compareAndSet(seen, next)) { // NOPMD CompareObjectsWithEquals - unchanged
+                    return;
+                }
+                seen = fillValue.get();
+            }
+        }
+
+        /** {@return whether two fills put equal values}; an {@code equals} that throws says no */
+        private static boolean sameFill(Object a, Object b) {
+            try {
+                return a.equals(b);
+            } catch (RuntimeException unequal) {
+                return false;
+            }
+        }
+
+        /**
+         * {@return whether every pair of this round was a woven fill on a miss, and every one put
+         * an equal value}: a memoizing cache's race, which costs a second computation, or work the
+         * check decided done twice, which the agent cannot see (#1604)
+         */
+        @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
+        boolean onlyEqualMissFills() {
+            Object fill = fillValue.get();
+            return !notOnlyMissFills && fill != null && fill != UNEQUAL; // NOPMD CompareObjectsWithEquals - sentinel
         }
 
         /** {@return whether every caller of this round said it put one and the same instance} */
@@ -233,7 +291,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void recordCheckThenAct(ConcurrentMap<?, ?> map, Object key, @Nullable Object value,
                                    String operation, Thread thread) {
-        record(map, key, value, operation, thread);
+        record(map, key, value, operation, thread, false, null);
     }
 
     /**
@@ -262,6 +320,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         pending.map = map;
         pending.key = key;
         pending.read = read;
+        pending.absent = absent;
         pending.round = SelfGuard.RoundThreads.roundNow();
     }
 
@@ -348,6 +407,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         Object checkedKey = pending.key;
         boolean read = pending.read;
+        boolean absent = pending.absent;
         int round = pending.round;
         pending.clear();
         if (checkedMap != map // NOPMD CompareObjectsWithEquals - one map, by identity
@@ -363,8 +423,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         // IDLE and put STARTED, look like they agreed on an object while an increment was lost or
         // both believe they started the job (#996). Those carry no value, like a remove, and are
         // never excused.
+        // A put after a check that found the key absent is a fill on a miss (#1604): a memoizing
+        // cache computes an equal value twice, and the agent cannot see whether the check also
+        // decided other work, so such a round is graded a prompt rather than a verdict.
         record(map, key, remove || isValueConstant(value) ? null : value, label(read, remove),
-                Thread.currentThread());
+                Thread.currentThread(), absent && !remove, remove ? null : value);
     }
 
     /** {@return whether {@code value} is a box or an enum constant, whose identity is its value's} */
@@ -386,6 +449,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         @Nullable Object map;
         @Nullable Object key;
         boolean read;
+        /** Whether the pending check found the key absent. */
+        boolean absent;
         int round;
         /** The map of the thread's last keyless check (#1249), {@code null} when none is pending. */
         @Nullable KeylessState keyless;
@@ -431,7 +496,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     private final Map<IdentityKey, KeylessState> keyless = new ConcurrentHashMap<>();
 
     private void record(Map<?, ?> map, @Nullable Object key, @Nullable Object value,
-                        String operation, Thread thread) {
+                        String operation, Thread thread, boolean missFill,
+                        @Nullable Object filled) {
         if (map == null || thread == null) return;
         Site site = new Site(new IdentityKey(map), key);
         State s = sites.get(site);
@@ -444,6 +510,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         // Probed on the calling thread while it is still inside the compound operation; the
         // explicit thread parameter is attribution only.
         round.noteAccess(map, thread);
+        round.noteFill(missFill, filled);
         round.notePut(value);
         // Both halves only move towards a finding, so whichever caller completes the pair sees it.
         s.judge(round);
@@ -458,8 +525,16 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         for (State s : sites.values()) {
             RoundState round = s.finding.get();
             if (round == null) continue;
-            String msg = String.format(
-                    "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s) — "
+            boolean missOnly = round.onlyEqualMissFills();
+            String msg = String.format(missOnly
+                    ? "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s), each after "
+                            + "it found the key absent and each putting an equal value — check-then-act "
+                            + "on a ConcurrentMap is not atomic, so every caller filled the entry and "
+                            + "the last put won. A cache filled from the key only computes it twice; a check "
+                            + "that also decides other work, such as starting or registering something "
+                            + "once, does that twice. Use computeIfAbsent or putIfAbsent"
+                            + SelfGuard.REPORT_NOTE + "."
+                    : "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s) — "
                             + "check-then-act on a ConcurrentMap is not atomic; concurrent callers "
                             + "lose updates. Use putIfAbsent/computeIfAbsent/compute/merge"
                             + SelfGuard.REPORT_NOTE + ".",
@@ -481,8 +556,14 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             "threadCount", round.threadCount()),
                     Instant.now()));
             // Two threads were seen racing on one key, under no lock they shared: the lost update.
-            r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.VERDICT, msg,
-                    DetectorTrust.Evidence.CONTEXTUAL));
+            // When every pair was a woven fill on a miss putting an equal value, whether anything
+            // was lost depends on what the check decided, which the agent cannot see: a prompt
+            // (#1604). Unequal values are callers each keeping their own instance: the verdict.
+            r.grades.add(missOnly
+                    ? new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
+                            DetectorTrust.Evidence.HEURISTIC)
+                    : new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.VERDICT, msg,
+                            DetectorTrust.Evidence.CONTEXTUAL));
         }
         for (KeylessState s : keyless.values()) {
             int overtaken = s.overtaken.get();
@@ -522,8 +603,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         final List<GradedFindings.Grade> grades = new ArrayList<>();
 
         /**
-         * {@return one grade per finding: a keyed pair is a {@code VERDICT}, a size or emptiness
-         * check then a put a {@code PROMPT} (#1249)}
+         * {@return one grade per finding: a keyed pair is a {@code VERDICT}, unless every pair of
+         * its round was a fill the agent saw after a check that found the key absent and every one
+         * put an equal value, which is a {@code PROMPT} (#1604); a size or emptiness check then a
+         * put is a {@code PROMPT} (#1249)}
          *
          * @since 1.14.3
          */

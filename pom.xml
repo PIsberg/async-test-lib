@@ -6,7 +6,7 @@
 
     <groupId>se.deversity.async-test-lib</groupId>
     <artifactId>async-test-parent</artifactId>
-    <version>1.14.3</version>
+    <version>1.14.4</version>
     <packaging>pom</packaging>
 
     <name>Async Test Library (parent)</name>
@@ -98,6 +98,15 @@
         <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
+        <!-- SonarQube Cloud scanner, run by tests.yml on the coverage leg only where the
+             SONAR_TOKEN secret is set (docs/quality-gates/new-code-gate.md). -->
+        <sonar-maven-plugin.version>5.9.0.7382</sonar-maven-plugin.version>
+        <!-- What sonarcloud.io assigns this repository on import; change them here if the import
+             chose other keys. Coverage is the combined library-and-agent report (#1482). -->
+        <sonar.host.url>https://sonarcloud.io</sonar.host.url>
+        <sonar.organization>pisberg</sonar.organization>
+        <sonar.projectKey>PIsberg_async-test-lib</sonar.projectKey>
+        <sonar.coverage.jacoco.xmlReportPaths>${maven.multiModuleProjectDirectory}/async-test-agent/target/site/jacoco-aggregate/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
         <build-helper-maven-plugin.version>3.8.0</build-helper-maven-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
@@ -113,8 +122,8 @@
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
         <archunit.version>1.5.1</archunit.version>
         <jakarta.persistence.version>3.2.0</jakarta.persistence.version>
-        <error-prone.version>2.52.0</error-prone.version>
-        <nullaway.version>0.14.3</nullaway.version>
+        <error-prone.version>2.53.0</error-prone.version>
+        <nullaway.version>0.14.4</nullaway.version>
         <jspecify.version>1.0.1</jspecify.version>
         <asm.version>9.11.1</asm.version>
         <bytebuddy.version>1.18.17</bytebuddy.version>
@@ -252,6 +261,17 @@
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <!-- Declared so tests.yml can run `mvn sonar:sonar` by prefix, with the version
+                     kept here and bumped by Dependabot like every other plugin. -->
+                <plugin>
+                    <groupId>org.sonarsource.scanner.maven</groupId>
+                    <artifactId>sonar-maven-plugin</artifactId>
+                    <version>${sonar-maven-plugin.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <!-- The Premain-Class manifest lives in async-test-agent; japicmp and pitest live in
                  async-test-lib. Everything below is shared by all three modules. -->
@@ -430,6 +450,22 @@
                             <goal>makeAggregateBom</goal>
                         </goals>
                     </execution>
+                    <!-- The same SBOM as XML, written to target/bom.xml for publish.yml to sign and
+                         attach to the GitHub release, and not attached to the deployment: each
+                         attached file goes to Maven Central with its signature and checksums, and
+                         Central's monthly file limit is shared by every project of the
+                         organization (#1391). -->
+                    <execution>
+                        <id>cyclonedx-xml</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>makeAggregateBom</goal>
+                        </goals>
+                        <configuration>
+                            <outputFormat>xml</outputFormat>
+                            <skipAttach>true</skipAttach>
+                        </configuration>
+                    </execution>
                 </executions>
                 <configuration>
                     <projectType>library</projectType>
@@ -440,12 +476,14 @@
                     <includeRuntimeScope>true</includeRuntimeScope>
                     <includeSystemScope>true</includeSystemScope>
                     <includeTestScope>false</includeTestScope>
-                    <!-- "all" writes both target/bom.xml and target/bom.json. Both are attached to
-                         the GitHub release and signed by publish.yml, which referenced bom.json from
-                         the start while this said "xml": the JSON was silently skipped by the
-                         `if [ -f ]` guard there for every release up to and including v1.11.2.
-                         Consumers that ingest an SBOM (Dependency-Track, grype, trivy) read JSON. -->
-                    <outputFormat>all</outputFormat>
+                    <!-- JSON, attached to the deployment and so published to Central with the
+                         jars: consumers that ingest an SBOM (Dependency-Track, grype, trivy) read
+                         JSON. The cyclonedx-xml execution above writes the XML beside it, and
+                         publish.yml signs and attaches both to the GitHub release; it referenced
+                         bom.json from the start while this said "xml", so the JSON was silently
+                         skipped by its `if [ -f ]` guard for every release up to v1.11.2. "all"
+                         would attach both formats to the deployment as well (#1391). -->
+                    <outputFormat>json</outputFormat>
                     <outputName>bom</outputName>
                 </configuration>
             </plugin>
@@ -489,6 +527,20 @@
                         <goals>
                             <goal>check</goal>
                         </goals>
+                    </execution>
+                    <!-- Duplication report for the new-code gate. Report only: CPD writes
+                         target/cpd.xml and .github/scripts/duplication_gate.py decides, on the
+                         lines a pull request adds (docs/quality-gates/new-code-gate.md). -->
+                    <execution>
+                        <id>cpd-report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>cpd</goal>
+                        </goals>
+                        <configuration>
+                            <minimumTokens>100</minimumTokens>
+                            <format>xml</format>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
@@ -568,6 +620,14 @@
     <profiles>
         <profile>
             <id>release</id>
+            <!-- The Maven build plugin joins the reactor for a release only, so the one
+                 central-publishing run bundles it with the library: one Central deployment a
+                 version instead of two. Central counts deployments against the organization's
+                 monthly release limit, which November 2026 reached (#1463). Every other build
+                 keeps it outside the reactor, built against the installed library. -->
+            <modules>
+                <module>async-test-maven-plugin</module>
+            </modules>
             <build>
                 <plugins>
                     <plugin>
@@ -598,6 +658,10 @@
                         <version>${central-publishing-maven-plugin.version}</version>
                         <extensions>true</extensions>
                         <configuration>
+                            <!-- MD5 and SHA-1 only: the SHA-256 and SHA-512 this plugin adds by default are
+                                 optional for Central and count against the organization's monthly file
+                                 limit, which refused 1.14.4 (#1391). -->
+                            <checksums>required</checksums>
                             <!-- Matches <server id="central"> in settings.xml / setup-java action -->
                             <publishingServerId>central</publishingServerId>
                             <!-- Automatically release after validation (no manual portal action needed) -->
