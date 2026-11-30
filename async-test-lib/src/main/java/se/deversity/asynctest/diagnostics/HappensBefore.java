@@ -1710,10 +1710,28 @@ public final class HappensBefore {
             return new Stamp(threads, next);
         }
 
-        /** {@return whether this stamp already knows everything {@code other} knows} */
+        /**
+         * {@return whether this stamp already knows everything {@code other} knows}
+         *
+         * <p>Both thread arrays are ascending, so one walk over the two answers it in
+         * {@code O(n + m)}. A binary search per entry of {@code other} made this and
+         * {@link #countOf} the two hottest frames of the agent's drain on library-heavy probes
+         * (#1643).
+         */
         boolean covers(Stamp other) {
-            for (int i = 0; i < other.threads.length; i++) {
-                if (countOf(other.threads[i]) < other.countAt(i)) {
+            long[] mine = threads;
+            long[] theirs = other.threads;
+            if (theirs.length > mine.length) {
+                // Some thread of other's is missing here, and every count kept is at least 1.
+                return false;
+            }
+            int at = 0;
+            for (int i = 0; i < theirs.length; i++) {
+                long thread = theirs[i];
+                while (at < mine.length && mine[at] < thread) {
+                    at++;
+                }
+                if (at == mine.length || mine[at] != thread || countAt(at) < other.countAt(i)) {
                     return false;
                 }
             }

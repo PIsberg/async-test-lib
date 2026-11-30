@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A happens-before clock comparison no longer binary-searches per thread (#1643).**
+  `HappensBefore.Stamp.covers`, which every release and acquire runs through `join`, looked up each
+  of the other stamp's threads with a binary search. Both thread arrays are sorted, so it now walks
+  them together once. Same-machine A/B on the H2 2.5.252 probe: the clock frames (`covers`,
+  `binarySearch0`, `join`) fell from 2,075 JFR samples (41.7%) to 267 (5.6%). The commons-pool2
+  lease probe went from 4.28 s and 4.23 s to 3.41 s and 3.27 s. The H2 probe's wall time stayed at
+  about 21.5 s, because it is now bound by `TelemetryEventBuffer.publish` waiting on a full buffer
+  (#1658). `HappensBeforeTest` checks `covers` against a per-thread comparison on 20,000 random
+  stamp pairs.
+
 - **The same holds for a counter in a field bumped through an updater or a `VarHandle` (#1654).**
   #1611's rule now also judges the increments, decrements and adds of an
   `AtomicIntegerFieldUpdater` and an `AtomicLongFieldUpdater`, and an `int` or `long` instance-field
