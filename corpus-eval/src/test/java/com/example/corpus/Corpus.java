@@ -5280,7 +5280,8 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same tasks through a semaphore of one fewer than the carriers, the "
                             + "mitigation the report prescribes, so the count cannot reach the carrier "
-                            + "count. Needs two available processors"),
+                            + "count. Needs two available processors: on one it is counted and not "
+                            + "run (#1184)"),
 
             new RecordingSubject("recorded_secureRandom_sharedAcrossThreads", JDK,
                     "java.security.SecureRandom",
