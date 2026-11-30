@@ -6,7 +6,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 97. Daemon Thread Hygiene Detector
 * **Severity**: `MEDIUM`
-* **Description**: Flags `Thread` instances created by user code without `setDaemon(true)` that are still alive at detector tear-down. A leaked non-daemon thread keeps the JVM from exiting, and the resulting hang is usually blamed on whatever test happens to be running when CI times out rather than on the actual leaking test.
+* **Description**: Flags `Thread` instances created by user code without `setDaemon(true)` that are still alive at detector tear-down. A leaked non-daemon thread keeps the JVM from exiting, and the resulting hang is usually blamed on whatever test happens to be running when CI times out rather than on the actual leaking test. Analysis runs before the test class's `@AfterEach`, so a thread still alive then is judged again once `@AfterEach` has run, after up to 200 ms for it to finish, and reported only if it is still alive: a non-daemon worker of a fixture-owned pool or timer that teardown stops (Jetty's `QueuedThreadPool`, Netty's `HashedWheelTimer`) is not a finding (#1601), as it is not a leak to the Thread Leak Detector (#1576). `AsyncTestRunner.run` has no teardown and judges at analysis.
 * **Buggy Code**:
   ```java
   void startWorker() {

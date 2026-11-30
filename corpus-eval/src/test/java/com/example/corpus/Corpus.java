@@ -5280,7 +5280,8 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same tasks through a semaphore of one fewer than the carriers, the "
                             + "mitigation the report prescribes, so the count cannot reach the carrier "
-                            + "count. Needs two available processors"),
+                            + "count. Needs two available processors: on one it is counted and not "
+                            + "run (#1184)"),
 
             new RecordingSubject("recorded_secureRandom_sharedAcrossThreads", JDK,
                     "java.security.SecureRandom",
@@ -6063,6 +6064,22 @@ final class Corpus {
                             + "at all before #1155, so this drew nothing from any detector",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_timerTask_counterUnderALock", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread schedules a java.util.Timer task and bumps the ledger itself, the "
+                            + "task and the thread both under the ledger's lock (#1351)"),
+
+            new RecordingSubject("idiom_timerTask_plainCounter", JDK,
+                    IDIOM_LANE + "Ledger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same with the timer task's bump outside the lock, so it races the thread "
+                            + "that scheduled it on the timer's own thread. Silent before #1351, when "
+                            + "that thread's accesses were dropped",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_parallelForEach_countsUnderALock", JDK,
                     IDIOM_LANE + "Ledger",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
@@ -6567,6 +6584,22 @@ final class Corpus {
                     "each thread checks isEmpty and then removes, so a thread whose check another "
                             + "thread's take overtook removes a job it never saw, and throws on the "
                             + "last one (#1249)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenCheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "each thread checks isEmpty and then polls, testing the result for null, so "
+                            + "another thread's take between them only changes which job it gets (#1278)"),
+
+            new RecordingSubject("idiom_takeOneJob_isEmptyThenUncheckedPoll", JDK,
+                    "java.util.concurrent.ConcurrentLinkedQueue",
+                    DetectorType.BLOCKING_QUEUE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each thread checks isEmpty and then uses what poll returned untested, so a "
+                            + "thread whose check another thread's take overtook uses a job it never "
+                            + "saw, and would dereference null on the last one (#1278)",
                     IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_semaphore_signalsItsWaiters", JDK,
@@ -7241,6 +7274,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "the same methods with the giver writing the mail again after putting it: "
                             + "that write comes after what the takers acquired",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every thread takes a scratch object from a pool array under the array's "
+                            + "monitor, fills it, and puts it back under the same monitor: the "
+                            + "next owner has it only because the last one put it there (#1596)"),
+
+            new RecordingSubject("idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack", JDK,
+                    IDIOM_LANE + "ScratchPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same pool with each owner writing the scratch again after putting it "
+                            + "back: that write comes after what the next owner acquired",
                     IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_futureTask_runByAThreadInheritingNothing", JDK,

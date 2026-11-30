@@ -1,6 +1,7 @@
 package se.deversity.asynctest.runner;
 
 import org.jspecify.annotations.Nullable;
+import org.opentest4j.TestAbortedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.deversity.vibetags.annotations.AIAudit;
@@ -20,11 +21,13 @@ import se.deversity.asynctest.benchmark.BenchmarkRecorder;
 import se.deversity.asynctest.benchmark.BenchmarkRegressionException;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
+import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
 import se.deversity.asynctest.diagnostics.Phase1DetectorSet;
+import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadStressConfig;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -113,9 +116,13 @@ public class ConcurrencyRunner {
 
     /**
      * What {@link #afterTeardown} needs: the run's executor detector, holding its "never shut
-     * down" verdicts, and whether the run reached the failOn gate, which only then applies to them.
+     * down" verdicts (#996), its thread-leak detector, holding its "still alive" ones (#1576), and
+     * its daemon-hygiene detector, holding its own "still alive" ones (#1601), each absent when
+     * disabled, and whether the run reached the failOn gate, which only then applies to them.
      */
-    private record PendingTeardown(ExecutorShutdownDetector detector, AsyncTestConfig config,
+    private record PendingTeardown(@Nullable ExecutorShutdownDetector detector,
+                                   @Nullable ThreadLeakDetector threads,
+                                   @Nullable DaemonThreadHygieneDetector daemons, AsyncTestConfig config,
                                    Method testMethod, boolean gate) { }
 
     /**
@@ -306,13 +313,30 @@ public class ConcurrencyRunner {
         testMethod.setAccessible(true);
 
         // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
-        // down" verdict waits for afterTeardown when JUnit will call it (#996). Left on this thread
-        // ungated now, so a failed run still reports it, and gated once the run passes the gate.
-        @Nullable ExecutorShutdownDetector heldShutdowns = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get())
-                ? phase2Context.sharedExecutorShutdownDetector() : null;
+        // down" verdict waits for afterTeardown when JUnit will call it (#996), and so does the
+        // "still alive" verdict on a thread teardown stops (#1576), and the daemon-hygiene finding on
+        // a non-daemon one (#1601). Left on this thread ungated
+        // now, so a failed run still reports them, and gated once the run passes the gate.
+        boolean teardownFollows = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get());
+        @Nullable ExecutorShutdownDetector heldShutdowns =
+                teardownFollows ? phase2Context.sharedExecutorShutdownDetector() : null;
+        @Nullable ThreadLeakDetector heldThreads =
+                teardownFollows ? phase2Context.sharedThreadLeakDetector() : null;
         if (heldShutdowns != null) {
             heldShutdowns.holdUnclosedUntilTeardown();
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, false));
+        }
+        @Nullable DaemonThreadHygieneDetector heldDaemons =
+                teardownFollows ? phase2Context.sharedDaemonThreadHygieneDetector() : null;
+        if (heldThreads != null) {
+            heldThreads.holdAliveUntilTeardown();
+        }
+        if (heldDaemons != null) {
+            heldDaemons.holdAliveUntilTeardown();
+        }
+        boolean heldForTeardown = heldShutdowns != null || heldThreads != null || heldDaemons != null;
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, false));
         }
 
         // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
@@ -517,16 +541,25 @@ public class ConcurrencyRunner {
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress));
             }
-            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis);
+            // A listener's error from the reports rides on the run's own failure (#1579).
+            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
             throw e;
+        } catch (TestAbortedException aborted) {
+            // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
+            // a @Test (#1578): no failure event and no replay seed, since nothing failed. What the
+            // rounds before it found is still printed, report-only, as on any run that stops early.
+            quiesceWorkers(executor, testMethod);
+            RunReporter.printPhase2Reports(phase2Analysis).forEach(aborted::addSuppressed);
+            throw aborted;
         } catch (Throwable t) {
             // Same quiescence rule as the AssertionError branch: this path is reachable
             // with every worker of the round still alive (e.g. the runner thread itself
             // interrupted out of latch.await by a JUnit-level timeout), and the reports
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod);
-            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis);
-            throw unwrap(t);
+            Throwable thrown = unwrap(t);
+            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
+            throw thrown;
         } finally {
             BodyThreadFailures.uninstall();
             overlap.exit();
@@ -551,8 +584,9 @@ public class ConcurrencyRunner {
         // gate is intentionally success-path-only; failure/timeout paths above are
         // report-only (see reportFailure and timeoutError).
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
-        if (heldShutdowns != null) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, config, testMethod, true));
+        if (heldForTeardown) {
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
+                    testMethod, true));
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
@@ -850,13 +884,27 @@ public class ConcurrencyRunner {
     public static void executeForCodeIn(ReflectiveInvocationContext<Method> invocationContext,
                                         AsyncTestConfig config, Class<?> codeUnderTest,
                                         @Nullable String displayName) throws Throwable {
+        // Saved and put back rather than removed: the shrink a failing history's gate runs is a
+        // nested run on this same thread, inside the outer run's reporting, and removing the
+        // outer run's name there sent its gate and baseline key out as #run (#1504).
+        @Nullable Class<?> outerCode = CODE_UNDER_TEST.get();
+        @Nullable String outerName = DISPLAY_NAME.get();
         CODE_UNDER_TEST.set(codeUnderTest);
         DISPLAY_NAME.set(displayName);
         try {
             execute(invocationContext, config);
         } finally {
-            DISPLAY_NAME.remove();
-            CODE_UNDER_TEST.remove();
+            restore(DISPLAY_NAME, outerName);
+            restore(CODE_UNDER_TEST, outerCode);
+        }
+    }
+
+    /** Puts {@code outer} back in {@code local}, or empties it when there was nothing to put back. */
+    private static <T> void restore(ThreadLocal<T> local, @Nullable T outer) {
+        if (outer == null) {
+            local.remove();
+        } else {
+            local.set(outer);
         }
     }
 
@@ -872,18 +920,16 @@ public class ConcurrencyRunner {
      */
     public static void executeForCodeIn(ReflectiveInvocationContext<Method> invocationContext,
                                         AsyncTestConfig config, Class<?> codeUnderTest) throws Throwable {
-        CODE_UNDER_TEST.set(codeUnderTest);
-        try {
-            execute(invocationContext, config);
-        } finally {
-            CODE_UNDER_TEST.remove();
-        }
+        // No name of its own, so a nested run does not take over an outer run's name either.
+        executeForCodeIn(invocationContext, config, codeUnderTest, null);
     }
 
     /**
      * Reports the executors the last {@link #executeBeforeTeardown} on this thread declared and the
-     * test's {@code @AfterEach} methods did not shut down either, and applies the failOn gate to
-     * them when the run itself passed it (#996). Does nothing when there was no such run.
+     * test's {@code @AfterEach} methods did not shut down either (#996), and the threads its body
+     * started that those methods did not stop either (#1576), non-daemon ones included (#1601),
+     * and applies the failOn gate to them
+     * when the run itself passed it. Does nothing when there was no such run.
      *
      * @since 1.13.2
      */
@@ -893,20 +939,57 @@ public class ConcurrencyRunner {
         if (pending == null) {
             return;
         }
-        ExecutorShutdownDetector.ExecutorShutdownReport report = pending.detector().analyzeAfterTeardown();
-        if (!report.hasIssues()) {
-            return;
+        Map<String, String> reports = new LinkedHashMap<>();
+        Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
+        Map<String, IssueSeverity> severities = new LinkedHashMap<>();
+        Map<String, List<String>> messages = new LinkedHashMap<>();
+        ExecutorShutdownDetector executors = pending.detector();
+        if (executors != null) {
+            ExecutorShutdownDetector.ExecutorShutdownReport report = executors.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ExecutorShutdownDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
         }
-        String name = ExecutorShutdownDetector.class.getSimpleName();
-        // The most severe finding, as DetectorRegistry.ifIssue gates a run's (#1419).
-        IssueSeverity severity = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::severity)
-                .min(java.util.Comparator.naturalOrder())
-                .orElse(IssueSeverity.MEDIUM);
-        List<String> messages = report.structuredViolations.stream()
-                .map(se.deversity.asynctest.report.Violation::message).toList();
-        RunReporter.reportAndGate(pending.config(), pending.testMethod(), Map.of(name, "\n" + report),
-                Map.of(), Map.of(name, severity), Map.of(name, messages), pending.gate());
+        ThreadLeakDetector threads = pending.threads();
+        if (threads != null) {
+            ThreadLeakDetector.ThreadLeakReport report = threads.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(ThreadLeakDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, report.grades(), reports, grades, severities, messages);
+            }
+        }
+        DaemonThreadHygieneDetector daemons = pending.daemons();
+        if (daemons != null) {
+            DaemonThreadHygieneDetector.Report report = daemons.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(DaemonThreadHygieneDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
+        }
+        if (!reports.isEmpty()) {
+            RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
+                    messages, pending.gate());
+        }
+    }
+
+    /**
+     * Adds one detector's held findings to the maps {@link RunReporter#reportAndGate} reads, as
+     * {@code DetectorRegistry.ifIssue} adds a run's: the most severe structured finding is the
+     * report's severity (#1419), and grades are clamped to the detector's evidence cap.
+     */
+    private static void held(String name, String report, List<se.deversity.asynctest.report.Violation> findings,
+                             @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> graded,
+                             Map<String, String> reports,
+                             Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades,
+                             Map<String, IssueSeverity> severities, Map<String, List<String>> messages) {
+        reports.put(name, "\n" + report);
+        if (graded != null) {
+            grades.put(name, se.deversity.asynctest.diagnostics.DetectorTrust.clampToCap(name, graded));
+        }
+        severities.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::severity)
+                .min(java.util.Comparator.naturalOrder()).orElse(IssueSeverity.MEDIUM));
+        messages.put(name, findings.stream().map(se.deversity.asynctest.report.Violation::message).toList());
     }
 
     /**
@@ -922,9 +1005,17 @@ public class ConcurrencyRunner {
      * for the CyclicBarrier lambda to type-check).
      */
     @FunctionalInterface
-    private interface ContentionBarrier {
+    interface ContentionBarrier {
         void arrive() throws InterruptedException, BrokenBarrierException, TimeoutException;
     }
+
+    /**
+     * Test seam (#1507): the barrier the rounds of a run started on this thread are built with,
+     * given the round's worker count, or nothing for {@link #createBarrier}'s. A thread-local, so a
+     * test that sets it changes only its own run, whatever runs beside it.
+     */
+    static final ThreadLocal<java.util.function.IntFunction<ContentionBarrier>> BARRIER_FOR_TEST =
+            new ThreadLocal<>();
 
     /**
      * Creates a {@link ContentionBarrier} for {@code threads} participants.
@@ -946,7 +1037,8 @@ public class ConcurrencyRunner {
      * the timed {@code await}, the first stranded peer to hit {@code timeoutMs} breaks
      * the barrier for all the others too (they each get {@link BrokenBarrierException}
      * immediately rather than waiting out their own timeout), so the round fails fast
-     * with a clear diagnosis instead of hanging silently.
+     * instead of hanging silently. It fails as a timeout that says how many workers never got
+     * past the barrier, not with the barrier's exceptions as worker failures (#1507).
      *
      * <p>{@link SpinContentionBarrier} has no timed {@code await} overload to mirror
      * this with (see its class Javadoc — it's a hand-tuned lock-free spin, not
@@ -1019,7 +1111,10 @@ public class ConcurrencyRunner {
          * @throws AssertionError    the workers' failures combined, when any failed
          */
         void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule) throws InterruptedException {
-            Round round = new Round(createBarrier(threads, roundTimeoutMs, useVirtualThreads), threads,
+            java.util.function.IntFunction<ContentionBarrier> forTest = BARRIER_FOR_TEST.get();
+            ContentionBarrier barrier = forTest != null ? forTest.apply(threads)
+                    : createBarrier(threads, roundTimeoutMs, useVirtualThreads);
+            Round round = new Round(barrier, threads,
                     roundTimeoutMs, schedule, context.getTarget().orElse(null), context.getArguments().toArray());
             // Futures are retained (not ignored) so a round timeout can cancel(true) any worker
             // still stuck, instead of leaving it to linger until execute()'s outer
@@ -1078,7 +1173,15 @@ public class ConcurrencyRunner {
          */
         private void runBodyOnce(int workerSlot, Round round) {
             try {
-                round.barrier.arrive();
+                try {
+                    round.barrier.arrive();
+                } catch (TimeoutException | BrokenBarrierException atBarrier) {
+                    // The round's budget ran out at its start barrier, on this worker's wait or on a
+                    // peer's that broke it: the round timed out, and the barrier's exceptions are
+                    // the runner's own, not the test's failures (#1507). No body ran here.
+                    round.expiredAtBarrier.set(true);
+                    return;
+                }
                 round.pastBarrier.incrementAndGet();
                 // After the barrier, so every worker joins the schedule; left in a finally, so a
                 // body that throws hands the round on and clears the thread's slot before a pooled
@@ -1130,10 +1233,17 @@ public class ConcurrencyRunner {
             // An assertion that failed on a thread a worker started is this round's failure (#1253): a
             // body that joined the thread has seen it die, and the death was recorded before that.
             round.failures.addAll(phase2Context.takeBodyThreadAssertions());
-            if (!completed) {
+            // A round whose start barrier ran out is a timeout even when every worker finished
+            // before this wait began, which they do once the barrier breaks (#1507).
+            if (!completed || round.expiredAtBarrier.get()) {
                 throw timedOut(round, workers);
             }
             if (!round.failures.isEmpty()) {
+                // A round whose every failure is a failed assumption aborts, as a @Test does (#1578).
+                TestAbortedException aborted = abortedOnly(round.failures);
+                if (aborted != null) {
+                    throw aborted;
+                }
                 throw buildMultiFailureError(round.failures);
             }
         }
@@ -1197,6 +1307,9 @@ public class ConcurrencyRunner {
          * reached the body rather than guessing (#1386).
          */
         final AtomicInteger pastBarrier = new AtomicInteger();
+        /** Whether a worker's start-barrier wait ran out or found it broken: a timeout (#1507). */
+        final java.util.concurrent.atomic.AtomicBoolean expiredAtBarrier =
+                new java.util.concurrent.atomic.AtomicBoolean();
         /** The workers inside the body right now, sampled if the round runs out (#1393). */
         final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
 
@@ -1286,11 +1399,11 @@ public class ConcurrencyRunner {
      * @param roundTimeoutMs the time the round was given
      */
     static String roundTimeoutMessage(int threads, int finished, int passedBarrier, long roundTimeoutMs) {
-        if (finished >= threads) {
+        int heldAtBarrier = threads - passedBarrier;
+        if (finished >= threads && heldAtBarrier <= 0) {
             return "Invocation round timed out after " + roundTimeoutMs + "ms, though all " + threads
                     + " workers finished just after it ran out.";
         }
-        int heldAtBarrier = threads - passedBarrier;
         return "Invocation round timed out: " + finished + "/" + threads + " threads completed within "
                 + roundTimeoutMs + "ms."
                 + (heldAtBarrier > 0 ? " " + heldAtBarrier + " worker(s) never got past the start barrier "
@@ -1366,6 +1479,21 @@ public class ConcurrencyRunner {
             long averageRoundMs = (timeoutMs - lastRoundBudgetMs) / roundsCompleted;
             return lastRoundBudgetMs < ROOMY_ROUNDS * averageRoundMs;
         }
+    }
+
+    /**
+     * {@return the first failure when every one is a failed assumption, or {@code null}} (#1578)
+     *
+     * <p>Thrown unwrapped, it reaches JUnit as the abort it is, and the test is reported skipped
+     * rather than failed. A round that mixes an abort with any other failure stays a failure.
+     */
+    private static @Nullable TestAbortedException abortedOnly(List<Throwable> failures) {
+        for (Throwable failure : failures) {
+            if (!(failure instanceof TestAbortedException)) {
+                return null;
+            }
+        }
+        return failures.isEmpty() ? null : (TestAbortedException) failures.get(0);
     }
 
     private static AssertionError buildMultiFailureError(List<Throwable> failures) {
@@ -1801,19 +1929,27 @@ public class ConcurrencyRunner {
      * {@code RoundTimeoutError}, taking its thread dump and its suppressed per-worker causes with
      * it and leaving the user a message about a teardown method instead. That fired precisely when
      * the diagnosis mattered most, because after-hooks typically reset the state a timed-out round
-     * corrupted, so a corrupt round and a throwing hook are correlated, not independent.
+     * corrupted, so a corrupt round and a throwing hook are correlated, not independent. Every
+     * hook runs, whatever an earlier one threw: the first failure is the one returned when the
+     * round passed, and the rest are attached to it as suppressed (#1504).
      */
     private static @Nullable Throwable runAfterHooks(@Nullable Object testInstance, List<Method> hooks,
                                                      @Nullable Throwable roundFailure) {
-        try {
-            invokeLifecycleMethods(testInstance, hooks);
-        } catch (Throwable hookFailure) { // NOPMD - broad: any hook failure, same policy
-            if (roundFailure == null) {
-                return hookFailure;
+        Throwable failure = roundFailure;
+        // One at a time, as JUnit runs @AfterEach: a hook that throws must not skip the ones after
+        // it, which are the superclass teardowns that close what the subclass hooks assumed (#1504).
+        for (Method hook : hooks) {
+            try {
+                invokeLifecycleMethods(testInstance, List.of(hook));
+            } catch (Throwable hookFailure) { // NOPMD - broad: any hook failure, same policy
+                if (failure == null) {
+                    failure = hookFailure;
+                } else {
+                    failure.addSuppressed(hookFailure);
+                }
             }
-            roundFailure.addSuppressed(hookFailure);
         }
-        return roundFailure;
+        return failure;
     }
 
     /**
@@ -1875,6 +2011,11 @@ public class ConcurrencyRunner {
                 m.invoke(target);   // made accessible once, by findLifecycleMethods
             } catch (InvocationTargetException e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
+                if (cause instanceof TestAbortedException aborted) {
+                    // An assumption in a per-invocation hook aborts, as one in @BeforeEach does (#1578).
+                    throw aborted; // NOPMD - PreserveStackTrace: the hook's own abort, with its own stack; only the reflection wrapper is dropped
+
+                }
                 throw new RuntimeException("@" + (m.isAnnotationPresent(BeforeEachInvocation.class)
                     ? "BeforeEachInvocation" : "AfterEachInvocation")
                     + " method '" + m.getName() + "' threw: " + cause.getMessage(), cause);

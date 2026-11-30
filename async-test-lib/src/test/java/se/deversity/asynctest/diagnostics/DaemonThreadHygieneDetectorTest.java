@@ -276,4 +276,61 @@ class DaemonThreadHygieneDetectorTest {
             created.get().join();
         }
     }
+
+    /** A non-daemon thread that waits for {@code release}, recorded and started. */
+    private static Thread startNonDaemon(DaemonThreadHygieneDetector d, java.util.concurrent.CountDownLatch release,
+                                         String name) {
+        Thread t = new Thread(() -> {
+            try { release.await(); } catch (InterruptedException ignored) { }
+        }, name);
+        t.setDaemon(false);
+        d.recordThread(t, name);
+        t.start();
+        return t;
+    }
+
+    @Test
+    void aHeldFindingIsReportedAfterTeardownOnlyWhileTheThreadLives() throws Exception {
+        var d = new DaemonThreadHygieneDetector();
+        var stopped = new java.util.concurrent.CountDownLatch(1);
+        var forgotten = new java.util.concurrent.CountDownLatch(1);
+        Thread stoppedThread = startNonDaemon(d, stopped, "stopped-in-teardown");
+        Thread forgottenThread = startNonDaemon(d, forgotten, "forgotten");
+        try {
+            d.holdAliveUntilTeardown();
+            assertFalse(d.analyze().hasIssues(), "held until teardown: " + d.analyze());
+            stopped.countDown(); // what @AfterEach does
+            var afterTeardown = d.analyzeAfterTeardown();
+            assertEquals(1, afterTeardown.violations.size(), afterTeardown.toString());
+            assertTrue(afterTeardown.violations.get(0).contains("forgotten")
+                    && afterTeardown.violations.get(0).contains("after the test's @AfterEach"),
+                    afterTeardown.violations.get(0));
+            assertTrue(d.analyze().hasIssues(), "the hold ends with the teardown check");
+        } finally {
+            stopped.countDown();
+            forgotten.countDown();
+            stoppedThread.join();
+            forgottenThread.join();
+        }
+    }
+
+    @Test
+    void aThreadThatEndsWithinTheGraceIsNotReported() throws Exception {
+        var d = new DaemonThreadHygieneDetector();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        Thread t = startNonDaemon(d, release, "signalled-not-joined");
+        try {
+            d.holdAliveUntilTeardown();
+            d.analyze();
+            // A teardown that signals its worker to stop without joining it.
+            new Thread(() -> {
+                try { Thread.sleep(50); } catch (InterruptedException ignored) { }
+                release.countDown();
+            }).start();
+            assertFalse(d.analyzeAfterTeardown().hasIssues(), "the worker ended within the grace");
+        } finally {
+            release.countDown();
+            t.join();
+        }
+    }
 }

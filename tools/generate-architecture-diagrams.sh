@@ -60,7 +60,19 @@ mkdir -p "$OUT_DIR"
 echo "Module diagram: the Maven reactor ..."
 # Needs code-karta 0.2.0: before it, --modules-only understood module-info.java only and
 # returned "Graph is empty" here, because this project declares no JPMS modules.
-java -jar "$CK_JAR" --input . --output "$OUT_DIR" --modules-only \
+#
+# Drawn from a copy of the build files git tracks or would track, never from the tree itself
+# (#1627). code-karta switches to module-info.java the moment it finds one, and a local
+# checkout keeps ignored third-party sources (async-findings/src-cache/ holds Jackson's,
+# Lucene's and others' module-info.java): run on the tree, the diagram became those
+# libraries' modules, a 1,394-line diff nobody meant to commit. CI never had that directory.
+modules_input=$(mktemp -d)
+trap 'rm -rf "$modules_input"' EXIT
+git ls-files --cached --others --exclude-standard -- \
+        '*pom.xml' '*settings.gradle' '*settings.gradle.kts' '*build.gradle' '*build.gradle.kts' \
+        '*module-info.java' \
+    | tar -cf - -T - | (cd "$modules_input" && tar -xf -)
+java -jar "$CK_JAR" --input "$modules_input" --output "$OUT_DIR" --modules-only \
                     --output-name modules-diagram.svg --layout "$LAYOUT"
 
 echo "Class diagram: the public surface and wiring ..."

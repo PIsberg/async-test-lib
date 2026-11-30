@@ -1948,6 +1948,61 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    /** One timer for both rows below: a Timer runs every task on its single thread (#1351). */
+    private static final java.util.Timer COUNTING_TIMER = new java.util.Timer("corpus-counting-timer", true);
+
+    private static final Rounds<Ledger> LOCKED_TIMER_COUNTS = new Rounds<>(Ledger::new);
+    private static final Rounds<Ledger> PLAIN_TIMER_COUNTS = new Rounds<>(Ledger::new);
+
+    /**
+     * Each thread schedules a timer task and bumps the ledger itself, both under the ledger's lock
+     * (#1351): the timer thread and the thread that scheduled the task share the lock.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_counterUnderALock() {
+        correct(() -> {
+            Ledger ledger = LOCKED_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    synchronized (ledger.lock) {
+                        ledger.balance++;
+                    }
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
+            done.await();
+        });
+    }
+
+    /**
+     * The same, with the timer task's bump outside the lock (#1351). The threads' own bumps share
+     * the lock, so the only race is with the timer thread, which the JDK starts and no woven call
+     * hands a task to: silent until the task's run was attributed to the run that scheduled it.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_timerTask_plainCounter() {
+        broken(() -> {
+            Ledger ledger = PLAIN_TIMER_COUNTS.next().shared();
+            CountDownLatch done = new CountDownLatch(1);
+            COUNTING_TIMER.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    ledger.balance++;
+                    done.countDown();
+                }
+            }, 0L);
+            synchronized (ledger.lock) {
+                ledger.balance++;
+            }
+            done.await();
+        });
+    }
+
     /** How many elements a parallel row walks, enough that the common pool's workers help. */
     private static final int PARALLEL_ELEMENTS = 2_000;
 
@@ -3337,6 +3392,8 @@ class CorpusIdiomLaneTest {
 
     private static final Rounds<Jobs> CHECKED_TAKES = new Rounds<>(Jobs::new);
     private static final Rounds<Jobs> POLLED_TAKES = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> CHECKED_POLLS = new Rounds<>(Jobs::new);
+    private static final Rounds<Jobs> UNCHECKED_POLLS = new Rounds<>(Jobs::new);
 
     /**
      * Each thread takes a job with poll and tests the result for null, which no other thread's take
@@ -3378,6 +3435,59 @@ class CorpusIdiomLaneTest {
                     jobs.choreography.letAPeerOvertake();
                 }
                 jobs.queue.remove();
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
+    /**
+     * The same check, then a poll whose result is tested for null (#1278): the poll is the safe
+     * take, so ticket 1's take between ticket 0's check and its poll only changes which job ticket 0
+     * gets.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenCheckedPoll() {
+        correct(() -> {
+            Turn<Jobs> turn = CHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                Object job = jobs.queue.poll();
+                if (job != null) {
+                    job.hashCode();
+                }
+            }
+            if (turn.ticket() == 1) {
+                jobs.choreography.overtook();
+            }
+        });
+    }
+
+    /**
+     * The same check, then a poll whose result is used untested (#1278): it relies on the check as
+     * remove does, so ticket 0 uses a job its check never saw, and on the last one it would throw
+     * NullPointerException.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_takeOneJob_isEmptyThenUncheckedPoll() {
+        broken(() -> {
+            Turn<Jobs> turn = UNCHECKED_POLLS.next();
+            Jobs jobs = turn.shared();
+            if (turn.ticket() == 1) {
+                jobs.choreography.awaitAPeersCheck();
+            }
+            if (!jobs.queue.isEmpty()) {
+                if (turn.ticket() == 0) {
+                    jobs.choreography.letAPeerOvertake();
+                }
+                jobs.queue.poll().hashCode();
             }
             if (turn.ticket() == 1) {
                 jobs.choreography.overtook();
@@ -5010,6 +5120,73 @@ class CorpusIdiomLaneTest {
             } else {
                 use(box.take().body);
             }
+        });
+    }
+
+    // --- An object handed over through a pool array under its monitor (#1596) ----------------
+
+    private static final class Scratch {
+        int uses;
+        final List<String> found = new ArrayList<>();
+    }
+
+    /** EventBus's FIND_STATE_POOL: scratch objects in an array read and written under its monitor. */
+    private static final class ScratchPool {
+        private final Scratch[] slots = new Scratch[THREADS];
+
+        Scratch take() {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] != null) {
+                        Scratch taken = slots[i];
+                        slots[i] = null;
+                        return taken;
+                    }
+                }
+            }
+            return new Scratch();
+        }
+
+        void giveBack(Scratch scratch) {
+            synchronized (slots) {
+                for (int i = 0; i < slots.length; i++) {
+                    if (slots[i] == null) {
+                        slots[i] = scratch;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static final ScratchPool POOLED_HAND_OFFS = new ScratchPool();
+    private static final ScratchPool USED_AFTER_GIVING_BACK = new ScratchPool();
+
+    /**
+     * Every thread takes a scratch from the pool array under its monitor, fills it, and puts it
+     * back cleared under the same monitor. The next owner has it only because the last one put it
+     * there, so the last owner's writes precede it in every schedule.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_nextOwnerTakesItUnderTheMonitor() {
+        correct(() -> {
+            Scratch scratch = POOLED_HAND_OFFS.take();
+            scratch.uses = scratch.uses + 1;
+            scratch.found.add("lookup");
+            use(scratch.found.size());
+            scratch.found.clear();
+            POOLED_HAND_OFFS.giveBack(scratch);
+        });
+    }
+
+    /** The same pool, with each owner writing the scratch again after putting it back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_pooledHandOff_ownerKeepsUsingItAfterGivingItBack() {
+        broken(() -> {
+            Scratch scratch = USED_AFTER_GIVING_BACK.take();
+            scratch.uses = scratch.uses + 1;
+            USED_AFTER_GIVING_BACK.giveBack(scratch);
+            scratch.uses = scratch.uses + 1;
         });
     }
 

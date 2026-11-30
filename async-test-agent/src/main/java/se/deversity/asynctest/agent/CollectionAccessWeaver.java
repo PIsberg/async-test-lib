@@ -35,6 +35,8 @@ import java.util.NavigableMap;
 import java.util.NavigableSet;
 import java.util.SortedSet;
 import java.util.Stack;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.Vector;
 import java.util.Queue;
 import java.util.Set;
@@ -105,11 +107,14 @@ import java.util.concurrent.locks.StampedLock;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.description.field.FieldDescription;
 import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.method.MethodList;
 import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.AnnotationVisitor;
 import net.bytebuddy.jar.asm.Attribute;
+import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.Handle;
@@ -168,7 +173,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.9.8
  */
-@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded is a flag meaning the instruction just emitted was a substituted call whose result may be discarded: visitInsn(POP) is its only consumer and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, and after a store to local 0. The one instruction the visitor inserts outside a substitution is the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694): it must stay a static ()V call, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
+@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded and whenResultTested is a flag meaning the instruction just emitted was a substituted call whose result may be discarded or tested: visitInsn(POP) for a discard hook and visitJumpInsn(IFNE) for a tested hook, which takes the boolean and returns it in front of the jump (#1501), are its only consumers and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, and after a store to local 0. Besides the tested-result call, the instructions the visitor inserts outside a substitution are the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694), and the wait-returned call right after a wait such a loop encloses, which a dry replay of the buffered method finds before the emitting one and which must hand nothing over (#1555): both must stay static ()V calls, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
 final class CollectionAccessWeaver {
 
     /**
@@ -223,13 +228,14 @@ final class CollectionAccessWeaver {
                          boolean isStatic,
                          @org.jspecify.annotations.Nullable String synchronizedHook,
                          @org.jspecify.annotations.Nullable String resultDiscardedHook,
+                         @org.jspecify.annotations.Nullable String resultTestedHook,
                          @org.jspecify.annotations.Nullable String loopBackEdgeHook,
                          Class<?>... parameters) {
 
         Entry(Class<?> declaredBy, String method, String hook,
               @org.jspecify.annotations.Nullable Class<?> returning, boolean isStatic,
               Class<?>... parameters) {
-            this(declaredBy, method, hook, returning, isStatic, null, null, null, parameters);
+            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, parameters);
         }
 
         /** An entry matched by name and arguments alone, whatever the call returns. */
@@ -268,7 +274,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenSynchronized(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, hook,
-                    resultDiscardedHook, loopBackEdgeHook, parameters);
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, parameters);
         }
 
         /**
@@ -285,7 +291,27 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultDiscarded(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    hook, loopBackEdgeHook, parameters);
+                    hook, resultTestedHook, loopBackEdgeHook, parameters);
+        }
+
+        /**
+         * The hook to hand a {@code boolean} result to when the call site tests it at once.
+         *
+         * <p>The other side of {@link #whenResultDiscarded}: meaningful where a result the caller
+         * branches on is the caller handling it, which today is the timed
+         * {@code CountDownLatch.await}. {@code while (!stop.await(1, MILLISECONDS))} and
+         * {@code if (!latch.await(...))} compile to the call followed directly by an {@code IFNE}
+         * whose fall-through is the caller's code for a {@code false}, so in front of that jump,
+         * and only that jump, the weaver inserts a call to this hook. An {@code IFEQ} there is
+         * {@code if (latch.await(...)) { work }}, which drops the work on a timeout and stays the
+         * finding. It takes the {@code boolean} and returns it, so the jump consumes what it
+         * would have consumed, and it adds no branch and no frame (#1501). A result that is
+         * stored, returned or passed on is not tested here and keeps the ordinary hook's verdict:
+         * Guava's {@code awaitUninterruptibly} stores and returns it for its own caller.
+         */
+        Entry whenResultTested(String hook) {
+            return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
+                    resultDiscardedHook, hook, loopBackEdgeHook, parameters);
         }
 
         /**
@@ -303,7 +329,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenInsideLoop(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, hook, parameters);
+                    resultDiscardedHook, resultTestedHook, hook, parameters);
         }
     }
 
@@ -587,7 +613,10 @@ final class CollectionAccessWeaver {
             Entry.call(StampedLock.class, "validate", "validate", long.class)
                     .whenResultDiscarded("validateResultDiscarded"),
             Entry.view(StampedLock.class, "asReadLock", "asReadLock", Lock.class),
-            Entry.view(StampedLock.class, "asWriteLock", "asWriteLock", Lock.class));
+            Entry.view(StampedLock.class, "asWriteLock", "asWriteLock", Lock.class),
+            // Its views are the two above; the hook remembers them with the StampedLock as owner
+            // before the woven readLock()/writeLock() on the view can name the view instead (#1498).
+            Entry.view(StampedLock.class, "asReadWriteLock", "asReadWriteLock", ReadWriteLock.class));
 
     /**
      * The shared-instance table: JDK types that keep mutable state and are not thread safe.
@@ -892,9 +921,16 @@ final class CollectionAccessWeaver {
             Entry.call(Semaphore.class, "tryAcquire", "tryAcquire",
                     int.class, long.class, TimeUnit.class),
             Entry.call(Semaphore.class, "release", "release", int.class),
+            // The uninterruptible acquires and the drain take permits too; unwoven, the release
+            // that returned them read as one with no acquisition before it (#1501).
+            Entry.call(Semaphore.class, "acquireUninterruptibly", "acquireUninterruptibly"),
+            Entry.call(Semaphore.class, "acquireUninterruptibly", "acquireUninterruptibly", int.class),
+            Entry.call(Semaphore.class, "drainPermits", "drainPermits"),
             Entry.call(CountDownLatch.class, "countDown", "countDown"),
             Entry.call(CountDownLatch.class, "await", "await"),
-            Entry.call(CountDownLatch.class, "await", "await", long.class, TimeUnit.class),
+            // A timeout the caller reads is handled; one it pops is the finding (#1501).
+            Entry.call(CountDownLatch.class, "await", "await", long.class, TimeUnit.class)
+                    .whenResultTested("awaitResultTested"),
             // A rendezvous the memory model orders: what each party did before await before what
             // every party does after a normal return from the same generation (#1246).
             Entry.call(CyclicBarrier.class, "await", "await"),
@@ -914,6 +950,16 @@ final class CollectionAccessWeaver {
                     .whenResultDiscarded("offerResultDiscarded"),
             Entry.call(BlockingQueue.class, "poll", "poll"),
             Entry.call(BlockingQueue.class, "put", "put", Object.class),
+            // A Timer runs its tasks on a thread the JDK starts, so the task is recorded at the
+            // schedule and TimerTaskWeaver's hooks attribute that thread while it runs it (#1351).
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, long.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, Date.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, long.class, long.class),
+            Entry.call(Timer.class, "schedule", "timerSchedule", TimerTask.class, Date.class, long.class),
+            Entry.call(Timer.class, "scheduleAtFixedRate", "timerScheduleAtFixedRate",
+                    TimerTask.class, long.class, long.class),
+            Entry.call(Timer.class, "scheduleAtFixedRate", "timerScheduleAtFixedRate",
+                    TimerTask.class, Date.class, long.class),
             // The timed forms are what production code reaches for, and neither was woven (#434).
             Entry.call(BlockingQueue.class, "offer", "offer",
                     Object.class, long.class, TimeUnit.class)
@@ -1222,6 +1268,11 @@ final class CollectionAccessWeaver {
             Entry.call(IntStream.class, "iterator", "intStreamIterator"),
             Entry.call(LongStream.class, "iterator", "longStreamIterator"),
             Entry.call(DoubleStream.class, "iterator", "doubleStreamIterator"),
+            // spliterator() the same way, each split it hands out lent call by call (#1240).
+            Entry.call(Stream.class, "spliterator", "streamSpliterator"),
+            Entry.call(IntStream.class, "spliterator", "intStreamSpliterator"),
+            Entry.call(LongStream.class, "spliterator", "longStreamSpliterator"),
+            Entry.call(DoubleStream.class, "spliterator", "doubleStreamSpliterator"),
             Entry.call(IntStream.class, "sorted", "intStreamSorted"),
             Entry.call(IntStream.class, "distinct", "intStreamDistinct"),
             Entry.call(IntStream.class, "limit", "intStreamLimit", long.class),
@@ -1453,12 +1504,14 @@ final class CollectionAccessWeaver {
             // class twice and share this table's index of waiting methods.
             Entry.call(Condition.class, "await", "conditionAwait").whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "await", "conditionAwait", long.class, TimeUnit.class)
+                    .whenResultTested("conditionAwaitResultTested")
                     .whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "awaitNanos", "conditionAwaitNanos", long.class)
                     .whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "awaitUninterruptibly", "conditionAwaitUninterruptibly")
                     .whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "awaitUntil", "conditionAwaitUntil", Date.class)
+                    .whenResultTested("conditionAwaitResultTested")
                     .whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "signal", "conditionSignal"),
             Entry.call(Condition.class, "signalAll", "conditionSignalAll"));
@@ -1569,7 +1622,10 @@ final class CollectionAccessWeaver {
                           @org.jspecify.annotations.Nullable String synchronizedHookDescriptor,
                           @org.jspecify.annotations.Nullable String discardHookName,
                           @org.jspecify.annotations.Nullable String discardHookDescriptor,
-                          @org.jspecify.annotations.Nullable String loopBackEdgeHookName) {
+                          @org.jspecify.annotations.Nullable String testedHookName,
+                          @org.jspecify.annotations.Nullable String testedHookDescriptor,
+                          @org.jspecify.annotations.Nullable String loopBackEdgeHookName,
+                          @org.jspecify.annotations.Nullable String waitReturnedHookName) {
 
         /** {@return whether a loop around this target's call site gets a back-edge hook} */
         boolean hasLoopBackEdgeHook() {
@@ -1584,6 +1640,11 @@ final class CollectionAccessWeaver {
         /** {@return whether this target has a hook for a result the call site discards} */
         boolean hasDiscardVariant() {
             return discardHookName != null;
+        }
+
+        /** {@return whether this target has a hook for a result the call site tests at once} */
+        boolean hasTestedVariant() {
+            return testedHookName != null;
         }
     }
 
@@ -1615,7 +1676,10 @@ final class CollectionAccessWeaver {
                     synchronizedDescriptorFor(hooks, entry),
                     entry.resultDiscardedHook(),
                     discardDescriptorFor(hooks, entry, hook),
-                    loopBackEdgeHookFor(hooks, entry)));
+                    entry.resultTestedHook(),
+                    testedDescriptorFor(hooks, entry, hook),
+                    loopBackEdgeHookFor(hooks, entry),
+                    waitReturnedHookFor(hooks, entry)));
         }
         return targets;
     }
@@ -1700,6 +1764,45 @@ final class CollectionAccessWeaver {
     }
 
     /**
+     * {@return the descriptor of the entry's tested-result hook, or {@code null}}
+     *
+     * <p>The hook takes the {@code boolean} the call left and returns it, so the {@code IFEQ} or
+     * {@code IFNE} after it consumes what it would have. Checked here for the reason the discard
+     * hook is: a missing or mis-shaped hook is a version skew that must fail while the table is
+     * built, not as a {@code VerifyError} in a woven class.
+     *
+     * @param hooks the hooks class the table resolves against
+     * @param entry the entry, whose {@code resultTestedHook} may be unset
+     * @param hook  the entry's ordinary hook, which must return {@code boolean}
+     */
+    private static @org.jspecify.annotations.Nullable String testedDescriptorFor(
+            Class<?> hooks, Entry entry, Method hook) {
+        String hookName = entry.resultTestedHook();
+        if (hookName == null) {
+            return null;
+        }
+        if (hook.getReturnType() != boolean.class) {
+            throw new IllegalStateException(
+                    "whenResultTested on " + entry.declaredBy().getName() + "." + entry.method()
+                            + " needs a boolean result, not " + hook.getReturnType().getName());
+        }
+        try {
+            Method tested = hooks.getMethod(hookName, boolean.class);
+            if (tested.getReturnType() != boolean.class) {
+                throw new IllegalStateException(
+                        "tested-result hook " + hooks.getName() + "." + hookName
+                                + " must return the boolean it is given");
+            }
+            return Type.getType(tested).getDescriptor();
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(
+                    "no tested-result hook " + hooks.getName() + "." + hookName + "(boolean) for "
+                            + entry.declaredBy().getName() + "." + entry.method()
+                            + "; agent and library versions disagree", e);
+        }
+    }
+
+    /**
      * {@return the entry's loop back-edge hook name, or {@code null}}
      *
      * <p>Resolved for the reason the other variants are. The weaver emits it with the descriptor
@@ -1726,6 +1829,30 @@ final class CollectionAccessWeaver {
                     "no loop back-edge hook " + hooks.getName() + "." + hookName + "() for "
                             + entry.declaredBy().getName() + "." + entry.method()
                             + "; agent and library versions disagree", e);
+        }
+    }
+
+    /** The hook a marked loop's enclosed wait calls once it returns (#1555). */
+    private static final String WAIT_RETURNED_HOOK = "loopWaitReturned";
+
+    /**
+     * {@return the name of the hook a wait a marked loop encloses calls once it returns, or
+     * {@code null} when the entry has no loop hook or the library has no such method} (#1555)
+     *
+     * <p>Optional, unlike the back-edge hook: a library without it only loses the confirmation of
+     * a loop left past its back-edge, which the back-edge alone already gave up, so the weave goes
+     * on without the call rather than refusing the table.
+     */
+    private static @org.jspecify.annotations.Nullable String waitReturnedHookFor(Class<?> hooks, Entry entry) {
+        if (entry.loopBackEdgeHook() == null) {
+            return null;
+        }
+        try {
+            Method returned = hooks.getMethod(WAIT_RETURNED_HOOK);
+            return returned.getReturnType() == void.class
+                    && java.lang.reflect.Modifier.isStatic(returned.getModifiers()) ? WAIT_RETURNED_HOOK : null;
+        } catch (NoSuchMethodException e) {
+            return null;
         }
     }
 
@@ -2330,12 +2457,195 @@ final class CollectionAccessWeaver {
         }
     }
 
+    /**
+     * {@return {@code wrapper}, able to read the supertypes of the class it weaves through
+     * {@code loader}} Only the monitor table, the one carrying the loop back-edge hook, uses it:
+     * a helper a subclass inherits is declared on a superclass the JVM loads, and weaves, only
+     * after the subclass, and under -javaagent nothing weaves the subclass again (#1607). Any
+     * other wrapper comes back as it is.
+     *
+     * @param wrapper a wrapper {@link #monitorSubstitutions} or another table returned
+     * @param loader  the loader defining the class about to be woven, {@code null} for the bootstrap
+     */
+    static AsmVisitorWrapper forLoader(AsmVisitorWrapper wrapper,
+                                       @org.jspecify.annotations.Nullable ClassLoader loader) {
+        if (wrapper instanceof SubstitutionWrapper table && table.carriesTheLoopHook()) {
+            return new SubstitutionWrapper(table.targets(), table.sparesTypeInitializer(),
+                    ClassFileLocator.ForClassLoader.of(loader));
+        }
+        return wrapper;
+    }
+
+    /** Supertypes already read for their waiting methods, so each is read at most once per JVM (#1607). */
+    private static final Set<String> READ_SUPERTYPES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Reads the waiting methods of the supertype of {@code type} that declares {@code signature},
+     * when no woven class has registered them yet (#1607).
+     *
+     * <p>Under -javaagent a class is woven as it loads, and the JVM loads a superclass while it
+     * defines the subclass, after the subclass's bytes went through the transformer; a transformer
+     * installed without retransformation never sees the subclass again. So a loop around a helper
+     * the subclass inherits went unmarked for good, which is commons-pool2's
+     * {@code GenericObjectPool.create} around {@code BaseGenericObjectPool.wait(Object, Duration)}.
+     * The superclass's bytes are already on the loader's class path: they are read here, the same
+     * way Byte Buddy's type pool reads them inside a transform, and its waiting methods are
+     * registered exactly as weaving it will register them, so its own weave finds nothing new.
+     * Only the class's own waits and its local calls to them count. Platform and library types
+     * are never woven and are not read, and a type that will not resolve or read costs its mark
+     * and nothing else.
+     *
+     * @param type      the class being woven
+     * @param signature the inherited method's name and descriptor
+     * @param locator   where the woven class's loader finds class files
+     */
+    private static void learnWaitsOfDeclaringSupertype(TypeDescription type, String signature,
+                                                       ClassFileLocator locator) {
+        try {
+            TypeDescription.Generic superClass = type.getSuperClass();
+            for (int depth = 0; superClass != null && depth < 32; depth++) {
+                TypeDescription declaring = superClass.asErasure();
+                String internalName = declaring.getInternalName();
+                if (!couldBeWovenLater(internalName, "")) {
+                    return;
+                }
+                if (declaresMethod(declaring, signature)) {
+                    if (READ_SUPERTYPES.add(internalName)) {
+                        registerWaitingMethods(internalName, locator.locate(declaring.getName()).resolve());
+                    }
+                    return;
+                }
+                superClass = declaring.getSuperClass();
+            }
+        } catch (java.io.IOException | RuntimeException unreadable) { // NOPMD - a weaver that throws is worse than a missing mark
+            // Left unmarked, as before #1607.
+        }
+    }
+
+    /** {@return whether {@code type} itself declares a method with this name and descriptor} */
+    private static boolean declaresMethod(TypeDescription type, String signature) {
+        for (MethodDescription.InDefinedShape method : type.getDeclaredMethods()) {
+            if (signature.equals(method.getInternalName() + method.getDescriptor())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers the methods of one class file that call {@code Object.wait}, directly or through a
+     * method of the same class, as weaving the class registers them.
+     */
+    private static void registerWaitingMethods(String internalName, byte[] classFile) {
+        Set<String> waiting = new HashSet<>();
+        Map<String, Set<String>> localCalls = new HashMap<>();
+        new ClassReader(classFile).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                String key = name + descriptor;
+                Set<String> calls = localCalls.computeIfAbsent(key, ignored -> new HashSet<>());
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String method,
+                                                String desc, boolean isInterface) {
+                        if ("java/lang/Object".equals(owner) && "wait".equals(method)) {
+                            waiting.add(key);
+                        } else if (owner.equals(internalName)) {
+                            calls.add(method + desc);
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Map.Entry<String, Set<String>> method : localCalls.entrySet()) {
+                if (!waiting.contains(method.getKey()) && !Collections.disjoint(method.getValue(), waiting)) {
+                    waiting.add(method.getKey());
+                    changed = true;
+                }
+            }
+        }
+        for (String method : waiting) {
+            KNOWN_WAITING_METHODS.add(internalName + "." + method);
+            if (WAITING_OWNERS_BY_SIGNATURE
+                    .computeIfAbsent(method, k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+                    .add(internalName)) {
+                StaleCallerRetransformer.signatureBecameWaiting(method, internalName);
+            }
+        }
+    }
+
     /** Applies one table of {@link Target}s to every method of a woven class. */
-    private record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer)
+    private record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer,
+                                       @org.jspecify.annotations.Nullable ClassFileLocator supertypes)
             implements AsmVisitorWrapper {
 
         SubstitutionWrapper(List<Target> targets) {
             this(targets, false);
+        }
+
+        SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer) {
+            this(targets, sparesTypeInitializer, null);
+        }
+
+        /** {@return whether this table substitutes a no-argument {@code poll()}, whose call sites get verdicts (#1278)} */
+        boolean judgesPolls() {
+            for (Target target : targets) {
+                if (!target.isStatic() && "poll".equals(target.methodName())
+                        && "()Ljava/lang/Object;".equals(target.callSiteDescriptor())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** {@return the poll verdicts of {@link QueuePollAnalysis}, or none when the analysis fails, which weaves every poll as checked} */
+        private static Map<String, List<Boolean>> uncheckedPolls(byte[] bytes) {
+            try {
+                return QueuePollAnalysis.uncheckedByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
+        /** {@return a visitor substituting each method of the class as it arrives} */
+        private ClassVisitor streaming(TypeDescription instrumentedType, ClassVisitor classVisitor,
+                                       TypePool typePool, Map<String, Boolean> assignable,
+                                       Map<String, List<Boolean>> pollVerdicts) {
+            return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                 String signature, String[] exceptions) {
+                    MethodVisitor delegate =
+                            super.visitMethod(access, name, descriptor, signature, exceptions);
+                    // The collection table leaves a type initializer alone, as
+                    // FieldAccessWeaver does: it runs once, under the class's initialization
+                    // lock, before another thread can read what it built, so a table it
+                    // fills cannot race with the reads that follow. Calls in a method the
+                    // initializer calls are still substituted.
+                    if (delegate == null
+                            || sparesTypeInitializer && "<clinit>".equals(name)) {
+                        return delegate;
+                    }
+                    return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
+                            access, name, instrumentedType.getInternalName(),
+                            Collections.emptySet(), null)
+                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()));
+                }
+            };
+        }
+
+        /** {@return whether this is the monitor table, the one that marks loops around waits} */
+        boolean carriesTheLoopHook() {
+            for (Target target : targets) {
+                if (target.hasLoopBackEdgeHook()) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /**
@@ -2383,24 +2693,20 @@ final class CollectionAccessWeaver {
                 }
             }
             if (loopHook == null) {
-                return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                if (!judgesPolls()) {
+                    return streaming(instrumentedType, classVisitor, typePool, assignable, Map.of());
+                }
+                // A poll's verdict needs the whole method, so the class is buffered as handed to
+                // this wrapper, analysed, then replayed through the substitution (#1278), as
+                // FieldAccessWeaver does for its store verdicts (#1191).
+                ClassWriter buffer = new ClassWriter(0);
+                return new ClassVisitor(Opcodes.ASM9, buffer) {
                     @Override
-                    public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                                     String signature, String[] exceptions) {
-                        MethodVisitor delegate =
-                                super.visitMethod(access, name, descriptor, signature, exceptions);
-                        // The collection table leaves a type initializer alone, as
-                        // FieldAccessWeaver does: it runs once, under the class's initialization
-                        // lock, before another thread can read what it built, so a table it
-                        // fills cannot race with the reads that follow. Calls in a method the
-                        // initializer calls are still substituted.
-                        if (delegate == null
-                                || sparesTypeInitializer && "<clinit>".equals(name)) {
-                            return delegate;
-                        }
-                        return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
-                                access, name, instrumentedType.getInternalName(),
-                                Collections.emptySet(), null);
+                    public void visitEnd() {
+                        super.visitEnd();
+                        byte[] bytes = buffer.toByteArray();
+                        new ClassReader(bytes).accept(streaming(instrumentedType, classVisitor, typePool,
+                                assignable, uncheckedPolls(bytes)), readerFlags);
                     }
                 };
             }
@@ -2425,9 +2731,13 @@ final class CollectionAccessWeaver {
 
                 @Override
                 public void visitEnd() {
+                    Set<String> declaredMethods = new HashSet<>();
+                    for (BufferedMethod bm : bufferedMethods) {
+                        declaredMethods.add(bm.methodKey());
+                    }
                     Set<String> waitingMethods = new HashSet<>();
                     for (BufferedMethod bm : bufferedMethods) {
-                        if (bm.directlyWaits()) {
+                        if (bm.directlyWaits() || callsAnInheritedWaitingMethod(bm, declaredMethods)) {
                             waitingMethods.add(bm.methodKey());
                         }
                     }
@@ -2461,14 +2771,54 @@ final class CollectionAccessWeaver {
                         }
                     }
                     for (BufferedMethod bm : bufferedMethods) {
+                        // A method that waits, here or through a helper of this class, is first
+                        // replayed into nothing to learn which of its waits a marked loop
+                        // encloses (#1555); the emitting replay confirms each as it returns.
+                        Set<Integer> enclosed = new HashSet<>();
+                        if (waitingMethods.contains(bm.methodKey())
+                                && finalLoopHook.waitReturnedHookName() != null) {
+                            bm.replay(new SubstitutingMethodVisitor(new MethodVisitor(Opcodes.ASM9) { },
+                                    targets, typePool, assignable, bm.access(), bm.name(),
+                                    instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
+                                    .collectingEnclosedCalls(enclosed));
+                        }
                         MethodVisitor downstream = super.visitMethod(bm.access(), bm.name(),
                                 bm.descriptor(), bm.signature(), bm.exceptions());
                         SubstitutingMethodVisitor smv = new SubstitutingMethodVisitor(
                                 downstream, targets, typePool, assignable, bm.access(), bm.name(),
-                                instrumentedType.getInternalName(), waitingMethods, finalLoopHook);
+                                instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
+                                .withEnclosedCalls(enclosed)
+                                .withDeclaredMethods(declaredMethods);
                         bm.replay(smv);
                     }
                     super.visitEnd();
+                }
+
+                /**
+                 * {@return whether {@code bm} calls, under this class's own name, a method this
+                 * class does not declare and a woven supertype does that waits} The call compiles
+                 * to the subclass's name, as commons-pool2's {@code GenericObjectPool.create} calls
+                 * {@code BaseGenericObjectPool.wait(Object, Duration)} (#1607), so it reads as a
+                 * local call, and a local method nobody here declares can never be in the local
+                 * waiting set.
+                 */
+                private boolean callsAnInheritedWaitingMethod(BufferedMethod bm, Set<String> declaredMethods) {
+                    for (String callee : bm.calledLocalMethods()) {
+                        if (declaredMethods.contains(callee)) {
+                            continue;
+                        }
+                        String self = instrumentedType.getInternalName();
+                        if (reachesWaitingMethod(self, callee, typePool, assignable)) {
+                            return true;
+                        }
+                        if (supertypes != null) {
+                            learnWaitsOfDeclaringSupertype(instrumentedType, callee, supertypes);
+                            if (reachesWaitingMethod(self, callee, typePool, assignable)) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
                 }
             };
         }
@@ -2525,6 +2875,21 @@ final class CollectionAccessWeaver {
         /** Positions where conditional jump instructions were visited. */
         private final List<Integer> conditionalJumpsAt = new ArrayList<>();
 
+        /** The target label of each conditional jump, keyed by its position (#1551). */
+        private final Map<Integer, Label> conditionalJumpTargets = new HashMap<>();
+
+        /** The opcode of each conditional jump, keyed by its position (#1605). */
+        private final Map<Integer, Integer> conditionalJumpOpcodes = new HashMap<>();
+
+        /** The positions labels were visited at (#1605). */
+        private final Set<Integer> labelPositions = new HashSet<>();
+
+        /**
+         * The positions a return or a throw was visited at: the value {@link #position} had, so an
+         * exit right after a jump and before the next label shares that label's position (#1605).
+         */
+        private final Set<Integer> exitsAt = new HashSet<>();
+
         /**
          * The target label of each unconditional {@code goto}, keyed by the position it was
          * visited at, so the instruction in front of a label can be asked whether it was one
@@ -2565,6 +2930,76 @@ final class CollectionAccessWeaver {
         /** Where each label was visited, so a jump to one already seen reads as backward. */
         private final Map<Label, Integer> labelsVisitedAt = new HashMap<>();
 
+        /** {@link #position} of each tracked call, in the order they were visited (#1555). */
+        private final List<Integer> trackedPositions = new ArrayList<>();
+
+        /**
+         * On a dry replay, where the ordinals of the tracked calls a marked back-edge encloses go;
+         * {@code null} on the replay that emits (#1555).
+         */
+        private @org.jspecify.annotations.Nullable Set<Integer> enclosedOut;
+
+        /**
+         * The ordinals a dry replay of this method found enclosed by a marked loop. Each gets the
+         * wait-returned call right after it, so a loop that leaves after waking by {@code return}
+         * or {@code break}, past the {@code goto} that closes it, still confirms the wait (#1555).
+         */
+        private Set<Integer> enclosedIn = Collections.emptySet();
+
+        /**
+         * Makes this a dry replay that records into {@code out} which tracked calls a marked loop
+         * encloses, and hands nothing over at its end. {@return this}
+         */
+        SubstitutingMethodVisitor collectingEnclosedCalls(Set<Integer> out) {
+            this.enclosedOut = out;
+            return this;
+        }
+
+        /** Hands this replay what a dry one found. {@return this} */
+        SubstitutingMethodVisitor withEnclosedCalls(Set<Integer> in) {
+            this.enclosedIn = in;
+            return this;
+        }
+
+        /** The {@code name + descriptor} of every method the woven class declares (#1607). */
+        private Set<String> declaredMethods = Collections.emptySet();
+
+        /** Hands this replay the methods its class declares. {@return this} */
+        SubstitutingMethodVisitor withDeclaredMethods(Set<String> declared) {
+            this.declaredMethods = declared;
+            return this;
+        }
+
+        /**
+         * {@return whether a call names this class but a method it does not declare} That method
+         * is inherited, so whether it waits is up to a supertype that may be woven later: a
+         * subclass loads, and is woven, before the JVM resolves its superclass (#1607). Only an
+         * emitting replay with its class's methods handed over can answer yes.
+         */
+        private boolean inheritedUnderTheOwnName(String owner, String signature) {
+            return !declaredMethods.isEmpty() && owner.equals(owningClassInternalName)
+                    && !declaredMethods.contains(signature);
+        }
+
+        /** Records a tracked call at the current position. {@return whether a marked loop encloses it} */
+        private boolean trackCall() {
+            int ordinal = trackedPositions.size();
+            trackedPositions.add(position);
+            return enclosedIn.contains(ordinal);
+        }
+
+        /**
+         * Emits the wait-returned call right after a tracked call a marked loop encloses (#1555):
+         * a static {@code ()V} call, which takes and leaves nothing, so the stack after the call
+         * is what the next instruction expects.
+         */
+        private void enclosedCallReturned(Target hook) {
+            String returned = hook.waitReturnedHookName();
+            if (returned != null) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hook.hookOwnerInternalName(), returned, "()V", false);
+            }
+        }
+
         SubstitutingMethodVisitor(MethodVisitor delegate, List<Target> targets,
                                   TypePool typePool, Map<String, Boolean> assignable,
                                   int access, String methodName, String owningClassInternalName,
@@ -2582,10 +3017,31 @@ final class CollectionAccessWeaver {
             this.loopHookTarget = loopHookTarget;
         }
 
+        /** Per {@code poll()} call of this method, in order, whether its result goes unchecked (#1278). */
+        private List<Boolean> uncheckedPolls = List.of();
+
+        /** How many {@code poll()} calls this method has passed, counted as the analysis counts them. */
+        private int polls;
+
+        /** {@return this visitor, judging each {@code poll()} call by {@code verdicts}} */
+        SubstitutingMethodVisitor withUncheckedPolls(List<Boolean> verdicts) {
+            this.uncheckedPolls = verdicts;
+            return this;
+        }
+
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            // A poll whose result the call site dereferences untested is the act of a
+            // check-then-act, and takes the hook's Unchecked twin (#1278). Every poll() is counted,
+            // substituted or not, as QueuePollAnalysis counts them.
+            boolean uncheckedPoll = false;
+            if (QueuePollAnalysis.isPoll(opcode, name, descriptor)) {
+                uncheckedPoll = polls < uncheckedPolls.size() && uncheckedPolls.get(polls);
+                polls++;
+            }
+            String twin = uncheckedPoll ? "Unchecked" : "";
             // Virtual and interface invocations only. A super.get() call is INVOKESPECIAL on
             // purpose: replacing it with a static that calls receiver.get() would re-dispatch
             // virtually, land back in the overriding subclass, and recurse until the stack ran
@@ -2609,18 +3065,24 @@ final class CollectionAccessWeaver {
                             // when it is held (#751).
                             loadEnclosingMonitor();
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.synchronizedHookName(),
+                                    target.hookOwnerInternalName(), target.synchronizedHookName() + twin,
                                     target.synchronizedHookDescriptor(), false);
                         } else {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.hookMethodName(),
+                                    target.hookOwnerInternalName(), target.hookMethodName() + twin,
                                     target.hookDescriptor(), false);
                         }
-                        justSubstituted = target.hasDiscardVariant() ? target : null;
+                        justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;
                         if (target.hasLoopBackEdgeHook()) {
+                            boolean enclosed = trackCall();
                             loopTracked = target;
                             loopTrackedAt = position;
                             position++;
+                            if (enclosed) {
+                                // Through super, so the lookahead above still sees the call's
+                                // result next: the inserted call takes and leaves nothing.
+                                enclosedCallReturned(target);
+                            }
                         }
                         return;
                     }
@@ -2661,18 +3123,21 @@ final class CollectionAccessWeaver {
                         // A static call whose result is the defect when dropped, which today is a
                         // root CompletableFuture, arms the same one-instruction lookahead a
                         // virtual one does.
-                        justSubstituted = target.hasDiscardVariant() ? target : null;
+                        justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;
                         return;
                     }
                 }
             }
+            Target enclosedHelper = null;
             if (loopHookTarget != null
                     && ((owner.equals(owningClassInternalName) && waitingMethods.contains(name + descriptor))
                     || reachesWaitingMethod(owner, name + descriptor, typePool, assignable))) {
+                enclosedHelper = trackCall() ? loopHookTarget : null;
                 loopTracked = loopHookTarget;
                 loopTrackedAt = position;
                 position++;
-            } else if (loopHookTarget != null && couldBeWovenLater(owner, owningClassInternalName)) {
+            } else if (loopHookTarget != null && (couldBeWovenLater(owner, owningClassInternalName)
+                    || inheritedUnderTheOwnName(owner, name + descriptor))) {
                 // Not resolvable now, which under load-time weaving usually means the callee's
                 // class has not been loaded yet rather than that it does not wait (#715). Kept
                 // until this method ends, and handed over only if the method turned out to have a
@@ -2681,6 +3146,9 @@ final class CollectionAccessWeaver {
                 unresolvedCalls.add(name + descriptor);
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+            if (enclosedHelper != null) {
+                enclosedCallReturned(enclosedHelper);
+            }
         }
 
         /**
@@ -2701,7 +3169,10 @@ final class CollectionAccessWeaver {
         public void visitInsn(int opcode) {
             Target discarded = justSubstituted;
             justSubstituted = null;
-            if (opcode == Opcodes.POP && discarded != null) {
+            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+                exitsAt.add(position);
+            }
+            if (opcode == Opcodes.POP && discarded != null && discarded.hasDiscardVariant()) {
                 // The instruction after a substituted offer is a POP exactly when the caller
                 // discarded the boolean, which is the defect itself (#454). The hook takes the one
                 // category-1 value the POP would have taken and returns nothing, so the frame
@@ -2929,6 +3400,22 @@ final class CollectionAccessWeaver {
                     || opcode == Opcodes.IFNONNULL;
         }
 
+        /**
+         * {@return whether a conditional jump between {@code from} and {@code to} leaves past this
+         * point, which is a while loop's own test jumping to its exit} (#1551). At a back-edge, a
+         * target not yet visited lies beyond it; an {@code if} inside a do/while body jumps to a
+         * label inside the body, which the back-edge has already passed.
+         */
+        private boolean hasExitTestBetween(int from, int to) {
+            for (Map.Entry<Integer, Label> jump : conditionalJumpTargets.entrySet()) {
+                int pos = jump.getKey();
+                if (pos > from && pos < to && !labelsVisitedAt.containsKey(jump.getValue())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private boolean hasConditionalJumpBetween(int from, int to) {
             for (int pos : conditionalJumpsAt) {
                 if (pos > from && pos < to) {
@@ -2967,9 +3454,77 @@ final class CollectionAccessWeaver {
             return testAt != null && testAt > loopTrackedAt;
         }
 
+        /**
+         * {@return whether the conditional jump right in front of a do/while's head tests the
+         * loop's own predicate before the first wait} (#1605)
+         *
+         * <p>Two shapes do. {@code if (done) return; do { wait(); } while (!done);} jumps onto the
+         * loop's head on the same condition the back-edge repeats it on, and what falls through
+         * leaves. {@code if (!done) { do { wait(); } while (!done); }} jumps past the whole loop,
+         * whose end the back-edge has not reached yet, on the opposite condition. cache2k's
+         * {@code Entry.waitForProcessing} is the first. The opcodes stand in for the predicate: a
+         * guard on another condition, or an {@code if} that falls into the loop either way, waits
+         * before it reads the predicate and stays unmarked, as an unguarded do/while does (#707).
+         *
+         * @param headAt         the position the back-edge target was visited at
+         * @param backEdgeOpcode the back-edge's own conditional jump
+         */
+        private boolean guardsItsEntry(int headAt, int backEdgeOpcode) {
+            // Only labels may stand between the guard and the head: a return inside a
+            // synchronized block leaves a monitor exit and an exception-range label there.
+            int guardAt = headAt - 1;
+            while (guardAt >= 0 && labelPositions.contains(guardAt)) {
+                guardAt--;
+            }
+            Label target = conditionalJumpTargets.get(guardAt);
+            Integer guard = conditionalJumpOpcodes.get(guardAt);
+            if (target == null || guard == null) {
+                return false;
+            }
+            Integer landsAt = labelsVisitedAt.get(target);
+            if (landsAt != null && landsAt > guardAt && landsAt <= headAt) {
+                // It lands on the loop, or on straight-line code into it, such as the
+                // `boolean interrupted = false` cache2k sets between its guard and its do.
+                // Nothing but labels stands between the guard and the head, so landing there
+                // runs straight into the loop.
+                if (guard != backEdgeOpcode) {
+                    return false;
+                }
+                for (int at = guardAt + 1; at <= landsAt; at++) {
+                    if (exitsAt.contains(at)) {
+                        return true; // what falls through the guard leaves
+                    }
+                }
+                return false;
+            }
+            return !labelsVisitedAt.containsKey(target) && guard == inverse(backEdgeOpcode);
+        }
+
+        /** {@return the conditional jump that tests the opposite condition} */
+        private static int inverse(int opcode) {
+            if (opcode == Opcodes.IFNULL) {
+                return Opcodes.IFNONNULL;
+            }
+            if (opcode == Opcodes.IFNONNULL) {
+                return Opcodes.IFNULL;
+            }
+            // IFEQ..IF_ACMPNE come in pairs: IFEQ, IFNE; IFLT, IFGE; IFGT, IFLE; and so on.
+            return (opcode - Opcodes.IFEQ) % 2 == 0 ? opcode + 1 : opcode - 1;
+        }
+
         @Override
         public void visitJumpInsn(int opcode, Label label) {
+            Target tested = justSubstituted;
             justSubstituted = null;
+            if (tested != null && tested.hasTestedVariant() && opcode == Opcodes.IFNE) {
+                // An IFNE right after the call jumps away on true, so the code it falls into runs
+                // only on false: the caller wrote code for that case, which is it handling the
+                // result (#1501). An IFEQ is the opposite, if (latch.await(..)) { work }, which
+                // skips the work on a timeout and is the defect. The hook takes the boolean and
+                // returns it, so the jump consumes what it would have: no branch, no frame.
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, tested.hookOwnerInternalName(),
+                        tested.testedHookName(), tested.testedHookDescriptor(), false);
+            }
             if (labelsVisitedAt.containsKey(label)) {
                 sawBackwardJump = true;
             }
@@ -2999,18 +3554,36 @@ final class CollectionAccessWeaver {
                 // still finds its operands, no branch or frame is added, and it runs whether or
                 // not the jump is taken.
                 Integer visitedAt = labelsVisitedAt.get(label);
+                // A conditional back-edge marks too when the loop's own exit test stands before
+                // the wait: javac compiles while (!done) { wait(t); if (late) return; } with the
+                // deadline test jumping straight back to the head, no goto (#1551). A do/while
+                // has no such test before it waits; an if in its body jumps within the body.
                 boolean marks = visitedAt != null && visitedAt < loopTrackedAt
                         && (opcode == Opcodes.GOTO
                                 ? hasConditionalJumpBetween(visitedAt, loopTrackedAt)
                                 : isConditionalJump(opcode)
-                                        && closesRotatedLoop(visitedAt));
+                                        && (hasExitTestBetween(visitedAt, loopTrackedAt)
+                                                || closesRotatedLoop(visitedAt)
+                                                || guardsItsEntry(visitedAt, opcode)));
                 if (marks) {
                     super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
                             tracked.loopBackEdgeHookName(), "()V", false);
+                    if (enclosedOut != null) {
+                        // Every tracked call between the loop's head and this jump is inside it;
+                        // a mark has a head, so visitedAt is set here.
+                        int head = java.util.Objects.requireNonNull(visitedAt);
+                        for (int i = 0; i < trackedPositions.size(); i++) {
+                            if (trackedPositions.get(i) > head) {
+                                enclosedOut.add(i);
+                            }
+                        }
+                    }
                 }
             }
             if (isConditionalJump(opcode)) {
                 conditionalJumpsAt.add(position);
+                conditionalJumpTargets.put(position, label);
+                conditionalJumpOpcodes.put(position, opcode);
                 position++;
             } else if (opcode == Opcodes.GOTO) {
                 unconditionalJumpsAt.put(position, label);
@@ -3022,6 +3595,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLabel(Label label) {
             justSubstituted = null;
+            labelPositions.add(position);
             labelsVisitedAt.put(label, position);
             position++;
             super.visitLabel(label);
@@ -3109,9 +3683,9 @@ final class CollectionAccessWeaver {
         @Override
         public void visitEnd() {
             justSubstituted = null;
-            if (sawBackwardJump) {
+            if (sawBackwardJump && enclosedOut == null) {
                 // Only now is it known that this method has a loop at all, which is what makes an
-                // unresolved call worth remembering (#715).
+                // unresolved call worth remembering (#715). A dry replay hands nothing over.
                 for (String signature : unresolvedCalls) {
                     StaleCallerRetransformer.recordUnresolvedCall(owningClassInternalName, signature);
                 }

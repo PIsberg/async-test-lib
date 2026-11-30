@@ -71,7 +71,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 @AICore(
     sensitivity = "High",
-    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: the statuses, priorities and step count that grant() and step() read, and the lock holds and pending acquisitions grant() consults (#1022), which change only at acquiring(), itself a point, and in acquired() and released(), which a worker calls in its own program order; an escaped worker's acquire or release lands outside a turn, but its round has already counted the escape. grant() must keep handing the round out when every ready worker waits on a held lock: the hold may be stale (a monitor released inside Object.wait is not seen), and withholding the round then stalls correct wait/notify code until the round times out (ControlledScheduleLockTest); each such grant is counted as a fallback. To keep holds from going stale, a woven Object.wait or Condition.await hands its holds back before waiting and takes them again after (releasingForWait, reacquiredAfterWait; lockOf finds a condition's ReentrantLock by asking it), and a worker re-confirms its own recorded holds with Thread.holdsLock or isHeldByCurrentThread at each of its points and at leave(), on its own thread, so the answer follows its program order and grant() still reads no thread state (#1048). Only watch() may read the clock or Thread.getState(), and it reads the state before asking whether the running worker, or an adopted child still arriving, is queued on the schedule's own lock, which is the scheduler's wait and never an escape (#1065, #1072); each decision it makes is counted as an escape, which is what tells the runner the seed no longer replays exactly, with one exception: an adopted child whose thread has terminated is marked done, not escaped (#1024), because while it ran to its end every peer was waiting, so the state the next grant reads is the same whenever watch() notices. Adopted children are ready from the moment they are adopted, so a grant never depends on how long the OS takes to start a thread; an adopted executor task (#1049) is ready from its woven submission the same way, joins at taskStarting on the pool thread and leaves at taskEnded, and one that has not started within STALL_NANOS is counted as an escape, since its executor may never run it. A worker waiting for an adopted task or child that escaped is let go and follows it out, free, to the real join or get: held for it, it could never be granted again, and the round hung (#1495); it is not a second escape, since the round already counted the one that ended the replay. A timed Future.get is a plain point, never a wait for the task, so it keeps its timeout (#1495). A worker whose wait for its turn an interrupt ends in the instant grant() picks it hands the turn back and gives back the hold the grant took for its pending acquire: watch() does not move a turn that was never acknowledged, so kept, it stalled its peers (#1495). A worker waiting at a rendezvous is OUTSIDE, not escaped (#1021), and no grant is made while one is outside on its way back or when the last worker steps out, so the order a rendezvous releases workers in never decides who runs next. A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise."
+    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: the statuses, priorities and step count that grant() and step() read, and the lock holds and pending acquisitions grant() consults (#1022), which change only at acquiring(), itself a point, and in acquired() and released(), which a worker calls in its own program order; an escaped worker's acquire or release lands outside a turn, but its round has already counted the escape. grant() must keep handing the round out when every ready worker waits on a held lock: the hold may be stale (a monitor released inside Object.wait is not seen), and withholding the round then stalls correct wait/notify code until the round times out (ControlledScheduleLockTest); each such grant is counted as a fallback. To keep holds from going stale, a woven Object.wait or Condition.await hands its holds back before waiting and takes them again after (releasingForWait, reacquiredAfterWait; lockOf finds a condition's ReentrantLock by asking it), and a worker re-confirms its own recorded holds with Thread.holdsLock or isHeldByCurrentThread at each of its points and at leave(), on its own thread, so the answer follows its program order and grant() still reads no thread state (#1048). Only watch() may read the clock or Thread.getState(), and it reads the state before asking whether the running worker, or an adopted child still arriving, is queued on the schedule's own lock, which is the scheduler's wait and never an escape (#1065, #1072); each decision it makes is counted as an escape, which is what tells the runner the seed no longer replays exactly, with one exception: an adopted child whose thread has terminated is marked done, not escaped (#1024), because while it ran to its end every peer was waiting, so the state the next grant reads is the same whenever watch() notices. Adopted children are ready from the moment they are adopted, so a grant never depends on how long the OS takes to start a thread; an adopted executor task (#1049) is ready from its woven submission the same way, joins at taskStarting on the pool thread and leaves at taskEnded, and one that has not started within STALL_NANOS is counted as an escape, since its executor may never run it. A worker waiting for an adopted task or child that escaped is let go and follows it out, free, to the real join or get: held for it, it could never be granted again, and the round hung (#1495); it is not a second escape, since the round already counted the one that ended the replay. A timed Future.get is a plain point, never a wait for the task, so it keeps its timeout (#1495). A worker whose wait for its turn an interrupt ends in the instant grant() picks it hands the turn back and gives back the hold the grant took for its pending acquire: watch() does not move a turn that was never acknowledged, so kept, it stalled its peers (#1495). A worker of a closed round is ignored and cleared wherever a thread's worker is read (current()), since an adopted thread never leaves: a pool thread reused in a later round otherwise took its stale worker for a round it was already in and ran that round's task uncontrolled with no escape counted (#1495). An adopted child joins at its first woven call, whichever it is, and that call then does its own work as it would for any worker: a join or a wait for a task waits inside the schedule, a start adopts the grandchild, and a lock the child already holds is recorded before it waits for its turn (#1495). A worker waiting at a rendezvous is OUTSIDE, not escaped (#1021), and once the last worker steps out no grant is made, by any path, until every one is back (returning), so the order a rendezvous releases workers in never decides who runs next; before that, a worker still waiting there holds up no grant, since its peers need turns to reach it (#1495). A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise."
 )
 public final class ControlledSchedule {
 
@@ -96,6 +96,23 @@ public final class ControlledSchedule {
 
     /** The calling thread's place in the round it joined, between {@link #enter} and {@link #leave}. */
     private static final ThreadLocal<Worker> CURRENT = new ThreadLocal<>();
+
+    /**
+     * {@return the calling thread's worker, or {@code null} when it has none or its round has closed}
+     * A thread adopted into a round never calls {@link #leave}, so a pool thread a woven thread
+     * factory built in one round still carried that round's worker into the next: its
+     * taskStarting took it for a thread already in a round, a caller-runs one, marked the new task
+     * done at once and ran it uncontrolled, while the round reported no escape (#1495). A worker of a
+     * closed round is cleared here, so every entry point sees the thread as outside any round.
+     */
+    private static @Nullable Worker current() {
+        Worker worker = CURRENT.get();
+        if (worker != null && worker.schedule.closed) {
+            CURRENT.remove();
+            return null;
+        }
+        return worker;
+    }
 
     /** Threads started by a controlled round's workers, before their first point: thread to round. */
     private static final Map<Thread, Adoption> ADOPTED = new ConcurrentHashMap<>();
@@ -187,7 +204,15 @@ public final class ControlledSchedule {
     private int switches;
     private int escapes;
     private int fallbacks;
-    private boolean closed;
+    /** Volatile: {@link #current} reads it outside the lock, on any thread. */
+    private volatile boolean closed;
+    /**
+     * Every worker stepped outside, so the rendezvous released them, and not all are back yet: no
+     * grant is made until the last is, or the order the OS wakes them in decides who runs next.
+     * Until then, a worker waiting outside holds up nothing, since its peers need turns to reach the
+     * rendezvous (#1495). Lock held.
+     */
+    private boolean returning;
 
     private ControlledSchedule(int workers, long seed) {
         this.seed = seed;
@@ -249,7 +274,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null) {
             joinIfAdopted();
             return;
@@ -271,7 +296,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return false;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside || worker.free) {
             return false;
         }
@@ -281,7 +306,7 @@ public final class ControlledSchedule {
 
     /** Brings a worker that {@link #stepOutside stepped outside} back, and waits for its turn. */
     public static void rejoin() {
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside || worker.free) {
             return;
         }
@@ -290,15 +315,40 @@ public final class ControlledSchedule {
 
     /** A child's first point: it joins its round and waits for a turn like any worker. */
     private static void joinIfAdopted() {
+        joinIfAdopted(null);
+    }
+
+    /**
+     * The calling thread's worker, after joining its round when the thread is an adopted child not
+     * in it yet. A child joins at its first woven call, whichever it is, and the call then does its
+     * own work as for any worker: returning after the join sent a join or a get to wait outside the
+     * schedule (#1495).
+     */
+    private static @Nullable Worker joinedWorker() {
+        Worker worker = current();
+        if (worker == null) {
+            joinIfAdopted();
+            worker = current();
+        }
+        return worker == null || worker.inside || worker.free ? null : worker;
+    }
+
+    /**
+     * A child's first woven call: it joins its round and waits for a turn like any worker, holding
+     * {@code held} when the call is the entry of a monitor or lock it already took. The caller then
+     * does the call's own work, as a worker would.
+     */
+    private static void joinIfAdopted(@Nullable Object held) {
         Adoption adoption = ADOPTED.remove(Thread.currentThread());
         if (adoption != null) {
-            adoption.schedule().join(adoption.slot());
+            adoption.schedule().join(adoption.slot(), held);
         }
     }
 
     /**
      * Adopts {@code child}, about to be started by the calling worker, into the worker's round
-     * under the next slot. Not a point. Does nothing outside a controlled round.
+     * under the next slot. Not a point, except for an adopted child not yet in its round, which
+     * joins here first. Does nothing outside a controlled round.
      *
      * @param child the thread about to start
      */
@@ -306,8 +356,10 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
-        if (worker == null || worker.inside || worker.free) {
+        // A child whose first woven call starts a grandchild joins first, so the grandchild is
+        // adopted rather than left to run beside it uncontrolled (#1495).
+        Worker worker = joinedWorker();
+        if (worker == null) {
             return;
         }
         worker.schedule.adopt(worker, child);
@@ -325,7 +377,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return null;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside || worker.free) {
             return null;
         }
@@ -345,7 +397,7 @@ public final class ControlledSchedule {
         if (!(adoption instanceof Adoption task)) {
             return null;
         }
-        if (CURRENT.get() != null) {
+        if (current() != null) {
             task.schedule().taskDone(task.slot());
             return null;
         }
@@ -357,7 +409,7 @@ public final class ControlledSchedule {
         if (carrier != null) {
             carrier.schedule().taskDone(carrier.slot());
         }
-        task.schedule().join(task.slot());
+        task.schedule().join(task.slot(), null);
         return task;
     }
 
@@ -398,12 +450,8 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = joinedWorker();
         if (worker == null) {
-            joinIfAdopted();
-            return;
-        }
-        if (worker.inside || worker.free) {
             return;
         }
         if (adoption instanceof Adoption task && task.schedule() == worker.schedule) { // NOPMD CompareObjectsWithEquals - identity
@@ -424,12 +472,8 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = joinedWorker();
         if (worker == null) {
-            joinIfAdopted();
-            return;
-        }
-        if (worker.inside || worker.free) {
             return;
         }
         worker.schedule.stepJoining(worker, target);
@@ -446,15 +490,8 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = joinedWorker();
         if (worker == null) {
-            joinIfAdopted();
-            worker = CURRENT.get();
-            if (worker == null) {
-                return;
-            }
-        }
-        if (worker.inside || worker.free) {
             return;
         }
         // A null monitor makes MONITORENTER throw; there is nothing to hold, only a point.
@@ -464,6 +501,7 @@ public final class ControlledSchedule {
     /**
      * Records that the calling worker now holds {@code lock}, taken without waiting at a point: a
      * successful {@code tryLock}, or the monitor of a {@code synchronized} method it has entered.
+     * An adopted child not yet in its round joins here, holding the lock, and waits for its turn.
      *
      * @param lock the monitor or lock now held
      */
@@ -471,8 +509,15 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
-        if (worker == null || worker.inside) {
+        Worker worker = current();
+        if (worker == null) {
+            // An adopted child whose first woven call is the entry of a synchronized method, or a
+            // tryLock, already holds the lock: it joins with the hold recorded, so no grant hands a
+            // peer's acquire of it the round while the child waits for its turn (#1495).
+            joinIfAdopted(lock);
+            return;
+        }
+        if (worker.inside) {
             return;
         }
         worker.schedule.hold(worker, lock);
@@ -488,7 +533,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside) {
             return;
         }
@@ -508,7 +553,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside || worker.free) {
             return;
         }
@@ -527,7 +572,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return 0;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside) {
             return 0;
         }
@@ -549,7 +594,7 @@ public final class ControlledSchedule {
         if (OPEN.get() == 0) {
             return null;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside) {
             return null;
         }
@@ -567,7 +612,7 @@ public final class ControlledSchedule {
         if (holds <= 0 || OPEN.get() == 0) {
             return;
         }
-        Worker worker = CURRENT.get();
+        Worker worker = current();
         if (worker == null || worker.inside) {
             return;
         }
@@ -620,11 +665,12 @@ public final class ControlledSchedule {
             if (running == worker.slot) {
                 running = -1;
                 grant();
-            } else if (running < 0 && !anyOutside()) {
+            } else {
                 // Nobody holds the round: an adopted task that escaped and ends here, with a
                 // worker waiting for it, is the only one left to hand it on. A task has no thread
-                // for childEnded() to see end (#1413).
-                grant();
+                // for childEnded() to see end (#1413). Held back only while workers come back from
+                // a rendezvous, as every other path is, not while one merely waits outside (#1530).
+                grantIfIdle();
             }
         } finally {
             lock.unlock();
@@ -686,9 +732,7 @@ public final class ControlledSchedule {
             } else {
                 // Back from an escape: wait for a turn like everyone else.
                 status[slot] = Status.READY;
-                if (running < 0) {
-                    grant();
-                }
+                grantIfIdle();
             }
             awaitTurn(worker);
         } finally {
@@ -709,11 +753,15 @@ public final class ControlledSchedule {
             status[slot] = Status.OUTSIDE;
             pending[slot] = null;
             joining[slot] = -1;
+            boolean lastOut = everyWorkerOutsideOrDone();
+            if (lastOut) {
+                returning = true;
+            }
             if (wasRunning) {
                 running = -1;
                 // The last worker out grants nothing: the rendezvous is about to release everyone,
                 // and the grant waits for them all to be back.
-                if (!everyWorkerOutsideOrDone()) {
+                if (!lastOut) {
                     grant();
                 }
             }
@@ -731,13 +779,24 @@ public final class ControlledSchedule {
                 return;
             }
             status[worker.slot] = Status.READY;
-            if (running < 0 && !anyOutside()) {
-                grant();
+            if (!anyOutside()) {
+                returning = false;
+                grantIfIdle();
             }
             awaitTurn(worker);
         } finally {
             lock.unlock();
             worker.inside = false;
+        }
+    }
+
+    /**
+     * Grants when nobody holds the round, except while the workers come back from a rendezvous
+     * ({@link #returning}): the last one back grants then. Lock held.
+     */
+    private void grantIfIdle() {
+        if (running < 0 && !returning) {
+            grant();
         }
     }
 
@@ -761,8 +820,11 @@ public final class ControlledSchedule {
         return false;
     }
 
-    /** Joins the round as adopted child {@code slot}, from the child's own thread. */
-    private void join(int slot) {
+    /**
+     * Joins the round as adopted child {@code slot}, from the child's own thread, holding
+     * {@code held} when not null: recorded before the child waits, since it already holds it.
+     */
+    private void join(int slot, @Nullable Object held) {
         if (slot < 0) {
             return;
         }
@@ -775,13 +837,14 @@ public final class ControlledSchedule {
                 return;
             }
             slots[slot] = worker;
+            if (held != null) {
+                take(slot, held);
+            }
             // Adopted as ready, the child may already hold the turn (granted before it arrived) or
             // still wait for one; only a child escaped before arriving rejoins like a worker.
             if (status[slot] == Status.ESCAPED) {
                 status[slot] = Status.READY;
-                if (running < 0) {
-                    grant();
-                }
+                grantIfIdle();
             }
             awaitTurn(worker);
         } finally {
@@ -868,8 +931,10 @@ public final class ControlledSchedule {
             if (running == slot) {
                 running = -1;
                 grant();
-            } else if (running < 0) {
-                grant();
+            } else {
+                // The task's executor decides when this runs: while the workers come back from a
+                // rendezvous, a grant would go to whoever is back already (#1495).
+                grantIfIdle();
             }
         } finally {
             lock.unlock();
@@ -1239,7 +1304,9 @@ public final class ControlledSchedule {
                         dropHold(slot, grantedHold);
                     }
                     running = -1;
-                    if (!anyOutside()) {
+                    // Not while a peer merely waits outside, at a rendezvous whose other parties need
+                    // this turn to reach it (#1530); only while the workers are coming back.
+                    if (!returning) {
                         grant();
                     }
                 }
@@ -1291,7 +1358,7 @@ public final class ControlledSchedule {
                 grant();
             }
         } else if (started && childEnded()) {
-            grant();
+            grantIfIdle();
         } else if (!started && now - lastProgress > STALL_NANOS) {
             // A worker that never joined, most likely one that failed before the body: start
             // without it rather than wait out the round.

@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Detects {@link Thread} instances created by user code without
@@ -90,6 +92,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * unwoven decided it (#856). A {@code setDaemon(true)} in unwoven code on a thread a daemon worker
  * constructed changes nothing visible, and that thread is still reported as undecided.
  *
+ * <p>Analysis runs before the test's {@code @AfterEach} methods, so in a class that declares one the
+ * runner holds the "still alive" findings ({@link #holdAliveUntilTeardown()}) and asks again once
+ * they have run ({@link #analyzeAfterTeardown()}): a non-daemon thread the test's own teardown stops,
+ * such as a worker of a fixture-owned pool or timer, is not reported (#1601), as it is not a leak to
+ * {@link ThreadLeakDetector} (#1576).
+ *
  * @since 1.6.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Per-thread access map is a ConcurrentHashMap; first-registration-wins via putIfAbsent.")
@@ -161,71 +169,151 @@ public final class DaemonThreadHygieneDetector {
                 new ThreadState(id, effectiveLabel, thread.getName(), observedAtStart, site));
     }
 
+    /** Whether {@link #analyze()} holds "still alive" findings until teardown has run (#1601). */
+    private volatile boolean holdUntilTeardown;
+
+    /** A thread {@link #analyze()} would have reported while holding, and its state. */
+    private record Held(ThreadState state, Thread thread) { }
+
+    /** The threads {@link #analyze()} found reportable while holding. */
+    private final List<Held> heldUntilTeardown = new CopyOnWriteArrayList<>();
+
+    /**
+     * How long {@link #analyzeAfterTeardown()} waits, in all, for the held threads to finish: a
+     * teardown that signals its workers to stop without joining them leaves each a moment to exit.
+     * The same grace {@link ThreadLeakDetector} gives (#1576).
+     */
+    private static final long TEARDOWN_GRACE_MILLIS = 200;
+
+    /**
+     * Internal: makes {@link #analyze()} hold the findings on threads still alive until
+     * {@link #analyzeAfterTeardown()}, because a test class may stop the thread in
+     * {@code @AfterEach}, which JUnit runs after the test method and so after analysis (#1601). The
+     * runner calls it only where something will call {@link #analyzeAfterTeardown()}.
+     *
+     * @since 1.14.5
+     */
+    public void holdAliveUntilTeardown() {
+        holdUntilTeardown = true;
+    }
+
+    /**
+     * Internal: the findings {@link #analyze()} held back, for the threads still alive now that
+     * the test's {@code @AfterEach} methods have run (#1601). Waits up to
+     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
+     *
+     * @return report of the threads that teardown did not stop either
+     * @since 1.14.5
+     */
+    public Report analyzeAfterTeardown() {
+        Report r = new Report();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
+        for (Held held : heldUntilTeardown) {
+            if (stillAliveAfter(held.thread(), deadline)) {
+                report(r, held.state(), held.thread(), "after the test's @AfterEach");
+            }
+        }
+        heldUntilTeardown.clear();
+        holdUntilTeardown = false;
+        return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /** {@return whether {@code thread} is still alive once the shared grace up to {@code deadline} is spent} */
+    private static boolean stillAliveAfter(Thread thread, long deadline) {
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+        if (remaining > 0 && thread.isAlive()) {
+            try {
+                thread.join(remaining);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return thread.isAlive();
+    }
+
     /**
      * Analyze: a thread is flagged when it is still alive at analysis time and (1) is not
      * daemon, or (2) was constructed and started by woven call sites with no observed daemon
      * decision. The daemon flag is read here, not when the thread was recorded, because
      * {@code setDaemon} may legally run between {@code recordThread} and {@code start()} (#760).
+     * While {@link #holdAliveUntilTeardown() holding}, a thread that would be flagged is kept for
+     * {@link #analyzeAfterTeardown()} instead (#1601).
      *
      * @return the findings this detector collected during the run
      */
     public Report analyze() {
         Report r = new Report();
+        // What this call holds replaces what an earlier one held, so analyze() stays idempotent.
+        heldUntilTeardown.clear();
         for (ThreadState s : tracked.values()) {
             Thread t = findLiveThread(s.threadId);
             // Only flag if the thread is CURRENTLY alive. A thread that has cleanly
             // terminated (whether we found it or not in the active set) cannot
             // block JVM exit, so it is not a hygiene issue at analysis time.
-            if (t == null || !t.isAlive()) continue;
-
-            if (t.isVirtual()) continue; // always daemon, and never holds the JVM open
-
-            Boolean explicit = AgentThreadHooks.explicitDaemonSetting(t);
-            if (Boolean.TRUE.equals(explicit)) continue; // the decision this rule asks for
-
-            // Daemon with no decision seen: inherited from a daemon creator, or set somewhere
-            // nothing watched. Only a woven start of a thread woven code constructed makes that a
-            // finding (#731, #737); a manual recording keeps the old reading, daemon means
-            // JVM-exit-friendly. The flag is read now, not at
-            // recording: setDaemon may run between recordThread and start() (#760), and after
-            // start() it cannot change, so for a woven start this is the flag it started with.
-            boolean inheritedDaemon = t.isDaemon() && explicit == null;
-            if (inheritedDaemon && !s.observedAtStart) continue;
-
-            String msg = String.format(inheritedDaemon
-                    ? "'%s' (thread name='%s', id=%d) was constructed and started with no "
-                            + "setDaemon or Thread.Builder daemon decision observed, and is still "
-                            + "alive at analysis time. It is daemon here because it inherited the "
-                            + "flag from the thread that created it; created from a non-daemon "
-                            + "thread such as main, the same code makes a thread that blocks JVM "
-                            + "exit. Call thread.setDaemon(true) before start(), or ensure the "
-                            + "thread terminates before the test ends."
-                    : "'%s' (thread name='%s', id=%d) is non-daemon and still alive at "
-                            + "analysis time — non-daemon threads block JVM exit. Call "
-                            + "thread.setDaemon(true) before start(), or ensure the thread "
-                            + "terminates before the test ends.",
-                    s.label,
-                    s.threadName,
-                    s.threadId);
-            if (s.creationSite != null) {
-                msg = msg + "\n    First recorded at: "
-                        + s.creationSite.getClassName() + "." + s.creationSite.getMethodName()
-                        + "(" + s.creationSite.getFileName() + ":" + s.creationSite.getLineNumber() + ")";
+            if (t == null || !t.isAlive() || !reportable(s, t)) continue;
+            if (holdUntilTeardown) {
+                // Teardown may still stop it; analyzeAfterTeardown() asks again (#1601).
+                heldUntilTeardown.add(new Held(s, t));
+                continue;
             }
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation(
-                    "DaemonThreadHygiene",
-                    IssueSeverity.MEDIUM,
-                    msg,
-                    List.of(),
-                    Map.of(
-                            "threadId", s.threadId,
-                            "threadName", s.threadName,
-                            "label", s.label,
-                            "stillAlive", t.isAlive()),
-                    Instant.now()));
+            report(r, s, t, "at analysis time");
         }
         return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /** {@return whether a live {@code t} breaks the rule} */
+    private static boolean reportable(ThreadState s, Thread t) {
+        if (t.isVirtual()) return false; // always daemon, and never holds the JVM open
+
+        Boolean explicit = AgentThreadHooks.explicitDaemonSetting(t);
+        if (Boolean.TRUE.equals(explicit)) return false; // the decision this rule asks for
+
+        // Daemon with no decision seen: inherited from a daemon creator, or set somewhere
+        // nothing watched. Only a woven start of a thread woven code constructed makes that a
+        // finding (#731, #737); a manual recording keeps the old reading, daemon means
+        // JVM-exit-friendly. The flag is read now, not at
+        // recording: setDaemon may run between recordThread and start() (#760), and after
+        // start() it cannot change, so for a woven start this is the flag it started with.
+        boolean inheritedDaemon = t.isDaemon() && explicit == null;
+        return !inheritedDaemon || s.observedAtStart;
+    }
+
+    /** Adds the finding on a live, {@link #reportable} {@code t}, seen alive {@code when}. */
+    private static void report(Report r, ThreadState s, Thread t, String when) {
+        boolean inheritedDaemon = t.isDaemon() && AgentThreadHooks.explicitDaemonSetting(t) == null;
+        String msg = String.format(inheritedDaemon
+                ? "'%s' (thread name='%s', id=%d) was constructed and started with no "
+                        + "setDaemon or Thread.Builder daemon decision observed, and is still "
+                        + "alive %s. It is daemon here because it inherited the "
+                        + "flag from the thread that created it; created from a non-daemon "
+                        + "thread such as main, the same code makes a thread that blocks JVM "
+                        + "exit. Call thread.setDaemon(true) before start(), or ensure the "
+                        + "thread terminates before the test ends."
+                : "'%s' (thread name='%s', id=%d) is non-daemon and still alive "
+                        + "%s — non-daemon threads block JVM exit. Call "
+                        + "thread.setDaemon(true) before start(), or ensure the thread "
+                        + "terminates before the test ends.",
+                s.label,
+                s.threadName,
+                s.threadId,
+                when);
+        if (s.creationSite != null) {
+            msg = msg + "\n    First recorded at: "
+                    + s.creationSite.getClassName() + "." + s.creationSite.getMethodName()
+                    + "(" + s.creationSite.getFileName() + ":" + s.creationSite.getLineNumber() + ")";
+        }
+        r.violations.add(msg);
+        r.structuredViolations.add(new Violation(
+                "DaemonThreadHygiene",
+                IssueSeverity.MEDIUM,
+                msg,
+                List.of(),
+                Map.of(
+                        "threadId", s.threadId,
+                        "threadName", s.threadName,
+                        "label", s.label,
+                        "stillAlive", t.isAlive()),
+                Instant.now()));
     }
 
     private static @Nullable Thread findLiveThread(long id) {

@@ -1,0 +1,105 @@
+package se.deversity.asynctest;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The hooks a woven {@code Timer.schedule} and a woven {@code TimerTask.run()} call (#1351): a task
+ * the scheduler's run handed to a timer runs, on the timer thread, inside that run, every time for a
+ * periodic task, and the thread leaves the run when the task returns. A {@code run()} called
+ * anywhere but a timer thread is not a scheduled run and changes nothing.
+ */
+class TimerTaskHooksTest {
+
+    private final Timer timer = new Timer("timer-hooks", true);
+
+    @AfterEach
+    void stop() {
+        timer.cancel();
+        AsyncTestContext.uninstall();
+    }
+
+    /** A task bracketed as the weaver brackets one, noting the run its thread worked for. */
+    private static final class Noting extends TimerTask {
+        final List<@Nullable AsyncTestContext> during = new ArrayList<>();
+        final List<@Nullable AsyncTestContext> after = new ArrayList<>();
+        final CountDownLatch runs;
+
+        Noting(int runs) {
+            this.runs = new CountDownLatch(runs);
+        }
+
+        @Override
+        public void run() {
+            AgentConcurrencyUtilHooks.timerTaskStarting(this);
+            during.add(AsyncTestContext.agentContext());
+            AgentConcurrencyUtilHooks.timerTaskEnded(this);
+            after.add(AsyncTestContext.agentContext());
+            runs.countDown();
+        }
+    }
+
+    private static AsyncTestContext installed() {
+        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().build());
+        context.markInvocationStart();
+        AsyncTestContext.install(context);
+        return context;
+    }
+
+    @Test
+    void aScheduledTaskRunsInsideTheSchedulersRunAndLeavesItAfter() throws InterruptedException {
+        AsyncTestContext context = installed();
+        Noting task = new Noting(1);
+        AgentConcurrencyUtilHooks.timerSchedule(timer, task, 0L);
+        assertTrue(task.runs.await(10, TimeUnit.SECONDS), "the timer ran the task");
+
+        assertSame(context, task.during.get(0), "the timer thread worked for the scheduler's run");
+        assertNull(task.after.get(0), "and left it when the task returned");
+    }
+
+    @Test
+    void aPeriodicTaskRunsInsideTheRunEveryTime() throws InterruptedException {
+        AsyncTestContext context = installed();
+        Noting task = new Noting(3);
+        AgentConcurrencyUtilHooks.timerScheduleAtFixedRate(timer, task, 0L, 1L);
+        assertTrue(task.runs.await(10, TimeUnit.SECONDS), "the timer ran the task three times");
+        task.cancel();
+
+        assertEquals(List.of(context, context, context), task.during.subList(0, 3));
+    }
+
+    @Test
+    void aRunCalledOffATimerThreadChangesNothing() {
+        AsyncTestContext context = installed();
+        Noting task = new Noting(1);
+        AgentConcurrencyUtilHooks.timerSchedule(timer, task, 60_000L);
+        task.run();
+
+        assertSame(context, task.during.get(0), "the caller's own run, untouched");
+        assertSame(context, task.after.get(0), "and still the caller's after the end hook");
+        task.cancel();
+    }
+
+    @Test
+    void anUnscheduledTaskOnATimerThreadIsNotAttributed() throws InterruptedException {
+        installed();
+        Noting task = new Noting(1);
+        timer.schedule(task, 0L);
+        assertTrue(task.runs.await(10, TimeUnit.SECONDS));
+
+        assertNull(task.during.get(0), "no woven schedule recorded it, so no run claims the thread");
+    }
+}

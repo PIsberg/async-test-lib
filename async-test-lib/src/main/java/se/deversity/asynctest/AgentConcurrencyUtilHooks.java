@@ -22,6 +22,7 @@ import java.util.function.IntFunction;
 import java.util.function.BinaryOperator;
 import java.util.Optional;
 import java.util.Comparator;
+import java.util.Spliterator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.DoubleStream;
 import java.util.stream.LongStream;
@@ -168,7 +169,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -232,6 +233,61 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         receiver.acquire();
         recordAcquired(receiver, 1);
+    }
+
+    /**
+     * Weaves {@code Semaphore.acquireUninterruptibly()} (#1501): the same acquisition as
+     * {@link #acquire(Semaphore)}. Unwoven, the release that returned the permit was recorded with
+     * no acquisition before it, an over-release on a thread that had acquired before, and the
+     * acquire edge was missing.
+     *
+     * @param receiver the semaphore
+     */
+    public static void acquireUninterruptibly(Semaphore receiver) {
+        ControlledSchedule.point();
+        receiver.acquireUninterruptibly();
+        recordAcquired(receiver, 1);
+    }
+
+    /**
+     * Weaves {@code Semaphore.acquireUninterruptibly(int)}, each permit recorded as
+     * {@link #acquire(Semaphore, int)} records it (#1501).
+     *
+     * @param receiver the semaphore
+     * @param permits  how many permits to take
+     */
+    public static void acquireUninterruptibly(Semaphore receiver, int permits) {
+        ControlledSchedule.point();
+        receiver.acquireUninterruptibly(permits);
+        recordAcquired(receiver, permits);
+    }
+
+    /**
+     * Weaves {@code Semaphore.drainPermits()} (#1501). The drained permits are held by the
+     * draining thread, so a release that returns them is no over-release; they are not counted as
+     * acquisitions, so a pool drained to close it and never refilled is no leak.
+     *
+     * @param receiver the semaphore
+     * @return how many permits were taken
+     */
+    public static int drainPermits(Semaphore receiver) {
+        ControlledSchedule.point();
+        int drained = receiver.drainPermits();
+        if (drained > 0) {
+            HappensBefore.acquire(receiver);
+            SemaphoreMisuseDetector detector = AsyncTestContext.currentSemaphoreMisuseDetector();
+            if (detector != null) {
+                detector.recordDrain(receiver, receiver.getClass().getName(), drained);
+            } else {
+                detector = AsyncTestContext.helperSemaphoreMisuseDetector();
+                if (detector != null) {
+                    for (int i = 0; i < drained; i++) {
+                        detector.recordHelperAcquire(receiver, receiver.getClass().getName());
+                    }
+                }
+            }
+        }
+        return drained;
     }
 
     /**
@@ -539,10 +595,55 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * The latch the calling thread's last timed await timed out on, held weakly until
+     * {@link #awaitResultTested} says the caller branched on the timeout (#1501).
+     */
+    private static final ThreadLocal<java.lang.ref.WeakReference<CountDownLatch>> TIMED_OUT_LATCH =
+            new ThreadLocal<>();
+
+    /**
+     * Not an operation: the weaver calls it in front of an {@code IFNE} that tests the boolean a
+     * timed {@code CountDownLatch.await} just returned and falls into the caller's code for a
+     * {@code false}, which is the caller handling the timeout:
+     * {@code while (!stop.await(1, MILLISECONDS))} or {@code if (!latch.await(...))} (#1501).
+     * {@code if (latch.await(...)) { work }} jumps with an {@code IFEQ} instead, dropping the work
+     * on a timeout, and keeps its finding. It is always the instruction after {@link #await(CountDownLatch, long, TimeUnit)} on
+     * the same thread. A timeout that call recorded is withdrawn, since a stop-latch poll that is
+     * never stopped runs exactly that way. A result that is discarded, stored, returned or passed
+     * on keeps the timeout: Guava's {@code awaitUninterruptibly} returns it to a caller this hook
+     * never sees.
+     *
+     * @param reachedZero what the await returned, which the jump after this call tests
+     * @return {@code reachedZero}, for the jump
+     * @since 1.14.5
+     */
+    public static boolean awaitResultTested(boolean reachedZero) {
+        java.lang.ref.WeakReference<CountDownLatch> pending = TIMED_OUT_LATCH.get();
+        if (pending == null) {
+            return reachedZero;
+        }
+        TIMED_OUT_LATCH.remove();
+        CountDownLatch latch = pending.get();
+        if (reachedZero || latch == null) {
+            return reachedZero;
+        }
+        LatchMisuseDetector misuse = AsyncTestContext.currentLatchMisuseDetector();
+        if (misuse != null) {
+            misuse.recordTimedAwaitHandled(latch);
+        }
+        CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
+        if (counts != null) {
+            counts.recordTimeoutHandled(latch);
+        }
+        return false;
+    }
+
+    /**
      * Weaves {@code CountDownLatch.await(long, TimeUnit)}.
      *
      * <p>The timeout branch is the finding: a latch that timed out was not counted down as often as
-     * somebody expected, and the boolean saying so is routinely discarded.
+     * somebody expected, and the boolean saying so is routinely discarded. A caller that branches
+     * on it at once handles it, and {@link #awaitResultTested} withdraws the timeout then (#1501).
      *
      * @param receiver the latch
      * @param timeout  how long to wait
@@ -580,6 +681,11 @@ public final class AgentConcurrencyUtilHooks {
             } else {
                 counts.recordTimeout(receiver);
             }
+        }
+        if (reachedZero) {
+            TIMED_OUT_LATCH.remove();
+        } else {
+            TIMED_OUT_LATCH.set(new java.lang.ref.WeakReference<>(receiver));
         }
         return reachedZero;
     }
@@ -819,7 +925,8 @@ public final class AgentConcurrencyUtilHooks {
      * arrives, and acquires that phase once the call returns the next one. The phase is read
      * before the call, which is exact for a registered party: the phase cannot advance without
      * its arrival. Where the returned phase says otherwise, an arrival the phaser did not need,
-     * the release is withdrawn. A terminated phaser waits for nobody and orders nothing.
+     * the release is withdrawn. A phaser forced to terminate mid-phase waits for nobody and orders
+     * nothing; one that terminates as the phase completes still orders that phase (#1499).
      *
      * <p>A tiered phaser is keyed by its root: children advance when the root does, with the
      * root's phase numbers, so arrivals on two children of one root order each other.
@@ -839,11 +946,16 @@ public final class AgentConcurrencyUtilHooks {
             HappensBefore.retract(token);
             throw e;
         }
-        if (next < 0) {
+        // A phaser that terminates as a phase completes, its last party deregistering or onAdvance
+        // returning true, returns the next phase with the termination bit set to a waiting party:
+        // the phase did complete, so its arrivals still order. Only a termination forced in the
+        // middle of the phase leaves the phase unchanged, and orders nothing (#1499).
+        int unmasked = next & Integer.MAX_VALUE;
+        if (phase < 0 || next < 0 && unmasked == phase) {
             HappensBefore.retract(token);
             return next;
         }
-        int arrived = (next - 1) & Integer.MAX_VALUE;
+        int arrived = (unmasked - 1) & Integer.MAX_VALUE;
         if (arrived != phase) {
             HappensBefore.retract(token);
         }
@@ -956,9 +1068,14 @@ public final class AgentConcurrencyUtilHooks {
         return next;
     }
 
-    /** Acquires {@code phase} when the call that waited it out returned a later, live phase. */
+    /**
+     * Acquires {@code phase} when the call that waited it out returned a later phase, with the
+     * termination bit set or not: a phaser that terminates as a phase completes returns the next
+     * phase terminated, and that phase's arrivals all happened. A termination forced mid-phase
+     * returns the phase itself, terminated, and orders nothing (#1499).
+     */
     private static void acquireAdvanced(Phaser receiver, int phase, int returned) {
-        if (phase >= 0 && returned >= 0 && returned != phase) {
+        if (phase >= 0 && (returned & Integer.MAX_VALUE) != phase) {
             HappensBefore.acquire(pastPhaseToken(receiver, phase));
         }
     }
@@ -1085,6 +1202,138 @@ public final class AgentConcurrencyUtilHooks {
      * @return the head of the queue, or {@code null} when it was empty
      */
     public static Object poll(BlockingQueue<Object> receiver) {
+        return poll(receiver, false);
+    }
+
+    /**
+     * Weaves {@code BlockingQueue.poll()} where the call site dereferences the result without
+     * testing it for {@code null} (#1278): judged as the act half of a check-then-act, as
+     * {@code remove} is, where {@link #poll(BlockingQueue)} is the safe take that ends the check.
+     *
+     * @param receiver the queue
+     * @return the head of the queue, or {@code null} when it was empty
+     * @since 1.14.5
+     */
+    public static Object pollUnchecked(BlockingQueue<Object> receiver) {
+        return poll(receiver, true);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, long)}: the task is recorded before the timer can run
+     * it, so the timer thread is attributed to this run while it runs it (#1351).
+     *
+     * @param timer the timer the call site schedules on, which runs the task on its own thread
+     * @param task  the task handed over, recorded by identity before the timer can run it
+     * @param delay the delay in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, false);
+        timer.schedule(task, delay);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, Date)}, as {@link #timerSchedule(java.util.Timer, java.util.TimerTask, long)}.
+     *
+     * @param timer the timer the call site schedules on, which runs the task on its own thread
+     * @param task  the task handed over, recorded by identity before the timer can run it
+     * @param time  when to run it
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date time) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, false);
+        timer.schedule(task, time);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, long, long)}, a periodic task (#1351).
+     *
+     * @param timer  the timer the call site schedules on, which runs the task on its own thread
+     * @param task   the task handed over, recorded by identity before the timer can run it
+     * @param delay  the delay in milliseconds
+     * @param period the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay, long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.schedule(task, delay, period);
+    }
+
+    /**
+     * Weaves {@code Timer.schedule(TimerTask, Date, long)}, a periodic task (#1351).
+     *
+     * @param timer     the timer the call site schedules on, which runs the task on its own thread
+     * @param task      the task handed over, recorded by identity before the timer can run it
+     * @param firstTime when to run it first
+     * @param period    the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date firstTime,
+                                     long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.schedule(task, firstTime, period);
+    }
+
+    /**
+     * Weaves {@code Timer.scheduleAtFixedRate(TimerTask, long, long)}, a periodic task (#1351).
+     *
+     * @param timer  the timer the call site schedules on, which runs the task on its own thread
+     * @param task   the task handed over, recorded by identity before the timer can run it
+     * @param delay  the delay in milliseconds
+     * @param period the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task, long delay,
+                                                long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.scheduleAtFixedRate(task, delay, period);
+    }
+
+    /**
+     * Weaves {@code Timer.scheduleAtFixedRate(TimerTask, Date, long)}, a periodic task (#1351).
+     *
+     * @param timer     the timer the call site schedules on, which runs the task on its own thread
+     * @param task      the task handed over, recorded by identity before the timer can run it
+     * @param firstTime when to run it first
+     * @param period    the period in milliseconds
+     * @since 1.14.5
+     */
+    public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task,
+                                                java.util.Date firstTime, long period) {
+        ControlledSchedule.point();
+        AgentHandOffHooks.timerTaskScheduled(task, true);
+        timer.scheduleAtFixedRate(task, firstTime, period);
+    }
+
+    /**
+     * Inserted at the entry of a woven {@code TimerTask} subclass's {@code run()} (#1351): on a
+     * timer thread, for a task a woven schedule recorded, attributes the thread to the scheduler's
+     * run until {@link #timerTaskEnded}. Anywhere else it does nothing.
+     *
+     * @param task the task whose {@code run()} began
+     * @since 1.14.5
+     */
+    public static void timerTaskStarting(java.util.TimerTask task) {
+        AgentHandOffHooks.timerTaskStarting(task);
+    }
+
+    /**
+     * Inserted before each return of a woven {@code TimerTask} subclass's {@code run()}, undoing
+     * {@link #timerTaskStarting} (#1351).
+     *
+     * @param task the task whose {@code run()} returned
+     * @since 1.14.5
+     */
+    public static void timerTaskEnded(java.util.TimerTask task) {
+        AgentHandOffHooks.timerTaskEnded(task);
+    }
+
+    private static Object poll(BlockingQueue<Object> receiver, boolean unchecked) {
         ControlledSchedule.point();
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
@@ -1092,6 +1341,11 @@ public final class AgentConcurrencyUtilHooks {
         }
         Object taken = receiver.poll();
         if (detector != null) {
+            // An unchecked poll is judged against the thread's pending isEmpty or peek (#1278)
+            // before recordPoll ends that check, as it does for the safe take (#1249).
+            if (unchecked) {
+                detector.agentUncheckedPoll(receiver, taken);
+            }
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
         TelemetryRegistry.ownershipTaken(taken, receiver);
@@ -1396,7 +1650,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
-        ControlledSchedule.awaitingTask(adoptionBehind(receiver));
+        awaitingResult(receiver);
         if (!receiver.isDone()) {
             blocking("CompletableFuture.join", true);
         }
@@ -1427,7 +1681,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable Object get(Future<Object> receiver)
             throws InterruptedException, ExecutionException {
-        ControlledSchedule.awaitingTask(adoptionBehind(receiver));
+        awaitingResult(receiver);
         if (!receiver.isDone()) {
             blockingOn(receiver);
         }
@@ -6032,21 +6286,57 @@ public final class AgentConcurrencyUtilHooks {
     private static final class LentPipeline {
         private final List<StageSlot> stages;
 
+        /** The calls in progress; more than one only for a spliterator's splits on several threads. */
+        private int active;
+
         LentPipeline(List<StageSlot> stages) {
             this.stages = stages;
         }
 
+        /**
+         * Runs {@code step} with the stages lent a fresh operation, when no other call on this
+         * pipeline is in progress. A spliterator's splits may be traversed on several threads at
+         * once (#1240), and one operation lent to two callers would order the helpers after only the
+         * first caller's writes: a read of the second caller's write on a helper would be reported
+         * as a race. So while calls overlap the stages are lent to nobody, and their helpers' work is
+         * dropped as before, a miss rather than a false finding; the next call alone lends again.
+         */
         <T> T call(Supplier<T> step) {
+            return call(operation -> step.get());
+        }
+
+        /**
+         * {@link #call(Supplier)}, handing {@code step} the operation it lent, or {@code null} when it
+         * lent none, so a spliterator can order its action after the helpers before running it: the
+         * action runs inside the call, where an iterator's {@code next} returns only after it (#1240).
+         */
+        <T> T call(Function<@Nullable ParallelForEach, T> step) {
             if (AsyncTestContext.agentContext() == null) {
-                return step.get();
+                return step.apply(null);
             }
-            ParallelForEach parallel = new ParallelForEach();
-            stages.forEach(slot -> slot.operation = parallel);
+            ParallelForEach parallel = null;
+            synchronized (this) {
+                active++;
+                if (active == 1) {
+                    parallel = new ParallelForEach();
+                    ParallelForEach lent = parallel;
+                    stages.forEach(slot -> slot.operation = lent);
+                } else {
+                    stages.forEach(slot -> slot.operation = null);
+                }
+            }
             try {
-                return step.get();
+                return step.apply(parallel);
             } finally {
-                stages.forEach(slot -> slot.operation = null);
-                parallel.joined();
+                synchronized (this) {
+                    active--;
+                    if (active == 0) {
+                        stages.forEach(slot -> slot.operation = null);
+                    }
+                }
+                if (parallel != null) {
+                    parallel.joined();
+                }
             }
         }
 
@@ -6167,6 +6457,268 @@ public final class AgentConcurrencyUtilHooks {
                 return lent.call(elements::nextDouble);
             }
         };
+    }
+
+    /**
+     * Weaves {@code Stream.spliterator()} (#1240), as {@link #streamIterator} weaves
+     * {@code iterator()}: each {@code tryAdvance} and {@code forEachRemaining} of the spliterator,
+     * and of every split {@code trySplit} returns, lends the woven stages a fresh operation and
+     * joins it when the call returns, so the thread making the call is ordered after what the
+     * stages' helpers wrote. Splits traversed on several threads at once lend nothing while they
+     * overlap (see {@code LentPipeline}). A sequential pipeline, one with no woven stage, or one
+     * outside a run is returned as it was.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator<Object> streamSpliterator(Stream<Object> receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator<Object> elements = receiver.spliterator();
+        return lent == null ? elements : new LentSpliterator<>(lent, elements);
+    }
+
+    /**
+     * Weaves {@code IntStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfInt intStreamSpliterator(IntStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfInt elements = receiver.spliterator();
+        return lent == null ? elements : new LentIntSpliterator(lent, elements);
+    }
+
+    /**
+     * Weaves {@code LongStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfLong longStreamSpliterator(LongStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfLong elements = receiver.spliterator();
+        return lent == null ? elements : new LentLongSpliterator(lent, elements);
+    }
+
+    /**
+     * Weaves {@code DoubleStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfDouble doubleStreamSpliterator(DoubleStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfDouble elements = receiver.spliterator();
+        return lent == null ? elements : new LentDoubleSpliterator(lent, elements);
+    }
+
+    /**
+     * A spliterator whose traversals lend a pipeline's stages the run (#1240): what it reports
+     * about itself is its delegate's, and each split it returns is lent the same way.
+     */
+    private static class LentSpliterator<T> implements Spliterator<T> {
+        final LentPipeline lent;
+        private final Spliterator<T> inner;
+
+        LentSpliterator(LentPipeline lent, Spliterator<T> inner) {
+            this.lent = lent;
+            this.inner = inner;
+        }
+
+        /** {@return {@code action}, ordered after the helpers of {@code operation} each time it runs} */
+        static <A> Consumer<A> joining(@Nullable ParallelForEach operation, Consumer<A> action) {
+            return operation == null ? action : value -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super T> action) {
+            return lent.call(operation -> inner.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super T> action) {
+            lent.call(operation -> {
+                inner.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        /** A split of a pipeline with a stateful stage may evaluate everything upstream, so it is lent too. */
+        @Override
+        public @Nullable Spliterator<T> trySplit() {
+            Spliterator<T> split = lent.call(inner::trySplit);
+            return split == null ? null : new LentSpliterator<>(lent, split);
+        }
+
+        @Override
+        public long estimateSize() {
+            return inner.estimateSize();
+        }
+
+        @Override
+        public long getExactSizeIfKnown() {
+            return inner.getExactSizeIfKnown();
+        }
+
+        @Override
+        public int characteristics() {
+            return inner.characteristics();
+        }
+
+        @Override
+        public @Nullable Comparator<? super T> getComparator() {
+            return inner.getComparator();
+        }
+    }
+
+    /** {@link LentSpliterator} for an {@code IntStream}. */
+    private static final class LentIntSpliterator extends LentSpliterator<Integer> implements Spliterator.OfInt {
+        private final Spliterator.OfInt ints;
+
+        LentIntSpliterator(LentPipeline lent, Spliterator.OfInt ints) {
+            super(lent, ints);
+            this.ints = ints;
+        }
+
+        private static IntConsumer joining(@Nullable ParallelForEach operation, IntConsumer action) {
+            return operation == null ? action : (int value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(IntConsumer action) {
+            return lent.call(operation -> ints.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(IntConsumer action) {
+            lent.call(operation -> {
+                ints.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Integer> action) {
+            return Spliterator.OfInt.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Integer> action) {
+            Spliterator.OfInt.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfInt trySplit() {
+            Spliterator.OfInt split = lent.call(ints::trySplit);
+            return split == null ? null : new LentIntSpliterator(lent, split);
+        }
+    }
+
+    /** {@link LentSpliterator} for a {@code LongStream}. */
+    private static final class LentLongSpliterator extends LentSpliterator<Long> implements Spliterator.OfLong {
+        private final Spliterator.OfLong longs;
+
+        LentLongSpliterator(LentPipeline lent, Spliterator.OfLong longs) {
+            super(lent, longs);
+            this.longs = longs;
+        }
+
+        private static LongConsumer joining(@Nullable ParallelForEach operation, LongConsumer action) {
+            return operation == null ? action : (long value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(LongConsumer action) {
+            return lent.call(operation -> longs.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(LongConsumer action) {
+            lent.call(operation -> {
+                longs.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Long> action) {
+            return Spliterator.OfLong.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Long> action) {
+            Spliterator.OfLong.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfLong trySplit() {
+            Spliterator.OfLong split = lent.call(longs::trySplit);
+            return split == null ? null : new LentLongSpliterator(lent, split);
+        }
+    }
+
+    /** {@link LentSpliterator} for a {@code DoubleStream}. */
+    private static final class LentDoubleSpliterator extends LentSpliterator<Double> implements Spliterator.OfDouble {
+        private final Spliterator.OfDouble doubles;
+
+        LentDoubleSpliterator(LentPipeline lent, Spliterator.OfDouble doubles) {
+            super(lent, doubles);
+            this.doubles = doubles;
+        }
+
+        private static DoubleConsumer joining(@Nullable ParallelForEach operation, DoubleConsumer action) {
+            return operation == null ? action : (double value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(DoubleConsumer action) {
+            return lent.call(operation -> doubles.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(DoubleConsumer action) {
+            lent.call(operation -> {
+                doubles.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Double> action) {
+            return Spliterator.OfDouble.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Double> action) {
+            Spliterator.OfDouble.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfDouble trySplit() {
+            Spliterator.OfDouble split = lent.call(doubles::trySplit);
+            return split == null ? null : new LentDoubleSpliterator(lent, split);
+        }
     }
 
     /**
@@ -8136,6 +8688,25 @@ public final class AgentConcurrencyUtilHooks {
      */
     private static @Nullable Object adoptionBehind(Object future) {
         return Submissions.peek(future) instanceof HandedTask handed ? handed.adoption : null;
+    }
+
+    /**
+     * The scheduling point before a woven wait for {@code future}'s result. A future that is done
+     * already cannot block, so it is a plain point: waiting for the adopted task behind it, which
+     * may never run when the future was cancelled while queued or completed by hand, lasted the
+     * stall bound and counted an escape that ended the seed's replay (#1514).
+     */
+    private static void awaitingResult(Future<?> future) {
+        if (future.isDone()) {
+            // A task not started by now never will be: the executor skips the task of a done
+            // future. Its slot is done, or the plain point hands the round to it and waits.
+            if (Submissions.peek(future) instanceof HandedTask handed) {
+                handed.abandoned();
+            }
+            ControlledSchedule.point();
+        } else {
+            ControlledSchedule.awaitingTask(adoptionBehind(future));
+        }
     }
 
     /**

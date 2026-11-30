@@ -58,6 +58,8 @@ class SubstitutionHooksArePointsTest {
     private static final Set<String> NOT_OPERATIONS = Set.of(
             // Emitted in place of the POP after an offer, to say its result was dropped.
             "offerResultDiscarded",
+            // Emitted in front of the jump that tests a timed latch or condition await's result (#1501).
+            "awaitResultTested", "conditionAwaitResultTested",
             // Called by TelemetryRegistry's atomic hooks, after the point those take (#1157).
             "atomicRead", "atomicStored", "atomicSwapped", "atomicReferenceStored",
             "atomicIncremented", // (#1249)
@@ -65,7 +67,10 @@ class SubstitutionHooksArePointsTest {
             // Inserted at the entry of a pool's beforeExecute or afterExecute, or a handler's
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
-            "poolTask", "poolTaskOverrideWoven");
+            "poolTask", "poolTaskOverrideWoven",
+            // Inserted at the entry and before each return of a TimerTask's run(), which the timer
+            // thread calls, not the code under test (#1351).
+            "timerTaskStarting", "timerTaskEnded");
 
     @Test
     void everyCollectionWeaverHookReachesAPoint() {

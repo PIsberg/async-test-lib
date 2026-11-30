@@ -558,13 +558,16 @@ public final class AgentThreadHooks {
      * @since 1.13.2
      */
     public static void interruptSwallowingMethodEntered(String locations) {
+        // A run's worker has a slot; a thread a library started for itself has none (#1612).
+        boolean onAWorker = se.deversity.asynctest.diagnostics.WorkerSlot.current()
+                != se.deversity.asynctest.diagnostics.WorkerSlot.NONE;
         InterruptSwallowingDetector swallowing = AsyncTestContext.currentInterruptSwallowingDetector();
         if (swallowing != null) {
-            swallowing.recordSwallowingHandlers(locations, Thread.currentThread());
+            swallowing.recordSwallowingHandlers(locations, Thread.currentThread(), onAWorker);
         }
         InterruptMonitor mishandling = AsyncTestContext.currentInterruptMonitor();
         if (mishandling != null) {
-            mishandling.recordSwallowingHandlers(locations);
+            mishandling.recordSwallowingHandlers(locations, onAWorker);
         }
     }
 }

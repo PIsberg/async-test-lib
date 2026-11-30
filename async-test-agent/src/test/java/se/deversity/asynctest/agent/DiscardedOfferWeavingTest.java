@@ -49,6 +49,22 @@ class DiscardedOfferWeavingTest {
             s.acquire();
         }
 
+        public static void acquireUninterruptibly(Semaphore s) {
+            s.acquireUninterruptibly();
+        }
+
+        public static void acquireUninterruptibly(Semaphore s, int permits) {
+            s.acquireUninterruptibly(permits);
+        }
+
+        public static int drainPermits(Semaphore s) {
+            return s.drainPermits();
+        }
+
+        public static boolean awaitResultTested(boolean reachedZero) {
+            return reachedZero;
+        }
+
         public static boolean tryAcquire(Semaphore s) {
             return s.tryAcquire();
         }
@@ -141,6 +157,49 @@ class DiscardedOfferWeavingTest {
 
         public static void put(BlockingQueue<Object> q, Object e) throws InterruptedException {
             q.put(e);
+        }
+
+        public static java.util.Spliterator<Object> streamSpliterator(java.util.stream.Stream<Object> s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfInt intStreamSpliterator(java.util.stream.IntStream s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfLong longStreamSpliterator(java.util.stream.LongStream s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfDouble doubleStreamSpliterator(java.util.stream.DoubleStream s) {
+            return s.spliterator();
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, long delay) {
+            t.schedule(task, delay);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, java.util.Date time) {
+            t.schedule(task, time);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, long delay, long period) {
+            t.schedule(task, delay, period);
+        }
+
+        public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, java.util.Date first,
+                                         long period) {
+            t.schedule(task, first, period);
+        }
+
+        public static void timerScheduleAtFixedRate(java.util.Timer t, java.util.TimerTask task, long delay,
+                                                    long period) {
+            t.scheduleAtFixedRate(task, delay, period);
+        }
+
+        public static void timerScheduleAtFixedRate(java.util.Timer t, java.util.TimerTask task,
+                                                    java.util.Date first, long period) {
+            t.scheduleAtFixedRate(task, first, period);
         }
 
         public static boolean offer(BlockingQueue<Object> q, Object e, long timeout, TimeUnit unit)

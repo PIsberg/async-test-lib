@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.RoundScoped;
@@ -766,6 +767,34 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: registry-backed {@link ThreadLeakDetector} for this context, or {@code null} when
+     * {@link DetectorType#THREAD_LEAKS} is not enabled. Public only so {@code ConcurrencyRunner}, in
+     * another package, can hold its "still alive" verdict until the test's {@code @AfterEach}
+     * methods have run (#1576); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP",
+            justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
+    public @Nullable ThreadLeakDetector sharedThreadLeakDetector() {
+        return threadLeakDetector;
+    }
+
+    /**
+     * Internal: registry-backed {@link DaemonThreadHygieneDetector} for this context, or
+     * {@code null} when {@link DetectorType#DAEMON_THREAD_HYGIENE} is not enabled. Public only so
+     * {@code ConcurrencyRunner}, in another package, can hold its "still alive" findings until the
+     * test's {@code @AfterEach} methods have run (#1601); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.14.5
+     */
+    public @Nullable DaemonThreadHygieneDetector sharedDaemonThreadHygieneDetector() {
+        return daemonThreadHygieneDetector;
+    }
+
+    /**
      * Internal: registry-backed {@link VirtualThreadPinningDetector} for this context, or
      * {@code null} when {@link DetectorType#VIRTUAL_THREAD_PINNING} is not enabled.
      *
@@ -937,10 +966,16 @@ public final class AsyncTestContext {
      */
     public void attributeDeadlocks(java.util.Set<Long> workerThreadIds,
                                    java.util.function.BooleanSupplier otherRunsOverlapped) {
+        java.util.function.LongPredicate runThreads =
+                id -> workerThreadIds.contains(id) || spawnedThreadIds.contains(id);
         DeadlockDetector deadlocks = registry.deadlockDetector;
         if (deadlocks != null) {
-            deadlocks.attributeTo(id -> workerThreadIds.contains(id) || spawnedThreadIds.contains(id),
-                    otherRunsOverlapped);
+            deadlocks.attributeTo(runThreads, otherRunsOverlapped);
+        }
+        // Its live sample walks the whole JVM the same way (#1503).
+        StaticInitDeadlockDetector staticInits = registry.staticInitDeadlockDetector;
+        if (staticInits != null) {
+            staticInits.attributeTo(runThreads, otherRunsOverlapped);
         }
     }
 

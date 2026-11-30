@@ -24,12 +24,18 @@ true microsecond-level memory-ordering races.
 
 - A `volatile int currentPhase` field (protected with manual cache-line padding `long` fields
   on both sides) tracks the barrier generation.
-- An `AtomicInteger arrivalCount` is incremented by each arriving thread.
-- The **last** thread to arrive resets `arrivalCount` to 0 and publishes the new phase via
+- An `AtomicLong arrivals` holds the phase an arrival belongs to in its high 32 bits and the
+  arrivals in it in the low 32; each arriving thread increments it, reading its phase in the
+  same step.
+- The **last** thread to arrive opens the next phase with no arrivals and publishes it via
   `VarHandle.setRelease`.  All spinners observe the change via `VarHandle.getAcquire` and
   return simultaneously within a sub-microsecond window.
 - `Thread.onSpinWait()` emits the `x86 PAUSE` / `ARM YIELD` hint to reduce pipeline stalls
   during the spin, and the interrupt flag is checked every 64 iterations for clean teardown.
+  An interrupted thread takes back its arrival with a compare-and-set that succeeds only while
+  its phase is still open, then throws `InterruptedException`, so its peers are never released
+  short and its own next await counts once (#1504). If the phase was released as the interrupt
+  landed, the thread goes through as released with its interrupt status set again.
 
 #### Integration
 `ConcurrencyRunner.createBarrier(threads, timeoutMs, useVirtualThreads)` returns a
@@ -179,7 +185,11 @@ thread started which, and a thread started by a forwarded thread
 is forwarded from its first access. A task submitted to a JDK executor, or to
 `CompletableFuture.supplyAsync`/`runAsync`, runs wrapped, and the wrapper publishes a token when
 it is submitted and again around the task, so the pool thread is forwarded while it runs a task a
-forwarded thread submitted, and not before or after. Those events travel through the same ring
+forwarded thread submitted, and not before or after. A `java.util.Timer` task cannot be wrapped,
+since the caller keeps `cancel()` and `scheduledExecutionTime()` on the object it holds, so a woven
+`schedule` records the task and its token instead, and the woven `run()` of a `TimerTask` subclass
+publishes the token around itself on the timer thread; a periodic task takes a fresh token for
+each run (#1351). Those events travel through the same ring
 as the accesses, ahead of anything the new thread or task publishes, and the bridge judges them
 when they drain. A bridge is one run, so a thread that outlives its run, or a pool shared by
 several tests, contributes to a later run only what that run's own workers hand it. Each task

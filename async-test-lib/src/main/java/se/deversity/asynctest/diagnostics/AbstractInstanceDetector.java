@@ -22,10 +22,10 @@ import java.util.function.Function;
  * (#812), and the first sighting is one {@code computeIfAbsent}, so racing threads get one state.
  *
  * <p><strong>Weak keys.</strong> The map holds each instance through an {@link IdentityKey.Weak},
- * so a detector does not keep alive an object the code under test dropped. The entry is removed
- * only by {@link #clearStates()}: once the instance is collected its key equals only itself, the
- * state stays, and so does any finding the state already latched. What is released is the object,
- * never the evidence. An unnamed instance's label is kept by {@link UnnamedLabels}, which keys it
+ * so a detector does not keep alive an object the code under test dropped. Once the instance is
+ * collected its key equals only itself and its state is final; the state stays, and so does any
+ * finding it already latched, unless {@link #keepsAfterCollection} says it holds nothing to report,
+ * which by default it never does (#1595). What is released is the object, never the evidence. An unnamed instance's label is kept by {@link UnnamedLabels}, which keys it
  * weakly too (#929). A state that holds its instance, because analysis reads it back, keeps it
  * alive regardless; the subclass's test then has no retention test to pass.
  *
@@ -51,6 +51,12 @@ abstract class AbstractInstanceDetector<S> {
 
     /** Per-instance state, keyed weakly by identity; see the class javadoc. */
     private final ConcurrentMap<Object, S> states = new ConcurrentHashMap<>();
+
+    /** Where the keys of {@link #states} are enqueued once their instance is collected (#1595). */
+    private final java.lang.ref.ReferenceQueue<Object> collected = new java.lang.ref.ReferenceQueue<>();
+
+    /** States let go because their instance was collected with nothing to report (#1595). */
+    private final java.util.concurrent.atomic.AtomicLong released = new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * {@return the state for {@code instance}, registered on first sight}
@@ -108,12 +114,44 @@ abstract class AbstractInstanceDetector<S> {
     /** Forgets every registered state, for a detector's {@code reset()}. */
     final void clearStates() {
         states.clear();
+        released.set(0);
+    }
+
+    /**
+     * {@return whether the state of an instance that has been collected is still worth keeping}
+     *
+     * <p>A collected instance records nothing more, so its state is final. Kept by default: what is
+     * released is the object, never the evidence. A detector whose report would say nothing about
+     * a state, such as one only one thread ever touched, overrides this so that a body making and
+     * dropping many such objects does not keep a state for each one until the run ends (#1595).
+     *
+     * @param state the final state of a collected instance
+     */
+    boolean keepsAfterCollection(S state) {
+        return true;
+    }
+
+    /** {@return how many states were let go because {@link #keepsAfterCollection} said nothing was left in them} */
+    final long releasedStates() {
+        return released.get();
+    }
+
+    /** Lets go of the states of collected instances that hold nothing to report. */
+    private void releaseCollected() {
+        for (java.lang.ref.Reference<?> gone = collected.poll(); gone != null; gone = collected.poll()) {
+            S state = states.get(gone);
+            if (state != null && !keepsAfterCollection(state) && states.remove(gone, state)) {
+                released.incrementAndGet();
+            }
+        }
     }
 
     private S register(Object instance, @Nullable String name, @Nullable String kind,
             @Nullable Function<String, ? extends S> factory) {
+        // Only at a first sighting, so the get on the record path stays free (#812).
+        releaseCollected();
         // The label, and the weak key, are built only when the instance is first seen.
-        S state = states.computeIfAbsent(new IdentityKey.Weak(instance, null), key -> {
+        S state = states.computeIfAbsent(new IdentityKey.Weak(instance, collected), key -> {
             String label = label(instance, name, kind);
             return factory != null ? factory.apply(label) : newState(instance, label);
         });

@@ -310,7 +310,10 @@ sh tools/generate-architecture-diagrams.sh
 ```
 
 The CLI is resolved from Maven Central, so the first run needs a network and later runs do
-not. Nothing is vendored into the repository.
+not. Nothing is vendored into the repository. The module diagram is drawn from a temporary copy
+of the build files git tracks or would track, so an ignored tree such as `async-findings/src-cache/`,
+which holds other projects' `module-info.java` files, cannot turn it into a diagram of those
+projects' modules (#1627).
 
 **They cannot go stale silently.** The `diagrams` job in `.github/workflows/guardrails.yml`
 regenerates them on every push and pull request and fails on structural drift, comparing

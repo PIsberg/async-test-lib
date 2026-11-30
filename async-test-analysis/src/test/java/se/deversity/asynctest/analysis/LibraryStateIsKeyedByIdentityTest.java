@@ -95,6 +95,11 @@ class LibraryStateIsKeyedByIdentityTest {
             Map.entry("AtomicityValidator.java#everyPublishedValueWentQuiet", OWNERSHIP),
             Map.entry("AtomicityValidator.java#withdrawExclusivityFromContestedGenerations", OWNERSHIP),
             Map.entry("TelemetryBridge.java#record", OWNERSHIP),
+            Map.entry("AtomicityValidator.java#releaseConfinedOwnersLocked", "collects the identity "
+                    + "hashes of the records it let go only to remove those keys from the ownership "
+                    + "state above, which is keyed by them, and first gives back every hash a remaining "
+                    + "record still carries, so a collision keeps a live object's state rather than "
+                    + "dropping it (#1595)"),
             Map.entry("TelemetryEventBuffer.java#drain", RING),
             Map.entry("SpinLocks.java#lockFor", SPIN_LOCKS),
             Map.entry("SpinLocks.java#aboutToAcquire", SPIN_LOCKS),

@@ -45,6 +45,11 @@ import java.util.regex.Pattern;
  * it accepted before. The runner announces at {@code INFO} when such an entry hides a finding it
  * was not recorded for ({@code baseline.detector-wide.suppressed}).
  *
+ * <p>A file marked {@code # format-version: 3} compares fingerprints that keep a digit inside a name
+ * ({@link #fingerprintsOf}); version 2, which this release still writes, turns every digit run into
+ * {@code #}, so an entry for {@code slot1} also accepts {@code slot2} (#1580). This release reads
+ * version 3 before any release writes it, as expand-contract asks.
+ *
  * <p><b>System properties</b>:
  * <ul>
  *   <li>{@code -Dasync-test.baseline=<path>} — baseline file to apply (no default).</li>
@@ -74,6 +79,15 @@ public final class Baseline {
      */
     public static final int FORMAT_VERSION = 2;
 
+    /**
+     * The newest format version this release reads (#1580). Version 3 has the version-2 line shape
+     * and differs in its fingerprints, which keep a digit that is part of a name ({@code slot1},
+     * {@code lock2}) instead of turning it into {@code #}. It is read before it is written, as
+     * expand-contract asks: this release reads it and still writes version 2, and a later release
+     * writes it once a release that reads it is out.
+     */
+    static final int READABLE_FORMAT_VERSION = 3;
+
     private static final String FORMAT_VERSION_PREFIX = "# format-version:";
 
     /**
@@ -81,23 +95,24 @@ public final class Baseline {
      * misread: silently suppressing the wrong findings, or none, is the failure a baseline
      * exists to prevent. Files with no marker, or an older one, load as before.
      */
-    private static void rejectNewerFormat(Path path, String markerLine) {
+    private static int declaredVersion(Path path, String markerLine) {
         String value = markerLine.substring(FORMAT_VERSION_PREFIX.length()).trim();
         int declared;
         try {
             declared = Integer.parseInt(value);
         } catch (NumberFormatException e) {
-            return; // an unparseable marker is a comment like any other
+            return 0; // an unparseable marker is a comment like any other
         }
-        if (declared > FORMAT_VERSION) {
+        if (declared > READABLE_FORMAT_VERSION) {
             throw new IllegalStateException("Baseline file " + path + " declares format-version "
-                    + declared + " but this release reads up to " + FORMAT_VERSION
+                    + declared + " but this release reads up to " + READABLE_FORMAT_VERSION
                     + ". It was written by a newer async-test-lib; upgrade, or regenerate the "
                     + "baseline with -D" + UPDATE_PROPERTY + "=true on this release.");
         }
+        return declared;
     }
 
-    private static final Baseline EMPTY = new Baseline(Set.of());
+    private static final Baseline EMPTY = new Baseline(Set.of(), 0);
 
     /** Cache keyed by path; entries invalidated by last-modified time. */
     private static final ConcurrentMap<Path, CachedBaseline> CACHE = new ConcurrentHashMap<>();
@@ -107,8 +122,12 @@ public final class Baseline {
 
     private final Set<String> entries;
 
-    private Baseline(Set<String> entries) {
+    /** The format version the file declared; 0 when it declared none. */
+    private final int version;
+
+    private Baseline(Set<String> entries, int version) {
         this.entries = entries;
+        this.version = version;
     }
 
     /**
@@ -146,7 +165,7 @@ public final class Baseline {
             if (!updateMode()) {
                 log.warn("[AsyncTest] Baseline file not found: {} — no findings will be suppressed", path);
             }
-            return new Baseline(Set.of());
+            return new Baseline(Set.of(), 0);
         }
         try {
             long lastModified = Files.getLastModifiedTime(path).toMillis();
@@ -155,10 +174,11 @@ public final class Baseline {
                 return cached.baseline;
             }
             Set<String> entries = new TreeSet<>();
+            int declared = 0;
             for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
                 String trimmed = line.trim();
                 if (trimmed.startsWith(FORMAT_VERSION_PREFIX)) {
-                    rejectNewerFormat(path, trimmed);
+                    declared = Math.max(declared, declaredVersion(path, trimmed));
                     continue;
                 }
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
@@ -166,7 +186,7 @@ public final class Baseline {
                 }
                 entries.add(normalize(trimmed));
             }
-            Baseline loaded = new Baseline(Set.copyOf(entries));
+            Baseline loaded = new Baseline(Set.copyOf(entries), declared);
             CACHE.put(path, new CachedBaseline(lastModified, loaded));
             return loaded;
         } catch (IOException e) {
@@ -265,8 +285,13 @@ public final class Baseline {
         synchronized (WRITE_LOCK) {
             try {
                 Set<String> merged = new TreeSet<>();
+                int version = FORMAT_VERSION;
                 if (Files.exists(path)) {
-                    merged.addAll(load(path).entries);
+                    Baseline existing = load(path);
+                    merged.addAll(existing.entries);
+                    // A file already in a newer readable version keeps it: its entries, and the
+                    // fingerprints the caller computed for this one (fingerprintsOf), are that shape.
+                    version = Math.max(version, existing.version);
                 }
                 int before = merged.size();
                 merged.addAll(keys);
@@ -278,7 +303,7 @@ public final class Baseline {
                     }
                     List<String> lines = new ArrayList<>();
                     lines.add("# async-test baseline — accepted findings; remove lines as they are fixed");
-                    lines.add("# format-version: " + FORMAT_VERSION);
+                    lines.add("# format-version: " + version);
                     lines.add("# format: <testClass>#<testMethod> | <DetectorName> | <finding fingerprint>");
                     lines.add("# a line without the third field accepts every finding of that detector in that test");
                     lines.addAll(merged);
@@ -319,6 +344,58 @@ public final class Baseline {
     }
 
     /**
+     * {@return the fingerprints of the findings in one detector's report, as this file compares
+     * them}: version 3 keeps a digit that is part of a name, older versions turn every digit run
+     * into {@code #} ({@link #fingerprints}) (#1580)
+     *
+     * @param report the detector's report text
+     * @param grades the report's per-finding grades; empty for an ungraded report
+     * @since 1.14.5
+     */
+    @API(status = Status.EXPERIMENTAL)
+    public List<String> fingerprintsOf(String report, List<GradedFindings.Grade> grades) {
+        if (version < 3) {
+            return fingerprints(report, grades);
+        }
+        Set<String> out = new LinkedHashSet<>();
+        if (grades.isEmpty()) {
+            report.lines().map(Baseline::nameKeepingFingerprint).filter(f -> !f.isEmpty()).forEach(out::add);
+        } else {
+            for (GradedFindings.Grade grade : grades) {
+                out.add(nameKeepingFingerprint(grade.summary()));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * {@return one finding's fingerprint, as this file compares it}; see {@link #fingerprintsOf}
+     *
+     * @param text one finding, or one line of a report
+     * @since 1.14.5
+     */
+    @API(status = Status.EXPERIMENTAL)
+    public String fingerprintOf(String text) {
+        return version < 3 ? fingerprint(text) : nameKeepingFingerprint(text);
+    }
+
+    /**
+     * {@link #fingerprint} that keeps a digit run directly after a letter, a digit, {@code _} or
+     * {@code $}: it is part of a name ({@code slot1}, {@code lock2}, {@code field_3}). A digit run
+     * that stands alone, after a space, {@code :}, {@code -} or {@code (}, is a count, an id or a line
+     * number, and becomes {@code #} as before, so {@code Thread-7} and {@code Foo.java:42} still match
+     * across runs (#1580).
+     */
+    static String nameKeepingFingerprint(String text) {
+        String s = ANSI.matcher(text).replaceAll("");
+        s = HEX_LITERAL.matcher(s).replaceAll("0x#");
+        s = IDENTITY_HASH.matcher(s).replaceAll("@#");
+        s = HEX_TOKEN.matcher(s).replaceAll("#");
+        s = STANDALONE_DIGITS.matcher(s).replaceAll("#");
+        return WHITESPACE.matcher(s).replaceAll(" ").trim();
+    }
+
+    /**
      * {@return a finding's text with the parts that change from run to run removed}
      *
      * <p>Colour codes are dropped; identity hash codes, hexadecimal literals and every run of
@@ -345,6 +422,7 @@ public final class Baseline {
     private static final Pattern HEX_TOKEN = Pattern.compile(
             "(?<![0-9A-Za-z])(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{6,}(?![0-9A-Za-z])");
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
+    private static final Pattern STANDALONE_DIGITS = Pattern.compile("(?<![A-Za-z0-9_$])[0-9]+");
     private static final Pattern WHITESPACE = Pattern.compile("[ " + (char) 9 + "]+");
 
     private static String key(String testId, String detectorName) {

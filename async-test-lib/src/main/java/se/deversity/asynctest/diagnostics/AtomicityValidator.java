@@ -398,10 +398,7 @@ public class AtomicityValidator implements RoundScoped {
         if (receiver == null) {
             return 0;
         }
-        for (java.lang.ref.Reference<?> gone = collectedInstances.poll(); gone != null;
-                gone = collectedInstances.poll()) {
-            instances.remove(gone);
-        }
+        pollCollected();
         Integer known = instances.get(new IdentityKey.Weak(receiver, null));
         if (known != null) {
             return known;
@@ -409,6 +406,124 @@ public class AtomicityValidator implements RoundScoped {
         return instances.computeIfAbsent(new IdentityKey.Weak(receiver, collectedInstances),
                 ignored -> lastInstance.incrementAndGet());
     }
+
+    /** The instance numbers of collected receivers whose records have not been looked at yet (#1595). */
+    private final Set<Integer> collectedOwners = ConcurrentHashMap.newKeySet();
+
+    /**
+     * How many collected owners may wait for the next round's start before the record path lets
+     * them go itself: a round that makes and drops many objects would otherwise hold them all.
+     */
+    static final int RELEASE_BATCH = 8192;
+
+    /** Held while one thread lets collected owners go, so two do not scan the histories at once. */
+    private final Object releaseLock = new Object();
+
+    /** Moves the receivers the queue reports collected out of {@link #instances} and into {@link #collectedOwners}. */
+    private void pollCollected() {
+        for (java.lang.ref.Reference<?> gone = collectedInstances.poll(); gone != null;
+                gone = collectedInstances.poll()) {
+            Integer number = instances.remove(gone);
+            if (number != null) {
+                collectedOwners.add(number);
+            }
+        }
+        if (collectedOwners.size() >= RELEASE_BATCH) {
+            // A collected owner records nothing more, so its records are final and may go now.
+            releaseConfinedOwners();
+        }
+    }
+
+    /**
+     * Lets go of the records of collected owners that no round saw two threads on (#1595).
+     *
+     * <p>A collected owner records nothing more, and each field's analysis groups its accesses by
+     * round and instance, a finding needing two threads in one group. An owner that had one
+     * thread in every round of a field cannot be part of a finding on it, and every rule that
+     * reads earlier rounds reads them for the instance it judges, so nothing else changes. Its
+     * per-instance lock state goes with it, unless another live record of the field carries the
+     * same identity hash, and its own-write index entry, unless a remaining record names that
+     * identity as an owner or a stored value, and so do its publication state, its offers and its
+     * takers, whose takes stay counted. Empty histories
+     * stay in the map: a recorder that
+     * fetched one just before would otherwise add to a list nothing reads.
+     */
+    private void releaseConfinedOwners() {
+        if (collectedOwners.isEmpty()) {
+            return;
+        }
+        synchronized (releaseLock) {
+            releaseConfinedOwnersLocked();
+        }
+    }
+
+    private void releaseConfinedOwnersLocked() {
+        if (collectedOwners.isEmpty()) {
+            return;
+        }
+        Set<Integer> dead = new HashSet<>(collectedOwners);
+        collectedOwners.removeAll(dead);
+        Set<Integer> removedIdentities = new HashSet<>();
+        for (Map.Entry<String, List<FieldAccessRecord>> entry : fieldHistory.entrySet()) {
+            List<FieldAccessRecord> history = entry.getValue();
+            synchronized (history) {
+                Map<Integer, Map<Long, Long>> threadByRound = new HashMap<>();
+                Set<Integer> raced = new HashSet<>();
+                for (FieldAccessRecord access : history) {
+                    if (!dead.contains(access.instance)) {
+                        continue;
+                    }
+                    Long first = threadByRound.computeIfAbsent(access.instance, ignored -> new HashMap<>())
+                            .putIfAbsent(access.epoch, access.threadId);
+                    if (first != null && first != access.threadId) {
+                        raced.add(access.instance);
+                    }
+                }
+                if (threadByRound.isEmpty()) {
+                    continue;
+                }
+                Set<Integer> fieldRemoved = new HashSet<>();
+                for (java.util.Iterator<FieldAccessRecord> each = history.iterator(); each.hasNext(); ) {
+                    FieldAccessRecord access = each.next();
+                    if (dead.contains(access.instance) && !raced.contains(access.instance)) {
+                        fieldRemoved.add(access.identity);
+                        each.remove();
+                    }
+                }
+                for (FieldAccessRecord access : history) {
+                    fieldRemoved.remove(access.identity);
+                }
+                for (int identity : fieldRemoved) {
+                    fieldLocks.remove(guardKey(entry.getKey(), identity));
+                }
+                removedIdentities.addAll(fieldRemoved);
+            }
+        }
+        if (removedIdentities.isEmpty()) {
+            return;
+        }
+        for (List<FieldAccessRecord> history : fieldHistory.values()) {
+            synchronized (history) {
+                for (FieldAccessRecord access : history) {
+                    removedIdentities.remove(access.identity);
+                    removedIdentities.remove(access.storedIdentity);
+                }
+            }
+        }
+        for (int identity : removedIdentities) {
+            lastOwnWriteEpoch.remove(identity);
+            receiverStates.remove(identity);
+            offers.remove(identity);
+            lockedOffers.remove(identity);
+            Map<Integer, Long> takers = generationTakers.remove(identity);
+            if (takers != null) {
+                releasedTakes.addAndGet(takers.containsKey(0) ? takers.size() - 1 : takers.size());
+            }
+        }
+    }
+
+    /** Takes of owners {@link #releaseConfinedOwners} let go, still counted by {@link #ownershipTakes()}. */
+    private final java.util.concurrent.atomic.AtomicInteger releasedTakes = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Publication state per receiver identity; identity 0 (no receiver known) is not tracked. A
@@ -453,7 +568,7 @@ public class AtomicityValidator implements RoundScoped {
      */
     @API(status = Status.INTERNAL)
     public int ownershipTakes() {
-        int takes = 0;
+        int takes = releasedTakes.get();
         for (Map<Integer, Long> takers : generationTakers.values()) {
             takes += takers.containsKey(0) ? takers.size() - 1 : takers.size();
         }
@@ -590,6 +705,8 @@ public class AtomicityValidator implements RoundScoped {
      */
     private static final class CoroutineField {
         long version;
+        /** Writes made without holding the field owner's monitor (#1574). */
+        long unlockedWrites;
         /** Set once this field's lost update has been reported, so it is reported once. */
         boolean reported;
         final Map<Object, long[]> seen = new java.util.WeakHashMap<>();
@@ -644,6 +761,10 @@ public class AtomicityValidator implements RoundScoped {
         next[started.length] = HappensBefore.nextRound();
         roundTokens = next;
         invocationEpoch.incrementAndGet();
+        // Between rounds, on the runner thread: the round's accesses are in, so the owners it
+        // dropped can be looked at once (#1595).
+        pollCollected();
+        releaseConfinedOwners();
     }
 
     /**
@@ -1014,6 +1135,75 @@ public class AtomicityValidator implements RoundScoped {
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
+    /** How far back {@link #coalescedIntoARun} looks in a field's history. */
+    private static final int REPEAT_LOOKBACK = 16;
+
+    /**
+     * {@return whether a read was folded into the run of reads its thread is making of the same
+     * instance in the same round, with no write to it in between} Caller holds the history's lock.
+     *
+     * <p>A run is the thread's own reads that agree in every recorded respect but the ordering
+     * clock: locks, monitors, phase, generation. Only its first and its latest read can witness
+     * anything. The thread's clock only grows, so a write before the run that some read of it
+     * does not know of is not known to the first either, and a write after the run that knows
+     * the latest read knows every earlier one; the locks are the same throughout, and the rules
+     * count threads, never accesses. So a read the same in every respect as one already kept,
+     * clock included, is dropped (#1620), and a read that only moved the clock takes the place of
+     * the run's previous latest, which was a middle read once the run had a first (#1629).
+     * Keeping every read made a shared object that stays alive cost one record per read: Commons
+     * VFS's ram provider read {@code VFS.uriStyle} 2.1 million times in 180 rounds, and the heap
+     * ran out at 1 GB.
+     *
+     * <p>The latest is replaced in place only when it is the thread's most recent access of the
+     * instance, so the order of the thread's own records is never changed. Only the last
+     * {@value #REPEAT_LOOKBACK} records are looked at, so the record path stays bounded; a read
+     * further back is kept, which costs memory, never a finding.
+     */
+    private static boolean coalescedIntoARun(List<FieldAccessRecord> history, FieldAccessRecord read) {
+        int stop = Math.max(0, history.size() - REPEAT_LOOKBACK);
+        boolean ownRunUnbroken = true;
+        int latest = -1;
+        for (int i = history.size() - 1; i >= stop; i--) {
+            FieldAccessRecord earlier = history.get(i);
+            if (earlier.instanceKey != read.instanceKey) {
+                continue;
+            }
+            if (earlier.write || earlier.epoch != read.epoch) {
+                return false;
+            }
+            if (earlier.threadId != read.threadId) {
+                continue;
+            }
+            if (!sameButForTheClock(earlier, read)) {
+                ownRunUnbroken = false;
+                continue;
+            }
+            // The same clock snapshot, not an equal one: it changes only at a synchronization event.
+            if (earlier.stamp == read.stamp) { // NOPMD CompareObjectsWithEquals - identity is the point
+                return true;
+            }
+            if (!ownRunUnbroken) {
+                continue;
+            }
+            if (latest < 0) {
+                latest = i;
+                continue;
+            }
+            history.set(latest, read);
+            return true;
+        }
+        return false;
+    }
+
+    /** {@return whether two reads of one instance agree in everything a rule reads but the clock} */
+    private static boolean sameButForTheClock(FieldAccessRecord one, FieldAccessRecord other) {
+        return one.identity == other.identity && one.ownerKnown == other.ownerKnown
+                && one.fingerprint == other.fingerprint && one.ownMonitor == other.ownMonitor
+                && one.methodMonitor == other.methodMonitor && one.exclusivePhase == other.exclusivePhase
+                && one.generation == other.generation && one.storedIdentity == other.storedIdentity
+                && java.util.Arrays.equals(one.ownerLocks, other.ownerLocks);
+    }
+
     /**
      * {@return the calling thread's clock when {@code threadId} is its own, else {@code null}}
      *
@@ -1072,10 +1262,13 @@ public class AtomicityValidator implements RoundScoped {
 
         List<FieldAccessRecord> history = fieldHistory.computeIfAbsent(fieldName, ignored -> new ArrayList<>());
         synchronized (history) {
-            history.add(new FieldAccessRecord(threadId, isWrite, epoch,
+            FieldAccessRecord access = new FieldAccessRecord(threadId, isWrite, epoch,
                     ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
                     exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
-                    ownerLocks));
+                    ownerLocks);
+            if (isWrite || !coalescedIntoARun(history, access)) {
+                history.add(access);
+            }
             // Index the owner's own writes as they arrive, so asking "did this published object
             // then go quiet" later costs a map lookup rather than a scan of every history.
             if (isWrite && identity != 0) {
@@ -1142,11 +1335,31 @@ public class AtomicityValidator implements RoundScoped {
         if (fieldName == null || fieldName.isBlank()) {
             return;
         }
+        // Every later access of a field under a lock-free protocol is dropped before it reaches
+        // this validator, and the bridge forgets the field on each one: a million accesses were a
+        // million scans of the lock state below, on the one drain thread, which held the event
+        // buffer full and the producers spinning (#1630). Once forgotten, there is nothing left to
+        // clear unless something recorded the field since, and a record always adds history.
+        if (!forgottenFields.add(fieldName) && !fieldHistory.containsKey(fieldName)) {
+            return;
+        }
+        forgetScans.incrementAndGet();
         fieldHistory.remove(fieldName);
         // Lock state is keyed per instance as "field@identity", so the field's own key is not the
         // only one to clear.
         fieldLocks.keySet().removeIf(key ->
                 key.equals(fieldName) || key.startsWith(fieldName + '@'));
+    }
+
+    /** Fields {@link #forgetField} has cleared, so a repeat finds nothing to do (#1630). */
+    private final Set<String> forgottenFields = ConcurrentHashMap.newKeySet();
+
+    /** How many times {@link #forgetField} scanned the lock state, for its cost test (#1630). */
+    private final java.util.concurrent.atomic.AtomicLong forgetScans = new java.util.concurrent.atomic.AtomicLong();
+
+    /** {@return how many times {@link #forgetField} scanned the lock state} Test-only. */
+    long forgetScans() {
+        return forgetScans.get();
     }
 
     /**
@@ -1852,7 +2065,7 @@ public class AtomicityValidator implements RoundScoped {
             if (access.instanceKey != instance || access.exclusivePhase) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             int[] held = heldLocksOf(access);
@@ -1906,7 +2119,7 @@ public class AtomicityValidator implements RoundScoped {
             if (access.exclusivePhase) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             int[] held = heldLocksOf(access);
@@ -1938,7 +2151,7 @@ public class AtomicityValidator implements RoundScoped {
             int[] held;
             if (access.ownerKnown) {
                 held = access.ownerLocks != null ? access.ownerLocks : HeldLocks.NONE;
-            } else if (access.fingerprint == UNMODELLED) {
+            } else if (locksUnknown(access)) {
                 return true;
             } else {
                 held = heldLocksOf(access);
@@ -1965,7 +2178,7 @@ public class AtomicityValidator implements RoundScoped {
             if (!access.write) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             int[] held = heldLocksOf(access);
@@ -1977,8 +2190,22 @@ public class AtomicityValidator implements RoundScoped {
         return common != null;
     }
 
-    /** {@return the resolved lock ids this access held, the carried monitors included} */
+    /**
+     * {@return whether this access carried nothing to say which locks it held}: neither a
+     * fingerprint nor, for an owner-aware access, the locks probed at it (#1500)
+     */
+    private static boolean locksUnknown(FieldAccessRecord access) {
+        return !access.ownerKnown && access.fingerprint == UNMODELLED;
+    }
+
+    /**
+     * {@return the resolved lock ids this access held, the carried monitors included}; for an
+     * owner-aware access, the locks probed at it, the owner's monitor among them (#1500)
+     */
     private static int[] heldLocksOf(FieldAccessRecord access) {
+        if (access.ownerKnown) {
+            return access.ownerLocks != null ? access.ownerLocks : HeldLocks.NONE;
+        }
         int[] members;
         if (access.fingerprint == 0L || access.fingerprint == UNMODELLED) {
             members = HeldLocks.NONE;
@@ -2042,7 +2269,7 @@ public class AtomicityValidator implements RoundScoped {
                     || (access.exclusivePhase && constructionExcused)) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             int[] writeLocks = perRound == null ? runWide : perRound.get(access.epoch);
@@ -2084,7 +2311,7 @@ public class AtomicityValidator implements RoundScoped {
     private static boolean everyConflictOrderedOrLocked(List<FieldAccessRecord> trace) {
         List<FieldAccessRecord> latest = new ArrayList<>();
         for (FieldAccessRecord access : trace) {
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             boolean replaced = false;
@@ -2118,7 +2345,8 @@ public class AtomicityValidator implements RoundScoped {
 
     private static boolean sameLocks(FieldAccessRecord one, FieldAccessRecord other) {
         return one.fingerprint == other.fingerprint && one.ownMonitor == other.ownMonitor
-                && one.methodMonitor == other.methodMonitor;
+                && one.methodMonitor == other.methodMonitor && one.ownerKnown == other.ownerKnown
+                && java.util.Arrays.equals(one.ownerLocks, other.ownerLocks);
     }
 
     /** {@return whether some write to {@code instance} in {@code history} stored a named reference} */
@@ -2147,7 +2375,7 @@ public class AtomicityValidator implements RoundScoped {
                     || (access.exclusivePhase && constructionExcused)) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return Map.of();
             }
             int[] held = heldLocksOf(access);
@@ -2187,6 +2415,15 @@ public class AtomicityValidator implements RoundScoped {
      * of them.
      */
     private static boolean heldOneOf(FieldAccessRecord access, int[] writeLocks) {
+        if (access.ownerKnown) {
+            // The locks probed at the access, the owner's monitor among them (#1500).
+            for (int hash : heldLocksOf(access)) {
+                if (Lockset.contains(writeLocks, hash)) {
+                    return true;
+                }
+            }
+            return false;
+        }
         if (access.ownMonitor != 0 && Lockset.contains(writeLocks, access.ownMonitor)) {
             return true;
         }
@@ -2251,7 +2488,7 @@ public class AtomicityValidator implements RoundScoped {
                     || (access.exclusivePhase && constructionExcused)) {
                 continue;
             }
-            if (access.fingerprint == UNMODELLED) {
+            if (locksUnknown(access)) {
                 return false;
             }
             if (access.write) {
@@ -2414,6 +2651,8 @@ public class AtomicityValidator implements RoundScoped {
      * other writer out, and nothing is reported. A read and a write in the same step are left to
      * the thread-based rules, since no other coroutine can run on the thread in between.
      *
+     * <p>Made without saying whether the field owner's monitor was held, so as though it was not.
+     *
      * @param field     what identifies this field of this object, compared by identity and held
      *                  weakly
      * @param fieldName the field's qualified name, for the report
@@ -2425,6 +2664,34 @@ public class AtomicityValidator implements RoundScoped {
     @API(status = Status.INTERNAL, since = "1.14.5")
     public void recordCoroutineAccess(Object field, String fieldName, Object coroutine, long step,
                                       boolean isWrite) {
+        recordCoroutineAccess(field, fieldName, coroutine, step, isWrite, false);
+    }
+
+    /**
+     * Records a field access made inside a coroutine step, as {@link #recordCoroutineAccess(Object,
+     * String, Object, long, boolean)} does, saying whether the coroutine's thread held the monitor of
+     * the object the field belongs to (the declaring class for a static field).
+     *
+     * <p>A lost update whose stale read, final write and every write between them by another
+     * coroutine all held that monitor is excused (#1574), as the thread-based rules excuse a field
+     * whose conflicting accesses all hold one lock: like them, it judges each pair, not the compound
+     * operation. That is kotlinx's own {@code EventLoopImplBase.DelayedTaskQueue.timeNow}, read and
+     * stored only inside {@code synchronized} on the queue, where a later step's first access stores
+     * a fresh clock value. A read-modify-write split by a suspension with its two halves locked
+     * separately is excused with it, which is the trade the thread-based rules already make.
+     *
+     * @param field       what identifies this field of this object, compared by identity and held
+     *                    weakly
+     * @param fieldName   the field's qualified name, for the report
+     * @param coroutine   the coroutine making the access, compared by identity and held weakly
+     * @param step        the coroutine step the access is made in, a new value after each resumption
+     * @param isWrite     whether the access writes the field
+     * @param ownerLocked whether the thread held the field owner's monitor while making it
+     * @since 1.14.5
+     */
+    @API(status = Status.INTERNAL, since = "1.14.5")
+    public void recordCoroutineAccess(Object field, String fieldName, Object coroutine, long step,
+                                      boolean isWrite, boolean ownerLocked) {
         if (!enabled) {
             return;
         }
@@ -2433,10 +2700,13 @@ public class AtomicityValidator implements RoundScoped {
             state = coroutineFields.computeIfAbsent(field, ignored -> new CoroutineField());
         }
         synchronized (state) {
-            // {write count seen, step seen in}; -1 until this coroutine first touches the field.
-            long[] seen = state.seen.computeIfAbsent(coroutine, ignored -> new long[] {-1L, -1L});
+            // {write count seen, step seen in, 1 when seen under the owner's monitor, unlocked
+            // writes counted then}; -1 until this coroutine first touches the field.
+            long[] seen = state.seen.computeIfAbsent(coroutine, ignored -> new long[] {-1L, -1L, 0L, 0L});
             if (isWrite) {
-                if (seen[0] >= 0L && seen[1] != step && seen[0] != state.version && !state.reported) {
+                boolean allLocked = ownerLocked && seen[2] == 1L && seen[3] == state.unlockedWrites;
+                if (seen[0] >= 0L && seen[1] != step && seen[0] != state.version && !state.reported
+                        && !allLocked) {
                     state.reported = true;
                     atomicityViolations.add(String.format(
                             "%s: lost update across a suspension: a coroutine read it, suspended, and"
@@ -2445,10 +2715,26 @@ public class AtomicityValidator implements RoundScoped {
                             fieldName));
                 }
                 state.version++;
+                if (!ownerLocked) {
+                    state.unlockedWrites++;
+                }
             }
             seen[0] = state.version;
             seen[1] = step;
+            seen[2] = ownerLocked ? 1L : 0L;
+            seen[3] = state.unlockedWrites;
         }
+    }
+
+    /** {@return how many access records the validator holds now, for its retention test (#1595)} */
+    int retainedAccessRecords() {
+        int n = 0;
+        for (List<FieldAccessRecord> history : fieldHistory.values()) {
+            synchronized (history) {
+                n += history.size();
+            }
+        }
+        return n;
     }
 
     /**
@@ -2459,6 +2745,7 @@ public class AtomicityValidator implements RoundScoped {
         activeOperations.clear();
         fieldHistory.clear();
         fieldLocks.clear();
+        forgottenFields.clear();
         // Per run, like everything else here. A stale entry would answer "this object was still
         // being written" about an object from a previous invocation, denying a settle excuse the
         // current run earned.
@@ -2466,6 +2753,7 @@ public class AtomicityValidator implements RoundScoped {
         atomicityViolations.clear();
         receiverStates.clear();
         generationTakers.clear();
+        releasedTakes.set(0);
         offers.clear();
         lockedOffers.clear();
         instances.clear();

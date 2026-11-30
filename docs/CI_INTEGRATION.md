@@ -33,7 +33,18 @@ The report is written automatically when the JVM shuts down. The default output 
 - Maven: `target/async-test-reports/TEST-AsyncTestConcurrencyReport.xml`
 - Gradle: `build/async-test-reports/TEST-AsyncTestConcurrencyReport.xml`
 
-To write immediately (e.g., in `@AfterAll`):
+Each finding's report text goes into the `<failure>` element as written to the console, without
+the ANSI colour of its severity marker. A character XML 1.0 does not allow, such as a control
+character in a thread name, is written as U+FFFD, so the file is well-formed whatever a report
+carries ([#1577](https://github.com/PIsberg/async-test-lib/issues/1577)).
+
+Every listener for the same file shares one report, so registering one in the `@BeforeAll` of
+several test classes writes one file holding every finding of the JVM, each once
+([#1581](https://github.com/PIsberg/async-test-lib/issues/1581)). The file is written once: an explicit
+`flush()` writes what every listener for it has been handed so far, and nothing after it is
+written. With listeners in several classes, leave the write to the shutdown hook.
+
+To write immediately (e.g., in `@AfterAll` of the only class that registers one):
 
 ```java
 JUnitXmlReportListener reporter = new JUnitXmlReportListener();
@@ -125,6 +136,11 @@ static void setup() {
 }
 ```
 
+The registration order does not matter. The strict failure is thrown once every report has reached
+every listener, so the XML report holds every finding, and on a test that already failed or timed
+out, that failure stays the one reported, with the strict error attached to it as suppressed
+([#1579](https://github.com/PIsberg/async-test-lib/issues/1579)).
+
 ---
 
 ## Adopting into a codebase that already has findings
@@ -160,6 +176,14 @@ com.example.OrderServiceTest#checksum | SharedMessageDigestDetector | SHARED MES
 com.example.OrderServiceTest#checksum | SharedMessageDigestDetector | - 'order-checksum' accessed from # threads (async-test-worker-#, async-test-worker-#) ...
 com.example.OrderServiceTest#checksum | SharedMessageDigestDetector | Why & Fix Guide:
 ```
+
+**Digits inside names.** A file this release writes is `# format-version: 2`, which turns every run
+of digits into `#`, the ones inside a name too: an entry for a race on `slot1` also accepts a later
+race on `slot2`, and one for `lock1` accepts `lock2`
+([#1580](https://github.com/PIsberg/async-test-lib/issues/1580)). Version 3 keeps a digit that
+follows a letter, a digit, `_` or `$`, and still drops counts, ids and line numbers (`Thread-7`,
+`Foo.java:42`). This release reads version 3 and keeps writing version 2, so a file a later release
+writes in version 3 already loads here; update mode appends to a version-3 file in version 3.
 
 Commit it. Reviewing it in the pull request is the point: each line is a known problem the team has
 decided not to fix yet, and a diff that adds lines is visible rather than silent.
@@ -277,10 +301,12 @@ Register it with `AsyncTestListenerRegistry.register(...)` and call `writeSarif(
 has finished — a JUnit Platform `TestExecutionListener` or a Maven `@AfterSuite`-equivalent hook is
 the usual place.
 
-> **Locations via this route are empty.** `onStructuredReport` hands you the detector name,
-> severity and rendered report, not the captured sites. Findings collected this way become
-> run-level results rather than file annotations. If you want the annotations, build the
-> `Violation` list from a detector's own `structuredViolations` field, which does carry the sites.
+> **Locations via this route.** `onStructuredReport` hands you the detector name, severity and
+> rendered report, not the captured sites, so collect `onViolation` instead: each `Violation`
+> carries the sites its report printed as frames of the code under test (`Class.method(File.java:42)`),
+> distinct, in report order, at most ten, with this library's and the JDK's frames left out
+> ([#1582](https://github.com/PIsberg/async-test-lib/issues/1582)). A report that printed no frame
+> gives a `Violation` with no site.
 
 ```yaml
 - name: Upload async-test findings
@@ -313,8 +339,16 @@ verdict-tier findings gate and the prompt-tier ones inform.
 A concurrency bug's location is genuinely ambiguous — the interleaving involves at least two
 sites. The first captured site becomes the SARIF location and the rest are attached as related
 locations. A finding with no captured site is emitted with an empty `locations` array rather than
-being pinned to an arbitrary file, so you get a run-level finding instead of an annotation on a
-line that is not the problem.
+being pinned to an arbitrary file, which would annotate a line that is not the problem.
+
+GitHub's "SARIF support for code scanning" reference lists `locations` on a result as required.
+What code scanning does with a result whose array is empty (refuses the upload, drops the result,
+or shows it without a file) has not been verified with a real upload
+([#1593](https://github.com/PIsberg/async-test-lib/issues/1593)). Most reports print a site with
+its short class name; the SARIF route gets the package back from the site the report rendered, so
+the `uri` is the package path and the file (`com/example/orders/PricingCache.java`). A short name
+two classes of different packages printed in one JVM stays a bare file name, since no lookup can
+tell them apart.
 
 ## Choosing a strategy
 
