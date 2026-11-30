@@ -38,8 +38,15 @@ cd "$repo_root"
 command -v mvn  >/dev/null 2>&1 || { echo "error: mvn is not on PATH"  >&2; exit 1; }
 command -v java >/dev/null 2>&1 || { echo "error: java is not on PATH" >&2; exit 1; }
 
+# Full plugin coordinates: a bare dependency:get makes Maven look the prefix and the latest version
+# up in Central's metadata before it can start, and under a burst of CI jobs Central answers that
+# lookup with 429 (2026-11-30: one diagram job spent 33 minutes failing on it). The version is the
+# one versions/pom.xml pins for every build outside the reactor.
+DEP_PLUGIN_VERSION=$(sed -n 's:.*<maven-dependency-plugin.version>\(.*\)</maven-dependency-plugin.version>.*:\1:p' versions/pom.xml)
+[ -n "${DEP_PLUGIN_VERSION}" ] || { echo "error: no maven-dependency-plugin.version in versions/pom.xml" >&2; exit 1; }
+
 echo "Resolving ${CK_COORDS} ..."
-mvn -B -q dependency:get -Dartifact="${CK_COORDS}" \
+mvn -B -q "org.apache.maven.plugins:maven-dependency-plugin:${DEP_PLUGIN_VERSION}:get" -Dartifact="${CK_COORDS}" \
   || { echo "error: could not resolve code-karta ${CK_VERSION} from Maven Central" >&2; exit 1; }
 
 M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"

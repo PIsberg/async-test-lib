@@ -67,7 +67,20 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
+      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
+      # (2026-11-23: #1521 failed here on maven-source-plugin 3.4.0, 429.) The library is never cached.
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: maven-${{ runner.os }}-fuzzing-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-fuzzing-
 
       - name: Compile test classes
         run: mvn -DskipTests test-compile

@@ -163,6 +163,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **Four more CI jobs keep a Maven cache of their own, and the diagram script names its plugin in
+  full.** When Dependabot opened or rebased several bumps at once, about 300 jobs fetched from Maven
+  Central together and Central answered 429. The jobs on setup-java's shared cache entry, which is
+  saved by whichever light job finishes first, kept failing on plugins only they use: Regenerate
+  guardrails and Jazzer on `maven-source-plugin` 3.4.0, and Architecture Diagram Drift for 33
+  minutes on the `dependency:` prefix lookup. Guardrail Drift, the Dependabot regeneration,
+  Architecture Diagram Drift and Jazzer now keep their own keys, as the Test Suite, consumer-fixture
+  and junit-compat jobs have since #1570, and `tools/generate-architecture-diagrams.sh` calls
+  `maven-dependency-plugin` by its full coordinates, at the version `versions/pom.xml` pins, so
+  no prefix or version metadata is fetched before it starts.
+
 - **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
   code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
   probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
