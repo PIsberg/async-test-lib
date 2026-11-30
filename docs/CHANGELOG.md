@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The agent's largest hook class is initialised before the first round, not inside it.** With the
+  agent attached, the first woven call on a thread the body started initialised
+  `AgentConcurrencyUtilHooks` on that thread, inside the time the run is judging: 17 ms on a fast
+  machine and several times that on a slow CI runner. Since #1351 enlarged the class, that pushed a
+  body-started thread's late death past the 100 ms grace of #1379 on macOS, and
+  `LateBodyThreadDeathWeavingTest` failed 6 of 12 macOS legs on `main` (0 of 5 before #1351). The
+  runner now initialises the class on its own thread right after attaching the agent. Every other
+  hook class costs 2 ms or less.
+
 - **A Kotlin `Mutex.tryLock` in a non-suspend helper names its coroutine (#1236).** The agent names
   the coroutine behind a `tryLock` from the continuation of the function the call is written in,
   and an ordinary function a coroutine calls has none, so `fun takeIfFree(m: Mutex) = m.tryLock()`

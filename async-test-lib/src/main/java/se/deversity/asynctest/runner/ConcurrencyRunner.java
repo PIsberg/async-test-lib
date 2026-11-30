@@ -285,6 +285,9 @@ public class ConcurrencyRunner {
         // classes loaded before this point are still woven.
         @Nullable Class<?> codeUnderTest = CODE_UNDER_TEST.get();
         AgentAutoAttach.attachIfRequested(codeUnderTest != null ? codeUnderTest : invocationContext.getTargetClass());
+        if (TelemetryRegistry.isRunning()) {
+            initializeLargestHookClass();
+        }
         AtomicityValidator telemetryTarget = phase2Context.sharedAtomicityValidator();
         boolean telemetryRunning = telemetryTarget != null && TelemetryRegistry.isRunning();
         // The JVM's jdk.VirtualThreadPinned events are filtered by the same worker set, plus the
@@ -1330,6 +1333,26 @@ public class ConcurrencyRunner {
      * run; one that joins its threads, or starts none, pays nothing.
      */
     static final long STARTED_THREAD_GRACE_MS = 100;
+
+    /** The agent's largest hook class, by name, since the runner has no compile-time tie to the hooks. */
+    private static final String LARGEST_HOOK_CLASS = "se.deversity.asynctest.AgentConcurrencyUtilHooks";
+
+    /**
+     * Initialises the agent's largest hook class on the runner's thread, before the first round.
+     *
+     * <p>Otherwise the first woven call on a thread the body starts initialises it, inside the time
+     * the run is judging: about 17 ms on a fast machine and several times that on a slow CI runner,
+     * where it pushed a body-started thread's late death past {@link #STARTED_THREAD_GRACE_MS}
+     * (LateBodyThreadDeathWeavingTest on macOS, 2026-11-30). Every other hook class costs 2 ms or
+     * less. A failure leaves the class to be initialised by its first woven call, as before.
+     */
+    private static void initializeLargestHookClass() {
+        try {
+            Class.forName(LARGEST_HOOK_CLASS, true, ConcurrencyRunner.class.getClassLoader());
+        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - initialised later by its first woven call
+            // Nothing to do: the first woven call initialises it.
+        }
+    }
 
     /**
      * Joins {@code started} until each has ended or {@link #STARTED_THREAD_GRACE_MS} has passed
