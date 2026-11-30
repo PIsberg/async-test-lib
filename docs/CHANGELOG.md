@@ -229,6 +229,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A SARIF location carries its package path (#1593, part).** Reports print a site with its short
+  class name, so the site parsed back for SARIF had none and its `uri` was the bare file name, which
+  GitHub may not match to a file in the repository. `SiteCapture.Site.render()` now remembers which
+  class each short name it printed came from (at most 4,096 names, and none that two packages
+  share), and the parser restores it. Whether GitHub accepts a result with an empty `locations`
+  array is still to be verified with a real upload. `AsyncTestListenerRegistryTest` pins the
+  restored name (red before) and the ambiguous short name staying short.
 - **The JSON report and the strict-mode assertion carry no ANSI colour codes (#1586).** #1577
   stripped a severity marker's colour from the JUnit XML file; `JsonReportListener` still kept it in
   each finding's `report` text, which a dashboard shows as escape noise, and `StrictModeListener`

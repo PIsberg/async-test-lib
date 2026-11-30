@@ -344,9 +344,11 @@ being pinned to an arbitrary file, which would annotate a line that is not the p
 GitHub's "SARIF support for code scanning" reference lists `locations` on a result as required.
 What code scanning does with a result whose array is empty (refuses the upload, drops the result,
 or shows it without a file) has not been verified with a real upload
-([#1593](https://github.com/PIsberg/async-test-lib/issues/1593)). A site printed with a short
-class name, as most reports print them, gives a `uri` of the file name alone, which GitHub may not
-resolve to a path in the repository.
+([#1593](https://github.com/PIsberg/async-test-lib/issues/1593)). Most reports print a site with
+its short class name; the SARIF route gets the package back from the site the report rendered, so
+the `uri` is the package path and the file (`com/example/orders/PricingCache.java`). A short name
+two classes of different packages printed in one JVM stays a bare file name, since no lookup can
+tell them apart.
 
 ## Choosing a strategy
 

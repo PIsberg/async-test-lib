@@ -303,6 +303,14 @@ final class ListenerRegistryCore {
                     || className.startsWith("jdk.") || className.startsWith("sun.")) {
                 continue;
             }
+            if (className.indexOf('.') < 0) {
+                // Printed short by Site.render(), which captured it as code under test: its package,
+                // when this JVM rendered it (#1593). Judged as printed, so a capture is never refiled.
+                String full = SiteCapture.qualifiedNameOf(className, source.group(1));
+                if (full != null) {
+                    className = full;
+                }
+            }
             sites.add(new SiteCapture.Site(className, qualified.substring(dot + 1), source.group(1),
                     Integer.parseInt(source.group(2))));
         }
