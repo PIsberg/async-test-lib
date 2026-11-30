@@ -57,8 +57,12 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `mapMultiTo*`, `mapToObj`, `boxed`, `as*Stream`, `sorted`, `distinct`, `limit`, `skip`,
   `parallel()`, `sequential()`, `unordered()` and `onClose`. A pipeline ended by `iterator()` lends its
   lambdas the run inside each `hasNext` and `next`, and orders the caller after them when the call
-  returns. A lambda reaches the workers only through a chain of woven calls: one in a pipeline ended
-  by `spliterator()` or in unwoven code runs unattributed (#1240). Two parallel bulk operations
+  returns. One ended by `spliterator()` does the same inside each `tryAdvance`, `forEachRemaining` and
+  `trySplit` of the spliterator and of every split it hands out, ordering the action after the
+  helpers before each element reaches it (#1240); while splits are traversed on several threads at
+  once, the lambdas of the calls that overlap run unattributed, a miss rather than a false finding.
+  A lambda reaches the workers only through a chain of woven calls: one in unwoven code, a library
+  consuming the stream, runs unattributed. Two parallel bulk operations
   outside the Stream API carry the run the same way: the action, and the transformer where there is
   one, of a `ConcurrentHashMap.forEach`, `forEachKey`, `forEachValue` or `forEachEntry` given a
   parallelism threshold, and the generator of an `Arrays.parallelSetAll`, each ordered after the

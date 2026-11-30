@@ -159,6 +159,22 @@ class DiscardedOfferWeavingTest {
             q.put(e);
         }
 
+        public static java.util.Spliterator<Object> streamSpliterator(java.util.stream.Stream<Object> s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfInt intStreamSpliterator(java.util.stream.IntStream s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfLong longStreamSpliterator(java.util.stream.LongStream s) {
+            return s.spliterator();
+        }
+
+        public static java.util.Spliterator.OfDouble doubleStreamSpliterator(java.util.stream.DoubleStream s) {
+            return s.spliterator();
+        }
+
         public static void timerSchedule(java.util.Timer t, java.util.TimerTask task, long delay) {
             t.schedule(task, delay);
         }

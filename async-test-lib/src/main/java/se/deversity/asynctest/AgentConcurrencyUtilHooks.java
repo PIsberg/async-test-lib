@@ -22,6 +22,7 @@ import java.util.function.IntFunction;
 import java.util.function.BinaryOperator;
 import java.util.Optional;
 import java.util.Comparator;
+import java.util.Spliterator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.DoubleStream;
 import java.util.stream.LongStream;
@@ -6285,21 +6286,57 @@ public final class AgentConcurrencyUtilHooks {
     private static final class LentPipeline {
         private final List<StageSlot> stages;
 
+        /** The calls in progress; more than one only for a spliterator's splits on several threads. */
+        private int active;
+
         LentPipeline(List<StageSlot> stages) {
             this.stages = stages;
         }
 
+        /**
+         * Runs {@code step} with the stages lent a fresh operation, when no other call on this
+         * pipeline is in progress. A spliterator's splits may be traversed on several threads at
+         * once (#1240), and one operation lent to two callers would order the helpers after only the
+         * first caller's writes: a read of the second caller's write on a helper would be reported
+         * as a race. So while calls overlap the stages are lent to nobody, and their helpers' work is
+         * dropped as before, a miss rather than a false finding; the next call alone lends again.
+         */
         <T> T call(Supplier<T> step) {
+            return call(operation -> step.get());
+        }
+
+        /**
+         * {@link #call(Supplier)}, handing {@code step} the operation it lent, or {@code null} when it
+         * lent none, so a spliterator can order its action after the helpers before running it: the
+         * action runs inside the call, where an iterator's {@code next} returns only after it (#1240).
+         */
+        <T> T call(Function<@Nullable ParallelForEach, T> step) {
             if (AsyncTestContext.agentContext() == null) {
-                return step.get();
+                return step.apply(null);
             }
-            ParallelForEach parallel = new ParallelForEach();
-            stages.forEach(slot -> slot.operation = parallel);
+            ParallelForEach parallel = null;
+            synchronized (this) {
+                active++;
+                if (active == 1) {
+                    parallel = new ParallelForEach();
+                    ParallelForEach lent = parallel;
+                    stages.forEach(slot -> slot.operation = lent);
+                } else {
+                    stages.forEach(slot -> slot.operation = null);
+                }
+            }
             try {
-                return step.get();
+                return step.apply(parallel);
             } finally {
-                stages.forEach(slot -> slot.operation = null);
-                parallel.joined();
+                synchronized (this) {
+                    active--;
+                    if (active == 0) {
+                        stages.forEach(slot -> slot.operation = null);
+                    }
+                }
+                if (parallel != null) {
+                    parallel.joined();
+                }
             }
         }
 
@@ -6420,6 +6457,268 @@ public final class AgentConcurrencyUtilHooks {
                 return lent.call(elements::nextDouble);
             }
         };
+    }
+
+    /**
+     * Weaves {@code Stream.spliterator()} (#1240), as {@link #streamIterator} weaves
+     * {@code iterator()}: each {@code tryAdvance} and {@code forEachRemaining} of the spliterator,
+     * and of every split {@code trySplit} returns, lends the woven stages a fresh operation and
+     * joins it when the call returns, so the thread making the call is ordered after what the
+     * stages' helpers wrote. Splits traversed on several threads at once lend nothing while they
+     * overlap (see {@code LentPipeline}). A sequential pipeline, one with no woven stage, or one
+     * outside a run is returned as it was.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator<Object> streamSpliterator(Stream<Object> receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator<Object> elements = receiver.spliterator();
+        return lent == null ? elements : new LentSpliterator<>(lent, elements);
+    }
+
+    /**
+     * Weaves {@code IntStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfInt intStreamSpliterator(IntStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfInt elements = receiver.spliterator();
+        return lent == null ? elements : new LentIntSpliterator(lent, elements);
+    }
+
+    /**
+     * Weaves {@code LongStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfLong longStreamSpliterator(LongStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfLong elements = receiver.spliterator();
+        return lent == null ? elements : new LentLongSpliterator(lent, elements);
+    }
+
+    /**
+     * Weaves {@code DoubleStream.spliterator()}, as {@link #streamSpliterator}.
+     *
+     * @param receiver the stream
+     * @return the spliterator over its elements
+     * @since 1.14.5
+     */
+    public static Spliterator.OfDouble doubleStreamSpliterator(DoubleStream receiver) {
+        ControlledSchedule.point();
+        LentPipeline lent = LentPipeline.of(receiver);
+        Spliterator.OfDouble elements = receiver.spliterator();
+        return lent == null ? elements : new LentDoubleSpliterator(lent, elements);
+    }
+
+    /**
+     * A spliterator whose traversals lend a pipeline's stages the run (#1240): what it reports
+     * about itself is its delegate's, and each split it returns is lent the same way.
+     */
+    private static class LentSpliterator<T> implements Spliterator<T> {
+        final LentPipeline lent;
+        private final Spliterator<T> inner;
+
+        LentSpliterator(LentPipeline lent, Spliterator<T> inner) {
+            this.lent = lent;
+            this.inner = inner;
+        }
+
+        /** {@return {@code action}, ordered after the helpers of {@code operation} each time it runs} */
+        static <A> Consumer<A> joining(@Nullable ParallelForEach operation, Consumer<A> action) {
+            return operation == null ? action : value -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super T> action) {
+            return lent.call(operation -> inner.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super T> action) {
+            lent.call(operation -> {
+                inner.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        /** A split of a pipeline with a stateful stage may evaluate everything upstream, so it is lent too. */
+        @Override
+        public @Nullable Spliterator<T> trySplit() {
+            Spliterator<T> split = lent.call(inner::trySplit);
+            return split == null ? null : new LentSpliterator<>(lent, split);
+        }
+
+        @Override
+        public long estimateSize() {
+            return inner.estimateSize();
+        }
+
+        @Override
+        public long getExactSizeIfKnown() {
+            return inner.getExactSizeIfKnown();
+        }
+
+        @Override
+        public int characteristics() {
+            return inner.characteristics();
+        }
+
+        @Override
+        public @Nullable Comparator<? super T> getComparator() {
+            return inner.getComparator();
+        }
+    }
+
+    /** {@link LentSpliterator} for an {@code IntStream}. */
+    private static final class LentIntSpliterator extends LentSpliterator<Integer> implements Spliterator.OfInt {
+        private final Spliterator.OfInt ints;
+
+        LentIntSpliterator(LentPipeline lent, Spliterator.OfInt ints) {
+            super(lent, ints);
+            this.ints = ints;
+        }
+
+        private static IntConsumer joining(@Nullable ParallelForEach operation, IntConsumer action) {
+            return operation == null ? action : (int value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(IntConsumer action) {
+            return lent.call(operation -> ints.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(IntConsumer action) {
+            lent.call(operation -> {
+                ints.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Integer> action) {
+            return Spliterator.OfInt.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Integer> action) {
+            Spliterator.OfInt.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfInt trySplit() {
+            Spliterator.OfInt split = lent.call(ints::trySplit);
+            return split == null ? null : new LentIntSpliterator(lent, split);
+        }
+    }
+
+    /** {@link LentSpliterator} for a {@code LongStream}. */
+    private static final class LentLongSpliterator extends LentSpliterator<Long> implements Spliterator.OfLong {
+        private final Spliterator.OfLong longs;
+
+        LentLongSpliterator(LentPipeline lent, Spliterator.OfLong longs) {
+            super(lent, longs);
+            this.longs = longs;
+        }
+
+        private static LongConsumer joining(@Nullable ParallelForEach operation, LongConsumer action) {
+            return operation == null ? action : (long value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(LongConsumer action) {
+            return lent.call(operation -> longs.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(LongConsumer action) {
+            lent.call(operation -> {
+                longs.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Long> action) {
+            return Spliterator.OfLong.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Long> action) {
+            Spliterator.OfLong.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfLong trySplit() {
+            Spliterator.OfLong split = lent.call(longs::trySplit);
+            return split == null ? null : new LentLongSpliterator(lent, split);
+        }
+    }
+
+    /** {@link LentSpliterator} for a {@code DoubleStream}. */
+    private static final class LentDoubleSpliterator extends LentSpliterator<Double> implements Spliterator.OfDouble {
+        private final Spliterator.OfDouble doubles;
+
+        LentDoubleSpliterator(LentPipeline lent, Spliterator.OfDouble doubles) {
+            super(lent, doubles);
+            this.doubles = doubles;
+        }
+
+        private static DoubleConsumer joining(@Nullable ParallelForEach operation, DoubleConsumer action) {
+            return operation == null ? action : (double value) -> {
+                operation.joined();
+                action.accept(value);
+            };
+        }
+
+        @Override
+        public boolean tryAdvance(DoubleConsumer action) {
+            return lent.call(operation -> doubles.tryAdvance(joining(operation, action)));
+        }
+
+        @Override
+        public void forEachRemaining(DoubleConsumer action) {
+            lent.call(operation -> {
+                doubles.forEachRemaining(joining(operation, action));
+                return null;
+            });
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Double> action) {
+            return Spliterator.OfDouble.super.tryAdvance(action);
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super Double> action) {
+            Spliterator.OfDouble.super.forEachRemaining(action);
+        }
+
+        @Override
+        public Spliterator.@Nullable OfDouble trySplit() {
+            Spliterator.OfDouble split = lent.call(doubles::trySplit);
+            return split == null ? null : new LentDoubleSpliterator(lent, split);
+        }
     }
 
     /**

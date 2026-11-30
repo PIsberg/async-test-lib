@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A parallel pipeline ended by `spliterator()` lends its lambdas the run (#1240).** Its lambdas ran
+  on the common pool's workers unattributed, so a race inside them was dropped. The four woven
+  `spliterator()` forms now return a spliterator whose `tryAdvance`, `forEachRemaining` and
+  `trySplit`, and those of every split, lend the woven stages a fresh operation and join it, as
+  `iterator()` does since #1172; the action is ordered after the helpers before each element reaches
+  it, since it runs inside the call. A split's traversal may run on another thread, and two at once
+  would share one lent operation that orders the helpers after only the first caller, so while
+  calls on one pipeline overlap the stages are lent to nobody: a miss, never a false race. Four new
+  `AgentParallelStreamHooksTest` tests (two failed before the action joined and `trySplit` lent).
+
 - **A `java.util.Timer` task's accesses are attributed to the run that scheduled it (#1351).** A
   timer runs its tasks on a thread the JDK starts in the `Timer` constructor, which no woven call
   hands a task to, so the thread's accesses were dropped and shared state a timer task updates
