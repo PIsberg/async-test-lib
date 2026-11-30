@@ -1102,13 +1102,14 @@ final class FieldAccessWeaver {
             String boundField = noteAtomicBinding(name);
             String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
                     : null;
-            if (AtomicStoreTaintAnalysis.isAtomicStore(owner, name, descriptor)) {
+            if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
                 boolean derived = atomicStores >= storeVerdicts.size()
                         || storeVerdicts.get(atomicStores);
                 atomicStores++;
                 // A store whose value was never built from a read cannot lose an update that read
                 // would have guarded, so it takes the twin hook that reports it as an update with no
-                // read before it instead (#1187). Each store form has a twin named by appending
+                // read before it instead (#1187). So does an arithmetic update no read of its method
+                // decides (#1611). Each store and update form has a twin named by appending
                 // "Unrelated" to its hook; TelemetryRegistry defines one for every form listed here.
                 if (!derived && hook != null) {
                     hook = hook + "Unrelated";

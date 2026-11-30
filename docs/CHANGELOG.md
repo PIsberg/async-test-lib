@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An increment no read decides is not the act half of a check-then-act (#1611).** HttpCore 5.5's
+  `LaxConnPool` reads its `releaseSeqNum` in `lease` to notice a release that raced it, and bumps it
+  with `incrementAndGet()` on every path of `release`. The woven rule of #1249 paired every lease's
+  read with the same thread's next bump, so the pool drew hundreds of check-then-update sequences at
+  `HIGH`. The agent's taint pass over each class's bytes (#1187) now also judges the arithmetic
+  updates on `AtomicInteger` and `AtomicLong` (`incrementAndGet`, `getAndIncrement`, the
+  decrements, `addAndGet`, `getAndAdd`): one in a method where no conditional jump or switch tests a
+  value an atomic read reached takes a new `...Unrelated` twin hook in `TelemetryRegistry`, which ends
+  the thread's pending read as a swap does. A read that decides a branch keeps the old hook, also
+  through a helper of the same class that no subclass can replace, whose result now counts as built
+  from a read when a read decides one of its branches; `intValue` and `longValue` now count as reads,
+  as the weaver already recorded them (#1317). A check made in a caller's frame is not seen, so an
+  update it decides no longer fires (#1653); the updater, `VarHandle` and array forms keep the old
+  rule (#1654). `SequenceNumberIncrementWeavingEndToEndTest` pins the HttpCore shape (reported
+  before), `AtomicUpdateVerdictsWeavingTest` and `AtomicStoreTaintAnalysisTest` both directions,
+  and the corpus row `idiom_boundedAdmission_checkThenIncrement` keeps firing.
+
 - **A thread that used a synchronized wrapper before its first iteration counts (#1632).** Since
   #1608 an unguarded iteration is reported only when a second thread was seen using the wrapper or
   the map its view locks, but the detector learned about threads only once it tracked the wrapper,
