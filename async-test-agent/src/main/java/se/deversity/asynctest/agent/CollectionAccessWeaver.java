@@ -1268,6 +1268,11 @@ final class CollectionAccessWeaver {
             Entry.call(IntStream.class, "iterator", "intStreamIterator"),
             Entry.call(LongStream.class, "iterator", "longStreamIterator"),
             Entry.call(DoubleStream.class, "iterator", "doubleStreamIterator"),
+            // spliterator() the same way, each split it hands out lent call by call (#1240).
+            Entry.call(Stream.class, "spliterator", "streamSpliterator"),
+            Entry.call(IntStream.class, "spliterator", "intStreamSpliterator"),
+            Entry.call(LongStream.class, "spliterator", "longStreamSpliterator"),
+            Entry.call(DoubleStream.class, "spliterator", "doubleStreamSpliterator"),
             Entry.call(IntStream.class, "sorted", "intStreamSorted"),
             Entry.call(IntStream.class, "distinct", "intStreamDistinct"),
             Entry.call(IntStream.class, "limit", "intStreamLimit", long.class),

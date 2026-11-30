@@ -1087,6 +1087,151 @@ class AgentParallelStreamHooksTest {
                 "each read follows the hasNext that waited for the write; the iterator joins its helpers");
     }
 
+    // --- spliterator(): each traversal call lends the stages the run, splits too (#1240) --------
+
+    @Test
+    @DisplayName("a pipeline ended by spliterator() lends its lambdas the run while the caller traverses")
+    void aSpliteratorLendsThePipelineTheRun() {
+        installRun();
+        Thread caller = Thread.currentThread();
+        Set<Thread> helpers = ConcurrentHashMap.newKeySet();
+        AtomicBoolean outside = new AtomicBoolean();
+
+        // sorted makes the first traversal evaluate the whole upstream in parallel, on the helpers.
+        java.util.Spliterator<Object> objects = AgentConcurrencyUtilHooks.streamSpliterator(
+                AgentConcurrencyUtilHooks.streamSorted(AgentConcurrencyUtilHooks.streamMap(numbers(), value -> {
+                    checkLent(caller, helpers, outside);
+                    return value;
+                })));
+        int[] count = new int[1];
+        while (objects.tryAdvance(value -> count[0]++)) {
+            // counted in the action
+        }
+        assertEquals(ELEMENTS, count[0]);
+        long[] sums = new long[3];
+        AgentConcurrencyUtilHooks.intStreamSpliterator(AgentConcurrencyUtilHooks.intStreamSorted(
+                AgentConcurrencyUtilHooks.intStreamMap(ints(), i -> {
+                    checkLent(caller, helpers, outside);
+                    return i;
+                }))).forEachRemaining((int i) -> sums[0] += i);
+        AgentConcurrencyUtilHooks.longStreamSpliterator(AgentConcurrencyUtilHooks.longStreamSorted(
+                AgentConcurrencyUtilHooks.longStreamMap(longs(), i -> {
+                    checkLent(caller, helpers, outside);
+                    return i;
+                }))).forEachRemaining((long i) -> sums[1] += i);
+        double[] doubleSum = new double[1];
+        AgentConcurrencyUtilHooks.doubleStreamSpliterator(AgentConcurrencyUtilHooks.doubleStreamSorted(
+                AgentConcurrencyUtilHooks.doubleStreamMap(doubles(), d -> {
+                    checkLent(caller, helpers, outside);
+                    return d;
+                }))).forEachRemaining((double d) -> doubleSum[0] += d);
+        long expected = (long) ELEMENTS * (ELEMENTS - 1) / 2;
+        assertEquals(expected, sums[0]);
+        assertEquals(expected, sums[1]);
+        assertEquals((double) expected, doubleSum[0]);
+
+        assertFalse(outside.get(), "a helper ran a lambda behind spliterator() with no run lent to it");
+        assertEquals(commonPoolCanHelp(), !helpers.isEmpty(),
+                "the common pool should have helped, or this test observed nothing");
+    }
+
+    @Test
+    @DisplayName("the caller is ordered after what a map lambda wrote once tryAdvance returns")
+    void theCallerIsOrderedAfterASpliteratedMapLambda() {
+        installRun();
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Object[] cells = new Object[ELEMENTS];
+        for (int i = 0; i < ELEMENTS; i++) {
+            cells[i] = new Object();
+        }
+        java.util.Spliterator<Object> objects = AgentConcurrencyUtilHooks.streamSpliterator(
+                AgentConcurrencyUtilHooks.streamSorted(AgentConcurrencyUtilHooks.streamMap(numbers(), value -> {
+                    pause();
+                    detector.recordFieldWrite(cells[(Integer) value], "value");
+                    return value;
+                })));
+        while (objects.tryAdvance(value -> detector.recordFieldRead(cells[(Integer) value], "value"))) {
+            // read in the action, on the caller, after the tryAdvance that waited for the write
+        }
+
+        assertFalse(detector.analyzeRaceConditions().hasIssues(),
+                "each read follows the tryAdvance that waited for the write; the spliterator joins its helpers");
+    }
+
+    @Test
+    @DisplayName("splits traversed one after another on two threads are each lent the run")
+    void splitsTraversedInTurnOnTwoThreadsAreEachLent() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        AsyncTestContext.install(run);
+        Set<Thread> helpers = ConcurrentHashMap.newKeySet();
+        AtomicBoolean outside = new AtomicBoolean();
+        Thread[] traverser = new Thread[1];
+        java.util.Spliterator<Object> whole = AgentConcurrencyUtilHooks.streamSpliterator(
+                AgentConcurrencyUtilHooks.streamSorted(AgentConcurrencyUtilHooks.streamMap(numbers(), value -> {
+                    checkLent(traverser[0], helpers, outside);
+                    return value;
+                })));
+        java.util.Spliterator<Object> prefix = whole.trySplit();
+        int[] count = new int[1];
+        for (java.util.Spliterator<Object> half : java.util.Arrays.asList(prefix, whole)) {
+            if (half == null) {
+                continue;
+            }
+            Thread thread = new Thread(() -> {
+                AsyncTestContext.install(run);
+                try {
+                    half.forEachRemaining(value -> count[0]++);
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            });
+            traverser[0] = thread;
+            thread.start();
+            thread.join();
+        }
+
+        assertEquals(ELEMENTS, count[0], "the two halves cover the stream");
+        assertFalse(outside.get(), "a helper ran a lambda for a split with no run lent to it");
+    }
+
+    @Test
+    @DisplayName("splits traversed at once on two threads lend nothing while they overlap, and lose no element")
+    void splitsTraversedAtOnceLoseNoElement() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        AsyncTestContext.install(run);
+        java.util.Spliterator<Object> whole = AgentConcurrencyUtilHooks.streamSpliterator(
+                AgentConcurrencyUtilHooks.streamMap(numbers(), value -> {
+                    pause();
+                    return value;
+                }));
+        java.util.Spliterator<Object> prefix = whole.trySplit();
+        java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CyclicBarrier together = new java.util.concurrent.CyclicBarrier(2);
+        List<Thread> threads = new java.util.ArrayList<>();
+        for (java.util.Spliterator<Object> half : java.util.Arrays.asList(prefix, whole)) {
+            Thread thread = new Thread(() -> {
+                AsyncTestContext.install(run);
+                try {
+                    together.await();
+                    if (half != null) {
+                        half.forEachRemaining(value -> count.incrementAndGet());
+                    }
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+
+        assertEquals(ELEMENTS, count.get());
+    }
+
     // --- forEachOrdered: one action happens-before the next, on whichever threads they run -----
 
     /**
