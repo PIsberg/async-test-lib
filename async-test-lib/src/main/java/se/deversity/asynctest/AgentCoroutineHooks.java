@@ -45,6 +45,13 @@ public final class AgentCoroutineHooks {
     /** The step running on this thread, {@code null} outside one. */
     private static final ThreadLocal<@Nullable Step> CURRENT = new ThreadLocal<>();
 
+    /**
+     * The continuation whose step is running on this thread, {@code null} outside one; marked for
+     * every step, named or not, so a call in a non-suspend function the step calls can name its
+     * coroutine (#1236).
+     */
+    private static final ThreadLocal<@Nullable Object> RUNNING = new ThreadLocal<>();
+
     /** Set once a step has run, so a JVM without Kotlin pays one volatile read per field access. */
     private static volatile boolean stepsSeen;
 
@@ -85,18 +92,34 @@ public final class AgentCoroutineHooks {
         if (binding == null) {
             throw new IllegalStateException("no invokeSuspend on " + continuation.getClass().getName());
         }
-        Step previous = CURRENT.get();
-        Step step = stepOf(binding, continuation, previous);
-        if (step == null) {
-            return binding.invokeSuspend().invokeExact(continuation, result);
-        }
-        stepsSeen = true;
-        CURRENT.set(step);
+        Object running = RUNNING.get();
+        RUNNING.set(continuation);
         try {
-            return binding.invokeSuspend().invokeExact(continuation, result);
+            Step previous = CURRENT.get();
+            Step step = stepOf(binding, continuation, previous);
+            if (step == null) {
+                return binding.invokeSuspend().invokeExact(continuation, result);
+            }
+            stepsSeen = true;
+            CURRENT.set(step);
+            try {
+                return binding.invokeSuspend().invokeExact(continuation, result);
+            } finally {
+                CURRENT.set(previous);
+            }
         } finally {
-            CURRENT.set(previous);
+            RUNNING.set(running);
         }
+    }
+
+    /**
+     * {@return the continuation whose step is running on this thread, or {@code null} outside a
+     * step or without {@code fields=true}, which is what weaves the steps} The fallback for a
+     * coroutine call made in a non-suspend function, where the weaver finds no continuation in
+     * scope (#1236).
+     */
+    static @Nullable Object runningContinuation() {
+        return RUNNING.get();
     }
 
     /**

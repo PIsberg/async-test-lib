@@ -84,6 +84,7 @@
                     <excludes>
                         <exclude>**/RunnerDefaultAttachTest.class</exclude>
                         <exclude>**/KotlinCoroutineStepsTest.class</exclude>
+                        <exclude>**/KotlinMutexReentrancyAfterHelperTryLockTest.class</exclude>
                     </excludes>
                 </configuration>
                 <executions>
@@ -108,7 +109,7 @@
                         <configuration>
                             <argLine combine.self="override">-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=includes=com.example.kotlincoroutines;kotlinx.coroutines,fields=true,collections=true</argLine>
                             <excludes combine.self="override"/>
-                            <test>KotlinCoroutineStepsTest</test>
+                            <test>KotlinCoroutineStepsTest,KotlinMutexReentrancyAfterHelperTryLockTest</test>
                         </configuration>
                     </execution>
                 </executions>
