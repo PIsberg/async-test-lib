@@ -697,4 +697,36 @@ class HappensBeforeTest {
         assertFalse(ordered(worker, waiter),
                 "phase 0 never completed, so the other party's arrival never happened: nothing waited");
     }
+
+    @Test
+    @DisplayName("covers agrees with a per-thread comparison of counts on random stamps (#1643)")
+    void coversAgreesWithAPerThreadComparisonOnRandomStamps() {
+        java.util.Random random = new java.util.Random(1643);
+        List<HappensBefore.Stamp> stamps = new ArrayList<>();
+        for (long thread = 1; thread <= 6; thread++) {
+            stamps.add(HappensBefore.Stamp.of(thread));
+        }
+        for (int step = 0; step < 2_000; step++) {
+            HappensBefore.Stamp a = stamps.get(random.nextInt(stamps.size()));
+            HappensBefore.Stamp b = stamps.get(random.nextInt(stamps.size()));
+            stamps.add(random.nextBoolean() ? a.tick(1 + random.nextInt(8)) : a.join(b, Long.MIN_VALUE));
+        }
+        int covering = 0;
+        for (int i = 0; i < 20_000; i++) {
+            HappensBefore.Stamp a = stamps.get(random.nextInt(stamps.size()));
+            HappensBefore.Stamp b = stamps.get(random.nextInt(stamps.size()));
+            boolean expected = true;
+            for (long thread = 1; thread <= 8; thread++) {
+                if (b.countOf(thread) > a.countOf(thread)) {
+                    expected = false;
+                }
+            }
+            assertEquals(expected, a.covers(b), "covers(" + i + ")");
+            if (expected) {
+                covering++;
+            }
+        }
+        assertTrue(covering > 1_000 && covering < 19_000,
+                "premise: both answers are well represented, was " + covering + " of 20000 covering");
+    }
 }
