@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread that used a synchronized wrapper before its first iteration counts (#1632).** Since
+  #1608 an unguarded iteration is reported only when a second thread was seen using the wrapper or
+  the map its view locks, but the detector learned about threads only once it tracked the wrapper,
+  at its first iteration, check or add. A writer that filled the map earlier in the same one-round
+  run was missed, and the iteration read as one thread's. The first two threads to use an
+  untracked wrapper or `Hashtable` are now remembered, weakly and for at most 4,096 objects, and
+  count once the wrapper is tracked. `AgentSynchronizedIterationHooksTest` pins the case (silent
+  before); the confined cases stay silent.
+
 - **A `do`/`while` wait behind an entry guard is a predicate loop (#1605).** cache2k 2.6.1.Final's
   `Entry.waitForProcessing` returns when the entry is not processing and then waits in
   `do { wait(); } while (isProcessing())`, reading the predicate before the first wait and after

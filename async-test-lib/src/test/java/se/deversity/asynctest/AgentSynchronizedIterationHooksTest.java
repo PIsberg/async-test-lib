@@ -213,4 +213,21 @@ class AgentSynchronizedIterationHooksTest {
             AsyncTestContext.uninstall();
         }
     }
+
+    @Test
+    @DisplayName("#1632: a writer that used the map only before the view was first walked still counts")
+    void aWriterSeenOnlyBeforeTheFirstIterationCounts() {
+        installed();
+        try {
+            Map<Object, Object> shared = Collections.synchronizedMap(new HashMap<>(Map.of("k", "v")));
+            onAnotherThread(() -> AgentCollectionHooks.mapPut(shared, "k2", "v2"));
+            @SuppressWarnings("unchecked")
+            Iterable<Object> keys = (Iterable<Object>) (Iterable<?>) AgentCollectionHooks.mapKeySet(shared);
+            AgentCollectionHooks.iterableIterator(keys).next();
+            assertTrue(report().hasIssues(),
+                    "the other thread wrote the map before this one walked its view without the lock: " + report());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
 }
