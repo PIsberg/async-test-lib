@@ -367,7 +367,8 @@ saw. A woven `isEmpty` that answered no, or a `peek`, notes the head; for `isEmp
 `isEmpty` notes nothing, since its `peek` may throw (tomcat-jdbc's `FairBlockingQueue` documents it
 as unsupported) or have effects
 ([#1598](https://github.com/PIsberg/async-test-lib/issues/1598)). The thread's next `remove()`
-or `element()` on that queue in the same round is reported by `BlockingQueueDetector` when it
+or `element()` on that queue in the same round, or a `poll()` whose result the call site
+dereferences without testing it for `null` (`queue.poll().run()`, #1278), is reported by `BlockingQueueDetector` when it
 returned a different element, or threw, and the noted head is gone from the queue, so another
 thread took it in between. A head still in the queue was passed by an insertion ahead of it (a
 priority queue, a `push`), which leaves the check true, and stays silent. A `poll` or `take` after

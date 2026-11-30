@@ -2260,6 +2260,42 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
+    /**
+     * Weaves {@code Queue.poll} where the call site dereferences the result without testing it for
+     * {@code null} (#1278): the act half of a check-then-act, as {@code remove} is, rather than the
+     * safe take {@link #queuePoll} records.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver) {
+        return queuePollUnchecked(receiver, null);
+    }
+
+    /**
+     * {@link #queuePollUnchecked(Queue)} with the enclosing method's own monitor, as
+     * {@link #queuePoll(Queue, Object)} takes it (#796).
+     *
+     * @param receiver the queue
+     * @param monitor  the enclosing method's own monitor, counted when this thread holds it;
+     *                 {@code null} for none
+     * @return the head, or null
+     * @since 1.14.5
+     */
+    public static @Nullable Object queuePollUnchecked(Queue<Object> receiver,
+                                                      @Nullable Object monitor) {
+        ControlledSchedule.point();
+        record(receiver, "poll", true);
+        Object taken = receiver.poll();
+        BlockingQueueDetector detector = queueDetector(receiver);
+        if (detector != null) {
+            detector.agentUncheckedPoll(receiver, taken);
+        }
+        TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
+        return taken;
+    }
+
     /** Weaves {@code Queue.isEmpty} (#1249). @param receiver the queue @return whether it was empty */
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();

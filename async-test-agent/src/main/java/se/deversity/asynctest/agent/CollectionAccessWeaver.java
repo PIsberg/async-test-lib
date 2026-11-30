@@ -2574,6 +2574,53 @@ final class CollectionAccessWeaver {
             this(targets, sparesTypeInitializer, null);
         }
 
+        /** {@return whether this table substitutes a no-argument {@code poll()}, whose call sites get verdicts (#1278)} */
+        boolean judgesPolls() {
+            for (Target target : targets) {
+                if (!target.isStatic() && "poll".equals(target.methodName())
+                        && "()Ljava/lang/Object;".equals(target.callSiteDescriptor())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** {@return the poll verdicts of {@link QueuePollAnalysis}, or none when the analysis fails, which weaves every poll as checked} */
+        private static Map<String, List<Boolean>> uncheckedPolls(byte[] bytes) {
+            try {
+                return QueuePollAnalysis.uncheckedByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
+        /** {@return a visitor substituting each method of the class as it arrives} */
+        private ClassVisitor streaming(TypeDescription instrumentedType, ClassVisitor classVisitor,
+                                       TypePool typePool, Map<String, Boolean> assignable,
+                                       Map<String, List<Boolean>> pollVerdicts) {
+            return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                 String signature, String[] exceptions) {
+                    MethodVisitor delegate =
+                            super.visitMethod(access, name, descriptor, signature, exceptions);
+                    // The collection table leaves a type initializer alone, as
+                    // FieldAccessWeaver does: it runs once, under the class's initialization
+                    // lock, before another thread can read what it built, so a table it
+                    // fills cannot race with the reads that follow. Calls in a method the
+                    // initializer calls are still substituted.
+                    if (delegate == null
+                            || sparesTypeInitializer && "<clinit>".equals(name)) {
+                        return delegate;
+                    }
+                    return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
+                            access, name, instrumentedType.getInternalName(),
+                            Collections.emptySet(), null)
+                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()));
+                }
+            };
+        }
+
         /** {@return whether this is the monitor table, the one that marks loops around waits} */
         boolean carriesTheLoopHook() {
             for (Target target : targets) {
@@ -2629,24 +2676,20 @@ final class CollectionAccessWeaver {
                 }
             }
             if (loopHook == null) {
-                return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                if (!judgesPolls()) {
+                    return streaming(instrumentedType, classVisitor, typePool, assignable, Map.of());
+                }
+                // A poll's verdict needs the whole method, so the class is buffered as handed to
+                // this wrapper, analysed, then replayed through the substitution (#1278), as
+                // FieldAccessWeaver does for its store verdicts (#1191).
+                ClassWriter buffer = new ClassWriter(0);
+                return new ClassVisitor(Opcodes.ASM9, buffer) {
                     @Override
-                    public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                                     String signature, String[] exceptions) {
-                        MethodVisitor delegate =
-                                super.visitMethod(access, name, descriptor, signature, exceptions);
-                        // The collection table leaves a type initializer alone, as
-                        // FieldAccessWeaver does: it runs once, under the class's initialization
-                        // lock, before another thread can read what it built, so a table it
-                        // fills cannot race with the reads that follow. Calls in a method the
-                        // initializer calls are still substituted.
-                        if (delegate == null
-                                || sparesTypeInitializer && "<clinit>".equals(name)) {
-                            return delegate;
-                        }
-                        return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
-                                access, name, instrumentedType.getInternalName(),
-                                Collections.emptySet(), null);
+                    public void visitEnd() {
+                        super.visitEnd();
+                        byte[] bytes = buffer.toByteArray();
+                        new ClassReader(bytes).accept(streaming(instrumentedType, classVisitor, typePool,
+                                assignable, uncheckedPolls(bytes)), readerFlags);
                     }
                 };
             }
@@ -2957,10 +3000,31 @@ final class CollectionAccessWeaver {
             this.loopHookTarget = loopHookTarget;
         }
 
+        /** Per {@code poll()} call of this method, in order, whether its result goes unchecked (#1278). */
+        private List<Boolean> uncheckedPolls = List.of();
+
+        /** How many {@code poll()} calls this method has passed, counted as the analysis counts them. */
+        private int polls;
+
+        /** {@return this visitor, judging each {@code poll()} call by {@code verdicts}} */
+        SubstitutingMethodVisitor withUncheckedPolls(List<Boolean> verdicts) {
+            this.uncheckedPolls = verdicts;
+            return this;
+        }
+
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            // A poll whose result the call site dereferences untested is the act of a
+            // check-then-act, and takes the hook's Unchecked twin (#1278). Every poll() is counted,
+            // substituted or not, as QueuePollAnalysis counts them.
+            boolean uncheckedPoll = false;
+            if (QueuePollAnalysis.isPoll(opcode, name, descriptor)) {
+                uncheckedPoll = polls < uncheckedPolls.size() && uncheckedPolls.get(polls);
+                polls++;
+            }
+            String twin = uncheckedPoll ? "Unchecked" : "";
             // Virtual and interface invocations only. A super.get() call is INVOKESPECIAL on
             // purpose: replacing it with a static that calls receiver.get() would re-dispatch
             // virtually, land back in the overriding subclass, and recurse until the stack ran
@@ -2984,11 +3048,11 @@ final class CollectionAccessWeaver {
                             // when it is held (#751).
                             loadEnclosingMonitor();
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.synchronizedHookName(),
+                                    target.hookOwnerInternalName(), target.synchronizedHookName() + twin,
                                     target.synchronizedHookDescriptor(), false);
                         } else {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.hookMethodName(),
+                                    target.hookOwnerInternalName(), target.hookMethodName() + twin,
                                     target.hookDescriptor(), false);
                         }
                         justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;

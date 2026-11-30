@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A check, then a `poll()` used without a null test, is reported like a check then `remove()`
+  (#1278).** `if (!queue.isEmpty()) queue.poll().run();` relies on the check as `remove()` does:
+  when another consumer takes between the two, it uses a job its check never saw, or dereferences
+  `null` on the last one. Every woven `poll` after a check was treated as the safe take. The agent
+  now reads each class's bytes for its `poll()` calls (`QueuePollAnalysis`): a result that is
+  dereferenced and never reaches a null test, a comparison, an `instanceof`, a call argument, a
+  return or a store takes a new `Unchecked` twin of the hook (`queuePollUnchecked` for a
+  `Queue`-typed call site, `pollUnchecked` for a `BlockingQueue`-typed one), which
+  `BlockingQueueDetector` judges as `isEmpty-then-poll`. Every doubt reads as checked, so the
+  documented fix stays silent. `UncheckedPollWeavingEndToEndTest` pins both directions through
+  both weaver tables, `QueuePollAnalysisTest` the shapes, and the corpus idiom pair
+  `idiom_takeOneJob_isEmptyThenCheckedPoll` / `isEmptyThenUncheckedPoll` the same in the lane.
+
 - **A happens-before clock comparison no longer binary-searches per thread (#1643).**
   `HappensBefore.Stamp.covers`, which every release and acquire runs through `join`, looked up each
   of the other stamp's threads with a binary search. Both thread arrays are sorted, so it now walks

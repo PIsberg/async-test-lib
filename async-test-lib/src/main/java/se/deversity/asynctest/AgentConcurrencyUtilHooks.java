@@ -1201,6 +1201,23 @@ public final class AgentConcurrencyUtilHooks {
      * @return the head of the queue, or {@code null} when it was empty
      */
     public static Object poll(BlockingQueue<Object> receiver) {
+        return poll(receiver, false);
+    }
+
+    /**
+     * Weaves {@code BlockingQueue.poll()} where the call site dereferences the result without
+     * testing it for {@code null} (#1278): judged as the act half of a check-then-act, as
+     * {@code remove} is, where {@link #poll(BlockingQueue)} is the safe take that ends the check.
+     *
+     * @param receiver the queue
+     * @return the head of the queue, or {@code null} when it was empty
+     * @since 1.14.5
+     */
+    public static Object pollUnchecked(BlockingQueue<Object> receiver) {
+        return poll(receiver, true);
+    }
+
+    private static Object poll(BlockingQueue<Object> receiver, boolean unchecked) {
         ControlledSchedule.point();
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
@@ -1208,6 +1225,11 @@ public final class AgentConcurrencyUtilHooks {
         }
         Object taken = receiver.poll();
         if (detector != null) {
+            // An unchecked poll is judged against the thread's pending isEmpty or peek (#1278)
+            // before recordPoll ends that check, as it does for the safe take (#1249).
+            if (unchecked) {
+                detector.agentUncheckedPoll(receiver, taken);
+            }
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
         TelemetryRegistry.ownershipTaken(taken, receiver);
