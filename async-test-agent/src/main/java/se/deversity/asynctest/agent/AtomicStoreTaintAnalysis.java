@@ -29,8 +29,10 @@ import java.util.Map;
  * {@code gauge.set(queue.size())} after a logged {@code gauge.get()}, cannot lose that read's update.
  *
  * <p>The analysis is a taint pass: every value on the operand stack or in a local carries the set of
- * sources it was built from, a read of an {@code AtomicInteger} or {@code AtomicLong} or one of the
- * method's own arguments, carried through every operation that consumes it. Types and sizes come from
+ * sources it was built from, a read of an {@code AtomicInteger} or {@code AtomicLong} (or, since
+ * #1654, of a field through an {@code AtomicIntegerFieldUpdater}, an {@code AtomicLongFieldUpdater}
+ * or a {@code VarHandle}) or one of the method's own arguments, carried through every operation that
+ * consumes it. Types and sizes come from
  * ASM's {@link BasicInterpreter}, so {@code DUP2} and {@code POP2} see the same words the JVM does. It
  * is conservative where it can err: a value derived on one path into a merge stays derived, and a read
  * of any atomic taints a store, whichever atomic it stores to, so "not derived" is only given when no
@@ -60,8 +62,14 @@ final class AtomicStoreTaintAnalysis {
 
     private static final String ATOMIC_INTEGER = "java/util/concurrent/atomic/AtomicInteger";
     private static final String ATOMIC_LONG = "java/util/concurrent/atomic/AtomicLong";
+    private static final String INT_UPDATER = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
+    private static final String LONG_UPDATER = "java/util/concurrent/atomic/AtomicLongFieldUpdater";
+    private static final String VAR_HANDLE = "java/lang/invoke/VarHandle";
     private static final byte[] ATOMIC_INTEGER_BYTES = ATOMIC_INTEGER.getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ATOMIC_LONG_BYTES = ATOMIC_LONG.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] INT_UPDATER_BYTES = INT_UPDATER.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] LONG_UPDATER_BYTES = LONG_UPDATER.getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] VAR_HANDLE_BYTES = VAR_HANDLE.getBytes(StandardCharsets.US_ASCII);
 
     /** The source bit of an atomic read. Bit {@code 1 + i} is argument {@code i}, receiver first. */
     private static final long READ = 1L;
@@ -113,15 +121,17 @@ final class AtomicStoreTaintAnalysis {
     }
 
     /**
-     * {@return whether the class file's bytes contain the internal name of {@code AtomicInteger} or
-     * {@code AtomicLong}}
+     * {@return whether the class file's bytes contain the internal name of {@code AtomicInteger},
+     * {@code AtomicLong}, either field updater or {@code VarHandle}}
      *
-     * <p>A call to either names its owner in a constant-pool {@code CONSTANT_Utf8} entry, which holds
-     * these ASCII names byte for byte, so a class without them cannot store to one and is not parsed
-     * at all. Most woven classes are such a class (#1192).
+     * <p>A call to any of them names its owner in a constant-pool {@code CONSTANT_Utf8} entry, which
+     * holds these ASCII names byte for byte, so a class without them cannot store to or update one and
+     * is not parsed at all. Most woven classes are such a class (#1192).
      */
     static boolean namesAnAtomic(byte[] classBytes) {
-        return contains(classBytes, ATOMIC_INTEGER_BYTES) || contains(classBytes, ATOMIC_LONG_BYTES);
+        return contains(classBytes, ATOMIC_INTEGER_BYTES) || contains(classBytes, ATOMIC_LONG_BYTES)
+                || contains(classBytes, INT_UPDATER_BYTES) || contains(classBytes, LONG_UPDATER_BYTES)
+                || contains(classBytes, VAR_HANDLE_BYTES);
     }
 
     private static boolean contains(byte[] haystack, byte[] needle) {
@@ -293,23 +303,39 @@ final class AtomicStoreTaintAnalysis {
 
     /**
      * {@return whether the call is an arithmetic update of an {@code AtomicInteger} or
-     * {@code AtomicLong}: an increment, a decrement or an add, in either order of get and update}
+     * {@code AtomicLong}: an increment, a decrement or an add, in either order of get and update; the
+     * same forms on an {@code AtomicIntegerFieldUpdater} or {@code AtomicLongFieldUpdater}; or a
+     * {@code VarHandle} {@code getAndAdd} in any of its orderings (#1654)}
      *
-     * <p>These are the forms the weaver substitutes as the act half of a check-then-act (#1249).
+     * <p>These are the forms the weaver substitutes as the act half of a check-then-act (#1249, #1275).
+     * A {@code VarHandle} call is signature-polymorphic, so it is matched by name alone; one the
+     * weaver does not substitute (a static field, an array element) still takes an ordinal, on both
+     * sides, so the ordinals stay aligned.
      *
      * @param owner      the call's owner, in internal form
      * @param name       the method name
      * @param descriptor the method descriptor
      */
     static boolean isAtomicUpdate(String owner, String name, String descriptor) {
-        if (!isAtomicLongOrInt(owner)) {
+        if (VAR_HANDLE.equals(owner)) {
+            return switch (name) {
+                case "getAndAdd", "getAndAddAcquire", "getAndAddRelease" -> true;
+                default -> false;
+            };
+        }
+        String receiver;
+        if (isAtomicLongOrInt(owner)) {
+            receiver = "";
+        } else if (INT_UPDATER.equals(owner) || LONG_UPDATER.equals(owner)) {
+            receiver = "Ljava/lang/Object;";
+        } else {
             return false;
         }
-        boolean isLong = ATOMIC_LONG.equals(owner);
+        String value = ATOMIC_LONG.equals(owner) || LONG_UPDATER.equals(owner) ? "J" : "I";
         return switch (name) {
             case "incrementAndGet", "getAndIncrement", "decrementAndGet", "getAndDecrement" ->
-                    descriptor.equals(isLong ? "()J" : "()I");
-            case "addAndGet", "getAndAdd" -> descriptor.equals(isLong ? "(J)J" : "(I)I");
+                    descriptor.equals("(" + receiver + ")" + value);
+            case "addAndGet", "getAndAdd" -> descriptor.equals("(" + receiver + value + ")" + value);
             default -> false;
         };
     }
@@ -348,11 +374,21 @@ final class AtomicStoreTaintAnalysis {
 
     /**
      * A read of an atomic int or long: a {@code get} variant, or {@code intValue} or
-     * {@code longValue}, which the weaver records as reads too (#1317).
+     * {@code longValue}, which the weaver records as reads too (#1317); a field updater's {@code get};
+     * or a {@code VarHandle} read in any ordering (#1654).
      */
     private static boolean isAtomicRead(MethodInsnNode call) {
-        return isAtomicLongOrInt(call.owner) && (call.name.startsWith("get")
-                || "intValue".equals(call.name) || "longValue".equals(call.name));
+        if (isAtomicLongOrInt(call.owner)) {
+            return call.name.startsWith("get") || "intValue".equals(call.name)
+                    || "longValue".equals(call.name);
+        }
+        if (INT_UPDATER.equals(call.owner) || LONG_UPDATER.equals(call.owner)) {
+            return call.name.startsWith("get");
+        }
+        return VAR_HANDLE.equals(call.owner) && switch (call.name) {
+            case "get", "getVolatile", "getAcquire", "getOpaque" -> true;
+            default -> call.name.startsWith("getAnd");
+        };
     }
 
     private static boolean isAtomicLongOrInt(String owner) {

@@ -543,7 +543,8 @@ is reported, as a `PROMPT`, when another thread's update landed between the two 
 across them, and an update no read preceded is one atomic step and stays silent. On `AtomicInteger`
 and `AtomicLong` an update in a method where no conditional jump or switch tests an atomic read, such
 as HttpCore's `releaseSeqNum` change counter that a release bumps on every path, is woven as a swap and
-stays silent as well (#1611); a branch on the read in a helper of the same class that no subclass can
+stays silent as well (#1611), and so is the same update of a field through an updater or a `VarHandle`
+(#1654); a branch on the read in a helper of the same class that no subclass can
 replace still counts, but a check made in a caller's frame does not. A woven get then set is reported once a
 second thread of the same round has done the same with no lock in common. Each read-then-store pair
 is judged by the locks it held throughout, so a lock-free read elsewhere does not taint an update

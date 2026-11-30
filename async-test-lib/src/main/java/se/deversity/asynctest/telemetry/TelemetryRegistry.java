@@ -3677,6 +3677,274 @@ public final class TelemetryRegistry {
         return addPublishing(count, delta) - delta;
     }
 
+    // ---- Updates no read of their method decides, on a field slot (#1654) ---------------------
+    //
+    // Each twin ends this thread's pending read of the slot as a swap, then runs the hook it
+    // twins, whose check-then-act test then finds no read to pair with. The weaver names the twin
+    // by appending "Unrelated" to the hook and calls it with the hook's own descriptor.
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.incrementAndGet} no read of its method decides (#1654), as {@link #incrementAndGetIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #incrementAndGetIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int incrementAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return incrementAndGetIntUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.getAndIncrement} no read of its method decides (#1654), as {@link #getAndIncrementIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #getAndIncrementIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int getAndIncrementIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return getAndIncrementIntUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.decrementAndGet} no read of its method decides (#1654), as {@link #decrementAndGetIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #decrementAndGetIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int decrementAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return decrementAndGetIntUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.getAndDecrement} no read of its method decides (#1654), as {@link #getAndDecrementIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #getAndDecrementIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int getAndDecrementIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return getAndDecrementIntUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.addAndGet} no read of its method decides (#1654), as {@link #addAndGetIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #addAndGetIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int addAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver, int delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return addAndGetIntUpdater(updater, receiver, delta);
+    }
+
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.getAndAdd} no read of its method decides (#1654), as {@link #getAndAddIntUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddIntUpdater} returns
+     * @since 1.14.5
+     */
+    public static int getAndAddIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver, int delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
+        return getAndAddIntUpdater(updater, receiver, delta);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.incrementAndGet} no read of its method decides (#1654), as {@link #incrementAndGetLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #incrementAndGetLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long incrementAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return incrementAndGetLongUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.getAndIncrement} no read of its method decides (#1654), as {@link #getAndIncrementLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #getAndIncrementLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long getAndIncrementLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return getAndIncrementLongUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.decrementAndGet} no read of its method decides (#1654), as {@link #decrementAndGetLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #decrementAndGetLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long decrementAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return decrementAndGetLongUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.getAndDecrement} no read of its method decides (#1654), as {@link #getAndDecrementLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @return what {@link #getAndDecrementLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long getAndDecrementLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return getAndDecrementLongUpdater(updater, receiver);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.addAndGet} no read of its method decides (#1654), as {@link #addAndGetLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #addAndGetLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long addAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver, long delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return addAndGetLongUpdater(updater, receiver, delta);
+    }
+
+    /**
+     * Weaves {@code AtomicLongFieldUpdater.getAndAdd} no read of its method decides (#1654), as {@link #getAndAddLongUpdater} after ending the
+     * thread's read of the slot.
+     *
+     * @param updater the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddLongUpdater} returns
+     * @since 1.14.5
+     */
+    public static long getAndAddLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver, long delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        return getAndAddLongUpdater(updater, receiver, delta);
+    }
+
+    /**
+     * Weaves an {@code int} {@code VarHandle.getAndAdd} no read of its method decides (#1654), as {@link #getAndAddInt} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddInt} returns
+     * @since 1.14.5
+     */
+    public static int getAndAddIntUnrelated(VarHandle handle, Object receiver, int delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
+        return getAndAddInt(handle, receiver, delta);
+    }
+
+    /**
+     * Weaves an {@code int} {@code VarHandle.getAndAddAcquire} no read of its method decides (#1654), as {@link #getAndAddAcquireInt} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddAcquireInt} returns
+     * @since 1.14.5
+     */
+    public static int getAndAddAcquireIntUnrelated(VarHandle handle, Object receiver, int delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
+        return getAndAddAcquireInt(handle, receiver, delta);
+    }
+
+    /**
+     * Weaves an {@code int} {@code VarHandle.getAndAddRelease} no read of its method decides (#1654), as {@link #getAndAddReleaseInt} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddReleaseInt} returns
+     * @since 1.14.5
+     */
+    public static int getAndAddReleaseIntUnrelated(VarHandle handle, Object receiver, int delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
+        return getAndAddReleaseInt(handle, receiver, delta);
+    }
+
+    /**
+     * Weaves a {@code long} {@code VarHandle.getAndAdd} no read of its method decides (#1654), as {@link #getAndAddLong} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddLong} returns
+     * @since 1.14.5
+     */
+    public static long getAndAddLongUnrelated(VarHandle handle, Object receiver, long delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
+        return getAndAddLong(handle, receiver, delta);
+    }
+
+    /**
+     * Weaves a {@code long} {@code VarHandle.getAndAddAcquire} no read of its method decides (#1654), as {@link #getAndAddAcquireLong} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddAcquireLong} returns
+     * @since 1.14.5
+     */
+    public static long getAndAddAcquireLongUnrelated(VarHandle handle, Object receiver, long delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
+        return getAndAddAcquireLong(handle, receiver, delta);
+    }
+
+    /**
+     * Weaves a {@code long} {@code VarHandle.getAndAddRelease} no read of its method decides (#1654), as {@link #getAndAddReleaseLong} after ending the
+     * thread's read of the slot.
+     *
+     * @param handle the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param delta the value to add
+     * @return what {@link #getAndAddReleaseLong} returns
+     * @since 1.14.5
+     */
+    public static long getAndAddReleaseLongUnrelated(VarHandle handle, Object receiver, long delta) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
+        return getAndAddReleaseLong(handle, receiver, delta);
+    }
+
     /** Weaves {@code AtomicInteger.lazySet}; storing 0 releases. @param count the atomic @param value the value @since 1.12.1 */
     public static void lazySetAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicStored(count);

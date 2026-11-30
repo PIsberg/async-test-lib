@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.SequenceNumberPoolBean;
+import com.example.agentfixture.UpdatedSequenceNumberBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,6 +26,7 @@ class SequenceNumberIncrementWeavingEndToEndTest {
     private static AsyncFindings findings;
 
     private SequenceNumberPoolBean pool;
+    private UpdatedSequenceNumberBean updated;
 
     @BeforeAll
     static void attachWithFieldWeaving() {
@@ -45,11 +47,15 @@ class SequenceNumberIncrementWeavingEndToEndTest {
     @BeforeEach
     void freshPool() {
         pool = new SequenceNumberPoolBean();
+        updated = new UpdatedSequenceNumberBean();
     }
 
     @AsyncTest(threads = 6, invocations = 100, detectAll = true)
     void leaseThenRelease() {
         pool.release(pool.lease());
+        // The same counters in fields bumped through updaters and a VarHandle (#1654).
+        updated.lease();
+        updated.release();
     }
 
     @AfterAll

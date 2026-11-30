@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.SequenceNumberPoolBean;
+import com.example.agentfixture.UpdatedSequenceNumberBean;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
@@ -42,15 +43,34 @@ class AtomicUpdateVerdictsWeavingTest {
         assertEquals(List.of("getAndAddAtomicInteger"), updateHooksIn(woven, "admitOnIntValue"));
     }
 
+    @Test
+    void updaterAndHandleBumpsOnEveryPathTakeTheUnrelatedTwins() throws IOException {
+        assertEquals(List.of("incrementAndGetLongUpdaterUnrelated", "getAndIncrementIntUpdaterUnrelated",
+                        "getAndAddIntUnrelated"),
+                updateHooksIn(woven(UpdatedSequenceNumberBean.class), "release"));
+    }
+
+    @Test
+    void updaterAndHandleUpdatesAReadDecidesKeepTheCheckThenActHooks() throws IOException {
+        byte[] woven = woven(UpdatedSequenceNumberBean.class);
+        assertEquals(List.of("incrementAndGetIntUpdater"), updateHooksIn(woven, "admit"));
+        assertEquals(List.of("getAndAddInt"), updateHooksIn(woven, "admitThroughTheHandle"));
+    }
+
     private static byte[] woven() throws IOException {
+        return woven(SequenceNumberPoolBean.class);
+    }
+
+    private static byte[] woven(Class<?> bean) throws IOException {
         byte[] original;
-        try (InputStream in = SequenceNumberPoolBean.class.getClassLoader().getResourceAsStream(BEAN + ".class")) {
+        try (InputStream in = bean.getClassLoader().getResourceAsStream(
+                bean.getName().replace('.', '/') + ".class")) {
             assertNotNull(in, "fixture class must be on the test class path");
             original = in.readAllBytes();
         }
         return new ByteBuddy()
-                .redefine(TypeDescription.ForLoadedType.of(SequenceNumberPoolBean.class),
-                        ClassFileLocator.Simple.of(SequenceNumberPoolBean.class.getName(), original))
+                .redefine(TypeDescription.ForLoadedType.of(bean),
+                        ClassFileLocator.Simple.of(bean.getName(), original))
                 .visit(AsyncTestAgent.fieldWeaving())
                 .make()
                 .getBytes();
@@ -71,7 +91,8 @@ class AtomicUpdateVerdictsWeavingTest {
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc,
                                                 boolean isInterface) {
                         if (TELEMETRY.equals(owner) && hook.matches("(incrementAndGet|getAndIncrement|"
-                                + "decrementAndGet|getAndDecrement|addAndGet|getAndAdd)Atomic.*")) {
+                                + "decrementAndGet|getAndDecrement|addAndGet|getAndAdd)(Acquire|Release)?"
+                                + "(Atomic|IntUpdater|LongUpdater|Int|Long).*")) {
                             hooks.add(hook);
                         }
                     }
