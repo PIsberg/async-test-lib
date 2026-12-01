@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -34,8 +35,10 @@ class TimerTaskHooksTest {
 
     /** A task bracketed as the weaver brackets one, noting the run its thread worked for. */
     private static final class Noting extends TimerTask {
-        final List<@Nullable AsyncTestContext> during = new ArrayList<>();
-        final List<@Nullable AsyncTestContext> after = new ArrayList<>();
+        // The timer thread appends while the test reads, and a periodic run in progress outlives
+        // cancel(), so the lists must tolerate both at once.
+        final List<@Nullable AsyncTestContext> during = new CopyOnWriteArrayList<>();
+        final List<@Nullable AsyncTestContext> after = new CopyOnWriteArrayList<>();
         final CountDownLatch runs;
 
         Noting(int runs) {
@@ -78,7 +81,7 @@ class TimerTaskHooksTest {
         assertTrue(task.runs.await(10, TimeUnit.SECONDS), "the timer ran the task three times");
         task.cancel();
 
-        assertEquals(List.of(context, context, context), task.during.subList(0, 3));
+        assertEquals(List.of(context, context, context), new ArrayList<>(task.during).subList(0, 3));
     }
 
     @Test
