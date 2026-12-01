@@ -147,7 +147,7 @@ public final class StaticInitDeadlockDetector {
      *
      * @param runThreads          whether a thread id is a worker of the run or a thread it started
      * @param otherRunsOverlapped whether another run was in progress at some moment of this one
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void attributeTo(java.util.function.LongPredicate runThreads,
                             java.util.function.BooleanSupplier otherRunsOverlapped) {

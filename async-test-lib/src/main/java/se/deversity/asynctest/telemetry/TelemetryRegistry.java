@@ -516,7 +516,7 @@ public final class TelemetryRegistry {
      *              {@code null} when the weaver had neither; {@code null} records nothing
      * @param value the reference the load returned
      * @param field combined {@code declaringClass.field} identifier
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void guardedLoad(@Nullable Object owner, @Nullable Object value, String field) {
         HappensBefore.acquireGuarded(staticOwner(owner, field), field, value);
@@ -541,7 +541,7 @@ public final class TelemetryRegistry {
      * @param array the array stored into; {@code null} records nothing, and the store then throws
      * @param value the reference being stored
      * @return {@code value}, which the store that follows consumes
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static @Nullable Object guardedElementStore(@Nullable Object array, @Nullable Object value) {
         HappensBefore.releaseGuarded(array, ARRAY_ELEMENT, value);
@@ -556,7 +556,7 @@ public final class TelemetryRegistry {
      *
      * @param array the array loaded from
      * @param value the reference the load returned
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void guardedElementLoad(@Nullable Object array, @Nullable Object value) {
         HappensBefore.acquireGuarded(array, ARRAY_ELEMENT, value);
@@ -3501,7 +3501,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int incrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
@@ -3514,7 +3514,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndIncrementAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
@@ -3528,7 +3528,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int decrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
@@ -3546,7 +3546,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndDecrementAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
@@ -3565,7 +3565,7 @@ public final class TelemetryRegistry {
      * @param count the atomic the call site invoked
      * @param delta the value to add
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int addAndGetAtomicIntegerUnrelated(AtomicInteger count, int delta) {
         ControlledSchedule.point();
@@ -3584,7 +3584,7 @@ public final class TelemetryRegistry {
      * @param count the atomic the call site invoked
      * @param delta the value to add
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndAddAtomicIntegerUnrelated(AtomicInteger count, int delta) {
         ControlledSchedule.point();
@@ -3602,7 +3602,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long incrementAndGetAtomicLongUnrelated(AtomicLong count) {
         ControlledSchedule.point();
@@ -3615,7 +3615,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndIncrementAtomicLongUnrelated(AtomicLong count) {
         ControlledSchedule.point();
@@ -3628,7 +3628,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long decrementAndGetAtomicLongUnrelated(AtomicLong count) {
         ControlledSchedule.point();
@@ -3641,7 +3641,7 @@ public final class TelemetryRegistry {
      *
      * @param count the atomic the call site invoked
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndDecrementAtomicLongUnrelated(AtomicLong count) {
         ControlledSchedule.point();
@@ -3655,7 +3655,7 @@ public final class TelemetryRegistry {
      * @param count the atomic the call site invoked
      * @param delta the value to add
      * @return the updated value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long addAndGetAtomicLongUnrelated(AtomicLong count, long delta) {
         ControlledSchedule.point();
@@ -3669,7 +3669,7 @@ public final class TelemetryRegistry {
      * @param count the atomic the call site invoked
      * @param delta the value to add
      * @return the previous value
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndAddAtomicLongUnrelated(AtomicLong count, long delta) {
         ControlledSchedule.point();
@@ -3690,7 +3690,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #incrementAndGetIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int incrementAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3704,7 +3704,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #getAndIncrementIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndIncrementIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3718,7 +3718,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #decrementAndGetIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int decrementAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3732,7 +3732,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #getAndDecrementIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndDecrementIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3747,7 +3747,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #addAndGetIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int addAndGetIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3762,7 +3762,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddIntUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndAddIntUpdaterUnrelated(AtomicIntegerFieldUpdater<?> updater, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
@@ -3776,7 +3776,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #incrementAndGetLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long incrementAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3790,7 +3790,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #getAndIncrementLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndIncrementLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3804,7 +3804,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #decrementAndGetLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long decrementAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3818,7 +3818,7 @@ public final class TelemetryRegistry {
      * @param updater the updater the call site invoked
      * @param receiver the object whose field the slot is
      * @return what {@link #getAndDecrementLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndDecrementLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3833,7 +3833,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #addAndGetLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long addAndGetLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3848,7 +3848,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddLongUpdater} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndAddLongUpdaterUnrelated(AtomicLongFieldUpdater<?> updater, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
@@ -3863,7 +3863,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddInt} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndAddIntUnrelated(VarHandle handle, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
@@ -3878,7 +3878,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddAcquireInt} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndAddAcquireIntUnrelated(VarHandle handle, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
@@ -3893,7 +3893,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddReleaseInt} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static int getAndAddReleaseIntUnrelated(VarHandle handle, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
@@ -3908,7 +3908,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddLong} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndAddLongUnrelated(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
@@ -3923,7 +3923,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddAcquireLong} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndAddAcquireLongUnrelated(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
@@ -3938,7 +3938,7 @@ public final class TelemetryRegistry {
      * @param receiver the object whose field the slot is
      * @param delta the value to add
      * @return what {@link #getAndAddReleaseLong} returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static long getAndAddReleaseLongUnrelated(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));

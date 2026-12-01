@@ -107,7 +107,7 @@ weaver is an ASM visitor and none intercepts or adds a method, and a rebase firs
 method generically, which fails on the static `-impl` methods kotlinc gives a generic value class
 (their signatures name the class's type variable). kotlinx.coroutines'
 `internal.SegmentOrClosed` was left unwoven that way, with
-`Failed to instrument ... Cannot resolve S`, before 1.14.5
+`Failed to instrument ... Cannot resolve S`, before 1.15.0
 ([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
 classes and never had the failure.
 

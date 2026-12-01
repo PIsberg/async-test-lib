@@ -161,7 +161,7 @@ public class ThreadLeakDetector {
      * {@code @AfterEach}, which JUnit runs after the test method and so after analysis (#1576). The
      * runner calls it only where something will call {@link #analyzeAfterTeardown()}.
      *
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void holdAliveUntilTeardown() {
         holdUntilTeardown = true;
@@ -173,7 +173,7 @@ public class ThreadLeakDetector {
      * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
      *
      * @return report of the threads that teardown did not stop either
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public ThreadLeakReport analyzeAfterTeardown() {
         List<ThreadLeakEvent> leaks = new ArrayList<>();

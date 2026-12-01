@@ -88,7 +88,7 @@ public class InterruptSwallowingDetector {
      * @param locations  the handlers, {@code Owner.method:line} joined by commas (null-safe)
      * @param thread     the thread that entered the method (null-safe)
      * @param onAWorker  whether {@code thread} is one of the run's workers
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordSwallowingHandlers(String locations, Thread thread, boolean onAWorker) {
         if (locations == null || thread == null || !wovenLocations.add((onAWorker ? "w|" : "o|") + locations)) return;

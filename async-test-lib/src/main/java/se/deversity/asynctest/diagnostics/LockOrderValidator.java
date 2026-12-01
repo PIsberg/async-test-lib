@@ -488,7 +488,7 @@ public class LockOrderValidator {
      *                 read-write lock's view, its owner, so the read and write sides are one lock
      * @param blocking whether the acquisition could have waited for another thread
      * @param shared   whether the hold admits other threads' shared holds at the same time
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordLockAcquisition(Object lock, boolean blocking, boolean shared) {
         if (!enabled || lock == null) return;
@@ -540,7 +540,7 @@ public class LockOrderValidator {
      *
      * @param lock   the lock being recorded, tracked by identity rather than equality
      * @param shared whether the released side was the shared one, a read lock
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordLockRelease(Object lock, boolean shared) {
         if (!enabled || lock == null) return;

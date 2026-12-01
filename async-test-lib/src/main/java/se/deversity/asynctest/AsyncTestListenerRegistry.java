@@ -141,9 +141,9 @@ public final class AsyncTestListenerRegistry {
      * the listeners and reports after it, or replaces a failure the run already had (#1579).
      *
      * @return what was being held before, to hand back to {@link #releaseListenerAssertions}
-     * @since 1.14.5
+     * @since 1.15.0
      */
-    @API(status = Status.INTERNAL, since = "1.14.5")
+    @API(status = Status.INTERNAL, since = "1.15.0")
     public static @Nullable List<AssertionError> holdListenerAssertions() {
         return ListenerRegistryCore.hold();
     }
@@ -154,9 +154,9 @@ public final class AsyncTestListenerRegistry {
      *
      * @param outer what {@link #holdListenerAssertions} returned
      * @return the errors held since then, in the order the listeners threw them
-     * @since 1.14.5
+     * @since 1.15.0
      */
-    @API(status = Status.INTERNAL, since = "1.14.5")
+    @API(status = Status.INTERNAL, since = "1.15.0")
     public static List<AssertionError> releaseListenerAssertions(@Nullable List<AssertionError> outer) {
         return ListenerRegistryCore.release(outer);
     }

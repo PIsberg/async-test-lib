@@ -760,7 +760,7 @@ public class MissedSignalDetector implements RoundScoped {
      * back-edge that would have confirmed it.
      *
      * @param monitor the same monitor passed to {@link #recordObservedWait(Object)}
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordObservedWaitInterrupted(Object monitor) {
         if (monitor == null) return;
@@ -774,7 +774,7 @@ public class MissedSignalDetector implements RoundScoped {
      * monitor, woken in this round, as a loop's, as {@link #recordObservedLoopBackEdge()} does.
      *
      * @param monitor the monitor or condition the timed wait was on; {@code null} is ignored
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordObservedTimeoutHandled(Object monitor) {
         if (monitor == null) return;

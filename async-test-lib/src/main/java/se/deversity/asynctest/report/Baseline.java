@@ -350,7 +350,7 @@ public final class Baseline {
      *
      * @param report the detector's report text
      * @param grades the report's per-finding grades; empty for an ungraded report
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @API(status = Status.EXPERIMENTAL)
     public List<String> fingerprintsOf(String report, List<GradedFindings.Grade> grades) {
@@ -372,7 +372,7 @@ public final class Baseline {
      * {@return one finding's fingerprint, as this file compares it}; see {@link #fingerprintsOf}
      *
      * @param text one finding, or one line of a report
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @API(status = Status.EXPERIMENTAL)
     public String fingerprintOf(String text) {

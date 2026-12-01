@@ -470,7 +470,7 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
      * end in {@code InterruptedException}: cancelled, not woken, so it is not judged (#1501).
      *
      * @param condition the receiver its {@link #recordObservedAwait} was given
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordObservedAwaitInterrupted(Condition condition) {
         observed.recordObservedWaitInterrupted(condition);
@@ -482,7 +482,7 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
      * caller ended its loop itself, so the await is confirmed as a loop's (#1501).
      *
      * @param condition the timed await's receiver
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordObservedAwaitTimeoutHandled(Condition condition) {
         if (enabled) {

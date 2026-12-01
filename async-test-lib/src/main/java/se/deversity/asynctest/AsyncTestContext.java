@@ -773,7 +773,7 @@ public final class AsyncTestContext {
      * methods have run (#1576); not part of the stable public API.
      *
      * @return the shared detector, or {@code null} when it is disabled
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @SuppressFBWarnings(value = "EI_EXPOSE_REP",
             justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
@@ -788,7 +788,7 @@ public final class AsyncTestContext {
      * test's {@code @AfterEach} methods have run (#1601); not part of the stable public API.
      *
      * @return the shared detector, or {@code null} when it is disabled
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public @Nullable DaemonThreadHygieneDetector sharedDaemonThreadHygieneDetector() {
         return daemonThreadHygieneDetector;

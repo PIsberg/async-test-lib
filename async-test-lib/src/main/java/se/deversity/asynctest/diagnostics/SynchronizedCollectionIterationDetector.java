@@ -288,7 +288,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      * never invent one.
      *
      * @param receiver the wrapper or map the call was made on
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void agentTouched(Object receiver) {
         if (receiver == null) return;
