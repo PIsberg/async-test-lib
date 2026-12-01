@@ -1023,6 +1023,37 @@ Most Fixed entries below go the other way: false positives on correct code that 
   e2e consumer fixture and the corpus now run a `27` leg beside 21, 25 and 26, with the same
   download-and-retry handling 26 has, since neither is on the runner image. 26 keeps its legs.
 
+### Verified before release
+
+Measured on 2026-12-01, JDK 27.0.1, 16 CPUs, Windows 11. The release commit was built and
+installed locally as `1.15.0-SWEEP`; 1.14.3 is the jar from Maven Central (sha1 checked).
+
+- **Downstream regression sweep:** 5 suites, 0 failures. Each consumer ran at its own `main`, and
+  its dependency tree showed `1.15.0-SWEEP`.
+  - blindbean, `./mvnw -pl blindbean-tests -am test`: 270 tests, 4 skipped.
+  - vibetags, Maven, `mvn test -Pe2e`: 5405 + 9 tests, 10 skipped.
+  - vibetags, Gradle, `./gradlew test -Pe2e`: 5414 tests, 10 skipped.
+  - skill3, `./gradlew test`: 225 tests, 2 skipped.
+  - nanometer-api, `mvn -pl nanometer-api -am test`: 11 tests.
+- **Load test:** 1.14.3 against 1.15.0, back to back on one machine. No difference stands out
+  from the run-to-run noise.
+  - `./gradlew -p load-tests test`, 10 alternating runs each: median round time within 0 to
+    2.5 ms on every row (4 to 11 ms without detectors, 43 to 48 ms with all of them).
+  - All-detector allocation at 4 threads: medians -2% to +4% at 10 to 100 invocations, +6% at
+    500 (10,949 KB to 11,602 KB). The 500-invocation runs are bimodal in both versions, 10.1
+    to 13.2 MB for 1.14.3 and 9.4 to 17.0 MB for 1.15.0, so +6% is within the spread. The same
+    +6% was measured on JDK 25 earlier the same day. `RunnerAllocationBudgetTest`, the
+    allocation gate, passes on JDK 21, 25, 26 and 27.
+  - JMH `DetectorLifecycleBenchmark`, two passes each: equal within error, for example
+    `contextConstruction_allDetectors` 36,791 ± 4,086 and 35,759 ± 3,841 us/op for 1.14.3
+    against 34,149 ± 4,170 and 37,998 ± 5,907 for 1.15.0.
+  - JMH `AsyncTestBenchmark`: all detectors 92 to 96 ms/op against 105 to 125 for 1.14.3, no
+    detectors 1.6 to 2.6 ms/op for both. The error bars (±6.5 to ±52) overlap, so neither
+    direction is a measured change.
+  - Two pre-existing load-test findings were filed: #1682 (per-test detector construction
+    costs about 17 ms, far more than `load-tests/README.md` states, and 1.14.3 measures the
+    same) and #1683 (`-PjmhIncludes` with two classes matches no benchmark).
+
 ## [1.14.4] - 2026-11-21 [YANKED]
 
 > **Never on Maven Central.** The tag exists, but Central refused the deployment (the
