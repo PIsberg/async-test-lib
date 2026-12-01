@@ -163,6 +163,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **The Test Suite's macOS legs are left out for now (#1668).** They failed
+  `LateBodyThreadDeathWeavingTest` on 6 of 12 runs after #1351 (0 of 5 before it), and a second
+  grace-window test failed there too; the cause is still open, and the legs come back once a
+  dispatched run shows them green. The OS-Sensitive Tests job still runs on
+  macOS.
+
 - **Four more CI jobs keep a Maven cache of their own, and the diagram script names its plugin in
   full.** When Dependabot opened or rebased several bumps at once, about 300 jobs fetched from Maven
   Central together and Central answered 429. The jobs on setup-java's shared cache entry, which is
