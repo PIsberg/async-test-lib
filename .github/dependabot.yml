@@ -49,6 +49,12 @@ updates:
       - dependency-name: "com.theoryinpractise:clojure-maven-plugin"
         versions: ["1.9.4"]
     groups:
+      # pmd-core and pmd-java share pmd.version, so per-dependency opened two PRs with the same
+      # one-line change (#1673 and #1674, 2026-12-01), and the second conflicts once the first is
+      # merged. A dependency joins the first group that matches it, so this one comes first.
+      pmd:
+        patterns:
+          - "net.sourceforge.pmd:*"
       per-dependency:
         group-by: dependency-name
 

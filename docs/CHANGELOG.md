@@ -163,6 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **Dependabot bumps pmd-core and pmd-java in one PR.** Both take `pmd.version`, so the
+  per-dependency grouping opened two PRs with the same one-line change (#1673, #1674), and the
+  second conflicts once the first is merged. A `pmd` group now comes before `per-dependency`.
+
 - **The Test Suite's macOS legs are left out for now (#1668).** They failed
   `LateBodyThreadDeathWeavingTest` on 6 of 12 runs after #1351 (0 of 5 before it), and a second
   grace-window test failed there too; the cause is still open, and the legs come back once a
