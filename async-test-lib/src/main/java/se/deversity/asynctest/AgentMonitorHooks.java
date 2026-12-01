@@ -334,7 +334,7 @@ public final class AgentMonitorHooks {
      * waking by {@code return} or {@code break}, past that back-edge, still confirms the wait as
      * its own. A separate name so a back-edge count counts back-edges.
      *
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void loopWaitReturned() {
         loopBackEdge();
@@ -412,7 +412,7 @@ public final class AgentMonitorHooks {
      *
      * @param signalled what the await returned, which the jump after this call tests
      * @return {@code signalled}, for the jump
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static boolean conditionAwaitResultTested(boolean signalled) {
         java.lang.ref.WeakReference<Condition> pending = TIMED_OUT_CONDITION.get();

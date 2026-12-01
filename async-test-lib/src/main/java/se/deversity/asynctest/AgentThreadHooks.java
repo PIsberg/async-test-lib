@@ -243,7 +243,7 @@ public final class AgentThreadHooks {
      * user code, so it must not throw.
      *
      * @param inherit the argument the constructor is about to be called with
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void inheritThreadLocalsParked(boolean inherit) {
         PARKED_INHERIT.set(Boolean.valueOf(inherit));
@@ -254,7 +254,7 @@ public final class AgentThreadHooks {
      * aside, for the constructor the woven code calls next (#1442)}; {@code true}, the JDK's
      * default, if none was set aside, which the woven code never lets happen
      *
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static boolean inheritThreadLocalsUnparked() {
         Boolean parked = PARKED_INHERIT.get();

@@ -136,7 +136,7 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
      * withdraws; a timeout the caller discarded keeps its await (#1501).
      *
      * @param latch the latch, tracked by identity
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordTimedAwaitHandled(Object latch) {
         LatchState state = stateFor(latch);

@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-01
+
+> **The first release on Maven Central since 1.14.3.** 1.14.4 was tagged, but Central refused its
+> deployment once the organization's monthly release limit was reached (#1391), so no 1.14.4
+> artifact can be resolved and 1.14.4 is marked yanked. Everything under 1.14.4 below ships in
+> 1.15.0. Upgrading from 1.14.3: read the 1.14.4 Upgrading section as well. The japicmp baseline
+> stays 1.14.3, the newest version on Central.
+
+### Upgrading
+
+1.15.0 is a minor release. Besides the 1.14.4 changes, these can turn a green build red, on a
+real defect:
+
+- With the agent and `collections=true`, one `Iterator` stepped by several threads is reported
+  (#1309), and so is a check followed by a `poll()` whose result is dereferenced without a null
+  test (#1278).
+- With the agent, the accesses of a `java.util.Timer` task (#1351) and of the lambdas of a parallel
+  pipeline ended by `spliterator()` (#1240) are attributed to the run, so a race inside them is no
+  longer dropped.
+- With `fields=true`, a lost update between two coroutines across a suspension is reported (#1007).
+
+These change a result or the shape of a report:
+
+- A failed assumption in an `@AsyncTest` body or invocation hook aborts the test instead of failing
+  it (#1578).
+- A blind write moves from `AtomicityReport.totcouRaces` to the new `unorderedWrites` (structured
+  kind `unorderedWrites`, #1300). Code that reads the old list for these findings must read the
+  new one.
+- Baseline files in format version 3 are read; the writer still writes version 2, so an existing
+  baseline keeps its meaning (#1580).
+
+Most Fixed entries below go the other way: false positives on correct code that are gone.
+
+### Added
+
+- **A lost update between coroutines across a suspension is reported (#1007).** With
+  `fields=true`, the agent weaves the one call in kotlin stdlib that runs every coroutine step
+  (`BaseContinuationImpl.resumeWith` calling `invokeSuspend`) and so knows which coroutine each
+  recorded field access is made in. `AtomicityValidator` reports a coroutine that read a field,
+  suspended, and wrote it after another coroutine wrote it in between, the race two coroutines on
+  one `runBlocking` event loop or single-threaded dispatcher make and that every thread-keyed rule
+  saw as one owner. A `Mutex` held across the suspension, and one coroutine updating its own state
+  across dispatcher threads, stay silent. Measured in `consumer-fixture-langs/kotlin` with real
+  kotlinx 1.11: the lost update was unreported before and is reported after, both twins silent.
+
+### Changed
+
+- **Blind writes are reported as what they are (#1300).** A plain field several threads write in
+  one round with no lock and no order between the stores, and nobody reads, is now listed under
+  `AtomicityValidator`'s new "Unordered writes" section (`AtomicityReport.unorderedWrites`,
+  structured kind `unorderedWrites`) instead of as a "check/use window" in `totcouRaces`: with
+  no read there is no check and no use. The finding and its severity are unchanged; a field that is
+  also read keeps its TOCTOU line.
+
 ### Fixed
 
 - **A Kotlin `Mutex.tryLock` in a non-suspend helper names its coroutine (#1236).** The agent names
@@ -147,211 +201,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   atomic and the volatile shapes silent, red before, and the plain, the array and three JDK
   iterators firing.
 
-### Documentation
-
-- **The famous-OSS probe hunt now lives in the repository, under `async-findings/`.** Its 25 reports
-  (the results index and one report per signal) and the 104 probe builds' own POMs and sources
-  were in a directory outside the repo, so the issues filed from it (#1576 onwards) cited paths
-  nobody else could open. Run logs, downloaded third-party sources and the patched third-party
-  classes the `-fix` probes compile stay local, as `async-findings/README.md` explains.
-
-- **`arrays=true` stays a separate opt-in, now with its measured cost (#1263).** An array-heavy body
-  (800,000 element accesses a run) took about 340 ms with `fields=true` and about 845 ms with
-  `arrays=true` added, roughly 0.6 microseconds per element access, while the corpus agent-pair
-  lane showed no difference (43.9 s against 43.8 s, medians of three) and no changed outcome.
-  `docs/agent/attaching.md` records the numbers and why `fields=true` does not imply it.
-
-### Maintenance
-
-- **Dependabot bumps pmd-core and pmd-java in one PR.** Both take `pmd.version`, so the
-  per-dependency grouping opened two PRs with the same one-line change (#1673, #1674), and the
-  second conflicts once the first is merged. A `pmd` group now comes before `per-dependency`.
-
-- **The Test Suite's macOS legs are left out for now (#1668).** They failed
-  `LateBodyThreadDeathWeavingTest` on 6 of 12 runs after #1351 (0 of 5 before it), and a second
-  grace-window test failed there too; the cause is still open, and the legs come back once a
-  dispatched run shows them green. The OS-Sensitive Tests job still runs on
-  macOS.
-
-- **Four more CI jobs keep a Maven cache of their own, and the diagram script names its plugin in
-  full.** When Dependabot opened or rebased several bumps at once, about 300 jobs fetched from Maven
-  Central together and Central answered 429. The jobs on setup-java's shared cache entry, which is
-  saved by whichever light job finishes first, kept failing on plugins only they use: Regenerate
-  guardrails and Jazzer on `maven-source-plugin` 3.4.0, and Architecture Diagram Drift for 33
-  minutes on the `dependency:` prefix lookup. Guardrail Drift, the Dependabot regeneration,
-  Architecture Diagram Drift and Jazzer now keep their own keys, as the Test Suite, consumer-fixture
-  and junit-compat jobs have since #1570, and `tools/generate-architecture-diagrams.sh` calls
-  `maven-dependency-plugin` by its full coordinates, at the version `versions/pom.xml` pins, so
-  no prefix or version metadata is fetched before it starts.
-
-- **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
-  code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
-  probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
-  `tools/generate-architecture-diagrams.sh` then redrew `modules-diagram.svg` as those libraries'
-  modules, a 1,394-line diff. The script now copies the tracked and untracked-but-not-ignored
-  `pom.xml`, Gradle and `module-info.java` files to a temporary directory and draws from there.
-  Checked with a fake ignored `module-info.java`: the old command drew only that module, the
-  script now keeps the committed structure (`tools/diagram-structure.sh`, no difference).
-
-- **The Test Suite and Build Maven Project jobs cache their Maven dependencies under a key of their
-  own (#1570).** They restored setup-java's shared `cache: maven` entry, one per OS and pom hash,
-  saved once by whichever job missed first: on 2026-11-24 a light job saved it, 42 MB against 167 to
-  699 MB for the full builds that already have keys of their own. The plugins only a full build runs
-  were in no restored entry, so every leg fetched `cyclonedx-maven-plugin` from Central at once and
-  a 429 failed five legs in two days, through #1558's six retries. They now restore
-  `maven-<os>-tests-`, saved by a Test Suite leg after its full install, with the coverage leg's
-  JaCoCo kept in an entry of its own, as consumer-fixture (#890) and junit-compat (#1405) do.
-  `WorkflowMavenCacheTest` fails if either job goes back to the shared entry.
-
-- **`LockLeakDetector` times a thread's holds again after a release it never saw (#1511).** It
-  times a hold from the outermost acquire to the release that brings the thread's depth back to
-  zero (#1505), so one acquire whose release was not recorded left the depth at 1 for good and none
-  of that thread's later holds of the lock was timed: a long hold drew no finding. At a recorded
-  acquire, a `ReentrantLock` whose hold count is 1 now starts a fresh hold whatever the recorded
-  depth; a real re-entry counts 2 and stays one hold. `LockLeakDetectorTest` read "max hold: 0ms"
-  for a 300 ms hold after such a release before the change, and a nested hold still times as one.
-
-- **The two other ways an enumerated scenario's run fails have tests of their own (#1512).**
-  #1508 made a scenario whose run throws fail as "failed to run", pinned for an operation that
-  throws. A licence refusal and a timed-out round reached the same catch only by construction.
-  `LinearizabilityScenarioLicenceDenialTest` (`@E2E`, it clears `license.mock.mode` for one
-  enumeration) and `LinearizabilityScenarioTimeoutTest` now pin both; each fails if a run that
-  throws passes again. The probe's ten-second budget is a package-private field per history, so the
-  timeout test runs in about a second.
-
-- **A `get` or `join` on a future that is already done no longer waits for its task under a
-  controlled schedule (#1514).** The task of a future cancelled while queued, or completed by hand,
-  is skipped by its executor, so the woven wait for it lasted the 500 ms stall bound and counted an
-  escape, which ends the seed's exact replay. A done future's wait is now a plain point, and its
-  task, if it has not started, is dropped from the round as a rejected one is. Making it a plain
-  point alone was not enough: the seed then handed the round to the task's slot, which waited the
-  same bound. `HandedTask` claims its start or its abandonment by compare-and-set, so a task the
-  executor runs after all runs outside the round instead of joining a slot that is done.
-  `DoneFutureWaitTest` counts the escapes: 1 before, 0 after, for a cancelled `submit` and a
-  hand-completed `supplyAsync`.
-- **The Test Suite job stops a hung test after 75 minutes, not 360 (#1516).** Neither the job nor
-  its test step set `timeout-minutes`, so a hang would hold a runner for GitHub's default six hours
-  before its log could be read. The step now stops at 75 minutes and the job at 90: the step's
-  normal time is 11 to 30 minutes across the twelve last green runs, and the slowest correct run
-  seen, a starved runner on PR #1515, took 59. `TestSuiteTimeoutTest` pins both bounds between 60
-  and 360 minutes. See [quality-gates/ci-coverage.md](quality-gates/ci-coverage.md).
-
-- **A controlled schedule hands a returned round on while a worker waits at a rendezvous (#1530).**
-  When an interrupt ended a worker's wait in the instant `grant()` picked it, the worker handed the
-  round back but granted it on only if nobody was outside. A peer still waiting at a rendezvous for
-  the others counted as outside, so the ready worker was never granted, never reached the
-  rendezvous, and the waiting one timed out. That path, and `leave()`'s, now hold the grant back only
-  while the workers come back from a rendezvous (`returning`), as every other grant path does since
-  #1495. A new `ControlledScheduleInterruptTest` case, three workers with one outside, stalled on all
-  four aimed seeds before the change (two never ended, two ran 9 s) and passes after it. The
-  `leave()` path has no sequence known to reach it with a worker outside, so it is unpinned.
-
-- **`DetectorAnalysisUnderConcurrentWritesTest` counts reachability in calls, not milliseconds
-  (#1533).** Each detector had a fixed 120 ms window that also paid for starting the three
-  threads, so on a loaded machine whole windows passed before a call was accepted and the floor of
-  100 reached detectors failed with 84, then 24. The window now opens once the threads run, and each
-  writer tries every recording method at least four times however long that takes. With the window
-  set to 0 ms the old harness reached 0 detectors and the new one clears the floor.
-
-- **The corpus quiet-window gate leaves the JVM's finalizer and cleaner threads out (#1546).**
-  `Corpus Eval (Java 21)` went red on 2026-11-27 with 232 events in the window, every one from the
-  `Finalizer` thread: a finalizer ran woven code after the subjects ended, on the garbage
-  collector's schedule, and the gate blamed a subject for leaving something running.
-  `QuietWindowPublishers` now counts what `Finalizer`, `Reference Handler` and `Common-Cleaner`
-  published, recognised by name and by the JVM's own thread group so a subject's thread of the
-  same name still counts, and the gate leaves that out. `corpus.quiet_window` prints it as
-  `jvm_owned=`. `CorpusGatesTest` pins that the real `Finalizer` is recognised and a daemon
-  named "Finalizer" in `main`, or a leaked timer, is not.
-
-- **A 429 from Maven Central is retried six times, under the name each resolver reads (#1548).**
-  Four CI jobs failed on 2026-11-27 in their first minute resolving `cyclonedx-maven-plugin`
-  2.9.3: Central answered 429 Too Many Requests to the parallel matrix, and the restored cache
-  lacked the plugin. `.mvn/maven.config` now sets `retryHandler.count=6`, 105 s of backoff on a
-  429 or 503 instead of 30 s, as `aether.transport.http.*` for resolver 2 (Maven 3.10) and
-  `aether.connector.http.*` for resolver 1.9 (Maven 3.9). Measured against a local server that
-  always answers 429: Maven 3.10.1 made 4 attempts per resource with the old name alone and 7 with
-  the file in place. `MavenTransferRetryTest` pins both lines.
-
-- **The corpus quiet-window gate names the threads that published (#1480).** A trip used to name
-  whichever thread was runnable outside platform code, and twice that was Surefire's command reader
-  blocked in a native read of stdin, which is unwoven and publishes nothing. The window now counts
-  events per publishing thread through a drain callback of its own, prints them as
-  `corpus.quiet_window ... published_by=` on every run, and the sampler skips threads whose top frame
-  is a native method.
-
-- **Pull requests are held to SonarQube's agentic-AI quality gate (#1482).** New code must be at
-  least 80% covered (Codecov's `patch` status, now blocking) and at most 3% duplicated
-  (`.github/scripts/duplication_gate.py` over PMD CPD's report), and `dependency-review` refuses a
-  new dependency risk of severity Low, not only High. Coverage is now measured over the library and
-  the agent together: the agent's tests exercise the library's agent hooks, and that coverage never
-  reached Codecov, so agent pull requests read 48% to 77%. SonarQube Cloud analysis is wired in and
-  runs once the `SONAR_TOKEN` secret exists. [quality-gates/new-code-gate.md](quality-gates/new-code-gate.md)
-  maps each condition to its gate.
-
-- **`TelemetryBridge.onEvent` dispatches instead of doing everything (131 to 47 lines).** The
-  StampedLock speculation steps and the ownership take, offer and drain events are methods of their
-  own; the drain thread's handling of every agent-captured access is otherwise unchanged, which a
-  golden master of the atomicity verdicts and reports confirmed across 50 test classes.
-
-- **`AtomicityValidator.analyzeAtomicity()` reads as its rules (236 to 17 lines).** The per-field
-  analysis is a `FieldAnalysis` whose lock rule, per-receiver excuses, ordering excuses and volatile
-  rules are methods of their own, asked in the same order; a golden master of every verdict and
-  report the validator's 44 test classes produce matched before and after. Three more
-  `verdictCounts()` labels and the order of the rules are now pinned by tests.
-
-- **A round-scoped detector registers by implementing `RoundScoped` (#698).** The round start was
-  fanned out by hand: 32 `if (x != null) x.markInvocationStart()` lines in `AsyncTestContext` and
-  three more in `ConcurrencyRunner`, and a detector missing from both compiled, ran and paired
-  events across rounds with only a source-scanning test to say so. Now the 35 round-scoped detectors
-  implement the new internal `RoundScoped` interface and the context notifies every registry
-  instance that does, in one loop. `RoundStartFanOutIsCompleteTest` checks at runtime that every
-  such detector is a registry instance and implements the interface, and a new context-level test
-  shows the loop separating rounds for `ConditionVariableDetector`.
-
-- **What a run reports is its own class: `RunReporter` (2,396 to 1,897 lines in
-  `ConcurrencyRunner`).** The detector reports, the trust banner and console folding, the `failOn`
-  gate on a passing run, and the report and error a failing or timed-out run ends with moved out
-  of the execution engine unchanged, 464 lines with `Phase2Analysis`. Every `runner.*` log event
-  still goes to the `ConcurrencyRunner` logger, which builds configure by name.
-
-- **A round is an object now, not a ten-parameter method.** `ConcurrencyRunner`'s round code
-  moved into `RoundRunner` (what is fixed for a run, built once) and `Round` (what one round's
-  workers share), and the worker lambda that captured thirteen variables is three named methods.
-  Statement order is unchanged on every path. A new end-to-end test pins the "every worker still in
-  the body was blocked or waiting with no timeout" headline (#1393), which nothing asserted directly.
-
-- **`ConcurrencyRunner.execute()` reads as its steps (597 to 316 lines).** Setup, the round-start fan-out, the after-hook merge and the cleanup `finally` are
-  named methods now, with every log event and the per-step cleanup guards unchanged. One ordering
-  moved: the `TelemetryBridge` is activated immediately before the `try` that detaches it, like
-  the JFR stream and the uncaught-exception handler, so a setup failure can no longer leave a
-  finished run's bridge registered as the JVM-wide drain callback. Two new log-contract tests pin
-  `runner.telemetry.unattributed` and `runner.telemetry.arrays-untracked`, which nothing asserted.
-
-- **A release is one Maven Central deployment, not two (#1463).** `async-test-maven-plugin` went up
-  as a bundle of its own after the reactor's, and Central counts every deployment against the
-  organization's monthly release limit, which November 2026 reached. The release profile now adds
-  the plugin to the reactor, so `publish.yml`'s one `clean deploy -P release` bundles all four
-  artifacts. Verified on a locally built `central-bundle.zip`: one bundle with the plugin's jar,
-  sources, javadoc and its flattened pom beside the library's.
-
-- **A release should send Maven Central 84 files instead of 150 (#1391; counted in the issue,
-  first confirmed at the next publish).** `central-publishing-maven-plugin`
-  now uploads only the MD5 and SHA-1 checksums Central requires, not also SHA-256 and SHA-512, and
-  only the JSON SBOM is attached to the deployment (the XML is still generated, signed and attached
-  to the GitHub release). Central's monthly file and release limits are shared by every project of
-  the organization, and 1.14.4 was refused once they were reached. `CentralPublishingBudgetTest`
-  pins both settings.
-
-### Changed
-
-- **Blind writes are reported as what they are (#1300).** A plain field several threads write in
-  one round with no lock and no order between the stores, and nobody reads, is now listed under
-  `AtomicityValidator`'s new "Unordered writes" section (`AtomicityReport.unorderedWrites`,
-  structured kind `unorderedWrites`) instead of as a "check/use window" in `totcouRaces`: with
-  no read there is no check and no use. The finding and its severity are unchanged; a field that is
-  also read keeps its TOCTOU line.
-
-### Fixed
 
 - **A SARIF location carries its package path (#1593, part).** Reports print a site with its short
   class name, so the site parsed back for SARIF had none and its `uri` was the bare file name, which
@@ -956,25 +805,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read as raced. The library now maps such an owner to the class the field's identifier names.
   `VolatileEdgeWeavingTest` pins both directions (red before the fix).
 
-### Added
-
-- **A lost update between coroutines across a suspension is reported (#1007).** With
-  `fields=true`, the agent weaves the one call in kotlin stdlib that runs every coroutine step
-  (`BaseContinuationImpl.resumeWith` calling `invokeSuspend`) and so knows which coroutine each
-  recorded field access is made in. `AtomicityValidator` reports a coroutine that read a field,
-  suspended, and wrote it after another coroutine wrote it in between, the race two coroutines on
-  one `runBlocking` event loop or single-threaded dispatcher make and that every thread-keyed rule
-  saw as one owner. A `Mutex` held across the suspension, and one coroutine updating its own state
-  across dispatcher threads, stay silent. Measured in `consumer-fixture-langs/kotlin` with real
-  kotlinx 1.11: the lost update was unreported before and is reported after, both twins silent.
-
-### Maintenance
-
-- **CI builds and tests on JDK 27 (#1410).** `tests.yml` (the test suite and the build job), the
-  e2e consumer fixture and the corpus now run a `27` leg beside 21, 25 and 26, with the same
-  download-and-retry handling 26 has, since neither is on the runner image. 26 keeps its legs.
-
-### Fixed
 
 - **An object handed over through a monitor-guarded field no longer reads as raced (#1247).** With
   `fields=true`, a reference stored into a field under an exclusive lock and loaded from the same
@@ -989,12 +819,247 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **The famous-OSS probe hunt now lives in the repository, under `async-findings/`.** Its 25 reports
+  (the results index and one report per signal) and the 104 probe builds' own POMs and sources
+  were in a directory outside the repo, so the issues filed from it (#1576 onwards) cited paths
+  nobody else could open. Run logs, downloaded third-party sources and the patched third-party
+  classes the `-fix` probes compile stay local, as `async-findings/README.md` explains.
+
+- **`arrays=true` stays a separate opt-in, now with its measured cost (#1263).** An array-heavy body
+  (800,000 element accesses a run) took about 340 ms with `fields=true` and about 845 ms with
+  `arrays=true` added, roughly 0.6 microseconds per element access, while the corpus agent-pair
+  lane showed no difference (43.9 s against 43.8 s, medians of three) and no changed outcome.
+  `docs/agent/attaching.md` records the numbers and why `fields=true` does not imply it.
+
+
 - A pool kept in a static and shared across `@AsyncTest` methods needs the agent for a later
   run's uncaught failure on its thread to reach that run: without it the death is attributed to the
   run that built the thread and dropped. The README's fail-gates section and
   `docs/architecture/execution-flow.md` now say so and name the agent as the answer (#1378).
 
-## [1.14.4] - 2026-11-21
+### Maintenance
+
+- **Dependabot bumps pmd-core and pmd-java in one PR.** Both take `pmd.version`, so the
+  per-dependency grouping opened two PRs with the same one-line change (#1673, #1674), and the
+  second conflicts once the first is merged. A `pmd` group now comes before `per-dependency`.
+
+- **The Test Suite's macOS legs are left out for now (#1668).** They failed
+  `LateBodyThreadDeathWeavingTest` on 6 of 12 runs after #1351 (0 of 5 before it), and a second
+  grace-window test failed there too; the cause is still open, and the legs come back once a
+  dispatched run shows them green. The OS-Sensitive Tests job still runs on
+  macOS.
+
+- **Four more CI jobs keep a Maven cache of their own, and the diagram script names its plugin in
+  full.** When Dependabot opened or rebased several bumps at once, about 300 jobs fetched from Maven
+  Central together and Central answered 429. The jobs on setup-java's shared cache entry, which is
+  saved by whichever light job finishes first, kept failing on plugins only they use: Regenerate
+  guardrails and Jazzer on `maven-source-plugin` 3.4.0, and Architecture Diagram Drift for 33
+  minutes on the `dependency:` prefix lookup. Guardrail Drift, the Dependabot regeneration,
+  Architecture Diagram Drift and Jazzer now keep their own keys, as the Test Suite, consumer-fixture
+  and junit-compat jobs have since #1570, and `tools/generate-architecture-diagrams.sh` calls
+  `maven-dependency-plugin` by its full coordinates, at the version `versions/pom.xml` pins, so
+  no prefix or version metadata is fetched before it starts.
+
+- **The module diagram is drawn from the build files git tracks, not the whole tree (#1627).**
+  code-karta switches to `module-info.java` as soon as it finds one, and a local checkout keeps the
+  probe hunt's ignored `async-findings/src-cache/`, whose third-party sources carry their own. A local
+  `tools/generate-architecture-diagrams.sh` then redrew `modules-diagram.svg` as those libraries'
+  modules, a 1,394-line diff. The script now copies the tracked and untracked-but-not-ignored
+  `pom.xml`, Gradle and `module-info.java` files to a temporary directory and draws from there.
+  Checked with a fake ignored `module-info.java`: the old command drew only that module, the
+  script now keeps the committed structure (`tools/diagram-structure.sh`, no difference).
+
+- **The Test Suite and Build Maven Project jobs cache their Maven dependencies under a key of their
+  own (#1570).** They restored setup-java's shared `cache: maven` entry, one per OS and pom hash,
+  saved once by whichever job missed first: on 2026-11-24 a light job saved it, 42 MB against 167 to
+  699 MB for the full builds that already have keys of their own. The plugins only a full build runs
+  were in no restored entry, so every leg fetched `cyclonedx-maven-plugin` from Central at once and
+  a 429 failed five legs in two days, through #1558's six retries. They now restore
+  `maven-<os>-tests-`, saved by a Test Suite leg after its full install, with the coverage leg's
+  JaCoCo kept in an entry of its own, as consumer-fixture (#890) and junit-compat (#1405) do.
+  `WorkflowMavenCacheTest` fails if either job goes back to the shared entry.
+
+- **`LockLeakDetector` times a thread's holds again after a release it never saw (#1511).** It
+  times a hold from the outermost acquire to the release that brings the thread's depth back to
+  zero (#1505), so one acquire whose release was not recorded left the depth at 1 for good and none
+  of that thread's later holds of the lock was timed: a long hold drew no finding. At a recorded
+  acquire, a `ReentrantLock` whose hold count is 1 now starts a fresh hold whatever the recorded
+  depth; a real re-entry counts 2 and stays one hold. `LockLeakDetectorTest` read "max hold: 0ms"
+  for a 300 ms hold after such a release before the change, and a nested hold still times as one.
+
+- **The two other ways an enumerated scenario's run fails have tests of their own (#1512).**
+  #1508 made a scenario whose run throws fail as "failed to run", pinned for an operation that
+  throws. A licence refusal and a timed-out round reached the same catch only by construction.
+  `LinearizabilityScenarioLicenceDenialTest` (`@E2E`, it clears `license.mock.mode` for one
+  enumeration) and `LinearizabilityScenarioTimeoutTest` now pin both; each fails if a run that
+  throws passes again. The probe's ten-second budget is a package-private field per history, so the
+  timeout test runs in about a second.
+
+- **A `get` or `join` on a future that is already done no longer waits for its task under a
+  controlled schedule (#1514).** The task of a future cancelled while queued, or completed by hand,
+  is skipped by its executor, so the woven wait for it lasted the 500 ms stall bound and counted an
+  escape, which ends the seed's exact replay. A done future's wait is now a plain point, and its
+  task, if it has not started, is dropped from the round as a rejected one is. Making it a plain
+  point alone was not enough: the seed then handed the round to the task's slot, which waited the
+  same bound. `HandedTask` claims its start or its abandonment by compare-and-set, so a task the
+  executor runs after all runs outside the round instead of joining a slot that is done.
+  `DoneFutureWaitTest` counts the escapes: 1 before, 0 after, for a cancelled `submit` and a
+  hand-completed `supplyAsync`.
+- **The Test Suite job stops a hung test after 75 minutes, not 360 (#1516).** Neither the job nor
+  its test step set `timeout-minutes`, so a hang would hold a runner for GitHub's default six hours
+  before its log could be read. The step now stops at 75 minutes and the job at 90: the step's
+  normal time is 11 to 30 minutes across the twelve last green runs, and the slowest correct run
+  seen, a starved runner on PR #1515, took 59. `TestSuiteTimeoutTest` pins both bounds between 60
+  and 360 minutes. See [quality-gates/ci-coverage.md](quality-gates/ci-coverage.md).
+
+- **A controlled schedule hands a returned round on while a worker waits at a rendezvous (#1530).**
+  When an interrupt ended a worker's wait in the instant `grant()` picked it, the worker handed the
+  round back but granted it on only if nobody was outside. A peer still waiting at a rendezvous for
+  the others counted as outside, so the ready worker was never granted, never reached the
+  rendezvous, and the waiting one timed out. That path, and `leave()`'s, now hold the grant back only
+  while the workers come back from a rendezvous (`returning`), as every other grant path does since
+  #1495. A new `ControlledScheduleInterruptTest` case, three workers with one outside, stalled on all
+  four aimed seeds before the change (two never ended, two ran 9 s) and passes after it. The
+  `leave()` path has no sequence known to reach it with a worker outside, so it is unpinned.
+
+- **`DetectorAnalysisUnderConcurrentWritesTest` counts reachability in calls, not milliseconds
+  (#1533).** Each detector had a fixed 120 ms window that also paid for starting the three
+  threads, so on a loaded machine whole windows passed before a call was accepted and the floor of
+  100 reached detectors failed with 84, then 24. The window now opens once the threads run, and each
+  writer tries every recording method at least four times however long that takes. With the window
+  set to 0 ms the old harness reached 0 detectors and the new one clears the floor.
+
+- **The corpus quiet-window gate leaves the JVM's finalizer and cleaner threads out (#1546).**
+  `Corpus Eval (Java 21)` went red on 2026-11-27 with 232 events in the window, every one from the
+  `Finalizer` thread: a finalizer ran woven code after the subjects ended, on the garbage
+  collector's schedule, and the gate blamed a subject for leaving something running.
+  `QuietWindowPublishers` now counts what `Finalizer`, `Reference Handler` and `Common-Cleaner`
+  published, recognised by name and by the JVM's own thread group so a subject's thread of the
+  same name still counts, and the gate leaves that out. `corpus.quiet_window` prints it as
+  `jvm_owned=`. `CorpusGatesTest` pins that the real `Finalizer` is recognised and a daemon
+  named "Finalizer" in `main`, or a leaked timer, is not.
+
+- **A 429 from Maven Central is retried six times, under the name each resolver reads (#1548).**
+  Four CI jobs failed on 2026-11-27 in their first minute resolving `cyclonedx-maven-plugin`
+  2.9.3: Central answered 429 Too Many Requests to the parallel matrix, and the restored cache
+  lacked the plugin. `.mvn/maven.config` now sets `retryHandler.count=6`, 105 s of backoff on a
+  429 or 503 instead of 30 s, as `aether.transport.http.*` for resolver 2 (Maven 3.10) and
+  `aether.connector.http.*` for resolver 1.9 (Maven 3.9). Measured against a local server that
+  always answers 429: Maven 3.10.1 made 4 attempts per resource with the old name alone and 7 with
+  the file in place. `MavenTransferRetryTest` pins both lines.
+
+- **The corpus quiet-window gate names the threads that published (#1480).** A trip used to name
+  whichever thread was runnable outside platform code, and twice that was Surefire's command reader
+  blocked in a native read of stdin, which is unwoven and publishes nothing. The window now counts
+  events per publishing thread through a drain callback of its own, prints them as
+  `corpus.quiet_window ... published_by=` on every run, and the sampler skips threads whose top frame
+  is a native method.
+
+- **Pull requests are held to SonarQube's agentic-AI quality gate (#1482).** New code must be at
+  least 80% covered (Codecov's `patch` status, now blocking) and at most 3% duplicated
+  (`.github/scripts/duplication_gate.py` over PMD CPD's report), and `dependency-review` refuses a
+  new dependency risk of severity Low, not only High. Coverage is now measured over the library and
+  the agent together: the agent's tests exercise the library's agent hooks, and that coverage never
+  reached Codecov, so agent pull requests read 48% to 77%. SonarQube Cloud analysis is wired in and
+  runs once the `SONAR_TOKEN` secret exists. [quality-gates/new-code-gate.md](quality-gates/new-code-gate.md)
+  maps each condition to its gate.
+
+- **`TelemetryBridge.onEvent` dispatches instead of doing everything (131 to 47 lines).** The
+  StampedLock speculation steps and the ownership take, offer and drain events are methods of their
+  own; the drain thread's handling of every agent-captured access is otherwise unchanged, which a
+  golden master of the atomicity verdicts and reports confirmed across 50 test classes.
+
+- **`AtomicityValidator.analyzeAtomicity()` reads as its rules (236 to 17 lines).** The per-field
+  analysis is a `FieldAnalysis` whose lock rule, per-receiver excuses, ordering excuses and volatile
+  rules are methods of their own, asked in the same order; a golden master of every verdict and
+  report the validator's 44 test classes produce matched before and after. Three more
+  `verdictCounts()` labels and the order of the rules are now pinned by tests.
+
+- **A round-scoped detector registers by implementing `RoundScoped` (#698).** The round start was
+  fanned out by hand: 32 `if (x != null) x.markInvocationStart()` lines in `AsyncTestContext` and
+  three more in `ConcurrencyRunner`, and a detector missing from both compiled, ran and paired
+  events across rounds with only a source-scanning test to say so. Now the 35 round-scoped detectors
+  implement the new internal `RoundScoped` interface and the context notifies every registry
+  instance that does, in one loop. `RoundStartFanOutIsCompleteTest` checks at runtime that every
+  such detector is a registry instance and implements the interface, and a new context-level test
+  shows the loop separating rounds for `ConditionVariableDetector`.
+
+- **What a run reports is its own class: `RunReporter` (2,396 to 1,897 lines in
+  `ConcurrencyRunner`).** The detector reports, the trust banner and console folding, the `failOn`
+  gate on a passing run, and the report and error a failing or timed-out run ends with moved out
+  of the execution engine unchanged, 464 lines with `Phase2Analysis`. Every `runner.*` log event
+  still goes to the `ConcurrencyRunner` logger, which builds configure by name.
+
+- **A round is an object now, not a ten-parameter method.** `ConcurrencyRunner`'s round code
+  moved into `RoundRunner` (what is fixed for a run, built once) and `Round` (what one round's
+  workers share), and the worker lambda that captured thirteen variables is three named methods.
+  Statement order is unchanged on every path. A new end-to-end test pins the "every worker still in
+  the body was blocked or waiting with no timeout" headline (#1393), which nothing asserted directly.
+
+- **`ConcurrencyRunner.execute()` reads as its steps (597 to 316 lines).** Setup, the round-start fan-out, the after-hook merge and the cleanup `finally` are
+  named methods now, with every log event and the per-step cleanup guards unchanged. One ordering
+  moved: the `TelemetryBridge` is activated immediately before the `try` that detaches it, like
+  the JFR stream and the uncaught-exception handler, so a setup failure can no longer leave a
+  finished run's bridge registered as the JVM-wide drain callback. Two new log-contract tests pin
+  `runner.telemetry.unattributed` and `runner.telemetry.arrays-untracked`, which nothing asserted.
+
+- **A release is one Maven Central deployment, not two (#1463).** `async-test-maven-plugin` went up
+  as a bundle of its own after the reactor's, and Central counts every deployment against the
+  organization's monthly release limit, which November 2026 reached. The release profile now adds
+  the plugin to the reactor, so `publish.yml`'s one `clean deploy -P release` bundles all four
+  artifacts. Verified on a locally built `central-bundle.zip`: one bundle with the plugin's jar,
+  sources, javadoc and its flattened pom beside the library's.
+
+- **A release should send Maven Central 84 files instead of 150 (#1391; counted in the issue,
+  first confirmed at the next publish).** `central-publishing-maven-plugin`
+  now uploads only the MD5 and SHA-1 checksums Central requires, not also SHA-256 and SHA-512, and
+  only the JSON SBOM is attached to the deployment (the XML is still generated, signed and attached
+  to the GitHub release). Central's monthly file and release limits are shared by every project of
+  the organization, and 1.14.4 was refused once they were reached. `CentralPublishingBudgetTest`
+  pins both settings.
+
+
+- **CI builds and tests on JDK 27 (#1410).** `tests.yml` (the test suite and the build job), the
+  e2e consumer fixture and the corpus now run a `27` leg beside 21, 25 and 26, with the same
+  download-and-retry handling 26 has, since neither is on the runner image. 26 keeps its legs.
+
+### Verified before release
+
+Measured on 2026-12-01, JDK 27.0.1, 16 CPUs, Windows 11. The release commit was built and
+installed locally as `1.15.0-SWEEP`; 1.14.3 is the jar from Maven Central (sha1 checked).
+
+- **Downstream regression sweep:** 5 suites, 0 failures. Each consumer ran at its own `main`, and
+  its dependency tree showed `1.15.0-SWEEP`.
+  - blindbean, `./mvnw -pl blindbean-tests -am test`: 270 tests, 4 skipped.
+  - vibetags, Maven, `mvn test -Pe2e`: 5405 + 9 tests, 10 skipped.
+  - vibetags, Gradle, `./gradlew test -Pe2e`: 5414 tests, 10 skipped.
+  - skill3, `./gradlew test`: 225 tests, 2 skipped.
+  - nanometer-api, `mvn -pl nanometer-api -am test`: 11 tests.
+- **Load test:** 1.14.3 against 1.15.0, back to back on one machine. No difference stands out
+  from the run-to-run noise.
+  - `./gradlew -p load-tests test`, 10 alternating runs each: median round time within 0 to
+    2.5 ms on every row (4 to 11 ms without detectors, 43 to 48 ms with all of them).
+  - All-detector allocation at 4 threads: medians -2% to +4% at 10 to 100 invocations, +6% at
+    500 (10,949 KB to 11,602 KB). The 500-invocation runs are bimodal in both versions, 10.1
+    to 13.2 MB for 1.14.3 and 9.4 to 17.0 MB for 1.15.0, so +6% is within the spread. The same
+    +6% was measured on JDK 25 earlier the same day. `RunnerAllocationBudgetTest`, the
+    allocation gate, passes on JDK 21, 25, 26 and 27.
+  - JMH `DetectorLifecycleBenchmark`, two passes each: equal within error, for example
+    `contextConstruction_allDetectors` 36,791 ± 4,086 and 35,759 ± 3,841 us/op for 1.14.3
+    against 34,149 ± 4,170 and 37,998 ± 5,907 for 1.15.0.
+  - JMH `AsyncTestBenchmark`: all detectors 92 to 96 ms/op against 105 to 125 for 1.14.3, no
+    detectors 1.6 to 2.6 ms/op for both. The error bars (±6.5 to ±52) overlap, so neither
+    direction is a measured change.
+  - Two pre-existing load-test findings were filed: #1682 (per-test detector construction
+    costs about 17 ms, far more than `load-tests/README.md` states, and 1.14.3 measures the
+    same) and #1683 (`-PjmhIncludes` with two classes matches no benchmark).
+
+## [1.14.4] - 2026-11-21 [YANKED]
+
+> **Never on Maven Central.** The tag exists, but Central refused the deployment (the
+> organization's monthly release limit, #1391), so no 1.14.4 artifact can be resolved; use 1.15.0.
+> The entries below are part of 1.15.0. The japicmp gate does not count a yanked version as a
+> release (`JapicmpBaselineFreshnessTest`).
 
 ### Upgrading
 

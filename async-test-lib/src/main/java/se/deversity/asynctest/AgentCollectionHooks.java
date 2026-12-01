@@ -2267,7 +2267,7 @@ public final class AgentCollectionHooks {
      *
      * @param receiver the queue
      * @return the head, or null
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static @Nullable Object queuePollUnchecked(Queue<Object> receiver) {
         return queuePollUnchecked(receiver, null);
@@ -2281,7 +2281,7 @@ public final class AgentCollectionHooks {
      * @param monitor  the enclosing method's own monitor, counted when this thread holds it;
      *                 {@code null} for none
      * @return the head, or null
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static @Nullable Object queuePollUnchecked(Queue<Object> receiver,
                                                       @Nullable Object monitor) {

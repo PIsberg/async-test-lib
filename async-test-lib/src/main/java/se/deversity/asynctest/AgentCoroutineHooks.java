@@ -34,9 +34,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * coroutine of its own. A continuation without a {@code Job}, a {@code sequence} builder's, and
  * any step run outside a run, is not marked.
  *
- * @since 1.14.5
+ * @since 1.15.0
  */
-@API(status = Status.INTERNAL, since = "1.14.5")
+@API(status = Status.INTERNAL, since = "1.15.0")
 public final class AgentCoroutineHooks {
 
     private static final String BASE_CONTINUATION = "kotlin.coroutines.jvm.internal.BaseContinuationImpl";

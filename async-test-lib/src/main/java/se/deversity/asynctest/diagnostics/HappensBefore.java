@@ -524,7 +524,7 @@ public final class HappensBefore {
      *               {@code null} is ignored
      * @param field  the field's name, qualified as the agent names it
      * @param stored the object stored; {@code null} publishes nothing
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @API(status = Status.INTERNAL)
     public static void releaseGuarded(@Nullable Object owner, String field,
@@ -554,7 +554,7 @@ public final class HappensBefore {
      *               {@code null} is ignored
      * @param field  the field's name, qualified as the agent names it
      * @param loaded the object the load returned
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @API(status = Status.INTERNAL)
     public static void acquireGuarded(@Nullable Object owner, String field,

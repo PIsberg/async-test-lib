@@ -1103,7 +1103,7 @@ public final class AgentSharedInstanceHooks {
      *
      * @param receiver the iterator
      * @return what the original call returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static boolean iteratorHasNext(java.util.Iterator<?> receiver) {
         ControlledSchedule.point();
@@ -1123,7 +1123,7 @@ public final class AgentSharedInstanceHooks {
      *
      * @param receiver the iterator
      * @return what the original call returns
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static @Nullable Object iteratorNext(java.util.Iterator<?> receiver) {
         ControlledSchedule.point();
@@ -1136,7 +1136,7 @@ public final class AgentSharedInstanceHooks {
      * collection behind it, recorded on the {@code SHARED_ITERATOR} detector before it runs (#1309).
      *
      * @param receiver the iterator
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void iteratorRemove(java.util.Iterator<?> receiver) {
         ControlledSchedule.point();

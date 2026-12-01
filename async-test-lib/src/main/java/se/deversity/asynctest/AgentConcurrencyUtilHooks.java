@@ -615,7 +615,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param reachedZero what the await returned, which the jump after this call tests
      * @return {@code reachedZero}, for the jump
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static boolean awaitResultTested(boolean reachedZero) {
         java.lang.ref.WeakReference<CountDownLatch> pending = TIMED_OUT_LATCH.get();
@@ -1212,7 +1212,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param receiver the queue
      * @return the head of the queue, or {@code null} when it was empty
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static Object pollUnchecked(BlockingQueue<Object> receiver) {
         return poll(receiver, true);
@@ -1225,7 +1225,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param timer the timer the call site schedules on, which runs the task on its own thread
      * @param task  the task handed over, recorded by identity before the timer can run it
      * @param delay the delay in milliseconds
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay) {
         ControlledSchedule.point();
@@ -1239,7 +1239,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param timer the timer the call site schedules on, which runs the task on its own thread
      * @param task  the task handed over, recorded by identity before the timer can run it
      * @param time  when to run it
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date time) {
         ControlledSchedule.point();
@@ -1254,7 +1254,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param task   the task handed over, recorded by identity before the timer can run it
      * @param delay  the delay in milliseconds
      * @param period the period in milliseconds
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, long delay, long period) {
         ControlledSchedule.point();
@@ -1269,7 +1269,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param task      the task handed over, recorded by identity before the timer can run it
      * @param firstTime when to run it first
      * @param period    the period in milliseconds
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerSchedule(java.util.Timer timer, java.util.TimerTask task, java.util.Date firstTime,
                                      long period) {
@@ -1285,7 +1285,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param task   the task handed over, recorded by identity before the timer can run it
      * @param delay  the delay in milliseconds
      * @param period the period in milliseconds
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task, long delay,
                                                 long period) {
@@ -1301,7 +1301,7 @@ public final class AgentConcurrencyUtilHooks {
      * @param task      the task handed over, recorded by identity before the timer can run it
      * @param firstTime when to run it first
      * @param period    the period in milliseconds
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerScheduleAtFixedRate(java.util.Timer timer, java.util.TimerTask task,
                                                 java.util.Date firstTime, long period) {
@@ -1316,7 +1316,7 @@ public final class AgentConcurrencyUtilHooks {
      * run until {@link #timerTaskEnded}. Anywhere else it does nothing.
      *
      * @param task the task whose {@code run()} began
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerTaskStarting(java.util.TimerTask task) {
         AgentHandOffHooks.timerTaskStarting(task);
@@ -1327,7 +1327,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #timerTaskStarting} (#1351).
      *
      * @param task the task whose {@code run()} returned
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static void timerTaskEnded(java.util.TimerTask task) {
         AgentHandOffHooks.timerTaskEnded(task);
@@ -6470,7 +6470,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param receiver the stream
      * @return the spliterator over its elements
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static Spliterator<Object> streamSpliterator(Stream<Object> receiver) {
         ControlledSchedule.point();
@@ -6484,7 +6484,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param receiver the stream
      * @return the spliterator over its elements
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static Spliterator.OfInt intStreamSpliterator(IntStream receiver) {
         ControlledSchedule.point();
@@ -6498,7 +6498,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param receiver the stream
      * @return the spliterator over its elements
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static Spliterator.OfLong longStreamSpliterator(LongStream receiver) {
         ControlledSchedule.point();
@@ -6512,7 +6512,7 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param receiver the stream
      * @return the spliterator over its elements
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static Spliterator.OfDouble doubleStreamSpliterator(DoubleStream receiver) {
         ControlledSchedule.point();

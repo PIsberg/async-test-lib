@@ -191,7 +191,7 @@ public final class DaemonThreadHygieneDetector {
      * {@code @AfterEach}, which JUnit runs after the test method and so after analysis (#1601). The
      * runner calls it only where something will call {@link #analyzeAfterTeardown()}.
      *
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void holdAliveUntilTeardown() {
         holdUntilTeardown = true;
@@ -203,7 +203,7 @@ public final class DaemonThreadHygieneDetector {
      * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
      *
      * @return report of the threads that teardown did not stop either
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public Report analyzeAfterTeardown() {
         Report r = new Report();

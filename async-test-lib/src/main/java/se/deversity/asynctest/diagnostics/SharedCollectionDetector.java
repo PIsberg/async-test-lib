@@ -280,7 +280,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      * now recorded with the mutex as a held lock.
      *
      * @param wrapper the wrapper the woven call is made on
-     * @since 1.14.5
+     * @since 1.15.0
      */
     @SuppressWarnings("ReferenceEquality") // the same monitor object, not an equal one
     public static void wrapperCallStarting(Object wrapper) {

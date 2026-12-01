@@ -409,7 +409,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
      *
      * @param queue the queue acted on
      * @param taken what the poll returned, {@code null} when the queue was empty
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void agentUncheckedPoll(Queue<?> queue, @Nullable Object taken) {
         judgeAct(queue, taken, false, "poll");

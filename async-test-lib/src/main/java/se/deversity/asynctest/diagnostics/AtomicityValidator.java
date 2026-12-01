@@ -2659,9 +2659,9 @@ public class AtomicityValidator implements RoundScoped {
      * @param coroutine the coroutine making the access, compared by identity and held weakly
      * @param step      the coroutine step the access is made in, a new value after each resumption
      * @param isWrite   whether the access writes the field
-     * @since 1.14.5
+     * @since 1.15.0
      */
-    @API(status = Status.INTERNAL, since = "1.14.5")
+    @API(status = Status.INTERNAL, since = "1.15.0")
     public void recordCoroutineAccess(Object field, String fieldName, Object coroutine, long step,
                                       boolean isWrite) {
         recordCoroutineAccess(field, fieldName, coroutine, step, isWrite, false);
@@ -2687,9 +2687,9 @@ public class AtomicityValidator implements RoundScoped {
      * @param step        the coroutine step the access is made in, a new value after each resumption
      * @param isWrite     whether the access writes the field
      * @param ownerLocked whether the thread held the field owner's monitor while making it
-     * @since 1.14.5
+     * @since 1.15.0
      */
-    @API(status = Status.INTERNAL, since = "1.14.5")
+    @API(status = Status.INTERNAL, since = "1.15.0")
     public void recordCoroutineAccess(Object field, String fieldName, Object coroutine, long step,
                                       boolean isWrite, boolean ownerLocked) {
         if (!enabled) {
@@ -2792,7 +2792,7 @@ public class AtomicityValidator implements RoundScoped {
          * between the stores, and nobody reads: which store survives is a race, but with no read
          * there is no check/use window, which is where {@link #totcouRaces} used to put them (#1300).
          *
-         * @since 1.14.5
+         * @since 1.15.0
          */
         public final Set<String> unorderedWrites = new HashSet<>();
         /**

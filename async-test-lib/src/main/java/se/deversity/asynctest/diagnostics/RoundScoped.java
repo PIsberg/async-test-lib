@@ -17,9 +17,9 @@ import org.apiguardian.api.API.Status;
  * list. {@code RoundStartFanOutIsCompleteTest} fails for a class that declares
  * {@code markInvocationStart()} without implementing this.
  *
- * @since 1.14.5
+ * @since 1.15.0
  */
-@API(status = Status.INTERNAL, since = "1.14.5")
+@API(status = Status.INTERNAL, since = "1.15.0")
 public interface RoundScoped {
 
     /**

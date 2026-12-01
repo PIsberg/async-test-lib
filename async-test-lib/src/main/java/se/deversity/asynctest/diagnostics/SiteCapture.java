@@ -255,7 +255,7 @@ public final class SiteCapture {
      *
      * @param shortClass the class name as printed, without its package
      * @param fileName   the source file the site printed
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public static @Nullable String qualifiedNameOf(String shortClass, String fileName) {
         String known = SHORTENED.get(shortClass + '/' + fileName);

@@ -129,7 +129,7 @@ nobody had reviewed, and that was judged worse than a downgrade that has to rege
 
 Version 3 follows the rule. It keeps the version-2 line shape and changes only the fingerprint:
 a digit that follows a letter, a digit, `_` or `$` is part of a name and is kept, where version 2
-turned it into `#`, so an entry for `slot1` accepted `slot2` (#1580). 1.14.5 reads it (the expand
+turned it into `#`, so an entry for `slot1` accepted `slot2` (#1580). 1.15.0 reads it (the expand
 step) and still writes version 2; a later release writes it (the contract step). A version-2 file
 keeps meaning what it meant.
 

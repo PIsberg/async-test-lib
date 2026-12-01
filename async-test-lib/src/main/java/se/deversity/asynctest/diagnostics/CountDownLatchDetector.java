@@ -84,7 +84,7 @@ public class CountDownLatchDetector {
      * only a timeout the caller discarded, stored or passed on stays a finding (#1501).
      *
      * @param latch the latch whose last timeout was handled, tracked by identity
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordTimeoutHandled(CountDownLatch latch) {
         if (latch == null) return;

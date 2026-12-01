@@ -115,7 +115,7 @@ public class InterruptMonitor {
      *
      * @param locations the handlers, {@code Owner.method:line} joined by commas (null-safe)
      * @param onAWorker whether the entering thread is one of the run's workers
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordSwallowingHandlers(String locations, boolean onAWorker) {
         if (!enabled || locations == null || !wovenLocations.add((onAWorker ? "w|" : "o|") + locations)) {

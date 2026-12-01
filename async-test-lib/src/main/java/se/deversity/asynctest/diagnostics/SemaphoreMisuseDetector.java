@@ -196,7 +196,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param semaphore the semaphore being recorded, tracked by identity
      * @param name      the semaphore name
      * @param permits   how many permits the drain took
-     * @since 1.14.5
+     * @since 1.15.0
      */
     public void recordDrain(Semaphore semaphore, String name, int permits) {
         if (!enabled || semaphore == null || permits <= 0) {
