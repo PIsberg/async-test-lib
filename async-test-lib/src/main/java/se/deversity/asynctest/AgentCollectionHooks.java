@@ -73,7 +73,10 @@ public final class AgentCollectionHooks {
      * first bootstrap-loaded class, since that is where the weaver stops; {@code AbstractQueue},
      * {@code AbstractCollection} and {@code AbstractSet} declare no instance fields, so a subclass
      * of one of those is judged by its own fields, while {@code extends ArrayList} keeps being
-     * recorded because the list's array is state the weaver will never see.
+     * recorded because the list's array is state the weaver will never see. A class that extends a
+     * {@code java.util.concurrent} collection inherits state that collection guards itself, so it
+     * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
+     * {@code ConcurrentLinkedQueue} and was reported (#1685).
      */
     private static final ClassValue<Boolean> INHERITS_UNWEAVABLE_STATE = new ClassValue<>() {
         @Override
@@ -82,6 +85,9 @@ public final class AgentCollectionHooks {
                     current = current.getSuperclass()) {
                 if (current.getClassLoader() != null) {
                     continue;
+                }
+                if (current.getName().startsWith("java.util.concurrent.")) {
+                    return Boolean.FALSE;
                 }
                 for (Field field : current.getDeclaredFields()) {
                     if (!Modifier.isStatic(field.getModifiers())) {
@@ -164,6 +170,9 @@ public final class AgentCollectionHooks {
                 || type.startsWith("java.util.Collections$Synchronized")) {
             return;
         }
+        if (type.endsWith("SetFromMap") && isSetOverASafeMap(receiver)) {
+            return;
+        }
         if (!INHERITS_UNWEAVABLE_STATE.get(receiver.getClass())) {
             return;
         }
@@ -178,6 +187,39 @@ public final class AgentCollectionHooks {
             detector.recordWrite(receiver, type, operation);
         } else {
             detector.recordRead(receiver, type, operation);
+        }
+    }
+
+    /** The class {@code Collections.newSetFromMap} and {@code newSequencedSetFromMap} return. */
+    static final String SET_FROM_MAP_CLASS = "java.util.Collections$SetFromMap";
+
+    /** Its field holding the map the set keeps its elements in. */
+    static final String SET_FROM_MAP_FIELD = "m";
+
+    private static volatile @Nullable Field setFromMapField;
+
+    /**
+     * Whether {@code receiver} is a {@code Collections.newSetFromMap} set over a map that
+     * synchronizes itself, which makes the set as safe as the map (#1690).
+     *
+     * <p>The field is in {@code java.util}, which the agent opens to this library under collection
+     * weaving. When it cannot be read, the answer is no and the set is recorded as before. The
+     * field is looked up again until it can be used, since the agent may attach later.
+     */
+    private static boolean isSetOverASafeMap(Object receiver) {
+        Field field = setFromMapField;
+        try {
+            if (field == null) {
+                field = Class.forName(SET_FROM_MAP_CLASS).getDeclaredField(SET_FROM_MAP_FIELD);
+                if (!field.trySetAccessible()) {
+                    return false;
+                }
+                setFromMapField = field;
+            }
+            return field.getDeclaringClass().isInstance(receiver)
+                    && field.get(receiver) instanceof Map<?, ?> map && selfSynchronized(map);
+        } catch (ReflectiveOperationException | RuntimeException e) { // NOPMD - unreadable keeps the old answer
+            return false;
         }
     }
 
