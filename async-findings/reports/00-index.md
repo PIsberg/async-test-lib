@@ -116,6 +116,8 @@ own report below.
 | commons-text 1.15.0 (shared `StringSubstitutor`, interpolator, Levenshtein, Jaro-Winkler, FuzzyScore, `escapeHtml4`) | every result equals a single-thread reference | yes, 600 bodies | one SharedCollectionDetector report (PROMPT), not traced | clean | [37](37-icu4j-commons-text.md) |
 | SnakeYAML 2.7 (one `Yaml` per body over shared static resolver and tag state; load and dump) | load and dump equal a single-thread reference | yes, 600 bodies | none | clean | [38](38-snakeyaml-commons-codec.md) |
 | commons-codec 1.23.0 (shared Soundex, DoubleMetaphone, Base64, BeiderMorse; Crypt, Base32, Hex) | every output equals a single-thread reference | yes, 600 bodies | none | clean | [38](38-snakeyaml-commons-codec.md) |
+| commons-math3 3.6.1 (`SynchronizedSummaryStatistics`, `SynchronizedDescriptiveStatistics`, `SynchronizedMultivariateSummaryStatistics`) | count 2400 and sum 2881200 in all three | yes, 2400 bodies | one AtomicityValidator report (PROMPT), not traced | clean | [39](39-commons-math3-commons-io.md) |
+| commons-io 2.22.0 (`CountingOutputStream`, `CountingInputStream`, io `ByteArrayOutputStream`) | byte counts and sink size exact (88800) | yes, 2400 bodies | none | clean | [39](39-commons-math3-commons-io.md) |
 
 ## Scope and what was not done
 
@@ -380,3 +382,7 @@ New libraries: ICU4J 79.1 and commons-text 1.15.0. Both clean, with one PROMPT-t
 ## Iteration 38 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: SnakeYAML 2.7 and commons-codec 1.23.0. Both clean, with no detector report of any tier. See [38](38-snakeyaml-commons-codec.md).
+
+## Iteration 39 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: commons-math3 3.6.1 and commons-io 2.22.0, probed on their counting classes after the JGroups counter defect. Both clean. See [39](39-commons-math3-commons-io.md).
