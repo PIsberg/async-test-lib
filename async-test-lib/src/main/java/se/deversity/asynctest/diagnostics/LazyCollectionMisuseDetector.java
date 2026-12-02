@@ -106,6 +106,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 )
 public final class LazyCollectionMisuseDetector implements RoundScoped {
 
+    /** Labels for objects with no text form, numbered per kind within this detector (#1704). */
+    private final UnnamedLabels unnamedLabels = new UnnamedLabels();
+
     /**
      * Distinct threads waiting on one element at which the wait counts as a convoy.
      *
@@ -424,7 +427,7 @@ public final class LazyCollectionMisuseDetector implements RoundScoped {
 
     private @Nullable ElementState stateOrCreate(String collection, Object key) {
         if (!enabled || collection == null) return null;
-        Element e = new Element(collection, String.valueOf(key), collection);
+        Element e = new Element(collection, unnamedLabels.textOf(key), collection);
         return elements.computeIfAbsent(e, ElementState::new);
     }
 
@@ -433,7 +436,7 @@ public final class LazyCollectionMisuseDetector implements RoundScoped {
         if (lazyCollection == null) return name == null ? null : stateOrCreate(name, key);
         if (!enabled) return null;
         IdentityKey id = IdentityKey.lookup(lazyCollection);
-        Element e = new Element(id, String.valueOf(key), name != null ? name : id.toString());
+        Element e = new Element(id, unnamedLabels.textOf(key), name != null ? name : id.toString());
         return elements.computeIfAbsent(e, ElementState::new);
     }
 

@@ -139,6 +139,7 @@ public class ConcurrentMapComputeRecursionDetector implements RoundScoped {
         Map<IdentityKey, String> active =
                 activeByScope.computeIfAbsent(scope(map, thread), ignored -> new ConcurrentHashMap<>());
         IdentityKey keyIdentity = new IdentityKey(key);
+        String keyText = unnamedLabels.textOf(key);
         String label = mapName != null ? mapName : unnamedLabels.of(map, "map");
 
         if (active.containsKey(keyIdentity)) {
@@ -146,7 +147,7 @@ public class ConcurrentMapComputeRecursionDetector implements RoundScoped {
                 "Thread '%s': recursive compute*()/merge() on %s for key '%s' - the nested "
                 + "mapping function was entered, so the outer call's return value overwrites "
                 + "what it stored and that update is lost with nothing thrown",
-                ReportSections.threadLabel(thread), label, key));
+                ReportSections.threadLabel(thread), label, keyText));
         } else if (!active.isEmpty()) {
             crossKeyRecursions.add(String.format(
                 "Thread '%s': compute*()/merge() on %s for key '%s' entered while key(s) %s on "
@@ -155,10 +156,10 @@ public class ConcurrentMapComputeRecursionDetector implements RoundScoped {
                 + "which is why it survives review; it throws IllegalStateException on the runs "
                 + "where the two keys land in the same bin, and either way the map is updated in "
                 + "an order the caller did not intend",
-                ReportSections.threadLabel(thread), label, key, active.values()));
+                ReportSections.threadLabel(thread), label, keyText, active.values()));
         }
 
-        active.put(keyIdentity, String.valueOf(key));
+        active.put(keyIdentity, keyText);
     }
 
     /**

@@ -67,6 +67,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 )
 public final class CompletableFutureCompletionRaceDetector extends AbstractInstanceDetector<CompletableFutureCompletionRaceDetector.FutureState> {
 
+    /** Labels for objects with no text form, numbered per kind within this detector (#1704). */
+    private final UnnamedLabels unnamedLabels = new UnnamedLabels();
+
     /** One observed completion attempt on one future. */
     static final class Attempt {
         final long    seq;
@@ -144,7 +147,7 @@ public final class CompletableFutureCompletionRaceDetector extends AbstractInsta
      */
     public void recordCompletionAttempt(CompletableFuture<?> future, String label,
                                         Object value, boolean won, Thread thread) {
-        record(future, label, won, false, render(value), thread);
+        record(future, label, won, false, unnamedLabels.textOf(value), thread);
     }
 
     /**
@@ -171,16 +174,6 @@ public final class CompletableFutureCompletionRaceDetector extends AbstractInsta
         FutureState state = stateFor(future, label, "CompletableFuture");
         state.attempts.add(new Attempt(
                 sequence.incrementAndGet(), thread.getName(), won, exceptional, rendered));
-    }
-
-    private static String render(Object value) {
-        if (value == null) return "null";
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException e) {
-            // A user toString() that throws must not take the detector down with it.
-            return value.getClass().getSimpleName() + "@" + System.identityHashCode(value);
-        }
     }
 
     /** Turn recording off; already-recorded attempts are kept. */
