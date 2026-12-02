@@ -108,6 +108,8 @@ own report below.
 | jOOQ 3.21.10 (shared `Settings`, per-body `DSLContext` over H2; insert, select, inlined SQL rendering) | own row returned; rendering equals a single-threaded reference | yes, 600 bodies | AtomicityValidator (PROMPT) on `AbstractTable.tableschema`; three `RegularEnumSet` reports; not verified | clean | [33](33-camel-jooq.md) |
 | **JGroups 5.5.8.Final (two in-JVM channels on `SHARED_LOOPBACK`; 6 threads multicast through one)** | every message delivered once; counters exact | delivery yes (300 of 300, no duplicate); **`NAKACK2.num_messages_sent`: no, a plain `int` incremented with `++` by every sender, 1.6 to 2.8 percent of 40000 sends lost in 3 of 3 agent-free runs** | AtomicityValidator (PROMPT) named the field: true positive | **confirmed defect, low (a statistic; draft issue not filed)** | [34](34-jgroups-httpclient4.md) |
 | Apache HttpClient 4.5.14 (legacy `PoolingHttpClientConnectionManager`, max 4, local JDK server) | own body per caller; <= 4 leased; 0 leased and 0 pending at the end | yes, 360 requests | AtomicityValidator (PROMPT) on `pool.PoolEntry.state` (pool hand-off, not verified) | clean | [34](34-jgroups-httpclient4.md) |
+| **Apache MINA 2.2.10 (one connected session over loopback, `TextLineEncoder`, 6 threads calling `session.write`)** | every line arrives once; `getWrittenMessages` exact | 600 of 600 at the probe's volume; **at 40000 writes from 8 threads (agent-free) 3 to 8 lines are lost in 3 of 3 runs, 0 lost from one thread; the writer sees no error, `exceptionCaught` gets `ProtocolEncoderException: IllegalStateException: Current state = RESET, new state = CODING_END`** | **SharedCharsetCoderDetector (VERDICT) named the shared `CharsetEncoder`: true positive**; NonAtomicConcurrentMapUpdateDetector (VERDICT) on the encoder attribute | **confirmed defect, medium (draft issue not filed)** | [35](35-mina-textline-encoder.md) |
+| commons-pool 1.6 (`GenericObjectPool`, maxActive 4, blocking) | no double lend; <= 4 lent; active back to 0 | yes, 600 borrows | none | clean | [35](35-mina-textline-encoder.md) |
 
 ## Scope and what was not done
 
@@ -354,3 +356,9 @@ New libraries: Apache Camel 4.23.0 and jOOQ 3.21.10. Both clean: every message d
 
 New libraries: JGroups 5.5.8.Final and Apache HttpClient 4.5.14 (the legacy line, 4.x pool code separate from 5.x).
 JGroups has a confirmed low-severity defect, reproduced without the agent and without async-test-lib: `NAKACK2.num_messages_sent` is a plain `int` incremented by every sending thread, and it undercounts by 1.6 to 2.8 percent of 40000 sends in 3 of 3 runs. Message delivery itself is exact. The AtomicityValidator named the field, so this is a true positive from the library under test. HttpClient 4.5.14 is clean. See [34](34-jgroups-httpclient4.md).
+
+## Iteration 35 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Apache MINA 2.2.10 and commons-pool 1.6 (the 1.x line, a separate codebase from the 2.x probed in iteration 1).
+MINA has a confirmed medium-severity defect, reproduced without the agent and without async-test-lib: `TextLineEncoder` keeps one non-thread-safe `CharsetEncoder` per session and uses it in every writing thread, so concurrent `session.write` calls lose 3 to 8 of 40000 messages with no error to the caller. The probe's own count assertions passed at 600 writes; the VERDICT-tier SharedCharsetCoderDetector named the encoder anyway. commons-pool 1.6 is clean. See [35](35-mina-textline-encoder.md).
+Iterations 34 and 35 each found a library defect, after eight iterations (26 to 33) with none.
