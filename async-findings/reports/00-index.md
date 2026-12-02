@@ -110,6 +110,8 @@ own report below.
 | Apache HttpClient 4.5.14 (legacy `PoolingHttpClientConnectionManager`, max 4, local JDK server) | own body per caller; <= 4 leased; 0 leased and 0 pending at the end | yes, 360 requests | AtomicityValidator (PROMPT) on `pool.PoolEntry.state` (pool hand-off, not verified) | clean | [34](34-jgroups-httpclient4.md) |
 | **Apache MINA 2.2.10 (one connected session over loopback, `TextLineEncoder`, 6 threads calling `session.write`)** | every line arrives once; `getWrittenMessages` exact | 600 of 600 at the probe's volume; **at 40000 writes from 8 threads (agent-free) 3 to 8 lines are lost in 3 of 3 runs, 0 lost from one thread; the writer sees no error, `exceptionCaught` gets `ProtocolEncoderException: IllegalStateException: Current state = RESET, new state = CODING_END`** | **SharedCharsetCoderDetector (VERDICT) named the shared `CharsetEncoder`: true positive**; NonAtomicConcurrentMapUpdateDetector (VERDICT) on the encoder attribute | **confirmed defect, medium (draft issue not filed)** | [35](35-mina-textline-encoder.md) |
 | commons-pool 1.6 (`GenericObjectPool`, maxActive 4, blocking) | no double lend; <= 4 lent; active back to 0 | yes, 600 borrows | none | clean | [35](35-mina-textline-encoder.md) |
+| BouncyCastle 1.87 (shared `secp256r1` parameters and key pairs: point multiplication, ECDH, SHA-256, ECDSA sign and verify) | every point, secret and digest equals a single-thread reference; every signature verifies | yes, 300 bodies | none | clean | [36](36-bouncycastle-lang3-time.md) |
+| commons-lang3 3.22.0 `FastDateFormat` (format, parse, shared instance cache, 4 patterns, 2 zones) | format-parse-format round trip stable; cached instance identical | yes, 600 bodies | one SharedCollectionDetector report (PROMPT), not traced | clean | [36](36-bouncycastle-lang3-time.md) |
 
 ## Scope and what was not done
 
@@ -362,3 +364,7 @@ JGroups has a confirmed low-severity defect, reproduced without the agent and wi
 New libraries: Apache MINA 2.2.10 and commons-pool 1.6 (the 1.x line, a separate codebase from the 2.x probed in iteration 1).
 MINA has a confirmed medium-severity defect, reproduced without the agent and without async-test-lib: `TextLineEncoder` keeps one non-thread-safe `CharsetEncoder` per session and uses it in every writing thread, so concurrent `session.write` calls lose 3 to 8 of 40000 messages with no error to the caller. The probe's own count assertions passed at 600 writes; the VERDICT-tier SharedCharsetCoderDetector named the encoder anyway. commons-pool 1.6 is clean. See [35](35-mina-textline-encoder.md).
 Iterations 34 and 35 each found a library defect, after eight iterations (26 to 33) with none.
+
+## Iteration 36 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: BouncyCastle 1.87 and, as a second probe in an existing library, commons-lang3's `FastDateFormat`. Both clean, with no detector report on BouncyCastle at all, no new false-positive class and no VERDICT-tier report. See [36](36-bouncycastle-lang3-time.md).
