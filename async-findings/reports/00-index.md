@@ -416,3 +416,7 @@ New libraries: MyBatis 3.6.0 and Apache Santuario xmlsec 4.0.4, picked because a
 ## Iteration 45 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: UnboundID LDAP SDK 7.0.6 and Apache MINA SSHD 2.20.1, picked for authentication and session isolation. Both held every invariant. SSHD has a medium defect: `ClientChannel.waitFor` and `awaitUninterruptibly` drop a thread's interrupt, reproduced 5 of 5 without the agent. SSHD also exposed a FACT-tier HIGH false positive in async-test-lib, on 1.15.0 and on main: SpuriousWakeupDetector reports a guarded wait loop whose backward jump tests the deadline (issue #1725 [P2]). See [45](45-unboundid-sshd.md).
+
+## Iteration 46 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Spring Security 7.2.0 (session control and crypto) and Google Tink 1.24.0. Spring Security's `maximumSessions = 1` is bypassed by simultaneous logins (87 of 100 users over the limit in the probe, up to 6 sessions; reproduced without the agent; high severity, known upstream as spring-security #18155). Its crypto and Tink are clean. async-test-lib: `fields=true` made BCrypt about 100x slower outside a run and about 400x inside one, and the timeout reported a possible deadlock (issue #1729 [P3]). See [46](46-spring-security-tink.md).
