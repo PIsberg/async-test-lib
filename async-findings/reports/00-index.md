@@ -118,6 +118,8 @@ own report below.
 | commons-codec 1.23.0 (shared Soundex, DoubleMetaphone, Base64, BeiderMorse; Crypt, Base32, Hex) | every output equals a single-thread reference | yes, 600 bodies | none | clean | [38](38-snakeyaml-commons-codec.md) |
 | commons-math3 3.6.1 (`SynchronizedSummaryStatistics`, `SynchronizedDescriptiveStatistics`, `SynchronizedMultivariateSummaryStatistics`) | count 2400 and sum 2881200 in all three | yes, 2400 bodies | one AtomicityValidator report (PROMPT), not traced | clean | [39](39-commons-math3-commons-io.md) |
 | commons-io 2.22.0 (`CountingOutputStream`, `CountingInputStream`, io `ByteArrayOutputStream`) | byte counts and sink size exact (88800) | yes, 2400 bodies | none | clean | [39](39-commons-math3-commons-io.md) |
+| commons-compress 1.28.0 (shared compressor and archive stream factories; 6 compressors, 5 archivers) | every round trip returns the input | yes, 120 bodies (226.9 s, slow, cause not measured) | none | clean | [40](40-commons-compress-csv.md) |
+| commons-csv 1.14.1 (shared `CSVFormat` constants, print then parse) | every record round-trips | yes, 600 bodies | none | clean | [40](40-commons-compress-csv.md) |
 
 ## Scope and what was not done
 
@@ -386,3 +388,7 @@ New libraries: SnakeYAML 2.7 and commons-codec 1.23.0. Both clean, with no detec
 ## Iteration 39 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: commons-math3 3.6.1 and commons-io 2.22.0, probed on their counting classes after the JGroups counter defect. Both clean. See [39](39-commons-math3-commons-io.md).
+
+## Iteration 40 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: commons-compress 1.28.0 and commons-csv 1.14.1. Both clean. The compress probe ran at about 1.9 s per body under the agent, cause not measured. See [40](40-commons-compress-csv.md).
