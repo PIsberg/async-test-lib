@@ -412,3 +412,7 @@ New libraries: nimbus-jose-jwt 10.11 and jjwt 0.13.0, picked because a concurren
 ## Iteration 44 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: MyBatis 3.6.0 and Apache Santuario xmlsec 4.0.4, picked because a defect there would be high or critical. MyBatis has a high-impact finding on its opt-in second-level cache: a session that read before another session's write and commits after it puts the old row back, and every later session reads it. Reproduced 5 of 5 with MyBatis and H2 only; it may be known upstream. Santuario is clean. See [44](44-mybatis-xmlsec.md).
+
+## Iteration 45 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: UnboundID LDAP SDK 7.0.6 and Apache MINA SSHD 2.20.1, picked for authentication and session isolation. Both held every invariant. SSHD has a medium defect: `ClientChannel.waitFor` and `awaitUninterruptibly` drop a thread's interrupt, reproduced 5 of 5 without the agent. SSHD also exposed a FACT-tier HIGH false positive in async-test-lib, on 1.15.0 and on main: SpuriousWakeupDetector reports a guarded wait loop whose backward jump tests the deadline (issue #1725 [P2]). See [45](45-unboundid-sshd.md).
