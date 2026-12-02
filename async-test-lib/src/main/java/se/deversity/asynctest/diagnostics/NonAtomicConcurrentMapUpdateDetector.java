@@ -503,8 +503,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         State s = sites.get(site);
         if (s == null) {
             final String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            final String keyText = unnamedLabels.textOf(key);
             final String op = (operation != null) ? operation : "check-then-act";
-            s = sites.computeIfAbsent(site, k -> new State(label, String.valueOf(key), op));
+            s = sites.computeIfAbsent(site, k -> new State(label, keyText, op));
         }
         RoundState round = s.roundFor(SelfGuard.RoundThreads.roundNow());
         // Probed on the calling thread while it is still inside the compound operation; the

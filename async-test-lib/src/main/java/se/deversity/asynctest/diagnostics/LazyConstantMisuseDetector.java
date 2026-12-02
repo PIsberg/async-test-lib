@@ -95,6 +95,9 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 )
 public class LazyConstantMisuseDetector implements RoundScoped {
 
+    /** Labels for objects with no text form, numbered per kind within this detector (#1704). */
+    private final UnnamedLabels unnamedLabels = new UnnamedLabels();
+
     /** Above this many distinct threads blocked behind one in-flight computation, we warn. */
     private static final int CONVOY_THRESHOLD = 4;
 
@@ -387,9 +390,8 @@ public class LazyConstantMisuseDetector implements RoundScoped {
     }
 
 
-    private static String summarize(@Nullable Object o) {
-        if (o == null) return "null";
-        String str = String.valueOf(o);
+    private String summarize(@Nullable Object o) {
+        String str = unnamedLabels.textOf(o);
         return str.length() > 40 ? str.substring(0, 37) + "..." : str;
     }
 

@@ -198,21 +198,11 @@ public final class LambdaLostUpdateDetector implements RoundScoped {
         s.events.add(new Rmw(
                 thread.threadId(),
                 thread.getName(),
-                render(observedBefore),
-                render(written),
+                unnamedLabels.textOf(observedBefore),
+                unnamedLabels.textOf(written),
                 guard,
                 SelfGuard.heldOn(guard),
                 invocationEpoch.get()));
-    }
-
-    private static String render(Object value) {
-        if (value == null) return "null";
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException e) {
-            // A user toString() that throws must not take the detector down with it.
-            return value.getClass().getSimpleName() + "@" + System.identityHashCode(value);
-        }
     }
 
     /** Turn recording off; already-recorded events are kept. */

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An object whose `toString()` returns `null` or throws no longer breaks a detector (#1704).**
+  `NonAtomicConcurrentMapUpdateDetector` was skipped for the whole run on such a map key (seen on
+  Apache Derby) while the test passed. `ConcurrentMapComputeRecursionDetector`,
+  `LazyCollectionMisuseDetector`, `LazyConstantMisuseDetector` and
+  `CompletableFutureCompletionRaceDetector` failed on such objects too, the first three inside the
+  caller's own code. The report now names the object by its class.
+
 ### Tests
 
 - **Three confirmed third-party defects are pinned in the corpus eval (#1707).** JGroups'

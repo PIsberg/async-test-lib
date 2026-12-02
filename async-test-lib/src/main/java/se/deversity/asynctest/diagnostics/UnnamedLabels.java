@@ -74,6 +74,27 @@ final class UnnamedLabels {
                 : labels.computeIfAbsent(new IdentityKey.Weak(key.referent(), null), k -> next(kind));
     }
 
+    /**
+     * {@return what a report prints for a user's object, never {@code null}}
+     *
+     * <p>A user's {@code toString()} may return {@code null} or throw. Either one used to reach the
+     * report, where it skipped the whole detector, or the recording thread, where it threw out of
+     * the code under test (#1704). Such an object gets a label from
+     * {@link #of(Object, String)}, stable from run to run.
+     *
+     * @param object the user's object, or {@code null}
+     */
+    String textOf(@Nullable Object object) {
+        if (object == null) return "null";
+        String text;
+        try {
+            text = object.toString();
+        } catch (RuntimeException noTextForm) {
+            text = null;
+        }
+        return text != null ? text : of(object, object.getClass().getSimpleName());
+    }
+
     private ConcurrentMap<String, AtomicInteger> counters() {
         ConcurrentMap<String, AtomicInteger> map = counters;
         if (map == null) {
