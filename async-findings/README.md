@@ -13,7 +13,7 @@ detectors. The issues it filed (#1576 onwards) cite these reports.
 ## Running a probe
 
 Each probe depends on the published async-test-lib and async-test-agent at the version its
-`pom.xml` names (1.14.4 for most, 1.15.0 for `druid`, `datasketches`, `datasketches-plain`, `grpc` and `controls-1150`; `datasketches-plain` is plain JUnit with no agent and no `@AsyncTest`; also 1.15.0: `lang3`, `caffeine` and `guava`), attaches the agent with `-javaagent`, and runs in license mock
+`pom.xml` names (1.14.4 for most, 1.15.0 for `druid`, `datasketches`, `datasketches-plain`, `grpc` and `controls-1150`; `datasketches-plain` is plain JUnit with no agent and no `@AsyncTest`; also 1.15.0: `lang3`, `caffeine`, `guava`, `hikaricp` and `jackson`), attaches the agent with `-javaagent`, and runs in license mock
 mode:
 
 ```bash

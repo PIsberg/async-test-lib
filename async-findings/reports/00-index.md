@@ -94,6 +94,8 @@ own report below.
 | Apache Commons Lang3 3.22.0 `concurrent` (Lazy/AtomicSafe/Background initializers, Memoizer, TimedSemaphore, two circuit breakers) | init runs once; exactly 50 permits per period; breakers open at 599 < 600, never at 1,000,000 | yes, 600 bodies each | none | clean | [26](26-lang3-concurrent-caffeine.md) |
 | Caffeine 3.3.1 (loader once per key; `maximumSize(64)`; `merge`/`compute` counters; `invalidate` racing `get`) | one load; size <= 64 and inserted = resident + removed; no lost increment; no cross-key value | yes, 1200 to 1800 bodies | AtomicNonAtomicUpdateDetector (PROMPT, HIGH) on `BaseMpscLinkedArrayQueueConsumerFields.consumerIndex`, single-consumer queue hand-off, not verified | clean | [26](26-lang3-concurrent-caffeine.md) |
 | Guava 33.8.0-jre (`AtomicLongMap`, `ConcurrentHashMultiset`, `Striped`, `Cache` loader and bounded churn, `SettableFuture`, weak `Interner`, `Futures.transform` callbacks) | exact counters; one lock per key; one load; set-once; bounded size and inserted = resident + removed; callbacks exactly once | yes, 1200 bodies each | none | clean | [27](27-guava-concurrent.md) |
+| HikariCP 7.1.0 over H2 (pool of 4, `softEvictConnections()` every 25th body) | no double lease; <= 4 leased; every query right; active count back to 0 | yes, 1200 borrows | AtomicityValidator (PROMPT) on `PoolEntry.connection` (pool hand-off, not verified) | clean | [28](28-hikaricp-jackson.md) |
+| Jackson databind 2.23.0 (one shared `ObjectMapper`, first-use of records, polymorphic types and beans from 6 threads) | no exception; every round trip equal | yes, 600 round trips | NonAtomicConcurrentMapUpdateDetector (PROMPT, HIGH) on `InternCache`: accurate, documented soft bound (source quoted); AtomicityValidator on `SerializedString._quotedChars` and three `HashMap` reports, not verified | clean | [28](28-hikaricp-jackson.md) |
 
 ## Scope and what was not done
 
@@ -307,3 +309,8 @@ My first Lang3 breaker probe failed, and the defect was in my test: it assumed t
 ## Iteration 27 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Guava 33.8.0-jre, the latest release in Maven Central metadata. Clean on all eight invariants probed, with no detector signal at all and no new false-positive class. Stacked on iteration 26 (PR #1687). See [27](27-guava-concurrent.md).
+
+## Iteration 28 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: HikariCP 7.1.0 and Jackson databind 2.23.0, each the latest release in Maven Central metadata. Both are correct on every invariant probed. The one detector report that stands out is accurate: NonAtomicConcurrentMapUpdateDetector on Jackson's `InternCache` describes exactly what the code does, and the source says the bound is deliberately soft. See [28](28-hikaricp-jackson.md).
+Four iterations in a row (25 to 28) now have one library defect between them (DataSketches, iteration 25). Stacked on iteration 27 (#1688), which sits on 26 (#1687).
