@@ -169,6 +169,46 @@ class BaselineTest {
                 "a version-2 file keeps the fingerprint it was recorded with");
     }
 
+    @Test
+    @org.junit.jupiter.api.DisplayName("#1580: a version-3 fingerprint drops repeat counts and numbers the JVM hands out in load order")
+    void aVersionThreeFingerprintIgnoresNumbersThatChangeBetweenRuns() throws Exception {
+        Path v3 = tempDir.resolve("v3.txt");
+        Files.writeString(v3, "# format-version: 3" + System.lineSeparator(), StandardCharsets.UTF_8);
+        Baseline baseline = Baseline.load(v3);
+        for (String[] pair : new String[][] {
+                {"blocked in get() (x3)", "blocked in get() (x14)"},
+                {"$Proxy12.total raced", "$Proxy7.total raced"},
+                {"jdk.proxy2.$Proxy12 raced", "jdk.proxy3.$Proxy9 raced"},
+                {"Cart$$Lambda$14 raced", "Cart$$Lambda$231 raced"}}) {
+            assertEquals(baseline.fingerprintOf(pair[0]), baseline.fingerprintOf(pair[1]),
+                    "the same finding must read the same on every run");
+        }
+        assertFalse(baseline.fingerprintOf("Cart$1.total").equals(baseline.fingerprintOf("Cart$2.total")),
+                "javac numbers anonymous classes in source order, so that digit names the class");
+        assertFalse(baseline.fingerprintOf("field (x1Scale)").equals(baseline.fingerprintOf("field (x2Scale)")),
+                "only a whole (xN) is a repeat count");
+    }
+
+    /** Update mode decides the version once, when there is no entry yet to keep the meaning of. */
+    @Test
+    void aFileWithEntriesAndNoMarkerStaysInTheOldShapeAndAnEmptyOneDoesNot() throws Exception {
+        Path legacy = tempDir.resolve("legacy.txt");
+        Files.writeString(legacy, "com.example.FooTest#bar | RaceConditionDetector" + System.lineSeparator(),
+                StandardCharsets.UTF_8);
+        System.setProperty(Baseline.PATH_PROPERTY, legacy.toString());
+        Baseline.record("com.example.FooTest#other", List.of("RaceConditionDetector"));
+        assertTrue(Files.readAllLines(legacy, StandardCharsets.UTF_8).contains("# format-version: 2"),
+                "its fingerprints are the old shape, so the file must not be marked as the new one");
+        assertEquals("slot#", Baseline.load(legacy).fingerprintOf("slot1"));
+
+        Path empty = tempDir.resolve("empty.txt");
+        Files.writeString(empty, "# accepted findings" + System.lineSeparator(), StandardCharsets.UTF_8);
+        System.setProperty(Baseline.PATH_PROPERTY, empty.toString());
+        assertEquals("slot1", Baseline.load(empty).fingerprintOf("slot1"));
+        Baseline.record("com.example.FooTest#bar", List.of("RaceConditionDetector"));
+        assertTrue(Files.readAllLines(empty, StandardCharsets.UTF_8).contains("# format-version: 3"));
+    }
+
     // ---- Integration: baseline suppresses the failOn gate ----
 
     /**
@@ -179,7 +219,6 @@ class BaselineTest {
     @Test
     void aVersionThreeEntryForSlot1DoesNotAcceptSlot2() throws Exception {
         Path file = tempDir.resolve("v3-baseline.txt");
-        Files.writeString(file, "# format-version: 3" + System.lineSeparator(), StandardCharsets.UTF_8);
         System.setProperty(Baseline.PATH_PROPERTY, file.toString());
         try {
             SlotFixture.fields = new String[] {"slot1"};
@@ -187,7 +226,7 @@ class BaselineTest {
             runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
             System.clearProperty(Baseline.UPDATE_PROPERTY);
             assertTrue(Files.readAllLines(file, StandardCharsets.UTF_8).contains("# format-version: 3"),
-                    "recording into a version-3 file keeps it version 3");
+                    "a new file is written in version 3");
 
             runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
 
@@ -199,14 +238,14 @@ class BaselineTest {
     }
 
     /**
-     * #1580, the other direction: a version-2 file, which this release still writes, keeps meaning
-     * what it meant, so upgrading cannot turn a green build red. Its entry for {@code slot1} still
-     * accepts {@code slot2} until the writer moves to version 3 (expand-contract,
-     * docs/SUPPORT_POLICY.md).
+     * #1580, the other direction: a version-2 file keeps meaning what it meant, so upgrading cannot
+     * turn a green build red. Its entry for {@code slot1} still accepts {@code slot2}, and recording
+     * into it keeps it version 2 (expand-contract, docs/SUPPORT_POLICY.md).
      */
     @Test
     void aVersionTwoFileKeepsItsMeaning() throws Exception {
         Path file = tempDir.resolve("v2-baseline.txt");
+        Files.writeString(file, "# format-version: 2" + System.lineSeparator(), StandardCharsets.UTF_8);
         System.setProperty(Baseline.PATH_PROPERTY, file.toString());
         try {
             SlotFixture.fields = new String[] {"slot1"};
@@ -214,7 +253,7 @@ class BaselineTest {
             runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
             System.clearProperty(Baseline.UPDATE_PROPERTY);
             assertTrue(Files.readAllLines(file, StandardCharsets.UTF_8).contains("# format-version: 2"),
-                    "this release still writes version 2");
+                    "recording into a version-2 file keeps it version 2");
 
             SlotFixture.fields = new String[] {"slot1", "slot2"};
             runFixture(SlotFixture.class).assertStatistics(s -> s.succeeded(1).failed(0));
