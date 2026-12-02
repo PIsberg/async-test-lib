@@ -106,6 +106,8 @@ own report below.
 | protobuf-java 4.36.2 (one shared re-parsed `Struct`; size, hash, bytes and round trip read first-time from 6 threads) | every value equals the reference; no exception | yes, 600 bodies | none | clean | [32](32-mockito-protobuf.md) |
 | Apache Camel 4.23.0 (one started context; direct request/reply, splitter, choice, seda hand-off from 6 threads) | every reply right; all 600 seda messages delivered; 1800 split items processed | yes, 600 bodies | AtomicityValidator (PROMPT) on one-slot caches in `FilterProcessor`, `ChoiceProcessor`, `DefaultProducerCache`, `DirectProducer`; not verified | clean | [33](33-camel-jooq.md) |
 | jOOQ 3.21.10 (shared `Settings`, per-body `DSLContext` over H2; insert, select, inlined SQL rendering) | own row returned; rendering equals a single-threaded reference | yes, 600 bodies | AtomicityValidator (PROMPT) on `AbstractTable.tableschema`; three `RegularEnumSet` reports; not verified | clean | [33](33-camel-jooq.md) |
+| **JGroups 5.5.8.Final (two in-JVM channels on `SHARED_LOOPBACK`; 6 threads multicast through one)** | every message delivered once; counters exact | delivery yes (300 of 300, no duplicate); **`NAKACK2.num_messages_sent`: no, a plain `int` incremented with `++` by every sender, 1.6 to 2.8 percent of 40000 sends lost in 3 of 3 agent-free runs** | AtomicityValidator (PROMPT) named the field: true positive | **confirmed defect, low (a statistic; draft issue not filed)** | [34](34-jgroups-httpclient4.md) |
+| Apache HttpClient 4.5.14 (legacy `PoolingHttpClientConnectionManager`, max 4, local JDK server) | own body per caller; <= 4 leased; 0 leased and 0 pending at the end | yes, 360 requests | AtomicityValidator (PROMPT) on `pool.PoolEntry.state` (pool hand-off, not verified) | clean | [34](34-jgroups-httpclient4.md) |
 
 ## Scope and what was not done
 
@@ -347,3 +349,8 @@ That is eight iterations (25 to 32) with one library defect between them (DataSk
 ## Iteration 33 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Apache Camel 4.23.0 and jOOQ 3.21.10. Both clean: every message delivered, every reply and rendered SQL exact. No new false-positive class and no VERDICT-tier report. Both first runs failed on mistakes in my probes (a Camel simple-language operator that does not exist, an unquoted H2 table name), which the report records. See [33](33-camel-jooq.md).
+
+## Iteration 34 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: JGroups 5.5.8.Final and Apache HttpClient 4.5.14 (the legacy line, 4.x pool code separate from 5.x).
+JGroups has a confirmed low-severity defect, reproduced without the agent and without async-test-lib: `NAKACK2.num_messages_sent` is a plain `int` incremented by every sending thread, and it undercounts by 1.6 to 2.8 percent of 40000 sends in 3 of 3 runs. Message delivery itself is exact. The AtomicityValidator named the field, so this is a true positive from the library under test. HttpClient 4.5.14 is clean. See [34](34-jgroups-httpclient4.md).
