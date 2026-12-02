@@ -114,6 +114,8 @@ own report below.
 | commons-lang3 3.22.0 `FastDateFormat` (format, parse, shared instance cache, 4 patterns, 2 zones) | format-parse-format round trip stable; cached instance identical | yes, 600 bodies | one SharedCollectionDetector report (PROMPT), not traced | clean | [36](36-bouncycastle-lang3-time.md) |
 | ICU4J 79.1 (8 locales: number format, collation, plural MessageFormat, transliteration, NFC) | every result equals a single-thread reference | yes, 360 bodies | one AtomicityValidator report (PROMPT), not traced | clean | [37](37-icu4j-commons-text.md) |
 | commons-text 1.15.0 (shared `StringSubstitutor`, interpolator, Levenshtein, Jaro-Winkler, FuzzyScore, `escapeHtml4`) | every result equals a single-thread reference | yes, 600 bodies | one SharedCollectionDetector report (PROMPT), not traced | clean | [37](37-icu4j-commons-text.md) |
+| SnakeYAML 2.7 (one `Yaml` per body over shared static resolver and tag state; load and dump) | load and dump equal a single-thread reference | yes, 600 bodies | none | clean | [38](38-snakeyaml-commons-codec.md) |
+| commons-codec 1.23.0 (shared Soundex, DoubleMetaphone, Base64, BeiderMorse; Crypt, Base32, Hex) | every output equals a single-thread reference | yes, 600 bodies | none | clean | [38](38-snakeyaml-commons-codec.md) |
 
 ## Scope and what was not done
 
@@ -374,3 +376,7 @@ New libraries: BouncyCastle 1.87 and, as a second probe in an existing library, 
 ## Iteration 37 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: ICU4J 79.1 and commons-text 1.15.0. Both clean, with one PROMPT-tier report each and no VERDICT-tier report. See [37](37-icu4j-commons-text.md).
+
+## Iteration 38 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: SnakeYAML 2.7 and commons-codec 1.23.0. Both clean, with no detector report of any tier. See [38](38-snakeyaml-commons-codec.md).
