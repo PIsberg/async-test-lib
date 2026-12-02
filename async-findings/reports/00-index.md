@@ -408,3 +408,7 @@ New libraries: commons-collections4 4.6.0 and commons-rng 1.7. Both clean, no de
 ## Iteration 43 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: nimbus-jose-jwt 10.11 and jjwt 0.13.0, picked because a concurrency defect there would be high or critical. Shared signing, verification and encryption were clean on both, with no detector report. nimbus-jose-jwt's caching JWKSource can miss a just-published key once when another refresh is in flight (low severity, fails closed, reproduced without the agent and without async-test-lib, possibly intended). See [43](43-nimbus-jose-jwt-jjwt.md).
+
+## Iteration 44 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: MyBatis 3.6.0 and Apache Santuario xmlsec 4.0.4, picked because a defect there would be high or critical. MyBatis has a high-impact finding on its opt-in second-level cache: a session that read before another session's write and commits after it puts the old row back, and every later session reads it. Reproduced 5 of 5 with MyBatis and H2 only; it may be known upstream. Santuario is clean. See [44](44-mybatis-xmlsec.md).
