@@ -2881,6 +2881,37 @@ final class CollectionAccessWeaver {
         /** The opcode of each conditional jump, keyed by its position (#1605). */
         private final Map<Integer, Integer> conditionalJumpOpcodes = new HashMap<>();
 
+        /** A jump: the position it was visited at and one label it may go to (#1725). */
+        private record Edge(int from, Label to) { }
+
+        /** Every jump so far, a switch once per label (#1725). */
+        private final List<Edge> edges = new ArrayList<>();
+
+        /** The labels exception handlers start at (#1725). */
+        private final Set<Label> handlers = new HashSet<>();
+
+        /** {@link #position} at each {@code MONITORENTER}, and each call that by its name takes a lock (#1725). */
+        private final List<Integer> monitorEntersAt = new ArrayList<>();
+
+        /** The positions of labels that only a jump reaches: the code in front of them leaves (#1725). */
+        private final Set<Integer> labelsAfterALeave = new HashSet<>();
+
+        /** Whether the latest instruction was a return, a throw or a {@code goto}. */
+        private boolean justLeft;
+
+        /**
+         * What the latest instructions left on the stack, when that is a field or the result of a
+         * call without arguments, spelled so that two reads of the same thing are equal; {@code null}
+         * after anything else. Only kept where loops are judged (#1725).
+         */
+        private @org.jspecify.annotations.Nullable String justRead;
+
+        /** What each conditional jump tested, keyed by its position, where {@link #justRead} knew. */
+        private final Map<Integer, String> conditionalJumpReads = new HashMap<>();
+
+        /** How often each local was stored to, so a read through a changed local is another read. */
+        private final Map<Integer, Integer> storesByLocal = new HashMap<>();
+
         /** The positions labels were visited at (#1605). */
         private final Set<Integer> labelPositions = new HashSet<>();
 
@@ -3033,6 +3064,13 @@ final class CollectionAccessWeaver {
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            String receiver = nextInstruction();
+            if (name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("acquire")) {
+                monitorEntersAt.add(position);
+            }
+            if (receiver != null && descriptor.startsWith("()") && !descriptor.endsWith("V")) {
+                justRead = receiver + "." + name + descriptor;
+            }
             // A poll whose result the call site dereferences untested is the act of a
             // check-then-act, and takes the hook's Unchecked twin (#1278). Every poll() is counted,
             // substituted or not, as QueuePollAnalysis counts them.
@@ -3169,8 +3207,12 @@ final class CollectionAccessWeaver {
         public void visitInsn(int opcode) {
             Target discarded = justSubstituted;
             justSubstituted = null;
+            nextInstruction();
             if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
                 exitsAt.add(position);
+                justLeft = true;
+            } else if (opcode == Opcodes.MONITORENTER) {
+                monitorEntersAt.add(position);
             }
             if (opcode == Opcodes.POP && discarded != null && discarded.hasDiscardVariant()) {
                 // The instruction after a substituted offer is a POP exactly when the caller
@@ -3246,12 +3288,19 @@ final class CollectionAccessWeaver {
         @Override
         public void visitIntInsn(int opcode, int operand) {
             justSubstituted = null;
+            nextInstruction();
             super.visitIntInsn(opcode, operand);
         }
 
         @Override
         public void visitVarInsn(int opcode, int varIndex) {
             justSubstituted = null;
+            nextInstruction();
+            if (opcode == Opcodes.ALOAD && loopHookTarget != null) {
+                justRead = "v" + varIndex + "#" + storesByLocal.getOrDefault(varIndex, 0);
+            } else if (opcode >= Opcodes.ISTORE && opcode <= Opcodes.ASTORE) {
+                storesByLocal.merge(varIndex, 1, Integer::sum);
+            }
             if (varIndex == 0 && opcode >= Opcodes.ISTORE && opcode <= Opcodes.ASTORE) {
                 thisIsLoadable = false;
             }
@@ -3261,18 +3310,26 @@ final class CollectionAccessWeaver {
         @Override
         public void visitTypeInsn(int opcode, String type) {
             justSubstituted = null;
+            nextInstruction();
             super.visitTypeInsn(opcode, type);
         }
 
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
             justSubstituted = null;
+            String receiver = nextInstruction();
+            if (opcode == Opcodes.GETSTATIC && loopHookTarget != null) {
+                justRead = owner + "." + name;
+            } else if (opcode == Opcodes.GETFIELD && receiver != null) {
+                justRead = receiver + "." + owner + "." + name;
+            }
             super.visitFieldInsn(opcode, owner, name, descriptor);
         }
 
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrapMethodHandle, Object... bootstrapMethodArguments) {
             justSubstituted = null;
+            nextInstruction();
             Target target = methodReferenceTarget(bootstrapMethodHandle, bootstrapMethodArguments);
             if (target == null) {
                 super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
@@ -3500,6 +3557,132 @@ final class CollectionAccessWeaver {
             return !labelsVisitedAt.containsKey(target) && guard == inverse(backEdgeOpcode);
         }
 
+        /**
+         * {@return whether the loop reads one predicate before its first wait and again after each
+         * wait, whichever test closes it} (#1725)
+         *
+         * <p>{@code if (done) return; for (;;) { wait(t); if (done) return; if (late) return; }} closes
+         * with the deadline test, so the back-edge says nothing about {@code done}. Apache MINA
+         * SSHD's {@code DefaultSshFuture.await0} is this shape. Unlike {@link #guardsItsEntry}, the
+         * two tests must read the same field or call, not only use the same opcode. Anything that
+         * could reach the wait past either test, or give up the monitor in between, is refused.
+         *
+         * @param headAt the position the back-edge target was visited at
+         */
+        private boolean readsItsPredicateAroundTheWait(int headAt) {
+            for (int waitAt : trackedPositions) {
+                if (waitAt > headAt && waitAt != loopTrackedAt) {
+                    return false; // two waits: the tests would have to cover each
+                }
+            }
+            for (int testAt : conditionalJumpReads.keySet()) {
+                String predicate = testAt > loopTrackedAt ? staysWhile(testAt) : null;
+                if (predicate != null && everyWakeupReaches(testAt)) {
+                    for (int guardAt : conditionalJumpReads.keySet()) {
+                        if (guardAt < headAt && predicate.equals(staysWhile(guardAt))
+                                && everyEntryPasses(guardAt, headAt)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /**
+         * {@return what must hold for a test not to leave, as its opcode and what it reads, or
+         * {@code null} when neither way out of it leaves} A test leaves by jumping past this point,
+         * or by falling into code that only leaves.
+         */
+        private @org.jspecify.annotations.Nullable String staysWhile(int testAt) {
+            String tested = conditionalJumpReads.get(testAt);
+            Label target = conditionalJumpTargets.get(testAt);
+            Integer opcode = conditionalJumpOpcodes.get(testAt);
+            if (tested == null || target == null || opcode == null) {
+                return null;
+            }
+            Integer landsAt = labelsVisitedAt.get(target);
+            if (landsAt == null) {
+                return inverse(opcode) + tested;
+            }
+            boolean fallsIntoALeave = landsAt > testAt && labelsAfterALeave.contains(landsAt)
+                    && everyJumpStaysWithin(testAt, testAt, landsAt - 1);
+            return fallsIntoALeave ? opcode + tested : null;
+        }
+
+        /**
+         * {@return whether every jump made after {@code from} and up to {@code to} lands after
+         * {@code floor} and up to {@code to}, or past this point}
+         */
+        private boolean everyJumpStaysWithin(int from, int floor, int to) {
+            for (Edge edge : edges) {
+                Integer landsAt = labelsVisitedAt.get(edge.to());
+                if (edge.from() > from && edge.from() <= to && landsAt != null
+                        && (landsAt <= floor || landsAt > to)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** {@return whether a thread back from the wait cannot go round again without the test at {@code testAt}} */
+        private boolean everyWakeupReaches(int testAt) {
+            return everyJumpStaysWithin(loopTrackedAt, loopTrackedAt, testAt - 1)
+                    && !handlerStartsBetween(testAt, position);
+        }
+
+        /** {@return whether the loop is entered only past the test at {@code guardAt}, with the monitor kept since} */
+        private boolean everyEntryPasses(int guardAt, int headAt) {
+            if (handlerStartsBetween(guardAt, headAt)) {
+                return false;
+            }
+            for (Edge edge : edges) {
+                Integer at = labelsVisitedAt.get(edge.to());
+                if (edge.from() < guardAt && at != null && at > guardAt && at <= headAt) {
+                    return false;
+                }
+            }
+            for (int enterAt : monitorEntersAt) {
+                if (enterAt > guardAt) {
+                    return false;
+                }
+            }
+            for (int waitAt : trackedPositions) {
+                if (waitAt > guardAt && waitAt < headAt) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean handlerStartsBetween(int from, int to) {
+            for (Label handler : handlers) {
+                Integer at = labelsVisitedAt.get(handler);
+                if (at != null && at > from && at <= to) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Records where a switch may go: it always leaves the line. */
+        private void switchInstruction(Label dflt, Label... labels) {
+            nextInstruction();
+            justLeft = true;
+            edges.add(new Edge(position, dflt));
+            for (Label label : labels) {
+                edges.add(new Edge(position, label));
+            }
+        }
+
+        /** Every instruction ends what the one before it left behind. {@return what was just read} */
+        private @org.jspecify.annotations.Nullable String nextInstruction() {
+            String read = justRead;
+            justRead = null;
+            justLeft = false;
+            return read;
+        }
+
         /** {@return the conditional jump that tests the opposite condition} */
         private static int inverse(int opcode) {
             if (opcode == Opcodes.IFNULL) {
@@ -3516,6 +3699,7 @@ final class CollectionAccessWeaver {
         public void visitJumpInsn(int opcode, Label label) {
             Target tested = justSubstituted;
             justSubstituted = null;
+            String read = nextInstruction();
             if (tested != null && tested.hasTestedVariant() && opcode == Opcodes.IFNE) {
                 // An IFNE right after the call jumps away on true, so the code it falls into runs
                 // only on false: the caller wrote code for that case, which is it handling the
@@ -3561,10 +3745,12 @@ final class CollectionAccessWeaver {
                 boolean marks = visitedAt != null && visitedAt < loopTrackedAt
                         && (opcode == Opcodes.GOTO
                                 ? hasConditionalJumpBetween(visitedAt, loopTrackedAt)
+                                        || readsItsPredicateAroundTheWait(visitedAt)
                                 : isConditionalJump(opcode)
                                         && (hasExitTestBetween(visitedAt, loopTrackedAt)
                                                 || closesRotatedLoop(visitedAt)
-                                                || guardsItsEntry(visitedAt, opcode)));
+                                                || guardsItsEntry(visitedAt, opcode)
+                                                || readsItsPredicateAroundTheWait(visitedAt)));
                 if (marks) {
                     super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
                             tracked.loopBackEdgeHookName(), "()V", false);
@@ -3584,9 +3770,16 @@ final class CollectionAccessWeaver {
                 conditionalJumpsAt.add(position);
                 conditionalJumpTargets.put(position, label);
                 conditionalJumpOpcodes.put(position, opcode);
+                boolean oneOperand = opcode <= Opcodes.IFLE || opcode >= Opcodes.IFNULL;
+                if (oneOperand && read != null && read.indexOf('.') >= 0) { // a bare local is no shared state
+                    conditionalJumpReads.put(position, read);
+                }
+                edges.add(new Edge(position, label));
                 position++;
             } else if (opcode == Opcodes.GOTO) {
                 unconditionalJumpsAt.put(position, label);
+                edges.add(new Edge(position, label));
+                justLeft = true;
                 position++;
             }
             super.visitJumpInsn(opcode, label);
@@ -3595,6 +3788,10 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLabel(Label label) {
             justSubstituted = null;
+            justRead = null;
+            if (justLeft) {
+                labelsAfterALeave.add(position);
+            }
             labelPositions.add(position);
             labelsVisitedAt.put(label, position);
             position++;
@@ -3604,12 +3801,15 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLdcInsn(Object value) {
             justSubstituted = null;
+            nextInstruction();
             super.visitLdcInsn(value);
         }
 
         @Override
         public void visitIincInsn(int varIndex, int increment) {
             justSubstituted = null;
+            nextInstruction();
+            storesByLocal.merge(varIndex, 1, Integer::sum);
             if (varIndex == 0) {
                 thisIsLoadable = false;
             }
@@ -3619,6 +3819,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
             justSubstituted = null;
+            switchInstruction(dflt, labels);
             conditionalJumpsAt.add(position);
             position++;
             super.visitTableSwitchInsn(min, max, dflt, labels);
@@ -3627,6 +3828,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
             justSubstituted = null;
+            switchInstruction(dflt, labels);
             conditionalJumpsAt.add(position);
             position++;
             super.visitLookupSwitchInsn(dflt, keys, labels);
@@ -3635,6 +3837,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitMultiANewArrayInsn(String descriptor, int numDimensions) {
             justSubstituted = null;
+            nextInstruction();
             super.visitMultiANewArrayInsn(descriptor, numDimensions);
         }
 
@@ -3647,6 +3850,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
             justSubstituted = null;
+            handlers.add(handler);
             super.visitTryCatchBlock(start, end, handler, type);
         }
 

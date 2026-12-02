@@ -527,6 +527,14 @@ jumps past the whole loop on the opposite condition. The opcodes stand in for th
 `if` that falls into the loop either way, and a guard on another condition, still leave the wait
 reported.
 
+A guarded loop may also be closed by a different test (#1725):
+`if (done) return; for (;;) { wait(t); if (done) return; if (late()) return; }`, which is Apache MINA
+SSHD's `DefaultSshFuture.await0`. The deadline closes that loop, so its back-edge says nothing about
+`done`. The weaver marks it when a test in front of the loop and a test after the wait read the same
+field or argument-less call and leave on the same answer. It refuses the mark when a thread can reach
+the wait past either test, when the loop holds two waits, or when a lock is taken after the guard.
+A call counts as taking a lock when its name starts with `lock`, `tryLock` or `acquire`.
+
 Two ways out of a correct loop never reach its back-edge, and neither is reported (#1501). A
 `wait` or `await` that ends in `InterruptedException` was cancelled, not woken, so it is dropped
 unjudged. And a timed `Condition.await(time, unit)` or `awaitUntil(deadline)` whose `false` the
