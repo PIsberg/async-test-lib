@@ -93,6 +93,7 @@ own report below.
 | gRPC-java 1.86.0 (in-process channel, blocking unary calls; also with `enterIdle()` racing the calls) | each caller gets its own reply; server handled = client sent; channel and server terminate | yes, 600 calls each | **SharedCollectionDetector (PROMPT): `ClientCalls$ThreadlessExecutor` (a `ConcurrentLinkedQueue` subclass) reported as a data-corruption risk: FP, reproduced by E30 vs E31 (#1685)**; AtomicityValidator on `Rescheduler` and `DelayedClientCall` fields, not investigated | clean; detector FP confirmed | [25](25-datasketches-compact-grpc-druid.md) |
 | Apache Commons Lang3 3.22.0 `concurrent` (Lazy/AtomicSafe/Background initializers, Memoizer, TimedSemaphore, two circuit breakers) | init runs once; exactly 50 permits per period; breakers open at 599 < 600, never at 1,000,000 | yes, 600 bodies each | none | clean | [26](26-lang3-concurrent-caffeine.md) |
 | Caffeine 3.3.1 (loader once per key; `maximumSize(64)`; `merge`/`compute` counters; `invalidate` racing `get`) | one load; size <= 64 and inserted = resident + removed; no lost increment; no cross-key value | yes, 1200 to 1800 bodies | AtomicNonAtomicUpdateDetector (PROMPT, HIGH) on `BaseMpscLinkedArrayQueueConsumerFields.consumerIndex`, single-consumer queue hand-off, not verified | clean | [26](26-lang3-concurrent-caffeine.md) |
+| Guava 33.8.0-jre (`AtomicLongMap`, `ConcurrentHashMultiset`, `Striped`, `Cache` loader and bounded churn, `SettableFuture`, weak `Interner`, `Futures.transform` callbacks) | exact counters; one lock per key; one load; set-once; bounded size and inserted = resident + removed; callbacks exactly once | yes, 1200 bodies each | none | clean | [27](27-guava-concurrent.md) |
 
 ## Scope and what was not done
 
@@ -302,3 +303,7 @@ Druid is clean. gRPC is clean and gives a ninth async-test-lib false-positive cl
 
 New libraries: Apache Commons Lang3 3.22.0 (its hand-written `concurrent` package) and Caffeine 3.3.1, both the latest release in Maven Central metadata. Both are clean on every invariant probed, and neither gave a new async-test-lib false-positive class.
 My first Lang3 breaker probe failed, and the defect was in my test: it assumed the order of a test-side counter was the order the breaker counted in. The corrected probe asserts only things that hold under any interleaving. Caffeine produced one HIGH PROMPT signal on its single-consumer queue index that I read but did not reproduce. See [26](26-lang3-concurrent-caffeine.md).
+
+## Iteration 27 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Guava 33.8.0-jre, the latest release in Maven Central metadata. Clean on all eight invariants probed, with no detector signal at all and no new false-positive class. Stacked on iteration 26 (PR #1687). See [27](27-guava-concurrent.md).
