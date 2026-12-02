@@ -102,6 +102,8 @@ own report below.
 | jsoup 1.24.1 (shared `Cleaner` and `Safelist`, parse) | every cleaned output byte-exact; no exception | yes, 600 bodies | two SharedCollectionDetector `HashMap` reports, not traced; control E34 (setup-filled map) is silent | clean | [30](30-httpclient5-jsoup.md) |
 | Groovy 6.0.1 (shared `GroovyShell`, parse and run scripts, closures and `String` methods through the metaclass registry) | every result exact; no exception | yes, 300 bodies | AtomicityValidator on vendored ANTLR `ATNConfig` fields and `LockableObject.owner`; four collection reports; all PROMPT, not traced | clean | [31](31-groovy-avro.md) |
 | Apache Avro 1.12.2 (shared `Schema`, `GenericDatumWriter` and `GenericDatumReader`, binary round trips) | every round trip exact; schema text parses back equal | yes, 600 bodies | **NonAtomicConcurrentMapUpdateDetector (VERDICT): `FastReaderBuilder` readerCache, accurate and benign (value is locked before use); reproduced by E38/E39; idea #1693 ([P4])** | clean | [31](31-groovy-avro.md) |
+| Mockito 5.25.0 (one shared mock, stubbed before the run; every call recorded and verified) | every answer right; `verify(times(600))` on all three methods; 600 distinct captured arguments | yes, 600 bodies | AtomicityValidator (PROMPT) on `InvocationContainerImpl.invocationForStubbing` (the field that attaches a following `when`; documented limitation, not verified) | clean | [32](32-mockito-protobuf.md) |
+| protobuf-java 4.36.2 (one shared re-parsed `Struct`; size, hash, bytes and round trip read first-time from 6 threads) | every value equals the reference; no exception | yes, 600 bodies | none | clean | [32](32-mockito-protobuf.md) |
 
 ## Scope and what was not done
 
@@ -334,3 +336,8 @@ New libraries: Apache HttpClient 5.6.5 (the newest non-beta; Central's `release`
 
 New libraries: Groovy 6.0.1 and Apache Avro 1.12.2. Both are correct on every invariant probed.
 Avro drew a VERDICT-tier report on a library that is right: a get-then-put on the `FastReaderBuilder` cache. I read it to the end. It is accurate, and benign because each racer locks the `RecordReader` it holds before using it. Controls E35 to E37 show thread-confined maps are handled, and E38 and E39 show a fresh-object miss-fill is a VERDICT by design (#1634 demotes only equal values). Filed as an unmeasured idea, #1693 ([P4]). See [31](31-groovy-avro.md).
+
+## Iteration 32 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Mockito 5.25.0 and protobuf-java 4.36.2. Both clean, with no new false-positive class and no VERDICT-tier report. Mockito recorded and verified 600 concurrent calls exactly; protobuf's lazily memoised size and hash agreed with a reference on every read. See [32](32-mockito-protobuf.md).
+That is eight iterations (25 to 32) with one library defect between them (DataSketches, iteration 25); the well-known libraries with a lazily built shared cache are now mostly covered.
