@@ -122,6 +122,8 @@ own report below.
 | commons-csv 1.14.1 (shared `CSVFormat` constants, print then parse) | every record round-trips | yes, 600 bodies | none | clean | [40](40-commons-compress-csv.md) |
 | SQLite JDBC 3.54.1.0 (own connection per body on one WAL file, plus one shared connection used one statement at a time) | 180 rows in each table, reads correct | yes, 180 bodies | none | clean | [41](41-sqlite-derby.md) |
 | Apache Derby 10.17.1.0 (in-memory, one connection per body, identity column) | 180 rows, 180 distinct ids, reads correct | yes, 180 bodies | **LockLeakDetector (VERDICT): 5 ReentrantLocks held by finished workers, lock not identified, an agent-free run of the workload shows no hang (unresolved)**; NonAtomicConcurrentMapUpdateDetector skipped by an NPE (a null `toString()` key, **#1704**) | data intact; **async-test-lib defect #1704 [P3]**; VERDICT lead unresolved | [41](41-sqlite-derby.md) |
+| commons-collections4 4.6.0 (`StaticBucketMap`, synchronized `LazyMap` factory, synchronized `CircularFifoQueue`) | bucket size 600, factory ran once per key (16), queue size 64 | yes, 1200 bodies | none | clean | [42](42-commons-collections4-rng.md) |
+| commons-rng 1.7 (seeded generators for 7 sources, Ziggurat Gaussian sampler) | every seeded sequence equals the reference | yes, 599 compared of 600 bodies | none | clean | [42](42-commons-collections4-rng.md) |
 
 ## Scope and what was not done
 
@@ -398,3 +400,7 @@ New libraries: commons-compress 1.28.0 and commons-csv 1.14.1. Both clean. The c
 ## Iteration 41 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: SQLite JDBC 3.54.1.0 (clean) and Apache Derby 10.17.1.0 (data intact). Derby exposed an async-test-lib defect: a map key whose `toString()` returns null makes NonAtomicConcurrentMapUpdateDetector throw and be skipped (issue #1704 [P3], control E40). It also drew a VERDICT-tier LockLeakDetector report of 5 locks held by finished workers that I could not identify or confirm. See [41](41-sqlite-derby.md).
+
+## Iteration 42 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: commons-collections4 4.6.0 and commons-rng 1.7. Both clean, no detector report of any tier. See [42](42-commons-collections4-rng.md).
