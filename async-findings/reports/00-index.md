@@ -104,6 +104,8 @@ own report below.
 | Apache Avro 1.12.2 (shared `Schema`, `GenericDatumWriter` and `GenericDatumReader`, binary round trips) | every round trip exact; schema text parses back equal | yes, 600 bodies | **NonAtomicConcurrentMapUpdateDetector (VERDICT): `FastReaderBuilder` readerCache, accurate and benign (value is locked before use); reproduced by E38/E39; idea #1693 ([P4])** | clean | [31](31-groovy-avro.md) |
 | Mockito 5.25.0 (one shared mock, stubbed before the run; every call recorded and verified) | every answer right; `verify(times(600))` on all three methods; 600 distinct captured arguments | yes, 600 bodies | AtomicityValidator (PROMPT) on `InvocationContainerImpl.invocationForStubbing` (the field that attaches a following `when`; documented limitation, not verified) | clean | [32](32-mockito-protobuf.md) |
 | protobuf-java 4.36.2 (one shared re-parsed `Struct`; size, hash, bytes and round trip read first-time from 6 threads) | every value equals the reference; no exception | yes, 600 bodies | none | clean | [32](32-mockito-protobuf.md) |
+| Apache Camel 4.23.0 (one started context; direct request/reply, splitter, choice, seda hand-off from 6 threads) | every reply right; all 600 seda messages delivered; 1800 split items processed | yes, 600 bodies | AtomicityValidator (PROMPT) on one-slot caches in `FilterProcessor`, `ChoiceProcessor`, `DefaultProducerCache`, `DirectProducer`; not verified | clean | [33](33-camel-jooq.md) |
+| jOOQ 3.21.10 (shared `Settings`, per-body `DSLContext` over H2; insert, select, inlined SQL rendering) | own row returned; rendering equals a single-threaded reference | yes, 600 bodies | AtomicityValidator (PROMPT) on `AbstractTable.tableschema`; three `RegularEnumSet` reports; not verified | clean | [33](33-camel-jooq.md) |
 
 ## Scope and what was not done
 
@@ -341,3 +343,7 @@ Avro drew a VERDICT-tier report on a library that is right: a get-then-put on th
 
 New libraries: Mockito 5.25.0 and protobuf-java 4.36.2. Both clean, with no new false-positive class and no VERDICT-tier report. Mockito recorded and verified 600 concurrent calls exactly; protobuf's lazily memoised size and hash agreed with a reference on every read. See [32](32-mockito-protobuf.md).
 That is eight iterations (25 to 32) with one library defect between them (DataSketches, iteration 25); the well-known libraries with a lazily built shared cache are now mostly covered.
+
+## Iteration 33 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Apache Camel 4.23.0 and jOOQ 3.21.10. Both clean: every message delivered, every reply and rendered SQL exact. No new false-positive class and no VERDICT-tier report. Both first runs failed on mistakes in my probes (a Camel simple-language operator that does not exist, an unquoted H2 table name), which the report records. See [33](33-camel-jooq.md).
