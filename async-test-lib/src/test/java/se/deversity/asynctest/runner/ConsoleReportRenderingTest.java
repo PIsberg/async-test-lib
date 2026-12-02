@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +72,24 @@ class ConsoleReportRenderingTest {
         // the first piece of advice.
         assertTrue(folded.contains("findings=4: unbounded-queue: Unbounded queue created"), err);
         assertFalse(folded.contains("Use a bounded queue"), "advice is not a finding: " + folded);
+    }
+
+    @Test
+    @DisplayName("#1721: the folded line says where the first finding's object was used")
+    void foldedLineNamesTheLocation() {
+        String report = "SHARED COLLECTION ISSUES DETECTED:\n    - java.util.ArrayList\n"
+                + "      accessed at: write Cart.add(Cart.java:12); read Cart.get(Cart.java:30)\n"
+                + "    - java.util.HashMap\n      accessed at: write Other.put(Other.java:7)\n";
+        assertEquals("[AsyncTest] SharedCollectionDetector trust=PROMPT findings=2: java.util.ArrayList "
+                        + "[accessed at: write Cart.add(Cart.java:12); read Cart.get(Cart.java:30)]",
+                RunReporter.foldedLine("SharedCollectionDetector", report, List.of(),
+                        List.of("java.util.ArrayList", "java.util.HashMap")));
+        assertFalse(RunReporter.foldedLine("SharedCollectionDetector",
+                        "ISSUES:\n    - a\n    - b\n      accessed at: write Other.put(Other.java:7)\n",
+                        List.of(), List.of("a", "b")).contains("accessed at"),
+                "the second finding's place must not be shown as the first one's");
+        assertFalse(RunReporter.foldedLine("SharedCollectionDetector", "ISSUES:\n", List.of(), List.of("x"))
+                .contains("["+"accessed"), "a report that names no place prints none");
     }
 
     @Test

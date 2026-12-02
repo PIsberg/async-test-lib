@@ -13,6 +13,7 @@ import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.report.Baseline;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -432,10 +433,25 @@ final class RunReporter {
             tier = grades.stream().map(GradedFindings.Grade::tier)
                     .min(java.util.Comparator.naturalOrder()).orElseThrow();
         }
+        String finding = headline;
         if (headline.length() > FOLDED_HEADLINE_LIMIT) {
             headline = headline.substring(0, FOLDED_HEADLINE_LIMIT) + "...";
         }
+        // Past the limit on purpose: the place is what makes a one-line finding worth opening (#1721).
+        headline += siteBelow(report, finding);
         return "[AsyncTest] " + detectorName + " trust=" + tier + " findings=" + count + ": " + headline;
+    }
+
+    /** {@return the line right below {@code finding} in the report, when it says where its object was used} */
+    private static String siteBelow(String report, String finding) {
+        boolean atFinding = false;
+        for (String line : report.lines().map(String::strip).toList()) {
+            if (atFinding) {
+                return line.startsWith(SiteCapture.REPORT_LINE) ? " [" + line + "]" : "";
+            }
+            atFinding = line.equals("- " + finding);
+        }
+        return "";
     }
 
     /**

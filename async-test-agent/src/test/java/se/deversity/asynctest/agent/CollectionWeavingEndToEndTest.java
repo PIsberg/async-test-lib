@@ -190,6 +190,10 @@ class CollectionWeavingEndToEndTest {
         try {
             // The message is the headline; the collection this finding is about is named in the
             // rendered report the violation carries, which is also what the user reads.
+            assertTrue(namesCollection("accessed at: write DelegatedStateBean.record(DelegatedStateBean.java:")
+                            || namesCollection("accessed at: read DelegatedStateBean.record(DelegatedStateBean.java:"),
+                    "#1721: the report must name the woven code that used the map, not a hook or the JDK. "
+                            + "Findings were: " + findings.violations());
             boolean reportedOnUnguarded = namesCollection("HashMap");
             boolean reportedOnGuarded = namesCollection("TreeMap");
             boolean reportedOnLockGuarded = namesCollection("LinkedHashMap");

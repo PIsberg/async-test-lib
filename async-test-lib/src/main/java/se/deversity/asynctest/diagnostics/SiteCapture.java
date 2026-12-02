@@ -33,6 +33,15 @@ import java.util.Set;
 @AIPerformance(constraint = "Called from detector recordAccess paths; do not allocate when a site is already captured for a given key.")
 public final class SiteCapture {
 
+    /**
+     * How a report line that says where a finding's object was used starts, after its indent
+     * (#1721). A baseline does not compare such a line, since the place can differ from run to run,
+     * and the one-line console form repeats it.
+     *
+     * @since 1.16.0
+     */
+    public static final String REPORT_LINE = "accessed at: ";
+
     private static final StackWalker WALKER =
             StackWalker.getInstance(Set.of(), 8);
 
