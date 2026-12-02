@@ -98,6 +98,8 @@ own report below.
 | Jackson databind 2.23.0 (one shared `ObjectMapper`, first-use of records, polymorphic types and beans from 6 threads) | no exception; every round trip equal | yes, 600 round trips | NonAtomicConcurrentMapUpdateDetector (PROMPT, HIGH) on `InternCache`: accurate, documented soft bound (source quoted); AtomicityValidator on `SerializedString._quotedChars` and three `HashMap` reports, not verified | clean | [28](28-hikaricp-jackson.md) |
 | Hibernate Validator 9.2.0.Final (one shared `Validator`, bean metadata built lazily on first use from 6 threads) | exact violation count for four bean classes; no exception | yes, 600 bodies | **SharedCollectionDetector (PROMPT): `Collections$SetFromMap` over a `ConcurrentHashMap` reported as a data-corruption risk: FP, reproduced by E32 vs E33 (#1690)**; five `ArrayList` reports not traced | clean; FP filed | [29](29-hibernate-validator-thymeleaf.md) |
 | Thymeleaf 3.1.7.RELEASE (one shared `TemplateEngine`, cache on, `clearTemplateCache()` every 20th body) | every rendered string exact; no exception | yes, 600 renders | AtomicityValidator (PROMPT) on lazily computed fields of cached template events and `VariableExpression.cachedExpression`; four `EnumMap` reports; all not verified | clean | [29](29-hibernate-validator-thymeleaf.md) |
+| Apache HttpClient 5.6.5 (`PoolingHttpClientConnectionManager`, max 4, local JDK server) | each caller gets its own body; <= 4 leased; 0 leased and 0 pending at the end | yes, 360 requests | AtomicityValidator (PROMPT) on `PoolEntry.state` and `expiryDeadline` (pool hand-off, not verified) | clean | [30](30-httpclient5-jsoup.md) |
+| jsoup 1.24.1 (shared `Cleaner` and `Safelist`, parse) | every cleaned output byte-exact; no exception | yes, 600 bodies | two SharedCollectionDetector `HashMap` reports, not traced; control E34 (setup-filled map) is silent | clean | [30](30-httpclient5-jsoup.md) |
 
 ## Scope and what was not done
 
@@ -321,3 +323,7 @@ Four iterations in a row (25 to 28) now have one library defect between them (Da
 
 New libraries: Hibernate Validator 9.2.0.Final and Thymeleaf 3.1.7.RELEASE, each the latest release in Maven Central metadata. Both give exact answers under a lazy-metadata race.
 The finding is a tenth async-test-lib false-positive class, and the first on a very common idiom: SharedCollectionDetector reports `Collections.newSetFromMap(new ConcurrentHashMap<>())` as a data-corruption risk. Reproduced by control E32, with E33 (the same wrapper over a `HashMap`) firing too, so the detector is sensitive and reads the wrapper only. Filed as #1690 ([P3], ranked first among the open P3s). See [29](29-hibernate-validator-thymeleaf.md).
+
+## Iteration 30 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Apache HttpClient 5.6.5 (the newest non-beta; Central's `release` tag names 5.7-beta1) and jsoup 1.24.1. Both clean, with no new false-positive class. Control E34 shows a map filled in `@BeforeEach` and only read afterwards draws no report, which rules out one explanation for the jsoup `HashMap` signal and leaves that signal untraced. See [30](30-httpclient5-jsoup.md).
