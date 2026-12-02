@@ -4,16 +4,21 @@ import com.example.agentfixture.DelegatedStateBean;
 import com.example.agentfixture.EnumKeyedStateBean;
 import com.example.agentfixture.GuardedDelegatedStateBean;
 import com.example.agentfixture.LockGuardedStateBean;
+import com.example.agentfixture.SetFromMapBean;
 import com.example.agentfixture.StaticTableBean;
 import com.example.agentfixture.SuperCallingMapBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestListener;
+import se.deversity.asynctest.AsyncTestListenerRegistry;
 import se.deversity.asynctest.report.Violation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,6 +65,7 @@ class CollectionWeavingEndToEndTest {
 
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,collections=true");
         findings = AsyncFindings.collect();
+        AsyncTestListenerRegistry.register(BY_TEST);
     }
 
     @AsyncTest(threads = 4, invocations = 25, detectAll = true)
@@ -86,6 +92,55 @@ class CollectionWeavingEndToEndTest {
     @AsyncTest(threads = 4, invocations = 25, detectAll = true)
     void tableFilledByAStaticInitializer() {
         assertEquals("name-3", StaticTableBean.name(3));
+    }
+
+    private static volatile String running = "";
+
+    /** The tests that drew a finding on a {@code newSetFromMap} set. */
+    private static final java.util.List<String> SET_FINDINGS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private static final AsyncTestListener BY_TEST = new AsyncTestListener() {
+        @Override
+        public void onViolation(Violation violation) {
+            if (violation.detector().contains("SharedCollection")
+                    && String.valueOf(violation.attributes().get("report")).contains("SetFromMap")) {
+                SET_FINDINGS.add(running);
+            }
+        }
+    };
+
+    @BeforeEach
+    void noteTheTest(TestInfo info) {
+        running = info.getTestMethod().orElseThrow().getName();
+    }
+
+    private final SetFromMapBean overConcurrent =
+            new SetFromMapBean(new java.util.concurrent.ConcurrentHashMap<>());
+    private final SetFromMapBean overSkipList =
+            new SetFromMapBean(new java.util.concurrent.ConcurrentSkipListMap<>());
+    private final SetFromMapBean overSynchronized =
+            new SetFromMapBean(java.util.Collections.synchronizedMap(new java.util.HashMap<>()));
+    private final SetFromMapBean overHashMap = new SetFromMapBean(new java.util.HashMap<>());
+
+    @AsyncTest(threads = 4, invocations = 25, detectAll = true)
+    void setOverAConcurrentMap() {
+        overConcurrent.record("key");
+    }
+
+    @AsyncTest(threads = 4, invocations = 25, detectAll = true)
+    void setOverASkipListMap() {
+        overSkipList.record("key");
+    }
+
+    @AsyncTest(threads = 4, invocations = 25, detectAll = true)
+    void setOverASynchronizedMap() {
+        overSynchronized.record("key");
+    }
+
+    @AsyncTest(threads = 4, invocations = 25, detectAll = true)
+    void setOverAHashMap() {
+        overHashMap.record("key");
     }
 
     @Test
@@ -119,6 +174,15 @@ class CollectionWeavingEndToEndTest {
         return findings.violations().stream()
                 .filter(v -> v.detector().contains("SharedCollection"))
                 .anyMatch(v -> String.valueOf(v.attributes().get("report")).contains(type));
+    }
+
+    @AfterAll
+    static void aSetIsJudgedByTheMapBehindIt() {
+        AsyncTestListenerRegistry.unregister(BY_TEST);
+        assertTrue(SET_FINDINGS.contains("setOverAHashMap"),
+                "a set over a HashMap is as unsafe as the map, so it must stay reported: " + SET_FINDINGS);
+        assertEquals(java.util.Set.of("setOverAHashMap"), java.util.Set.copyOf(SET_FINDINGS),
+                "a set over a concurrent or synchronized map is thread-safe (#1690)");
     }
 
     @AfterAll

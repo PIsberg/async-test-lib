@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LazyCollectionMisuseDetector`, `LazyConstantMisuseDetector` and
   `CompletableFutureCompletionRaceDetector` failed on such objects too, the first three inside the
   caller's own code. The report now names the object by its class.
+- **`SharedCollectionDetector` no longer reports two thread-safe shapes.** A class that extends a
+  `java.util.concurrent` collection (#1685, gRPC's `ThreadlessExecutor`), and a
+  `Collections.newSetFromMap` set over a concurrent or synchronized map (#1690, Hibernate
+  Validator). A subclass of `ArrayList` and a set over a `HashMap` are still reported.
 
 ### Tests
 

@@ -237,6 +237,37 @@ class AgentCollectionHooksTest {
                 "a subclass inherits that array, so it stays recorded");
     }
 
+    @Test
+    @DisplayName("the JDK field behind a newSetFromMap set keeps its shape (#1690)")
+    void theSetFromMapFieldKeepsItsShape() throws ReflectiveOperationException {
+        // The read is silent when the field moves, and every such set would be reported again.
+        Class<?> type = Class.forName(AgentCollectionHooks.SET_FROM_MAP_CLASS);
+        assertEquals(Map.class, type.getDeclaredField(AgentCollectionHooks.SET_FROM_MAP_FIELD).getType(),
+                "update AgentCollectionHooks before shipping on " + Runtime.version());
+        assertTrue(type.isInstance(Collections.newSetFromMap(new HashMap<>())));
+        assertTrue(type.isInstance(Collections.newSequencedSetFromMap(new LinkedHashMap<>())));
+    }
+
+    /** gRPC's ThreadlessExecutor has this shape (#1685). */
+    private static class OwnQueue extends java.util.concurrent.ConcurrentLinkedQueue<Object> {
+    }
+
+    @Test
+    @DisplayName("a class extending a java.util.concurrent collection is not recorded (#1685)")
+    void subclassesOfConcurrentCollectionsAreNotRecorded() throws InterruptedException {
+        assertFalse(reportsTwoUnguardedWriters(new OwnQueue()), "extends ConcurrentLinkedQueue");
+        assertFalse(reportsTwoUnguardedWriters(new OwnQueue() { }), "extends that subclass");
+        assertFalse(reportsTwoUnguardedWriters(new java.util.concurrent.ConcurrentLinkedDeque<>() { }),
+                "extends ConcurrentLinkedDeque");
+        assertFalse(reportsTwoUnguardedWriters(new java.util.concurrent.CopyOnWriteArraySet<>() { }),
+                "extends CopyOnWriteArraySet");
+        assertFalse(reportsTwoUnguardedWriters(new java.util.concurrent.ConcurrentSkipListSet<>() { }),
+                "extends ConcurrentSkipListSet");
+
+        assertTrue(reportsTwoUnguardedWriters(new ArrayList<>() { }), "extends ArrayList");
+        assertTrue(reportsTwoUnguardedWriters(new java.util.HashSet<>() { }), "extends HashSet");
+    }
+
     /** Writes to {@code receiver} through the hook from two threads and asks the detector. */
     private static boolean reportsTwoUnguardedWriters(Object receiver) throws InterruptedException {
         AsyncTestConfig cfg = AsyncTestConfig.builder().detectSharedCollections(true).build();
@@ -249,6 +280,10 @@ class AgentCollectionHooksTest {
                         @SuppressWarnings("unchecked")
                         Map<Object, Object> map = (Map<Object, Object>) receiver;
                         AgentCollectionHooks.mapPut(map, "k", "v");
+                    } else if (!(receiver instanceof Queue<?>)) {
+                        @SuppressWarnings("unchecked")
+                        java.util.Collection<Object> collection = (java.util.Collection<Object>) receiver;
+                        AgentCollectionHooks.collectionAdd(collection, "x");
                     } else {
                         @SuppressWarnings("unchecked")
                         Queue<Object> queue = (Queue<Object>) receiver;
