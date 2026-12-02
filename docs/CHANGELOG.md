@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A `SharedCollectionDetector` finding says where in the code the collection was used (#1721).** An
+  `accessed at:` line below the finding names up to two accesses that can race, on the console and
+  in SARIF. A stack is read only for a collection already shared without a lock, and at most about
+  twice. Baseline files keep matching, because that line is not compared.
+
 ### Fixed
 
 - **An object whose `toString()` returns `null` or throws no longer breaks a detector (#1704).**

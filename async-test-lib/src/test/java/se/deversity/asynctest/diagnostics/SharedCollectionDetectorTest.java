@@ -83,6 +83,58 @@ public class SharedCollectionDetectorTest {
     }
 
     @Test
+    void aFindingSaysWhereTheCollectionWasUsed() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        List<String> list = new ArrayList<>();
+
+        onAThread(() -> writeFromOnePlace(detector, list));
+        onAThread(() -> writeFromOnePlace(detector, list));
+        onAThread(() -> readFromAnotherPlace(detector, list));
+
+        SharedCollectionDetector.SharedCollectionReport report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("accessed at: write SharedCollectionDetectorTest.writeFromOnePlace(SharedCollectionDetectorTest.java:"),
+                "#1721: without a location nobody can tell which ArrayList this is; was:\n" + text);
+        assertTrue(text.contains("; read SharedCollectionDetectorTest.readFromAnotherPlace(SharedCollectionDetectorTest.java:"),
+                "the other thread's access is the other half of the race; was:\n" + text);
+        assertEquals(List.of("writeFromOnePlace", "readFromAnotherPlace"),
+                report.structuredViolations.get(0).sites().stream().map(SiteCapture.Site::methodName).toList(),
+                "SARIF and IDE output read the sites from the violation");
+        assertFalse(report.concurrentWriteViolations.get(0).contains("accessed at"),
+                "the finding's own line must not change, or every recorded baseline stops matching");
+    }
+
+    @Test
+    void aGuardedCollectionCapturesNoLocation() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        List<String> list = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            onAThread(() -> {
+                synchronized (list) {
+                    writeFromOnePlace(detector, list);
+                }
+            });
+        }
+        SharedCollectionDetector.SharedCollectionReport report = detector.analyze();
+        assertFalse(report.hasIssues());
+        assertFalse(report.toString().contains("accessed at"), "nothing to locate:\n" + report);
+    }
+
+    private static void writeFromOnePlace(SharedCollectionDetector detector, List<String> list) {
+        detector.recordWrite(list, "list", "add");
+    }
+
+    private static void readFromAnotherPlace(SharedCollectionDetector detector, List<String> list) {
+        detector.recordRead(list, "list", "get");
+    }
+
+    private static void onAThread(Runnable body) throws InterruptedException {
+        Thread thread = new Thread(body);
+        thread.start();
+        thread.join();
+    }
+
+    @Test
     void testAutoRegistrationOnFirstAccess() {
         SharedCollectionDetector detector = new SharedCollectionDetector();
         List<String> list = new ArrayList<>();

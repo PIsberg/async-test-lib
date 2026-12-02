@@ -97,6 +97,66 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
          */
         volatile boolean sawUnguardedWrites;
 
+        /** One access whose place in the code was kept: the place, the thread, and what it did. */
+        private record Access(SiteCapture.@Nullable Site site, long threadId, boolean write) { }
+
+        /** The first access kept, and one by another thread that can race with it (#1721). */
+        private final AtomicReference<@Nullable Access> firstSite = new AtomicReference<>();
+        private final AtomicReference<@Nullable Access> secondSite = new AtomicReference<>();
+
+        /**
+         * Keeps where the calling thread used the collection, for at most two accesses that can
+         * race: two threads, one of them writing. Reading a stack allocates over 1,100 bytes, so
+         * nothing is read until the collection was shared unguarded, or once both are kept.
+         */
+        void noteSite(boolean write) {
+            if (!sawUnguardedSharing() || secondSite.get() != null) {
+                return;
+            }
+            long thread = Thread.currentThread().threadId();
+            Access first = firstSite.get();
+            if (first == null) {
+                firstSite.compareAndSet(null, new Access(SiteCapture.capture().orElse(null), thread, write));
+            } else if (first.threadId != thread && (first.write || write)) {
+                secondSite.compareAndSet(null, new Access(SiteCapture.capture().orElse(null), thread, write));
+            }
+        }
+
+        /** {@return the kept accesses whose place is known, in the order they were kept} */
+        private List<Access> located() {
+            List<Access> out = new ArrayList<>();
+            for (AtomicReference<@Nullable Access> slot : List.of(firstSite, secondSite)) {
+                Access access = slot.get();
+                if (access != null && access.site != null) {
+                    out.add(access);
+                }
+            }
+            return out;
+        }
+
+        /** {@return the kept places, for the finding's {@link Violation}} */
+        List<SiteCapture.Site> sites() {
+            List<SiteCapture.Site> out = new ArrayList<>();
+            for (Access access : located()) {
+                if (access.site != null) {
+                    out.add(access.site);
+                }
+            }
+            return out;
+        }
+
+        /** {@return the report line naming the kept places, empty when none is known} */
+        String siteLine() {
+            StringBuilder sb = new StringBuilder();
+            for (Access access : located()) {
+                if (access.site != null) {
+                    sb.append(sb.isEmpty() ? SiteCapture.REPORT_LINE : "; ")
+                            .append(access.write ? "write " : "read ").append(access.site.render());
+                }
+            }
+            return sb.toString();
+        }
+
         CollectionState(String name, String collectionType) {
             this.name = name;
             this.collectionType = collectionType;
@@ -231,6 +291,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             SelfGuard.addThreadId(state.readThreads, Thread.currentThread().threadId());
             state.readCount.incrementAndGet();
         }
+        state.noteSite(relinks);
     }
 
     /**
@@ -258,6 +319,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         state.noteWriteLocks(collection);
         SelfGuard.addThreadId(state.writeThreads, Thread.currentThread().threadId());
         state.writeCount.incrementAndGet();
+        state.noteSite(true);
     }
 
     /**
@@ -371,12 +433,14 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
                                 + SelfGuard.REPORT_NOTE + "!",
                         state.name, state.collectionType,
                         writers, state.writeCount.get()));
+                report.writeSites.add(state);
             } else if (writers > 1 && state.sawUnguardedSharing()) {
                 // Every round's writes shared a lock, and some reader held none of it (#1609).
                 report.mixedAccessViolations.add(String.format(
                         "%s (%s): written by %d threads under a common lock, read by %d threads without it — VISIBILITY RISK"
                                 + SelfGuard.REPORT_NOTE,
                         state.name, state.collectionType, writers, readers));
+                report.mixedSites.add(state);
             } else if (writers == 1 && state.sawWriterBesideAReader
                     && state.sawUnguardedSharing()) {
                 // One writer and another thread reading in the same round: a reader can see a
@@ -385,6 +449,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
                         "%s (%s): written by 1 thread, read by %d threads without visible synchronisation — VISIBILITY RISK"
                                 + SelfGuard.REPORT_NOTE,
                         state.name, state.collectionType, readers));
+                report.mixedSites.add(state);
             }
 
             int total = state.readCount.get() + state.writeCount.get();
@@ -401,14 +466,8 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             // else the value DetectorDefaultSeverity declared for the detector.
             IssueSeverity severity = IssueSeverity.markedIn(report.toString())
                     .orElse(IssueSeverity.HIGH);
-            for (String finding : report.concurrentWriteViolations) {
-                report.structuredViolations.add(new Violation("SharedCollections", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
-            }
-            for (String finding : report.mixedAccessViolations) {
-                report.structuredViolations.add(new Violation("SharedCollections", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
-            }
+            report.addViolations(report.concurrentWriteViolations, report.writeSites, severity);
+            report.addViolations(report.mixedAccessViolations, report.mixedSites, severity);
         }
         return DetectorFailurePolicy.checkedReport(this, report);
     }
@@ -428,6 +487,28 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         final List<String> mixedAccessViolations     = new ArrayList<>();
         final Map<String, String>    collectionActivity        = new ConcurrentHashMap<>();
 
+        /** The collection behind each finding of the list above it, by index: where it was used. */
+        private final List<CollectionState> writeSites = new ArrayList<>();
+        private final List<CollectionState> mixedSites = new ArrayList<>();
+
+        private void addViolations(List<String> findings, List<CollectionState> states, IssueSeverity severity) {
+            for (int i = 0; i < findings.size(); i++) {
+                structuredViolations.add(new Violation("SharedCollections", severity,
+                        findings.get(i), states.get(i).sites(), Map.of(), Instant.now()));
+            }
+        }
+
+        /** Each finding, with the line saying where its collection was used below it when known. */
+        private static void print(StringBuilder sb, List<String> findings, List<CollectionState> states) {
+            for (int i = 0; i < findings.size(); i++) {
+                sb.append("    - ").append(findings.get(i)).append("\n");
+                String sites = states.get(i).siteLine();
+                if (!sites.isEmpty()) {
+                    sb.append("      ").append(sites).append("\n");
+                }
+            }
+        }
+
         /**
          * Returns {@code true} when any concurrent-access violations were detected.
          *
@@ -444,16 +525,12 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
 
             if (!concurrentWriteViolations.isEmpty()) {
                 sb.append("  Concurrent Write Violations (data corruption risk):\n");
-                for (String v : concurrentWriteViolations) {
-                    sb.append("    - ").append(v).append("\n");
-                }
+                print(sb, concurrentWriteViolations, writeSites);
             }
 
             if (!mixedAccessViolations.isEmpty()) {
                 sb.append("  Mixed Read-Write Violations (visibility risk):\n");
-                for (String v : mixedAccessViolations) {
-                    sb.append("    - ").append(v).append("\n");
-                }
+                print(sb, mixedAccessViolations, mixedSites);
             }
 
             if (!collectionActivity.isEmpty()) {

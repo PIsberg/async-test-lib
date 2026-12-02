@@ -5,6 +5,7 @@ import org.apiguardian.api.API.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.deversity.asynctest.diagnostics.GradedFindings;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -21,6 +22,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Known-findings baseline for adopting async-test on a legacy codebase.
@@ -328,8 +330,8 @@ public final class Baseline {
      * {@return the fingerprints of the findings in one detector's report, in report order}
      *
      * <p>A report that grades its findings names each one in its grade summary, and those are
-     * the findings. Any other report is judged line by line: every non-blank line is a
-     * fingerprint, so a finding the baseline has not seen adds at least one line the file does
+     * the findings. Any other report is judged line by line: every non-blank line that does not
+     * only say where an object was used is a fingerprint, so a finding the baseline has not seen adds at least one line the file does
      * not hold. Lines the detector prints for every finding (its "Why" and "Fix" text) are the
      * same each time and cost only file length. These are version-2 fingerprints; to compare with a
      * file, use {@link #fingerprintsOf}, which follows the file's version.
@@ -342,13 +344,21 @@ public final class Baseline {
     public static List<String> fingerprints(String report, List<GradedFindings.Grade> grades) {
         Set<String> out = new LinkedHashSet<>();
         if (grades.isEmpty()) {
-            report.lines().map(Baseline::fingerprint).filter(f -> !f.isEmpty()).forEach(out::add);
+            findingLines(report).map(Baseline::fingerprint).filter(f -> !f.isEmpty()).forEach(out::add);
         } else {
             for (GradedFindings.Grade grade : grades) {
                 out.add(fingerprint(grade.summary()));
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * {@return the report's lines without those that say where an object was used} The place can
+     * differ between two runs that found the same thing, and older files hold none (#1721).
+     */
+    private static Stream<String> findingLines(String report) {
+        return report.lines().filter(line -> !line.stripLeading().startsWith(SiteCapture.REPORT_LINE));
     }
 
     /**
@@ -367,7 +377,7 @@ public final class Baseline {
         }
         Set<String> out = new LinkedHashSet<>();
         if (grades.isEmpty()) {
-            report.lines().map(Baseline::nameKeepingFingerprint).filter(f -> !f.isEmpty()).forEach(out::add);
+            findingLines(report).map(Baseline::nameKeepingFingerprint).filter(f -> !f.isEmpty()).forEach(out::add);
         } else {
             for (GradedFindings.Grade grade : grades) {
                 out.add(nameKeepingFingerprint(grade.summary()));

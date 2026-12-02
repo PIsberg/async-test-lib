@@ -209,6 +209,21 @@ class BaselineTest {
         assertTrue(Files.readAllLines(empty, StandardCharsets.UTF_8).contains("# format-version: 3"));
     }
 
+    /** A location can differ from run to run, and files recorded before #1721 hold none. */
+    @Test
+    void whereAFindingWasUsedIsNotPartOfItsFingerprint() throws Exception {
+        String before = "ISSUES:\n    - list (ArrayList): written by 2 threads\n";
+        String now = before + "      accessed at: write Cart.add(Cart.java:12); read Cart.get(Cart.java:30)\n";
+        assertEquals(Baseline.fingerprints(before, List.of()), Baseline.fingerprints(now, List.of()));
+        for (String version : List.of("2", "3")) {
+            Path file = tempDir.resolve("v" + version + "-sites.txt");
+            Files.writeString(file, "# format-version: " + version + System.lineSeparator(), StandardCharsets.UTF_8);
+            Baseline baseline = Baseline.load(file);
+            assertEquals(baseline.fingerprintsOf(before, List.of()), baseline.fingerprintsOf(now, List.of()),
+                    "format version " + version);
+        }
+    }
+
     // ---- Integration: baseline suppresses the failOn gate ----
 
     /**
