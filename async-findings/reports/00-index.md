@@ -404,3 +404,7 @@ New libraries: SQLite JDBC 3.54.1.0 (clean) and Apache Derby 10.17.1.0 (data int
 ## Iteration 42 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: commons-collections4 4.6.0 and commons-rng 1.7. Both clean, no detector report of any tier. See [42](42-commons-collections4-rng.md).
+
+## Iteration 43 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: nimbus-jose-jwt 10.11 and jjwt 0.13.0, picked because a concurrency defect there would be high or critical. Shared signing, verification and encryption were clean on both, with no detector report. nimbus-jose-jwt's caching JWKSource can miss a just-published key once when another refresh is in flight (low severity, fails closed, reproduced without the agent and without async-test-lib, possibly intended). See [43](43-nimbus-jose-jwt-jjwt.md).
