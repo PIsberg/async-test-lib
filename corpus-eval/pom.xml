@@ -124,6 +124,27 @@
             <version>${groovy.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Three libraries whose concurrency defects the async-findings hunt confirmed with plain
+             java, no agent attached (#1707). Agent-pair lane only: what each row measures is
+             whether a detector names the library's own defect. -->
+        <dependency>
+            <groupId>org.jgroups</groupId>
+            <artifactId>jgroups</artifactId>
+            <version>${jgroups.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.mina</groupId>
+            <artifactId>mina-core</artifactId>
+            <version>${mina.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.datasketches</groupId>
+            <artifactId>datasketches-java</artifactId>
+            <version>${datasketches.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -297,13 +318,13 @@
                             <includes>
                                 <include>**/CorpusAgentPairLaneTest.java</include>
                             </includes>
-                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
+                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;org.jgroups;org.apache.mina;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
                             <reportsDirectory>${project.build.directory}/surefire-reports-agent-pairs-library-excluded</reportsDirectory>
                             <systemPropertyVariables>
                                 <license.mock.mode>true</license.mock.mode>
                                 <async-test.strict-detectors>true</async-test.strict-detectors>
                                 <corpus.lane>agent-pairs-library-excluded</corpus.lane>
-                                <asynctest.agent>excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;com.example.corpus.unwoven.,fields=true,collections=true</asynctest.agent>
+                                <asynctest.agent>excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;org.jgroups;org.apache.mina;com.example.corpus.unwoven.,fields=true,collections=true</asynctest.agent>
                             </systemPropertyVariables>
                         </configuration>
                     </execution>

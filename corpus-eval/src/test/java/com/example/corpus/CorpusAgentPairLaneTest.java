@@ -13,6 +13,18 @@ import jakarta.persistence.EntityManager;
 import org.slf4j.MDC;
 import io.netty.util.internal.shaded.org.jctools.queues.MessagePassingQueue;
 import io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueue;
+import org.apache.mina.filter.codec.ProtocolCodecSession;
+import org.apache.mina.filter.codec.ProtocolEncoderOutput;
+import org.apache.mina.filter.codec.textline.TextLineEncoder;
+import org.jgroups.JChannel;
+import org.jgroups.ObjectMessage;
+import org.jgroups.protocols.SHARED_LOOPBACK;
+import org.jgroups.protocols.SHARED_LOOPBACK_PING;
+import org.jgroups.protocols.UNICAST3;
+import org.jgroups.protocols.pbcast.GMS;
+import org.jgroups.protocols.pbcast.NAKACK2;
+import org.jgroups.protocols.pbcast.STABLE;
+import org.jgroups.stack.Protocol;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -203,6 +215,7 @@ class CorpusAgentPairLaneTest {
     @BeforeAll
     static void installRecorder() throws NoSuchAlgorithmException {
         CorpusRecorder.install();
+        startTheChannel();
         sharedDigest = MessageDigest.getInstance("SHA-256");
         occupyTheMonitorFromAnotherThread();
     }
@@ -210,6 +223,7 @@ class CorpusAgentPairLaneTest {
     @AfterAll
     static void reportAndGate() throws IOException {
         LANE_OVER.countDown();
+        jgroupsChannel.close();
         SERVICE_LEFT_RUNNING.stopAsync();
         LEAKING_SERVICE.stopAsync();
         LEFT_RUNNING.forEach(ExecutorService::shutdownNow);
@@ -2437,6 +2451,76 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_guavaHmacHasher_oneHasherPerTag() {
         swallowingTheRace(() -> Hashing.hmacSha256(HMAC_KEY).newHasher().putBytes(PAYLOAD).hash());
+    }
+
+    // --- Confirmed third-party defects (#1707) -----------------------------------------------
+
+    private static JChannel jgroupsChannel;
+
+    private static final Object ONE_SENDER = new Object();
+
+    /** Started before any row, so that its own startup threads are no row's finding. */
+    private static void startTheChannel() {
+        try {
+            jgroupsChannel = new JChannel(new Protocol[] {new SHARED_LOOPBACK(),
+                    new SHARED_LOOPBACK_PING(), new NAKACK2(), new UNICAST3(), new STABLE(), new GMS()});
+            jgroupsChannel.connect("corpus");
+        } catch (Exception e) {
+            throw new IllegalStateException("an in-JVM JGroups channel needs no network", e);
+        }
+    }
+
+    /** Every thread sends through the one channel, and NAKACK2 counts the send on a plain int. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jgroupsSend_everyThreadBumpsTheCounter() {
+        counted(() -> send());
+    }
+
+    /** The same send, one sender at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jgroupsSend_oneSenderAtATime() {
+        counted(() -> {
+            synchronized (ONE_SENDER) {
+                send();
+            }
+        });
+    }
+
+    private static void send() {
+        try {
+            jgroupsChannel.send(new ObjectMessage(null, "corpus"));
+        } catch (Exception e) {
+            throw new AssertionError("a connected channel accepts a multicast", e);
+        }
+    }
+
+    private static final TextLineEncoder LINE_ENCODER = new TextLineEncoder(StandardCharsets.UTF_8);
+
+    private static final ProtocolCodecSession SHARED_SESSION = new ProtocolCodecSession();
+
+    /** Keeps nothing: the session's own output queue is test scaffolding, not the subject. */
+    private static final ProtocolEncoderOutput DISCARD = encoded -> { };
+
+    /** Every thread writes a line to the one session, and MINA keeps one CharsetEncoder for it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_minaTextLine_oneSessionForEveryThread() {
+        swallowingTheRace(() -> encodeLine(SHARED_SESSION));
+    }
+
+    /** The same line written to a session this call made. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_minaTextLine_oneSessionPerCall() {
+        swallowingTheRace(() -> encodeLine(new ProtocolCodecSession()));
+    }
+
+    private static void encodeLine(ProtocolCodecSession session) {
+        try {
+            LINE_ENCODER.encode(session, "corpus-line", DISCARD);
+        } catch (RuntimeException race) {
+            throw race;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

@@ -158,10 +158,6 @@ final class LibraryReach {
                 "agent-fed through the woven relative ByteBuffer calls; no corpus library shares "
                         + "a ByteBuffer for relative access across threads, so its recording-lane "
                         + "pair stands");
-        unreached(DetectorType.SHARED_CHARSET_CODER,
-                "agent-fed through the woven CharsetEncoder and CharsetDecoder calls; no corpus "
-                        + "library shares a coder across threads, so its recording-lane pair "
-                        + "stands");
         unreached(DetectorType.SHARED_CHECKSUM,
                 "agent-fed through the woven Checksum calls; no corpus library shares a Checksum "
                         + "across threads, so its recording-lane pair stands");

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Tests
+
+- **Three confirmed third-party defects are pinned in the corpus eval (#1707).** JGroups'
+  `NAKACK2.num_messages_sent` (`AtomicityValidator` must name the field) and MINA's
+  `TextLineEncoder` (`SharedCharsetCoderDetector`) are agent pairs; DataSketches' `compact()` is a
+  recorded miss in `LibraryDefectKnownMissTest`, which fails when a detector starts to report it.
+
 ## [1.15.0] - 2026-12-01
 
 > **The first release on Maven Central since 1.14.3.** 1.14.4 was tagged, but Central refused its

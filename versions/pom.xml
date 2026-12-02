@@ -92,5 +92,12 @@
         <netty.version>4.2.21.Final</netty.version>
         <spring.version>7.1.0</spring.version>
         <hikaricp.version>7.1.0</hikaricp.version>
+        <!-- The three libraries with confirmed defects (#1707). datasketches is held at 7.0.1, the
+             newest release the Java 21 leg can load: 8.0.0 pulls in datasketches-memory 6.0.0, whose
+             classes are compiled for JDK 21 with preview features and load on no other JDK, and
+             9.x is Java 25 bytecode. compact() throws in 7.0.1 as it does in 9.1.0. -->
+        <jgroups.version>5.5.8.Final</jgroups.version>
+        <mina.version>2.2.10</mina.version>
+        <datasketches.version>7.0.1</datasketches.version>
     </properties>
 </project>
