@@ -96,6 +96,8 @@ own report below.
 | Guava 33.8.0-jre (`AtomicLongMap`, `ConcurrentHashMultiset`, `Striped`, `Cache` loader and bounded churn, `SettableFuture`, weak `Interner`, `Futures.transform` callbacks) | exact counters; one lock per key; one load; set-once; bounded size and inserted = resident + removed; callbacks exactly once | yes, 1200 bodies each | none | clean | [27](27-guava-concurrent.md) |
 | HikariCP 7.1.0 over H2 (pool of 4, `softEvictConnections()` every 25th body) | no double lease; <= 4 leased; every query right; active count back to 0 | yes, 1200 borrows | AtomicityValidator (PROMPT) on `PoolEntry.connection` (pool hand-off, not verified) | clean | [28](28-hikaricp-jackson.md) |
 | Jackson databind 2.23.0 (one shared `ObjectMapper`, first-use of records, polymorphic types and beans from 6 threads) | no exception; every round trip equal | yes, 600 round trips | NonAtomicConcurrentMapUpdateDetector (PROMPT, HIGH) on `InternCache`: accurate, documented soft bound (source quoted); AtomicityValidator on `SerializedString._quotedChars` and three `HashMap` reports, not verified | clean | [28](28-hikaricp-jackson.md) |
+| Hibernate Validator 9.2.0.Final (one shared `Validator`, bean metadata built lazily on first use from 6 threads) | exact violation count for four bean classes; no exception | yes, 600 bodies | **SharedCollectionDetector (PROMPT): `Collections$SetFromMap` over a `ConcurrentHashMap` reported as a data-corruption risk: FP, reproduced by E32 vs E33 (#1690)**; five `ArrayList` reports not traced | clean; FP filed | [29](29-hibernate-validator-thymeleaf.md) |
+| Thymeleaf 3.1.7.RELEASE (one shared `TemplateEngine`, cache on, `clearTemplateCache()` every 20th body) | every rendered string exact; no exception | yes, 600 renders | AtomicityValidator (PROMPT) on lazily computed fields of cached template events and `VariableExpression.cachedExpression`; four `EnumMap` reports; all not verified | clean | [29](29-hibernate-validator-thymeleaf.md) |
 
 ## Scope and what was not done
 
@@ -314,3 +316,8 @@ New library: Guava 33.8.0-jre, the latest release in Maven Central metadata. Cle
 
 New libraries: HikariCP 7.1.0 and Jackson databind 2.23.0, each the latest release in Maven Central metadata. Both are correct on every invariant probed. The one detector report that stands out is accurate: NonAtomicConcurrentMapUpdateDetector on Jackson's `InternCache` describes exactly what the code does, and the source says the bound is deliberately soft. See [28](28-hikaricp-jackson.md).
 Four iterations in a row (25 to 28) now have one library defect between them (DataSketches, iteration 25). Stacked on iteration 27 (#1688), which sits on 26 (#1687).
+
+## Iteration 29 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Hibernate Validator 9.2.0.Final and Thymeleaf 3.1.7.RELEASE, each the latest release in Maven Central metadata. Both give exact answers under a lazy-metadata race.
+The finding is a tenth async-test-lib false-positive class, and the first on a very common idiom: SharedCollectionDetector reports `Collections.newSetFromMap(new ConcurrentHashMap<>())` as a data-corruption risk. Reproduced by control E32, with E33 (the same wrapper over a `HashMap`) firing too, so the detector is sensitive and reads the wrapper only. Filed as #1690 ([P3], ranked first among the open P3s). See [29](29-hibernate-validator-thymeleaf.md).
