@@ -13,7 +13,7 @@ detectors. The issues it filed (#1576 onwards) cite these reports.
 ## Running a probe
 
 Each probe depends on the published async-test-lib and async-test-agent at the version its
-`pom.xml` names (1.14.4 for most, 1.15.0 for `druid`, `datasketches`, `datasketches-plain`, `grpc` and `controls-1150`; `datasketches-plain` is plain JUnit with no agent and no `@AsyncTest`; also 1.15.0: `lang3`, `caffeine`, `guava`, `hikaricp`, `jackson`, `hibernate-validator`, `thymeleaf`, `httpclient5`, `jsoup`, `groovy`, `avro`, `mockito`, `protobuf`, `camel`, `jooq`, `httpclient4`, `jgroups`, `mina`, `commons-pool1` and `bouncycastle` (agent-free repros in `jgroups/plain/` and `mina/plain/`); `controls-1150` also holds E32 to E39), attaches the agent with `-javaagent`, and runs in license mock
+`pom.xml` names (1.14.4 for most, 1.15.0 for `druid`, `datasketches`, `datasketches-plain`, `grpc` and `controls-1150`; `datasketches-plain` is plain JUnit with no agent and no `@AsyncTest`; also 1.15.0: `lang3`, `caffeine`, `guava`, `hikaricp`, `jackson`, `hibernate-validator`, `thymeleaf`, `httpclient5`, `jsoup`, `groovy`, `avro`, `mockito`, `protobuf`, `camel`, `jooq`, `httpclient4`, `jgroups`, `mina`, `commons-pool1`, `bouncycastle`, `icu4j` and `commons-text` (agent-free repros in `jgroups/plain/` and `mina/plain/`); `controls-1150` also holds E32 to E39), attaches the agent with `-javaagent`, and runs in license mock
 mode:
 
 ```bash
