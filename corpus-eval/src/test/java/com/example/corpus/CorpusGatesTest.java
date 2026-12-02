@@ -585,6 +585,28 @@ class CorpusGatesTest {
                 findings, CorpusLane.RECORDING, List.of(firing)));
     }
 
+    @Test
+    @DisplayName("a row pinned to one defect fails when its detector named only another field (#1707)")
+    void aRowPinnedToADefectFailsWhenItsDetectorNamedAnotherField() {
+        RecordingSubject row = new RecordingSubject(
+                "pinned", "jgroups", "org.jgroups.protocols.pbcast.NAKACK2",
+                DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                RecordingSubject.Expectation.MUST_FIRE, "a counter bumped without a lock",
+                IssueSeverity.HIGH);
+        java.util.Map<String, String> required = java.util.Map.of("pinned", "NAKACK2.num_messages_sent:");
+        java.util.function.Function<String, List<CorpusRecorder.Finding>> reporting = evidence -> List.of(
+                new CorpusRecorder.Finding("pinned",
+                        DetectorExposure.classOf(DetectorType.ATOMICITY_VIOLATIONS),
+                        IssueSeverity.HIGH, TrustTier.PROMPT, "atomicity", evidence));
+
+        assertThrows(AssertionFailedError.class, () -> CorpusGates.everyNamedDefectIsNamed(
+                reporting.apply("report=org.jgroups.Header.prot_id: mixed"), List.of(row), required));
+        assertThrows(AssertionFailedError.class, () -> CorpusGates.everyNamedDefectIsNamed(
+                List.of(), List.of(row), required));
+        assertDoesNotThrow(() -> CorpusGates.everyNamedDefectIsNamed(
+                reporting.apply("report=x.NAKACK2.num_messages_sent: mixed"), List.of(row), required));
+    }
+
     // --- Collateral silence ------------------------------------------------------------------
 
     @Test

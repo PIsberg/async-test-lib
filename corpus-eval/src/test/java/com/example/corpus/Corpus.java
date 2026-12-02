@@ -30,6 +30,8 @@ final class Corpus {
     private static final String HIKARI = "HikariCP:7.0.2";
     private static final String GROOVY = "groovy:5.1.2";
     private static final String KOTLINX = "kotlinx-coroutines-core-jvm:1.11.0";
+    private static final String JGROUPS = "jgroups:5.5.8.Final";
+    private static final String MINA = "mina-core:2.2.10";
 
     /**
      * The platform itself, for subjects that ship with it.
@@ -2336,6 +2338,46 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same draw from a generator each thread made, which is the use its "
                             + "javadoc describes. The pair separates on which object is the receiver"),
+
+            // --- Confirmed third-party defects (#1707): the library's own bug, not a body written
+            //     to have one. DataSketches compact(), which no detector names, is pinned as a
+            //     miss in LibraryDefectKnownMissTest.
+
+            new RecordingSubject("agent_jgroupsSend_everyThreadBumpsTheCounter", JGROUPS,
+                    "org.jgroups.protocols.pbcast.NAKACK2",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "NAKACK2.down counts a sent message with num_messages_sent++ on a plain int, "
+                            + "in the thread that calls JChannel.send. Every thread sends through "
+                            + "the one channel, so increments are lost: 631 to 1108 of 40000 "
+                            + "without the agent (async-findings report 34)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_jgroupsSend_oneSenderAtATime", JGROUPS,
+                    "org.jgroups.protocols.pbcast.NAKACK2",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same send with every sender under one monitor, so the counter's reads "
+                            + "and writes are ordered. A finding here would mean the detector "
+                            + "reports the increment rather than the missing lock"),
+
+            new RecordingSubject("agent_minaTextLine_oneSessionForEveryThread", MINA,
+                    "org.apache.mina.filter.codec.textline.TextLineEncoder",
+                    DetectorType.SHARED_CHARSET_CODER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "TextLineEncoder keeps one CharsetEncoder in a session attribute and encodes "
+                            + "in the thread that calls IoSession.write, and IoSession's javadoc "
+                            + "says a session is thread-safe. Every thread encodes for the one "
+                            + "session, so they share the encoder: 3 to 8 of 40000 lines are "
+                            + "lost without the agent (async-findings report 35)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_minaTextLine_oneSessionPerCall", MINA,
+                    "org.apache.mina.filter.codec.textline.TextLineEncoder",
+                    DetectorType.SHARED_CHARSET_CODER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same encode for a session each call made, so each CharsetEncoder stays "
+                            + "with one thread. The pair separates on who shares the session"),
 
             new RecordingSubject("agent_mdc_leftSetOnAPoolThread", JDK,
                     "org.slf4j.MDC",
@@ -7455,6 +7497,22 @@ final class Corpus {
             "agent_nettyThread_runBlockingOnAnOrdinaryThread",
             "agent_kotlinMutex_lockedAgainByItsHolder",
             "agent_kotlinMutex_unlockedBetweenLocks");
+
+    /**
+     * What the named detector's report must mention on a row whose library draws other findings
+     * from the same detector (#1707).
+     *
+     * <p>AtomicityValidator also lists JGroups' own header and buffer fields on the sending row, so
+     * "it fired" would hold with the defective counter unreported.
+     */
+    private static final Map<String, String> REQUIRED_EVIDENCE = Map.of(
+            "agent_jgroupsSend_everyThreadBumpsTheCounter",
+            "org.jgroups.protocols.pbcast.NAKACK2.num_messages_sent:");
+
+    /** {@return per firing row, the text its detector's report must contain} */
+    static Map<String, String> requiredEvidence() {
+        return REQUIRED_EVIDENCE;
+    }
 
     /** {@return whether {@code subject}'s finding is claimed to come from a call woven inside its library} */
     static boolean wovenCallSiteIsInsideTheLibrary(RecordingSubject subject) {

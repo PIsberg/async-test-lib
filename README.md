@@ -110,7 +110,7 @@ above, and the correct idioms the happens-before model does not see yet are list
 with the reason, so that a fix flips them visibly.
 
 The library agent pairs put the woven JDK call inside Guava, Jackson, HikariCP, Spring, commons-lang3
-or Groovy instead of the test file, so 20 of the 54 agent-fed detectors are measured on a call site
+or Groovy instead of the test file, so 21 of the 54 agent-fed detectors are measured on a call site
 nobody here compiled; `EXPLICIT_GC`, `COMPLETABLE_FUTURE_OBTRUDE_ABUSE`, `MISSED_SIGNAL`,
 `ABA_PROBLEM`, `SYNCHRONIZED_NON_FINAL`, `CONCURRENT_MAP_CHECK_THEN_ACT`, `EXECUTOR_SHUTDOWN`,
 `FUTURE_IGNORED`, the three `CompletableFuture` detectors, the two interrupt detectors and

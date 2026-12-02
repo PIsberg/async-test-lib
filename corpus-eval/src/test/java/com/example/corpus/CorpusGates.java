@@ -227,6 +227,7 @@ final class CorpusGates {
         everyReportingDetectorWasExposed(findings, lane);
         everySubjectGotTheOutcomeItsRecordedCallsOblige(findings, lane);
         everyFiringRowPinsItsSeverity(lane);
+        everyNamedDefectIsNamed(findings, Corpus.subjectsFor(lane), Corpus.requiredEvidence());
         noCollateralFindingOnASilentRow(findings, lane);
         if (lane == CorpusLane.AGENT_PAIRS) {
             noAgentRowRecordedItsOwnFinding();
@@ -767,6 +768,36 @@ final class CorpusGates {
      *
      * @param lane the pair lane whose rows to read
      */
+    /**
+     * A row that must report one particular defect reports that one, not merely something (#1707).
+     *
+     * @param findings the lane's findings
+     * @param subjects the lane's rows
+     * @param required per test method, the text its detector's report must contain
+     */
+    static void everyNamedDefectIsNamed(List<CorpusRecorder.Finding> findings,
+                                        List<RecordingSubject> subjects,
+                                        Map<String, String> required) {
+        List<String> unnamed = new ArrayList<>();
+        for (RecordingSubject subject : subjects) {
+            String text = required.get(subject.testMethod());
+            if (text == null) {
+                continue;
+            }
+            String detectorClass = DetectorExposure.classOf(subject.detector());
+            boolean named = findings.stream().anyMatch(finding ->
+                    finding.subject().equals(subject.testMethod())
+                            && finding.detector().equals(detectorClass)
+                            && finding.evidence().contains(text));
+            if (!named) {
+                unnamed.add(subject.testMethod() + " [" + detectorClass + "] must name " + text);
+            }
+        }
+        assertTrue(unnamed.isEmpty(),
+                "these rows pin one confirmed library defect, and their detector did not name it: "
+                        + unnamed);
+    }
+
     static void everyFiringRowPinsItsSeverity(CorpusLane lane) {
         everyFiringRowPinsItsSeverity(Corpus.subjectsFor(lane));
     }

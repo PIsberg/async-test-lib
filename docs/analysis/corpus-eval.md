@@ -2431,7 +2431,7 @@ the agent, and were as stated on their first run.
 
 **Where it stops.** With these pairs, the two #542 added, the commons-lang3 one and the two #545
 added below, the Guava service pair (#736) and the Guava HMAC hasher pair (#1321),
-20 of the 54 agent-fed detectors are measured in both directions on call sites inside a library.
+21 of the 54 agent-fed detectors are measured in both directions on call sites inside a library.
 `LibraryReach` records why the other 33 are not,
 and `EveryAgentFedDetectorIsReachedThroughALibraryTest` holds that list to both directions:
 
@@ -2493,6 +2493,24 @@ is reached.
 
 Both firing rows also go silent in the library-exclusion lane, whose exclude list now names
 `org.codehaus.groovy`, so each finding comes from the library's bytecode.
+
+**Three confirmed library defects (#1707).** Every library row above shares an object the library
+never promised to share. These three pin the library's own bug, each first confirmed with plain
+`java` and no agent (`async-findings/reports/` 25, 34 and 35):
+
+| Library | Defect | Row | Outcome pinned |
+|---|---|---|---|
+| JGroups 5.5.8.Final | `NAKACK2.num_messages_sent++` on a plain `int` from every sender | `agent_jgroupsSend_everyThreadBumpsTheCounter` | `AtomicityValidator` (PROMPT) names the field; silent when one thread sends at a time |
+| MINA 2.2.10 | `TextLineEncoder` keeps one `CharsetEncoder` per session | `agent_minaTextLine_oneSessionForEveryThread` | `SharedCharsetCoderDetector` (VERDICT) fires; silent with a session per call |
+| DataSketches 7.0.1 | `compact()` throws while other threads write | `LibraryDefectKnownMissTest` | **Miss.** The defect happens in the run and no detector reports |
+
+"It fired" is not enough for JGroups: `AtomicityValidator` also lists other JGroups fields on that
+row, so `Corpus.requiredEvidence()` names the counter and `CorpusGates.everyNamedDefectIsNamed`
+fails the lane without it. The DataSketches test fails if `compact()` stops throwing (nothing was
+measured) and if any detector reports (the miss is closed, or there is new noise). It runs 7.0.1,
+not the 9.1.0 of the report, because later releases do not load on the Java 21 leg; `compact()`
+throws in 7.0.1 on JDK 21 and 27 alike. The MINA pair is the first to reach
+`SHARED_CHARSET_CODER` inside a library.
 
 When this section was first written the table had two more rows, and they were the more useful
 finding, because they were agent limits rather than corpus limits. The weaver matched a call only
