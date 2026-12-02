@@ -46,9 +46,9 @@ import java.util.regex.Pattern;
  * was not recorded for ({@code baseline.detector-wide.suppressed}).
  *
  * <p>A file marked {@code # format-version: 3} compares fingerprints that keep a digit inside a name
- * ({@link #fingerprintsOf}); version 2, which this release still writes, turns every digit run into
- * {@code #}, so an entry for {@code slot1} also accepts {@code slot2} (#1580). This release reads
- * version 3 before any release writes it, as expand-contract asks.
+ * ({@link #fingerprintsOf}); version 2 turns every digit run into {@code #}, so an entry for
+ * {@code slot1} also accepts {@code slot2} (#1580). A new file is written in version 3. A file that
+ * already holds entries keeps its version, so it accepts after an upgrade what it accepted before.
  *
  * <p><b>System properties</b>:
  * <ul>
@@ -70,21 +70,22 @@ public final class Baseline {
     public static final String UPDATE_PROPERTY = "async-test.baseline.update";
 
     /**
-     * The on-disk format version this release writes, as a {@code # format-version: N} comment
+     * The on-disk format version this release writes to a new file, as a {@code # format-version: N} comment
      * line. Readers ignore every {@code #} line, so a file written by any release loads in any
      * other; the marker exists so a future incompatible change can be recognised instead of
      * silently misread. Changing the line shape is an expand-contract change: the reader learns
      * the new shape one release before the writer emits it (see {@code docs/SUPPORT_POLICY.md},
      * "Files at rest").
      */
-    public static final int FORMAT_VERSION = 2;
+    public static final int FORMAT_VERSION = 3;
+
+    /** What a file with entries and no newer marker is written back as: its fingerprints are this shape. */
+    private static final int OLDER_FILE_VERSION = 2;
 
     /**
      * The newest format version this release reads (#1580). Version 3 has the version-2 line shape
      * and differs in its fingerprints, which keep a digit that is part of a name ({@code slot1},
-     * {@code lock2}) instead of turning it into {@code #}. It is read before it is written, as
-     * expand-contract asks: this release reads it and still writes version 2, and a later release
-     * writes it once a release that reads it is out.
+     * {@code lock2}) instead of turning it into {@code #}. 1.15.0 was the first release to read it.
      */
     static final int READABLE_FORMAT_VERSION = 3;
 
@@ -112,7 +113,7 @@ public final class Baseline {
         return declared;
     }
 
-    private static final Baseline EMPTY = new Baseline(Set.of(), 0);
+    private static final Baseline EMPTY = new Baseline(Set.of(), FORMAT_VERSION);
 
     /** Cache keyed by path; entries invalidated by last-modified time. */
     private static final ConcurrentMap<Path, CachedBaseline> CACHE = new ConcurrentHashMap<>();
@@ -122,7 +123,10 @@ public final class Baseline {
 
     private final Set<String> entries;
 
-    /** The format version the file declared; 0 when it declared none. */
+    /**
+     * The format version the file declared; 0 when it holds entries and declared none. A file with
+     * neither has no entry whose meaning could change, so it is {@link #FORMAT_VERSION}.
+     */
     private final int version;
 
     private Baseline(Set<String> entries, int version) {
@@ -165,7 +169,7 @@ public final class Baseline {
             if (!updateMode()) {
                 log.warn("[AsyncTest] Baseline file not found: {} — no findings will be suppressed", path);
             }
-            return new Baseline(Set.of(), 0);
+            return EMPTY;
         }
         try {
             long lastModified = Files.getLastModifiedTime(path).toMillis();
@@ -185,6 +189,9 @@ public final class Baseline {
                     continue;
                 }
                 entries.add(normalize(trimmed));
+            }
+            if (declared == 0 && entries.isEmpty()) {
+                declared = FORMAT_VERSION;
             }
             Baseline loaded = new Baseline(Set.copyOf(entries), declared);
             CACHE.put(path, new CachedBaseline(lastModified, loaded));
@@ -289,9 +296,9 @@ public final class Baseline {
                 if (Files.exists(path)) {
                     Baseline existing = load(path);
                     merged.addAll(existing.entries);
-                    // A file already in a newer readable version keeps it: its entries, and the
-                    // fingerprints the caller computed for this one (fingerprintsOf), are that shape.
-                    version = Math.max(version, existing.version);
+                    // A file keeps its version: its entries, and the fingerprints the caller
+                    // computed for it (fingerprintsOf), are that shape.
+                    version = Math.max(OLDER_FILE_VERSION, existing.version);
                 }
                 int before = merged.size();
                 merged.addAll(keys);
@@ -324,7 +331,8 @@ public final class Baseline {
      * the findings. Any other report is judged line by line: every non-blank line is a
      * fingerprint, so a finding the baseline has not seen adds at least one line the file does
      * not hold. Lines the detector prints for every finding (its "Why" and "Fix" text) are the
-     * same each time and cost only file length.
+     * same each time and cost only file length. These are version-2 fingerprints; to compare with a
+     * file, use {@link #fingerprintsOf}, which follows the file's version.
      *
      * @param report the detector's report text
      * @param grades the report's per-finding grades; empty for an ungraded report
@@ -384,13 +392,15 @@ public final class Baseline {
      * {@code $}: it is part of a name ({@code slot1}, {@code lock2}, {@code field_3}). A digit run
      * that stands alone, after a space, {@code :}, {@code -} or {@code (}, is a count, an id or a line
      * number, and becomes {@code #} as before, so {@code Thread-7} and {@code Foo.java:42} still match
-     * across runs (#1580).
+     * across runs (#1580). So do a repeat count ({@code (x3)}) and the numbers the JVM gives classes
+     * in load order ({@code $Proxy12}, {@code $$Lambda$14}), which follow a letter or {@code $}.
      */
     static String nameKeepingFingerprint(String text) {
         String s = ANSI.matcher(text).replaceAll("");
         s = HEX_LITERAL.matcher(s).replaceAll("0x#");
         s = IDENTITY_HASH.matcher(s).replaceAll("@#");
         s = HEX_TOKEN.matcher(s).replaceAll("#");
+        s = RUN_NUMBERS.matcher(s).replaceAll("#");
         s = STANDALONE_DIGITS.matcher(s).replaceAll("#");
         return WHITESPACE.matcher(s).replaceAll(" ").trim();
     }
@@ -401,7 +411,8 @@ public final class Baseline {
      * <p>Colour codes are dropped; identity hash codes, hexadecimal literals and every run of
      * digits (counts, thread numbers, timings) become {@code #}; whitespace collapses to single
      * spaces. What is left names the finding and stays the same between two runs that found the
-     * same thing.
+     * same thing. This is the version-2 fingerprint; to compare with a file, use
+     * {@link #fingerprintOf}, which follows the file's version.
      *
      * @param text one finding, or one line of a report
      * @since 1.12.3
@@ -423,6 +434,8 @@ public final class Baseline {
             "(?<![0-9A-Za-z])(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{6,}(?![0-9A-Za-z])");
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
     private static final Pattern STANDALONE_DIGITS = Pattern.compile("(?<![A-Za-z0-9_$])[0-9]+");
+    private static final Pattern RUN_NUMBERS = Pattern.compile(
+            "(?<=\\(x)[0-9]+(?=\\))|(?<=\\$Proxy|jdk\\.proxy|\\$\\$Lambda\\$)[0-9]+");
     private static final Pattern WHITESPACE = Pattern.compile("[ " + (char) 9 + "]+");
 
     private static String key(String testId, String detectorName) {

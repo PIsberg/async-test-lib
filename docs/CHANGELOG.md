@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `java.util.concurrent` collection (#1685, gRPC's `ThreadlessExecutor`), and a
   `Collections.newSetFromMap` set over a concurrent or synchronized map (#1690, Hibernate
   Validator). A subclass of `ArrayList` and a set over a `HashMap` are still reported.
+- **A new baseline file tells `slot1` from `slot2` (#1580, contract step).** It is written in format
+  version 3, which 1.15.0 already reads. An entry for a race on `slot1` used to accept a new race on
+  `slot2`. An existing file keeps its version and accepts what it accepted before; delete it and
+  record again to move it. Releases before 1.15.0 refuse a version-3 file. Version 3 also no longer
+  keeps repeat counts (`(x3)`) and JVM-assigned numbers (`$Proxy12`, `$$Lambda$14`), which would have
+  made the same finding read differently on the next run.
 
 ### Tests
 

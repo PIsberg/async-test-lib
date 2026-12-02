@@ -115,7 +115,7 @@ can outlive the release that wrote it, so a format change follows expand-contrac
    Every reader ignores what it does not know: `#` lines in a baseline, unknown keys in a report.
 2. **Contract later.** The writer emits the new shape no earlier than release N+1, so a file
    written by N+1 was already readable by N.
-3. **Mark the version.** A written baseline carries `# format-version: 2`
+3. **Mark the version.** A new baseline carries `# format-version: 3`
    (`Baseline.FORMAT_VERSION`); a reader that meets a higher version than it knows treats the
    file as unreadable and says so, rather than misreading it. SARIF carries its schema URL. The
    license cache is a single timestamp and has no version to mark.
@@ -129,9 +129,9 @@ nobody had reviewed, and that was judged worse than a downgrade that has to rege
 
 Version 3 follows the rule. It keeps the version-2 line shape and changes only the fingerprint:
 a digit that follows a letter, a digit, `_` or `$` is part of a name and is kept, where version 2
-turned it into `#`, so an entry for `slot1` accepted `slot2` (#1580). 1.15.0 reads it (the expand
-step) and still writes version 2; a later release writes it (the contract step). A version-2 file
-keeps meaning what it meant.
+turned it into `#`, so an entry for `slot1` accepted `slot2` (#1580). 1.15.0 reads it and writes version 2 (the
+expand step); the next release writes it to a new file (the contract step). A file that already
+holds version-2 entries stays version 2 and keeps meaning what it meant.
 
 `BaselineTest.writtenFilesCarryTheFormatVersionAndOlderFilesStillLoad` pins the marker and the
 old-file path; `aVersionThreeEntryForSlot1DoesNotAcceptSlot2` and `aVersionTwoFileKeepsItsMeaning`
