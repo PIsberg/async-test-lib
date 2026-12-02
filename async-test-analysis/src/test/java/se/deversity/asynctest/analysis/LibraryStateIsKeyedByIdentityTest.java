@@ -104,12 +104,7 @@ class LibraryStateIsKeyedByIdentityTest {
             Map.entry("SpinLocks.java#lockFor", SPIN_LOCKS),
             Map.entry("SpinLocks.java#aboutToAcquire", SPIN_LOCKS),
             Map.entry("SpinLocks.java#release", SPIN_LOCKS),
-            Map.entry("SpinLocks.java#declare", SPIN_LOCKS),
-            Map.entry("LambdaLostUpdateDetector.java#collide", "groups read-modify-writes by the "
-                    + "rendered value on purpose, so values that print alike are one group; the "
-                    + "identity hash is only the rendering of a value whose toString() throws"),
-            Map.entry("LambdaLostUpdateDetector.java#unaccountedReads", "counts reads and writes per "
-                    + "rendered value, the same grouping as collide"));
+            Map.entry("SpinLocks.java#declare", SPIN_LOCKS));
 
     @Test
     @DisplayName("no agent state is keyed by an identity hash, however the hash gets there")
