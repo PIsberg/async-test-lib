@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Opening a `Semaphore` for good is no longer reported as releasing too much (#1763).** Code that
+  closes down may take a few permits and then release a huge number in one call, to let every waiter
+  through. `SemaphoreMisuseDetector` ignores such a call if it returns at least 500 permits more than
+  the thread holds, and at least 100 times everything the run has taken so far. A smaller extra release
+  is still reported, and a semaphore registered with its permit count is still held to it.
 - **Calling `countDown()` more often than needed is no longer called a bug for certain (#1767).** At zero
   the call does nothing, and Apache ActiveMQ relies on that. `LatchMisuseDetector` now says nothing
   about a latch that starts at one, which cannot open too early. For a larger latch it still reports the

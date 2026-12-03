@@ -6682,6 +6682,20 @@ final class Corpus {
                             + "one permit more than it acquired",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_semaphore_openedForGood", JDK,
+                    "java.util.concurrent.Semaphore",
+                    DetectorType.SEMAPHORE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "each body takes three permits and then releases half of Integer.MAX_VALUE in "
+                            + "one call, which lets every waiter through for good (#1763)"),
+
+            new RecordingSubject("idiom_semaphore_returnsOnePermitTooMany", JDK,
+                    "java.util.concurrent.Semaphore",
+                    DetectorType.SEMAPHORE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each body takes three permits and returns four in one call",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_semaphore_signalledByAThreadTheBodyStarted", JDK,
                     "java.util.concurrent.Semaphore",
                     DetectorType.SEMAPHORE, Contract.THREAD_SAFE,

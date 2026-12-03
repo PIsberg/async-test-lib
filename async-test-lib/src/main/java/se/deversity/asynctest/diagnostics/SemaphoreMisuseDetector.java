@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * - Permit leaks: acquire() without matching release()
  * - Over-release: a thread returning more permits than it acquired (#1292); a release by a
  *   thread that holds none and never acquired one is a signal or a hand-off, not a permit
- *   returned twice. A semaphore registered with its permit count is held to that count instead.
+ *   returned twice, and one call that releases far more than the run ever took opens the semaphore
+ *   for good (#1763). A semaphore registered with its permit count is held to that count instead.
  * - Unreleased permits at test completion
  * - Concurrent access patterns that may cause starvation
  * 
@@ -109,6 +110,23 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
             extra += permits.returnedTwice.get();
         }
         return extra;
+    }
+
+    /** The fewest extra permits in one release that can open a semaphore for good. */
+    private static final long GATE_EXTRA = 500;
+
+    /** How many times over those extra permits must outnumber everything taken so far. */
+    private static final long GATE_FACTOR = 100;
+
+    /**
+     * {@return whether one release of {@code extra} permits nobody took opens the semaphore for good}
+     * Code that closes down lets every waiter through by releasing a number no permit count needs
+     * (#1763). A mistake returns about as many permits as were taken, so a call has to pass both
+     * limits; one that does not is still reported.
+     */
+    private static boolean opensForGood(SemaphoreState state, long extra) {
+        long taken = state.acquireCount.get() + state.drainedCount.get() + state.helperAcquireCount.get();
+        return extra >= Math.max(GATE_EXTRA, GATE_FACTOR * taken);
     }
 
     @Override
@@ -209,8 +227,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         ThreadPermits mine = permitsOf(state);
         long own = Math.min(permits, mine.held.get());
         mine.held.addAndGet(-own);
-        if (mine.acquiredBefore) {
-            mine.returnedTwice.addAndGet(permits - own);
+        long extra = permits - own;
+        if (mine.acquiredBefore && !opensForGood(state, extra)) {
+            mine.returnedTwice.addAndGet(extra);
         }
         state.releasingThreads.add(Thread.currentThread().threadId());
         state.currentAcquires.addAndGet(-permits);

@@ -3565,6 +3565,26 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    /** Takes a few permits, then opens the semaphore for good, as code that closes down does (#1763). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_semaphore_openedForGood() {
+        correct(() -> {
+            Semaphore gate = new Semaphore(10);
+            gate.acquire(3);
+            gate.release(Integer.MAX_VALUE / 2);
+        });
+    }
+
+    /** The same calls, but the release returns one permit more than was taken: a mistake, not a gate. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_semaphore_returnsOnePermitTooMany() {
+        broken(() -> {
+            Semaphore gate = new Semaphore(10);
+            gate.acquire(3);
+            gate.release(4);
+        });
+    }
+
     /**
      * The signal comes from a thread the body starts, which is not one of the run's workers: the
      * body waits on the semaphore for the helper to finish, the way a test waits for a callback.

@@ -533,6 +533,88 @@ public class SemaphoreMisuseDetectorTest {
                 "two permits drained, three returned");
     }
 
+    // #1763: one call that returns far more than the run ever took opens the semaphore for good.
+    @org.junit.jupiter.api.Test
+    void openingASemaphoreForGoodIsNotAnOverRelease() {
+        // 1000 is the issue's own example; 503 leaves the fewest extra permits that open a gate.
+        for (int permits : new int[] {503, 1000, 5000, Integer.MAX_VALUE / 2}) {
+            SemaphoreMisuseDetector gate = new SemaphoreMisuseDetector();
+            java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+            gate.recordAcquire(semaphore, "gate", 3);
+            gate.recordRelease(semaphore, "gate", permits);
+            org.junit.jupiter.api.Assertions.assertFalse(gate.analyze().hasIssues(),
+                    permits + ": " + gate.analyze());
+        }
+    }
+
+    // #1763: permits the thread still holds are returned first, the rest is the extra.
+    @org.junit.jupiter.api.Test
+    void aSmallerExtraReleaseIsStillAnOverRelease() {
+        int[][] takenAndReturned = {
+            {3, 4},         // one too many
+            {3, 502},       // 499 extra: fewer than five hundred
+            {11, 1110},     // 1099 extra: less than a hundred times what was taken
+            {1000, 2000},   // returned twice in one call
+        };
+        for (int[] row : takenAndReturned) {
+            SemaphoreMisuseDetector pool = new SemaphoreMisuseDetector();
+            java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+            pool.recordAcquire(semaphore, "pool", row[0]);
+            pool.recordRelease(semaphore, "pool", row[1]);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    pool.analyze().toString().contains("(" + (row[1] - row[0]) + " extra release"),
+                    java.util.Arrays.toString(row) + pool.analyze());
+        }
+    }
+
+    // #1763: what the run took counts, drained and helper permits too, not only this thread's own.
+    @org.junit.jupiter.api.Test
+    void whatTheWholeRunTookDecidesWhetherAReleaseOpensTheGate() throws InterruptedException {
+        for (int kind = 0; kind < 3; kind++) {
+            SemaphoreMisuseDetector pool = new SemaphoreMisuseDetector();
+            java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+            int by = kind;
+            onThread(() -> {
+                if (by == 0) {
+                    pool.recordAcquire(semaphore, "pool", 50);
+                } else if (by == 1) {
+                    pool.recordDrain(semaphore, "pool", 50);
+                } else {
+                    pool.recordHelperAcquire(semaphore, "pool", 50);
+                }
+            });
+            pool.recordAcquire(semaphore, "pool");
+            pool.recordRelease(semaphore, "pool", 1001);
+            org.junit.jupiter.api.Assertions.assertTrue(pool.analyze().toString().contains("extra release"),
+                    kind + ": " + pool.analyze());
+        }
+    }
+
+    // #1763: the call that opens the gate hides no other mistake on the same semaphore.
+    @org.junit.jupiter.api.Test
+    void aPermitReturnedTwiceBeforeTheGateOpensIsStillAnOverRelease() {
+        SemaphoreMisuseDetector gate = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+        gate.recordAcquire(semaphore, "gate");
+        gate.recordRelease(semaphore, "gate");
+        gate.recordRelease(semaphore, "gate");
+        gate.recordRelease(semaphore, "gate", Integer.MAX_VALUE / 2);
+        org.junit.jupiter.api.Assertions.assertTrue(gate.analyze().toString().contains("(1 extra release)"),
+                gate.analyze().toString());
+    }
+
+    // #1763: a declared permit count is the caller's own statement, so it is held to it.
+    @org.junit.jupiter.api.Test
+    void aRegisteredSemaphoreOpenedForGoodIsStillHeldToItsDeclaredPermits() {
+        SemaphoreMisuseDetector gate = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+        gate.registerSemaphore(semaphore, "gate", 10);
+        gate.recordAcquire(semaphore, "gate", 3);
+        gate.recordRelease(semaphore, "gate", 5000);
+        org.junit.jupiter.api.Assertions.assertTrue(gate.analyze().toString().contains("(4997 extra releases)"),
+                gate.analyze().toString());
+    }
+
     // #1760: several permits recorded at once give the report the same permits give one by one.
     @org.junit.jupiter.api.Test
     void permitsRecordedAtOnceReadLikePermitsRecordedOneByOne() {
