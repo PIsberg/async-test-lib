@@ -39,7 +39,7 @@ Upstream: [spring-batch#5397](https://github.com/spring-projects/spring-batch/is
 
 Cause, read in the sources: `JdbcLock.doLock` rejects an evicted lock only if the cache has no entry for the **key** (`locks.containsKey`). Once anyone has obtained the key again there is an entry, so the old object passes. Two objects in one registry share a database client id, so the row accepts both, and either one's `unlock` deletes it. The same line is on main (2026-12-03). `RedisLockRegistry` has the same check on main; read, not run. The same code path is reached when `obtain` evicts because `cacheCapacity` is exceeded; that route was not run.
 
-`LockCleanupProbeTest` (8 threads, 800 bodies, two registries): when one body in four runs `expireUnusedOlderThan(0)` between `obtain` and `tryLock`, 5 runs saw 7 to 15 critical sections with two holders (5 to 12 within one registry). Without the cleanup, 0 in 5 runs. The failures also included `ConcurrentModificationException` ("released in the store due to expiration") although the 60 s lease had not expired.
+`LockCleanupProbeTest` (8 threads, 800 bodies, two registries): when one body in four runs `expireUnusedOlderThan(0)` between `obtain` and `tryLock`, 11 runs saw 6 to 15 critical sections with two holders (4 to 12 within one registry). Without the cleanup, 0 in every run. The failures also included `ConcurrentModificationException` ("released in the store due to expiration") although the 60 s lease had not expired.
 
 Not reported upstream. Searches of spring-integration for it found nothing; [#11631](https://github.com/spring-projects/spring-integration/issues/11631) is about the same check failing the other way.
 
