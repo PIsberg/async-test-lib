@@ -1183,7 +1183,7 @@ class CorpusRecordingLaneTest {
     // --- LatchMisuse and BlockingQueue -------------------------------------------------------
 
     /**
-     * Registers a latch of one and counts it down twice.
+     * Registers a latch of two and counts it down three times.
      *
      * <p>Both subjects in this section are created inside the body rather than held in a field.
      * One {@code AsyncTestContext} serves every execution of every round, so a registration made
@@ -1192,18 +1192,20 @@ class CorpusRecordingLaneTest {
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void recorded_latch_countedDownPastItsCount() {
-        CountDownLatch latch = new CountDownLatch(1);
-        AsyncTestContext.latchMisuseDetector().registerLatch(latch, "corpus-latch", 1);
+        CountDownLatch latch = new CountDownLatch(2);
+        AsyncTestContext.latchMisuseDetector().registerLatch(latch, "corpus-latch", 2);
+        AsyncTestContext.latchMisuseDetector().recordCountDown(latch);
         AsyncTestContext.latchMisuseDetector().recordCountDown(latch);
         AsyncTestContext.latchMisuseDetector().recordCountDown(latch);
         AsyncTestContext.latchMisuseDetector().recordAwait(latch);
     }
 
-    /** The same registration and await, counted down exactly once. */
+    /** The same registration and await, counted down exactly twice. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void recorded_latch_countedDownExactly() {
-        CountDownLatch latch = new CountDownLatch(1);
-        AsyncTestContext.latchMisuseDetector().registerLatch(latch, "corpus-latch", 1);
+        CountDownLatch latch = new CountDownLatch(2);
+        AsyncTestContext.latchMisuseDetector().registerLatch(latch, "corpus-latch", 2);
+        AsyncTestContext.latchMisuseDetector().recordCountDown(latch);
         AsyncTestContext.latchMisuseDetector().recordCountDown(latch);
         AsyncTestContext.latchMisuseDetector().recordAwait(latch);
     }

@@ -519,20 +519,21 @@ class CorpusAgentPairLaneTest {
     // --- Latch misuse -------------------------------------------------------------------------
 
     /**
-     * Counts a latch of one down twice, which is one count-down more than it was created for.
+     * Counts a latch of two down three times, which is one count-down more than it was created for.
      *
      * <p>Nothing here says what the count is. {@code LatchMisuseDetector} has to read it off the
      * latch through the woven {@code countDown} call site, before the first count-down takes it
-     * away, and this row fails if it reads anything but one: two recorded count-downs against an
-     * inferred count of two is not a finding.
+     * away, and this row fails if it reads more than two: three recorded count-downs against an
+     * inferred count of three is not a finding, and a count of one is never reported (#1767).
      *
-     * <p>The latch is created in the body, so the arithmetic is over this execution's two calls
+     * <p>The latch is created in the body, so the arithmetic is over this execution's calls
      * and nothing else.
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_latchMisuse_countedDownPastItsCount() {
         counted(() -> {
-            CountDownLatch overCounted = new CountDownLatch(1);
+            CountDownLatch overCounted = new CountDownLatch(2);
+            overCounted.countDown();
             overCounted.countDown();
             overCounted.countDown();
             overCounted.await(1, TimeUnit.SECONDS);
@@ -543,9 +544,24 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_latchMisuse_countedDownExactly() {
         counted(() -> {
-            CountDownLatch exact = new CountDownLatch(1);
+            CountDownLatch exact = new CountDownLatch(2);
+            exact.countDown();
             exact.countDown();
             exact.await(1, TimeUnit.SECONDS);
+        });
+    }
+
+    /** One signal sent from two places: the latch starts at one, so the second call does nothing (#1767). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_latchMisuse_oneSignalSentTwice() {
+        counted(() -> {
+            CountDownLatch done = new CountDownLatch(1);
+            try {
+                done.countDown();
+            } finally {
+                done.countDown();
+            }
+            done.await(1, TimeUnit.SECONDS);
         });
     }
 

@@ -510,14 +510,16 @@ class ConsumerAsyncTestUsageTest {
      */
     @AsyncTest(threads = 2, timeoutMs = 3000, detectAll = true)
     void testLatchMisuse() throws Exception {
-        CountDownLatch latch = new CountDownLatch(1);
-        latchMisuseDetector.registerLatch(latch, "startupGate", 1);
+        CountDownLatch latch = new CountDownLatch(2);
+        latchMisuseDetector.registerLatch(latch, "startupGate", 2);
         
-        // First thread counts down correctly
+        // Two arrivals count down correctly
+        latchMisuseDetector.recordCountDown(latch);
+        latch.countDown();
         latchMisuseDetector.recordCountDown(latch);
         latch.countDown();
         
-        // Second thread also counts down — bug: more countDown() than initial count
+        // One arrival counts down again: more countDown() calls than the initial count
         latchMisuseDetector.recordCountDown(latch);
         latch.countDown();
         

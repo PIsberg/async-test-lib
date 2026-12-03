@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Calling `countDown()` more often than needed is no longer called a bug for certain (#1767).** At zero
+  the call does nothing, and Apache ActiveMQ relies on that. `LatchMisuseDetector` now says nothing
+  about a latch that starts at one, which cannot open too early. For a larger latch it still reports the
+  extra calls, as `PROMPT` and HIGH instead of `VERDICT` and CRITICAL. So a gate with
+  `failOn = CRITICAL` or `minTrust = VERDICT` no longer fails on them. A missing `countDown()` keeps
+  `VERDICT` and CRITICAL, but `DetectorTrust` now rates the detector as a whole `PROMPT`, its weakest
+  finding.
 - **A catch that wraps and rethrows an `InterruptedException` is no longer reported as losing it
   (#1761).** With an outer `catch` of an unrelated type around it (Apache Artemis),
   `InterruptSwallowingDetector` and `InterruptMonitor` reported it as a fact. The same was true when
