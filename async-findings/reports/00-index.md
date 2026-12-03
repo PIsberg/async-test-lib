@@ -428,3 +428,7 @@ New libraries: ShedLock 7.12.0 and db-scheduler 17.3.0, picked because their fai
 ## Iteration 49 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Hibernate ORM 7.4.17 and Jdbi 3.55.0. Ids, optimistic locking, row mapping and database updates held. **async-test-lib defect, #1735 [P2]**: `CompletableFutureCompletionLeakDetector` (VERDICT) reports futures that lost a `putIfAbsent` race and were never visible, 31790 of them on a correct Jdbi run. Report number 48 is reserved. See [49](49-hibernate-jdbi.md).
+
+## Iteration 50 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Narayana 7.3.4 and JobRunr 9.1.0, picked because their failure is a half-committed transaction or a job run twice. Commits racing the 1 s transaction reaper ended consistently in 960 bodies; 80 jobs enqueued three at a time ran once each. No new async-test-lib issue. See [50](50-narayana-jobrunr.md).
