@@ -440,3 +440,7 @@ New libraries: Apache Fory 1.7.8 and Flyway 13.13.0. Shared serialization return
 ## Iteration 52 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Liquibase 5.0.4 and Axon Framework 5.4.2. **Liquibase, high**: threads of one JVM updating even separate databases leave changelog locks held after `update()` returns (30 to 49 of 100, control 0), blocking the next deployment. Known upstream (liquibase#7956), fixed by #7957 and not yet released. Axon's optimistic appends held; its in-memory engine never releases opened streams (medium). No new async-test-lib issue. See [52](52-liquibase-axon.md).
+
+## Iteration 53 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Java-WebSocket 1.6.0 and Xodus 2.0.1. 4800 echoed messages and 4000 transactions came through with nothing lost or damaged. The Xodus probe took 200 to 339 s under `fields=true`, most of it on the telemetry drain thread; added to #1729. No new async-test-lib issue. See [53](53-websocket-xodus.md).
