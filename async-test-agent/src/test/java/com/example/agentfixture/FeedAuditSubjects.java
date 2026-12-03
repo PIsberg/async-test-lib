@@ -157,6 +157,37 @@ public final class FeedAuditSubjects {
         return future;
     }
 
+    /**
+     * A correct cache: each caller builds a future, and the ones that lose {@code putIfAbsent} drop
+     * theirs, which nobody else ever saw, and wait for the winner's (#1735).
+     */
+    public static final class PutIfAbsentCache {
+        private final java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<String>> entries =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** {@return the cached value, which the first caller computes} */
+        public String load() {
+            CompletableFuture<String> mine = new CompletableFuture<>();
+            CompletableFuture<String> winner = entries.putIfAbsent("k", mine);
+            if (winner == null) {
+                mine.complete("loaded");
+                return mine.join();
+            }
+            return winner.join();
+        }
+    }
+
+    /** The caller of either: waits a moment for the result and gives up. */
+    public static void awaitBriefly(CompletableFuture<String> future) {
+        try {
+            future.get(1, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException expected) {
+            // it never hears back, or hears of the failure
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** THREAD_POOL: a saturated pool whose rejections the caller swallows, or runs itself. */
     public static final class Pool {
         private final ThreadPoolExecutor swallowing = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,

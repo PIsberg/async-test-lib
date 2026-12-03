@@ -1,11 +1,18 @@
 package se.deversity.asynctest;
 
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector;
 import se.deversity.asynctest.report.Violation;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,9 +43,119 @@ class PendingFutureAgentFeedTest {
                     }
                     // otherwise the bug: nobody waiting on the future will ever hear back
                 }
+                waitBriefly(future);
             });
             return findings.violationsFrom("CompletableFutureCompletionLeak");
         }
+    }
+
+    /** The woven form of {@code future.get(1, MILLISECONDS)} in a caller that gives up. */
+    @SuppressWarnings("unchecked")
+    private static void waitBriefly(CompletableFuture<?> future) {
+        try {
+            AgentConcurrencyUtilHooks.get((Future<Object>) (Future<?>) future, 1, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException expected) {
+            // it never hears back, or hears of the failure
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** What a run reports when each body builds one woven future and does {@code use} with it. */
+    private static List<Violation> findingsWhen(Consumer<CompletableFuture<Object>> use) throws Throwable {
+        try (AsyncFindings findings = AsyncFindings.collect()) {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(3)
+                    .includes(new DetectorType[] {DetectorType.COMPLETABLE_FUTURE_COMPLETION_LEAKS})
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                CompletableFuture<Object> future = new CompletableFuture<>();
+                AgentConstructionHooks.completableFutureConstructed(future);
+                use.accept(future);
+            });
+            return findings.violationsFrom("CompletableFutureCompletionLeak");
+        }
+    }
+
+    /** One finding, which says how many futures it is about. */
+    private static void assertCounts(int futures, List<Violation> found, String why) {
+        assertEquals(1, found.size(), why + ": " + found);
+        assertTrue(found.get(0).message().contains(futures + " uncompleted CompletableFuture(s)"),
+                why + ": " + found);
+    }
+
+    @Test
+    void aPendingFutureNothingEverWaitsOnIsNotReported() throws Throwable {
+        List<Violation> found = findingsWhen(future -> { });
+        assertTrue(found.isEmpty(), "a future that lost a putIfAbsent race is garbage: nobody can be stuck on it"
+                + " (#1735): " + found);
+    }
+
+    @Test
+    void aPendingFutureWithAStepChainedToItIsReported() throws Throwable {
+        assertCounts(6, findingsWhen(future -> future.thenApply(value -> value)),
+                "the chained step never runs");
+    }
+
+    @Test
+    void aPendingFutureAThreadIsWaitingOnIsReported() throws Throwable {
+        assertCounts(6, findingsWhen(future -> {
+            // not woven, as in a library outside includes=: the future itself knows of the waiter
+            Thread waiter = new Thread(future::join);
+            waiter.setDaemon(true);
+            waiter.start();
+            while (waiter.getState() != Thread.State.WAITING) {
+                Thread.onSpinWait();
+            }
+        }), "a thread is stuck in join");
+    }
+
+    @Test
+    void aWaitOnAFutureThatIsCompletedLaterIsNotReported() throws Throwable {
+        List<Violation> found = findingsWhen(future -> {
+            waitBriefly(future);
+            future.complete("late");
+        });
+        assertTrue(found.isEmpty(), "it was completed in the end: " + found);
+    }
+
+    @Test
+    void aFutureTheTestNamedIsReportedWithoutAWait() throws Throwable {
+        assertCounts(6, findingsWhen(future -> AsyncTestContext.completableFutureCompletionLeakDetector()
+                .recordFutureCreated(future, "mine")), "the test asked for this one to be checked");
+    }
+
+    @Test
+    void registeringAFutureAgainKeepsWhatWasRecordedAboutIt() {
+        CompletableFutureCompletionLeakDetector detector = new CompletableFutureCompletionLeakDetector();
+        CompletableFuture<String> future = new CompletableFuture<>();
+        detector.recordFutureCreated(future, "shared");
+        detector.recordFutureCompleted(future, "shared");
+        detector.recordFutureCreated(future, "shared");
+        assertFalse(detector.hasLeaks(), "another worker registering it does not undo the completion");
+    }
+
+    @Test
+    void aFutureTheAgentSawFirstIsReportedUnderTheNameTheTestGives() {
+        CompletableFutureCompletionLeakDetector detector = new CompletableFutureCompletionLeakDetector();
+        CompletableFuture<String> future = new CompletableFuture<>();
+        detector.recordObservedFutureCreated(future);
+        detector.recordFutureCreated(future, "lookup");
+        String report = detector.analyze().toString();
+        assertTrue(report.contains("lookup"), report);
+    }
+
+    @Test
+    void theCountOfLeaksLeavesOutFuturesNothingWaitsOn() {
+        CompletableFutureCompletionLeakDetector detector = new CompletableFutureCompletionLeakDetector();
+        CompletableFuture<String> dropped = new CompletableFuture<>();
+        CompletableFuture<String> awaited = new CompletableFuture<>();
+        detector.recordObservedFutureCreated(dropped);
+        detector.recordObservedFutureCreated(awaited);
+        assertFalse(detector.hasLeaks());
+        detector.recordObservedWait(awaited);
+        assertTrue(detector.hasLeaks());
+        assertEquals(1, detector.getLeakCount());
+        awaited.complete("done");
+        assertEquals(0, detector.getLeakCount());
     }
 
     @Test

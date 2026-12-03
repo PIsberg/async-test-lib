@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MINA SSHD's `DefaultSshFuture.await0`, was reported as a wait outside a loop. Swapping the two
   checks made it silent. The agent now sees that `done` is read before the first wait and after each
   one. A wait behind an `if` in an unrelated loop is still reported.
+- **`CompletableFutureCompletionLeakDetector` no longer reports futures nobody can be stuck on (#1735).**
+  Code that builds a future, loses `putIfAbsent` and drops it was reported once per drop: 31,790 times
+  in one clean Jdbi run. A future the agent saw being built is now reported only when something waits
+  for it. This also leaves out an unfinished future that nobody in the test waits for; register it
+  with `recordFutureCreated` to have it checked anyway.
 - **A new baseline file tells `slot1` from `slot2` (#1580, contract step).** It is written in format
   version 3, which 1.15.0 already reads. An entry for a race on `slot1` used to accept a new race on
   `slot2`. An existing file keeps its version and accepts what it accepted before; delete it and

@@ -111,6 +111,7 @@ import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureExceptionDetector;
 import se.deversity.asynctest.diagnostics.CountDownLatchDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
@@ -4317,9 +4318,19 @@ public final class AgentConcurrencyUtilHooks {
         KotlinMutexes.TryLockWatch.registered(watch);
     }
 
+    /** Tells the run's leak detector that someone waits for {@code future}, which is pending (#1735). */
+    private static void waitedFor(CompletableFuture<?> future) {
+        CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedWait(future);
+        }
+    }
+
     /** {@link #blocking} for a get of {@code future}, managed when it is a {@code CompletableFuture}. */
     private static void blockingOn(Future<?> future) {
-        if (future instanceof CompletableFuture) {
+        if (future instanceof CompletableFuture<?> completable) {
+            waitedFor(completable);
             blocking("CompletableFuture.get", true);
         } else {
             blocking("Future.get", false);
