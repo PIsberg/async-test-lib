@@ -181,8 +181,9 @@ public final class DetectorTrust {
      * executor finding with an advisory churn threshold. Since #754 lock leak, blocking queue,
      * thread leak, calendar, simple date format and string builder grade too: each has a primary
      * finding beside a threshold, a recorded error or an opt-in count, and is classified by the
-     * primary path while its row keeps the weaker path's tier. Latch misuse grades since #1767: a
-     * latch that never reached zero is a verdict, and extra countdowns are a prompt.
+     * primary path while its row keeps the weaker path's tier. Latch misuse (#1767) and countdown
+     * latch (#1771) grade too: a latch that never reached zero is a verdict, and extra countdowns are a
+     * prompt.
      *
      * <p>The last column is the {@link Evidence} class, read from each detector's record path and
      * {@code analyze()} on 2026-09-26. A graded detector is classified by the path behind its
@@ -235,7 +236,7 @@ public final class DetectorTrust {
             row(DetectorType.SIMPLE_DATE_FORMAT, "SimpleDateFormatDetector", "SimpleDateFormat", TrustTier.PROMPT, Evidence.CONTEXTUAL),
             row(DetectorType.PARALLEL_STREAMS, "ParallelStreamDetector", "ParallelStreams", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.RESOURCE_LEAKS, "ResourceLeakDetector", "ResourceLeaks", TrustTier.FACT, Evidence.ASSERTED),
-            row(DetectorType.COUNTDOWN_LATCH, "CountDownLatchDetector", "CountDownLatch", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.COUNTDOWN_LATCH, "CountDownLatchDetector", "CountDownLatch", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.CYCLIC_BARRIER, "CyclicBarrierDetector", "CyclicBarrier", TrustTier.VERDICT, Evidence.OBSERVED),
             row(DetectorType.REENTRANT_LOCK, "ReentrantLockDetector", "ReentrantLock", TrustTier.VERDICT, Evidence.OBSERVED),
             row(DetectorType.VOLATILE_ARRAY, "VolatileArrayDetector", "VolatileArray", TrustTier.VERDICT, Evidence.CONTEXTUAL),

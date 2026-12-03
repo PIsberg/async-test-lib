@@ -49,6 +49,12 @@
 #   same finding as an arrival counted twice. That finding is a PROMPT, and the row carries it. A
 #   latch that was awaited and never reached zero keeps its VERDICT grade.
 #
+# held: COUNTDOWN_LATCH
+#   COUNTDOWN_LATCH was registered here on its timed-out pair until 2026-12-03 (#1771). Its other
+#   finding, extra countdowns on a latch registered by hand, is a PROMPT for LATCH_MISUSE's reason
+#   above, and the row carries it. A timed-out await on a latch that never reached zero keeps its
+#   VERDICT grade.
+#
 # FILE_CHANNEL_POSITION_RACE was held here from #755 until 2026-09-26, when #819 made the detector
 # judge the seek-then-I/O sequence rather than single accesses; it is registered below, and its
 # line says how.
@@ -111,7 +117,6 @@ WEAK_HASH_MAP_SHARED = recorded_weakHashMap_sharedAcrossThreads, recorded_weakHa
 # threads saw different values in one round" is a thread count with no lock or ordering behind it
 # (CONTEXT_FREE). The pair still runs.
 SEMAPHORE = agent_semaphore_permitNeverReturned, agent_semaphore_permitReturnedInFinally
-COUNTDOWN_LATCH = agent_countDownLatch_awaitTimedOut, agent_countDownLatch_awaitSawItsCount
 VOLATILE_ARRAY = recorded_volatileArray_elementsWrittenByEveryThread, recorded_volatileArray_confinedToOneThread
 SYNCHRONIZED_NON_FINAL = recorded_synchronized_onAReassignableLock, recorded_synchronized_onAFinalLock
 THREAD_FACTORY = recorded_threadFactory_producedARawThread, recorded_threadFactory_producedAConfiguredThread

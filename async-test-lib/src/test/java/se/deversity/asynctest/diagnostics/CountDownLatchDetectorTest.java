@@ -30,16 +30,57 @@ public class CountDownLatchDetectorTest {
     @Test
     void testExtraCountDownDetection() {
         CountDownLatchDetector detector = new CountDownLatchDetector();
-        CountDownLatch latch = new CountDownLatch(1);
+        CountDownLatch latch = new CountDownLatch(2);
 
-        detector.registerLatch(latch, "extra-countdown", 1);
-        detector.recordCountDown(latch);  // First countdown (valid)
-        detector.recordCountDown(latch);  // Extra countdown (bug!)
+        detector.registerLatch(latch, "extra-countdown", 2);
+        detector.recordCountDown(latch);
+        detector.recordCountDown(latch);
+        detector.recordCountDown(latch);  // one more than the latch was created for
 
         CountDownLatchDetector.CountDownLatchReport report = detector.analyze();
 
         assertNotNull(report);
         assertTrue(report.hasIssues(), "Should detect extra countDown");
+    }
+
+    // #1771: at zero countDown() does nothing, and a latch of one cannot open too early.
+    @Test
+    void aLatchOfOneCountedDownAgainIsCorrect() {
+        CountDownLatchDetector detector = new CountDownLatchDetector();
+        CountDownLatch done = new CountDownLatch(1);
+        detector.registerLatch(done, "done", 1);
+        for (int i = 0; i < 5; i++) {
+            detector.recordCountDown(done);
+            done.countDown();
+        }
+        assertFalse(detector.analyze().hasIssues(), detector.analyze().toString());
+    }
+
+    // #1771: two numbers cannot tell an arrival counted twice from one signal sent from two places.
+    @Test
+    void anExtraCountDownIsAPromptAndATimeoutAVerdict() {
+        CountDownLatchDetector detector = new CountDownLatchDetector();
+        CountDownLatch over = new CountDownLatch(2);
+        detector.registerLatch(over, "over", 2);
+        for (int i = 0; i < 3; i++) {
+            detector.recordCountDown(over);
+            over.countDown();
+        }
+        CountDownLatch never = new CountDownLatch(2);
+        detector.registerLatch(never, "never", 2);
+        detector.recordTimeout(never);
+
+        CountDownLatchDetector.CountDownLatchReport report = detector.analyze();
+        assertEquals(java.util.List.of("never VERDICT CRITICAL", "over PROMPT HIGH"),
+                report.grades().stream().map(g -> g.summary().split(" ")[0] + " " + g.tier() + " "
+                        + g.severity()).toList());
+        assertEquals(java.util.List.of("never CRITICAL", "over HIGH"),
+                report.structuredViolations.stream().map(v -> v.message().split(" ")[0] + " "
+                        + v.severity()).toList());
+        String text = report.toString();
+        assertTrue(text.indexOf("never (") < text.indexOf("over ("), "the order the grades have: " + text);
+        assertTrue(text.contains("only if each call stands for one arrival"), text);
+        assertTrue(new CountDownLatchDetector().analyze().grades().isEmpty(), "no finding, no grade");
     }
 
     @Test

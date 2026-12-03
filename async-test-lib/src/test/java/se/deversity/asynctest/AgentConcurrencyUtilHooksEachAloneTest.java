@@ -162,9 +162,10 @@ class AgentConcurrencyUtilHooksEachAloneTest {
         // its record calls are no-ops on an agent-only path, which is why dropping one changed no
         // report. A consumer that registers by hand and then runs under the agent is the case
         // where the call matters, and it is the only case that can see it.
-        CountDownLatch latch = new CountDownLatch(1);
+        CountDownLatch latch = new CountDownLatch(2);
         AsyncTestContext ctx = underAFreshContext(() -> {
-            AsyncTestContext.countDownLatchDetector().registerLatch(latch, "registered", 1);
+            AsyncTestContext.countDownLatchDetector().registerLatch(latch, "registered", 2);
+            AgentConcurrencyUtilHooks.countDown(latch);
             AgentConcurrencyUtilHooks.countDown(latch);
             AgentConcurrencyUtilHooks.countDown(latch);
         });
@@ -174,7 +175,7 @@ class AgentConcurrencyUtilHooksEachAloneTest {
             CountDownLatchDetector.CountDownLatchReport report =
                     AsyncTestContext.countDownLatchDetector().analyze();
             assertTrue(report.hasIssues(),
-                    "two countDown() calls on a latch registered for one is an extra countdown, "
+                    "three countDown() calls on a latch registered for two is an extra countdown, "
                             + "and the hook's recordCountDown is what delivers it; got " + report);
             assertTrue(report.toString().contains("registered"),
                     "the finding must name the latch as registered; got " + report);

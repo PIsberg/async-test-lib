@@ -163,8 +163,10 @@ them. Now part of `detectAll` like every other detector.
 ### 118. Latch Misuse Detector
 * **Severity**: `HIGH`
 * **Description**: A `CountDownLatch` that is awaited but never counted down to zero (the
-  awaiting thread blocks forever), or counted down more times than its initial count (a
-  no-op past zero, but a sign the coordination logic is wrong). A latch at zero when the run ends
+  awaiting thread blocks forever), or a latch that starts at two or more counted down more times
+  than its initial count. Extra calls do nothing past zero, so they are only a hint (`PROMPT`, HIGH):
+  a bug if each call stands for one arrival, harmless if several places send one signal (#1767). A
+  latch that starts at one cannot open too early and is not reported for it. A latch at zero when the run ends
   is not missing a `countDown()`, whoever made it, even when every recorded await timed out (#1501).
   With the agent attached, a timed await that timed out and whose `false` falls straight into the
   caller's own handling (`if (!latch.await(..))`, `while (!stop.await(..))`) is withdrawn (`recordTimedAwaitHandled`): that caller handles the timeout (#1501).
