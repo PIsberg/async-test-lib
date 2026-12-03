@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`InterruptMonitor` no longer says an interrupt was caught when none arrived (#1757).** With the
+  agent it read a catch in the code and reported "InterruptedException caught at". It now says that the
+  catch would ignore an interrupt, under its own heading. What is reported, and when, is the same. A
+  saved baseline with the old text needs to be written again for these findings.
 - **An object pool guarded by a `ReentrantLock` no longer reads as raced (#1723).** A field or array
   read and written under one `java.util.concurrent` lock now hands its object over, as it already did
   under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking

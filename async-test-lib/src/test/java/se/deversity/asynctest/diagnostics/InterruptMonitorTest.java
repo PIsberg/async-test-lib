@@ -160,11 +160,49 @@ public class InterruptMonitorTest {
         InterruptMonitor.InterruptReport report = monitor.analyze();
         java.util.Map<String, TrustTier> byLocation = new java.util.HashMap<>();
         for (GradedFindings.Grade grade : report.grades()) {
-            String location = grade.summary().replaceAll(".* at ([^ ]+) is .*", "$1");
+            String location = grade.summary().replaceAll(".* at ([^ ]+) neither .*", "$1");
             byLocation.put(location, grade.tier());
         }
         assertEquals(java.util.Map.of("com.example.Pool.lease:10", TrustTier.FACT,
                 "com.example.Timer.waitForNextTick:20", TrustTier.PROMPT,
                 "com.example.Timer.start:30", TrustTier.FACT), byLocation, report.toString());
+    }
+
+    @Test
+    void aSwallowingCatchIsNotReportedAsACaughtInterrupt() {
+        InterruptMonitor monitor = new InterruptMonitor();
+        monitor.recordSwallowingHandlers("com.example.Poller.poll:42", true);
+        monitor.recordSwallowingHandlers("com.example.Pump.run:7", false);
+
+        InterruptMonitor.InterruptReport report = monitor.analyze();
+        String text = report.toString();
+        assertEquals(2, report.ignoredInterrupts.size(), text);
+        assertFalse(text.contains("InterruptedException caught"),
+                "the agent read the catch in the bytecode; no interrupt arrived: " + text);
+        assertFalse(text.contains("Ignored interrupts:"), "nothing was ignored: " + text);
+        assertTrue(text.contains("Catches that would ignore an interrupt:"), text);
+        for (String finding : report.ignoredInterrupts) {
+            assertTrue(finding.startsWith("The catch of InterruptedException at com.example.P"), finding);
+            assertTrue(finding.contains("whether or not an interrupt arrived"), finding);
+        }
+    }
+
+    @Test
+    void anIgnoredInterruptAndASwallowingCatchAreListedApart() {
+        InterruptMonitor monitor = new InterruptMonitor();
+        monitor.recordInterruptException(new InterruptedException());
+        monitor.recordSwallowingHandlers("com.example.Poller.poll:42", true);
+
+        InterruptMonitor.InterruptReport report = monitor.analyze();
+        String text = report.toString();
+        int ignored = text.indexOf("Ignored interrupts:");
+        int caught = text.indexOf("interrupt caught but not restored");
+        int catches = text.indexOf("Catches that would ignore an interrupt:");
+        int handler = text.indexOf("com.example.Poller.poll:42");
+        assertTrue(ignored >= 0 && ignored < caught && caught < catches && catches < handler, text);
+        assertEquals(text.indexOf("com.example.Poller.poll:42"), text.lastIndexOf("com.example.Poller.poll:42"),
+                "listed once: " + text);
+        assertTrue(report.grades().get(0).summary().contains("interrupt caught"),
+                "the grades follow the order of the text: " + report.grades());
     }
 }

@@ -124,7 +124,6 @@ public class InterruptMonitor {
         for (String location : locations.split(",", -1)) {
             if (onAWorker) {
                 workerHandlerLocations.add(location);
-                ignoredDescriptions.add(workerHandlerFinding(location));
             } else {
                 ownThreadHandlerLocations.add(location);
             }
@@ -138,14 +137,16 @@ public class InterruptMonitor {
     private final Set<String> ownThreadHandlerLocations = ConcurrentHashMap.newKeySet();
 
     private static String workerHandlerFinding(String location) {
-        return String.format("InterruptedException caught at %s is neither "
-                + "rethrown nor restored, and its method ran during the run", location);
+        return String.format("The catch of InterruptedException at %s neither rethrows it nor "
+                + "restores the interrupt flag, and its method ran during the run, whether or not an "
+                + "interrupt arrived", location);
     }
 
     private static String ownThreadHandlerFinding(String location) {
-        return String.format("InterruptedException caught at %s is neither "
-                + "rethrown nor restored, on a thread that is not one of the run's workers: if that "
-                + "thread takes an interrupt as its own stop or cancel command, this is its policy", location);
+        return String.format("The catch of InterruptedException at %s neither rethrows it nor "
+                + "restores the interrupt flag, and its method ran, whether or not an interrupt arrived, "
+                + "on a thread that is not one of the run's workers: if that thread takes an interrupt "
+                + "as its own stop or cancel command, this is its policy", location);
     }
 
     /**
@@ -213,10 +214,16 @@ public class InterruptMonitor {
         }
 
         report.ignoredInterrupts.addAll(ignoredDescriptions);
+        for (String location : workerHandlerLocations) {
+            String finding = workerHandlerFinding(location);
+            report.ignoredInterrupts.add(finding);
+            report.handlerFindings.add(finding);
+        }
         for (String location : ownThreadHandlerLocations) {
             if (!workerHandlerLocations.contains(location)) {
                 String finding = ownThreadHandlerFinding(location);
                 report.ignoredInterrupts.add(finding);
+                report.handlerFindings.add(finding);
                 report.ownThreadFindings.add(finding);
             }
         }
@@ -277,8 +284,10 @@ public class InterruptMonitor {
     }
 
     public static class InterruptReport implements GradedFindings {
-        /** Interrupts caught and discarded without restoring the flag. */
+        /** Interrupts discarded without restoring the flag, and the catches that would discard one. */
         public final Set<String> ignoredInterrupts = new HashSet<>();
+        /** Those of {@link #ignoredInterrupts} read from a catch's bytecode, with no interrupt seen (#1757). */
+        final Set<String> handlerFindings = new HashSet<>();
         /** The ignored interrupts found on a thread outside the run's workers, a prompt each (#1612). */
         final Set<String> ownThreadFindings = new HashSet<>();
 
@@ -297,7 +306,10 @@ public class InterruptMonitor {
             for (String finding : repeatedIgnoredInterrupts) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
-            for (String finding : ignoredInterrupts) {
+            for (String finding : seenIgnored()) {
+                out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
+            for (String finding : handlerFindings) {
                 out.add(ownThreadFindings.contains(finding)
                         ? new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC)
                         : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
@@ -323,6 +335,11 @@ public class InterruptMonitor {
                 || !blockingWithoutHandling.isEmpty();
         }
 
+        /** {@return the ignored interrupts a thread recorded, without the catches read from bytecode} */
+        private List<String> seenIgnored() {
+            return ignoredInterrupts.stream().filter(finding -> !handlerFindings.contains(finding)).toList();
+        }
+
         @Override
         public String toString() {
             if (!hasIssues()) {
@@ -336,10 +353,17 @@ public class InterruptMonitor {
                     sb.append("  - ").append(interrupt).append('\n');
                 }
             }
-            if (!ignoredInterrupts.isEmpty()) {
+            List<String> seen = seenIgnored();
+            if (!seen.isEmpty()) {
                 sb.append("\nIgnored interrupts:\n");
-                for (String interrupt : ignoredInterrupts) {
+                for (String interrupt : seen) {
                     sb.append("  - ").append(interrupt).append('\n');
+                }
+            }
+            if (!handlerFindings.isEmpty()) {
+                sb.append("\nCatches that would ignore an interrupt:\n");
+                for (String handler : handlerFindings) {
+                    sb.append("  - ").append(handler).append('\n');
                 }
             }
             if (!blockingWithoutHandling.isEmpty()) {
