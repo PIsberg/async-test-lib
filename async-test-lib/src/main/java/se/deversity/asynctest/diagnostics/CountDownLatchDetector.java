@@ -18,10 +18,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Detects CountDownLatch misuse patterns:
  * - Latch timeout (await with timeout expiring)
  * - Missing countDown (latch never reaches zero)
- * - Extra countDown (more countDown() calls than initial count)
+ * - Extra countDown (more countDown() calls than an initial count of two or more; a latch of one
+ *   cannot open too early, so counting it down again is correct, #1771)
  * - Latch reuse (attempting to reuse single-use latch)
  */
 public class CountDownLatchDetector {
+
+    /** An extra countDown() may open the latch early, and may be harmless, so it ranks below a timeout. */
+    private static final IssueSeverity EXTRA_SEVERITY = IssueSeverity.HIGH;
 
     private final Map<CountDownLatch, LatchInfo> latchRegistry = new ConcurrentHashMap<>();
     /** Timeouts per latch, less those the caller handled (#1501): a count, not a flag, so one
@@ -144,7 +148,7 @@ public class CountDownLatchDetector {
     /**
      * Report class for CountDownLatch analysis.
      */
-    public static class CountDownLatchReport {
+    public static class CountDownLatchReport implements GradedFindings {
         private final Map<CountDownLatch, LatchInfo> latchRegistry;
         private final Set<CountDownLatch> timedOutLatches;
         private final Set<CountDownLatch> extraCountDownLatches;
@@ -172,20 +176,49 @@ public class CountDownLatchDetector {
             if (hasIssues()) {
                 // The severity the failOn gate read from this text before #801: a marker in it,
                 // else the value DetectorDefaultSeverity declared for the detector.
-                IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
                 for (CountDownLatch latch : this.timedOutLatches) {
-                    LatchInfo info = infoFor(latch);
-                    structuredViolations.add(new Violation("CountDownLatch", severity,
-                            info.name + " (expected " + info.initialCount + " countDown() calls, but await() timed out)",
-                            List.of(), Map.of(), Instant.now()));
+                    structuredViolations.add(new Violation("CountDownLatch", timeoutSeverity(),
+                            timeoutText(latch), List.of(), Map.of(), Instant.now()));
                 }
                 for (CountDownLatch latch : this.extraCountDownLatches) {
-                    LatchInfo info = infoFor(latch);
-                    structuredViolations.add(new Violation("CountDownLatch", severity,
-                            info.name + " (initial count: " + info.initialCount + ", but countDown() called more times)",
-                            List.of(), Map.of(), Instant.now()));
+                    structuredViolations.add(new Violation("CountDownLatch", EXTRA_SEVERITY,
+                            extraText(latch), List.of(), Map.of(), Instant.now()));
                 }
             }
+        }
+
+        private IssueSeverity timeoutSeverity() {
+            return IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
+        }
+
+        private String timeoutText(CountDownLatch latch) {
+            LatchInfo info = infoFor(latch);
+            return info.name + " (expected " + info.initialCount + " countDown() calls, but await() timed out)";
+        }
+
+        private String extraText(CountDownLatch latch) {
+            LatchInfo info = infoFor(latch);
+            return info.name + " (initial count: " + info.initialCount + ", but countDown() called more times)";
+        }
+
+        /**
+         * One grade per finding, in the order {@link #toString()} lists them. A latch whose await
+         * timed out and that never reached zero is a verdict. Extra countdowns are a prompt: the
+         * counts cannot tell one arrival counted twice, which opens the latch early, from a signal
+         * sent from several places, which {@code CountDownLatch} allows (#1771).
+         */
+        @Override
+        public List<GradedFindings.Grade> grades() {
+            List<GradedFindings.Grade> out = new ArrayList<>();
+            for (CountDownLatch latch : timedOutLatches) {
+                out.add(new GradedFindings.Grade(timeoutSeverity(), TrustTier.VERDICT, timeoutText(latch),
+                        DetectorTrust.Evidence.OBSERVED));
+            }
+            for (CountDownLatch latch : extraCountDownLatches) {
+                out.add(new GradedFindings.Grade(EXTRA_SEVERITY, TrustTier.PROMPT, extraText(latch),
+                        DetectorTrust.Evidence.HEURISTIC));
+            }
+            return List.copyOf(out);
         }
 
         /**
@@ -220,10 +253,7 @@ public class CountDownLatchDetector {
             if (!timedOutLatches.isEmpty()) {
                 sb.append("  Timed Out Latches:\n");
                 for (CountDownLatch latch : timedOutLatches) {
-                    LatchInfo info = infoFor(latch);
-                    sb.append("    - ").append(info.name)
-                      .append(" (expected ").append(info.initialCount)
-                      .append(" countDown() calls, but await() timed out)\n");
+                    sb.append("    - ").append(timeoutText(latch)).append('\n');
                 }
                 sb.append("  Why: If countDown() is not called enough times the latch count never reaches zero and await() blocks forever;\n");
                 sb.append("       the test or application hangs waiting for threads that never signal completion.\n");
@@ -233,13 +263,10 @@ public class CountDownLatchDetector {
             if (!extraCountDownLatches.isEmpty()) {
                 sb.append("  Extra countDown() Calls:\n");
                 for (CountDownLatch latch : extraCountDownLatches) {
-                    LatchInfo info = infoFor(latch);
-                    sb.append("    - ").append(info.name)
-                      .append(" (initial count: ").append(info.initialCount)
-                      .append(", but countDown() called more times)\n");
+                    sb.append("    - ").append(extraText(latch)).append('\n');
                 }
-                sb.append("  Why: Calling countDown() more times than the initial count has no effect (the latch stays at zero),\n");
-                sb.append("       but it indicates a logic error in thread coordination that can mask real bugs.\n");
+                sb.append("  Why: Extra countDown() calls do nothing once the latch is at zero. They are a bug\n");
+                sb.append("       only if each call stands for one arrival: then await() may have returned too early.\n");
                 sb.append("  Fix: Verify countDown() is called exactly once per thread — track with an AtomicInteger if needed\n");
             }
 
@@ -265,10 +292,10 @@ public class CountDownLatchDetector {
             this.currentCount = initialCount;
         }
 
-        /** Decrements count. Returns true if count dropped below zero (extra countDown). */
+        /** Decrements count. Returns true if it dropped below zero on a latch of two or more (#1771). */
         synchronized boolean countDown() {
             currentCount--;
-            return currentCount < 0;
+            return currentCount < 0 && initialCount > 1;
         }
     }
 }

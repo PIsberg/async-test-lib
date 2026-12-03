@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`CountDownLatchDetector` no longer calls extra `countDown()` calls a bug for certain (#1771).** It now
+  follows the rule of #1767: nothing for a latch that starts at one, and `PROMPT` and HIGH for a larger
+  one. This only affects latches a test registers by hand. An `await()` that timed out on a latch above
+  zero keeps `VERDICT` and CRITICAL, but `DetectorTrust` now rates the detector as a whole `PROMPT`.
 - **Long runs no longer get slower every round (#1768).** With the agent, `AtomicityValidator` read its
   whole history at the start of each round to find dropped objects, and deleted their records one at a
   time. Now it looks only when enough has changed, and deletes them all at once. With eight threads, a
