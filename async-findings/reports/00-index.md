@@ -460,3 +460,7 @@ New libraries: Agroal 3.3 and Atomikos 6.0.1. **High, Agroal**: closing a connec
 ## Iteration 58 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: EclipseLink 5.0.2 and ActiveMQ Classic 6.4.0 with KahaDB. Both held: no lost update, stale read or duplicate id in EclipseLink; no lost or twice-committed message in ActiveMQ across a broker restart. Two async-test-lib defects: a repeated `countDown()`, which `CountDownLatch` permits, is graded VERDICT (#1767, P1), and `AtomicityValidator` makes run time grow quadratically with rounds (#1768, P2). EclipseLink's statement cache fill is a second real instance of #1693. See [58](58-eclipselink-activemq.md).
+
+## Iteration 59 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Weld SE 7.0.0 and Undertow 2.4.4. Both held what was raced: Weld built every singleton once across 600 fresh containers and kept request beans per thread; no Undertow session survived a logout racing a session-id change in 2000 bodies. No new async-test-lib defect. See [59](59-weld-undertow.md).
