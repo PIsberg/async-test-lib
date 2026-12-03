@@ -7334,6 +7334,20 @@ final class Corpus {
                             + "back: that write comes after what the next owner acquired",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_lockedPool_nextOwnerTakesItUnderTheLock", JDK,
+                    IDIOM_LANE + "LockedPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the pool above under a ReentrantLock, its array read and written only in "
+                            + "helpers that run under their caller's lock, as Druid's are (#1723)"),
+
+            new RecordingSubject("idiom_lockedPool_ownerKeepsUsingItAfterGivingItBack", JDK,
+                    IDIOM_LANE + "LockedPool",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same pool with each owner writing the scratch again after putting it back",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_futureTask_runByAThreadInheritingNothing", JDK,
                     "java.util.concurrent.FutureTask",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,

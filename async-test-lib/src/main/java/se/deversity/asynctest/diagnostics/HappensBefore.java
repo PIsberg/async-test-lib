@@ -109,7 +109,9 @@ import org.jspecify.annotations.Nullable;
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
  *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
- *       begun in its method.
+ *       begun in its method. Since #1723 also after a call named {@code lock},
+ *       {@code lockInterruptibly} or {@code tryLock} in its method, and in every method of a class
+ *       that declares or inherits a {@code java.util.concurrent.locks} field.
  *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
  *       an array and loaded from any element of the same array, under the same lock, returning
  *       that very object: an object pool kept in an array hands its objects over this way.
@@ -183,7 +185,7 @@ import org.jspecify.annotations.Nullable;
  *       field of many owners can push the store a load returned out of that window, which leaves
  *       the load with nothing. The owner is compared by identity hash. A load the weaver does not
  *       see as guarded, in a helper called from inside a {@code synchronized} block of another
- *       method, or under a {@code java.util.concurrent} lock, takes nothing either.
+ *       method, or under a lock taken in a class that has no lock field, takes nothing either.
  *   <li>A {@code Phaser} phase is keyed by the root phaser and the phase number, for the last
  *       four phases of each root: a party that arrived and waits on a phase more than three
  *       behind the root's finds nothing to acquire and keeps its finding. A phase read before

@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An object pool guarded by a `ReentrantLock` no longer reads as raced (#1723).** A field or array
+  read and written under one `java.util.concurrent` lock now hands its object over, as it already did
+  under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking
+  the object under another lock or no lock, or using it after giving it back, is still reported.
 - **An object whose `toString()` returns `null` or throws no longer breaks a detector (#1704).**
   `NonAtomicConcurrentMapUpdateDetector` was skipped for the whole run on such a map key (seen on
   Apache Derby) while the test passed. `ConcurrentMapComputeRecursionDetector`,

@@ -550,9 +550,32 @@ final class FieldAccessWeaver {
             return overwriting;
         }
 
+        /**
+         * {@return whether {@code type} or a superclass outside the JDK has a field of a
+         * {@code java.util.concurrent.locks} type (#1723)} A superclass that cannot be read ends
+         * the search, which only loses an edge.
+         */
+        private static boolean declaresALock(TypeDescription type) {
+            try {
+                for (TypeDefinition current = type;
+                        current != null && !current.asErasure().getName().startsWith("java.");
+                        current = current.getSuperClass()) {
+                    for (FieldDescription.InDefinedShape field : current.asErasure().getDeclaredFields()) {
+                        if (field.getDescriptor().startsWith("Ljava/util/concurrent/locks/")) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
+                return false;
+            }
+            return false;
+        }
+
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
                                      TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis) {
+            boolean classHasLock = weaveFieldInstructions && declaresALock(instrumentedType);
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /** The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -588,7 +611,7 @@ final class FieldAccessWeaver {
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
-                            internalName, classConstantsUsable, verdicts);
+                            internalName, classConstantsUsable, verdicts, classHasLock);
                 }
             };
         }
@@ -781,13 +804,22 @@ final class FieldAccessWeaver {
          */
         private boolean monitorEnteredInThisMethod;
 
+        /**
+         * Whether a lock may be held here that no monitor instruction shows (#1723): the class has
+         * a {@code java.util.concurrent.locks} field, so its helpers may run under it, or this
+         * method has called {@code lock}, {@code lockInterruptibly} or {@code tryLock}. Only says
+         * where to place the guarded calls; they order nothing unless a lock is really held.
+         */
+        private boolean lockMayBeHeld;
+
         FieldAccessMethodVisitor(MethodVisitor delegate, boolean weaveFieldInstructions,
                                  TypePool typePool, boolean constructor,
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
-                                 List<Boolean> storeVerdicts) {
+                                 List<Boolean> storeVerdicts, boolean classHasLock) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
+            this.lockMayBeHeld = classHasLock;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
             this.thisIsUninitialised = constructor;
@@ -962,7 +994,7 @@ final class FieldAccessWeaver {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                         "(Ljava/lang/Object;)V", false);
             }
-            boolean guardedElement = weaveFieldInstructions && (methodSynchronized || monitorEnteredInThisMethod);
+            boolean guardedElement = weaveFieldInstructions && mayBeGuarded();
             if (opcode == Opcodes.AASTORE && guardedElement) {
                 // The release half of a hand-off through an array slot under a monitor (#1596):
                 // array, index, value -> array, index, array, value, which the hook consumes and
@@ -1094,11 +1126,19 @@ final class FieldAccessWeaver {
             super.visitLdcInsn(value);
         }
 
+        /** {@return whether a lock may be held here, so a reference load or store may hand an object over} */
+        private boolean mayBeGuarded() {
+            return methodSynchronized || monitorEnteredInThisMethod || lockMayBeHeld;
+        }
+
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             monitorFieldStep = 0;
             noteConstant(null);
+            if ("lock".equals(name) || "lockInterruptibly".equals(name) || "tryLock".equals(name)) {
+                lockMayBeHeld = true;
+            }
             String boundField = noteAtomicBinding(name);
             String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
                     : null;
@@ -1928,10 +1968,8 @@ final class FieldAccessWeaver {
                     restoreReceiverBelowValue(descriptor);
                 }
                 // A plain reference load where a monitor may be held: the acquire half of a guarded
-                // hand-off (#1247). Only in a synchronized method or after a MONITORENTER in this
-                // method, so a method that takes no monitor pays nothing.
-                guardedLoad = !isVolatile && !isWrite && isReference(descriptor)
-                        && (methodSynchronized || monitorEnteredInThisMethod);
+                // hand-off (#1247). Only where mayBeGuarded() says so: other code pays nothing.
+                guardedLoad = !isVolatile && !isWrite && isReference(descriptor) && mayBeGuarded();
                 if (isVolatile && isWrite) {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {

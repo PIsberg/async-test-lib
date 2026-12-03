@@ -5190,6 +5190,73 @@ class CorpusIdiomLaneTest {
         });
     }
 
+    // --- An object handed over through a pool array under a ReentrantLock (#1723) -------------
+
+    /** Druid's connection array: the helpers run under the lock their caller took. */
+    private static final class LockedPool {
+        private final java.util.concurrent.locks.ReentrantLock lock =
+                new java.util.concurrent.locks.ReentrantLock();
+        private final Scratch[] slots = new Scratch[THREADS];
+        private int count;
+
+        Scratch take() {
+            lock.lock();
+            try {
+                return count == 0 ? new Scratch() : pollLast();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        void giveBack(Scratch scratch) {
+            lock.lock();
+            try {
+                putLast(scratch);
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        private Scratch pollLast() {
+            count--;
+            Scratch taken = slots[count];
+            slots[count] = null;
+            return taken;
+        }
+
+        private void putLast(Scratch scratch) {
+            slots[count] = scratch;
+            count++;
+        }
+    }
+
+    private static final LockedPool LOCKED_HAND_OFFS = new LockedPool();
+    private static final LockedPool USED_AFTER_LOCKED_GIVE_BACK = new LockedPool();
+
+    /** The pool above under a ReentrantLock, its array touched only in helpers. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_lockedPool_nextOwnerTakesItUnderTheLock() {
+        correct(() -> {
+            Scratch scratch = LOCKED_HAND_OFFS.take();
+            scratch.uses = scratch.uses + 1;
+            scratch.found.add("lookup");
+            use(scratch.found.size());
+            scratch.found.clear();
+            LOCKED_HAND_OFFS.giveBack(scratch);
+        });
+    }
+
+    /** The same pool, with each owner writing the scratch again after putting it back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_lockedPool_ownerKeepsUsingItAfterGivingItBack() {
+        broken(() -> {
+            Scratch scratch = USED_AFTER_LOCKED_GIVE_BACK.take();
+            scratch.uses = scratch.uses + 1;
+            USED_AFTER_LOCKED_GIVE_BACK.giveBack(scratch);
+            scratch.uses = scratch.uses + 1;
+        });
+    }
+
     // --- A FutureTask run by a thread that inherits no thread-locals (#1442) ------------------
 
     private static final Rounds<Started> STARTED_INHERITING_NOTHING = new Rounds<>(Started::new);
