@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-map xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://cayenne.apache.org/schema/10/modelMap" project-version="10">
+    <db-entity name="ACCOUNT">
+        <db-attribute name="BALANCE" type="INTEGER"/>
+        <db-attribute name="ID" type="BIGINT" isPrimaryKey="true" isMandatory="true"/>
+    </db-entity>
+    <obj-entity name="Account" className="com.example.Account" dbEntityName="ACCOUNT" lock-type="optimistic">
+        <obj-attribute name="balance" type="java.lang.Integer" db-attribute-path="BALANCE" lock="true"/>
+    </obj-entity>
+</data-map>
