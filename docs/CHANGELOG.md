@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **`OperationHistory` is shown to catch two library bugs that no detector reports (#1718).** MyBatis'
+  second-level cache keeps an old row after a newer write, and nimbus-jose-jwt's key cache answers
+  from a fetch older than the lookup. With the bad timing forced, each was reported in 20 of 20 runs,
+  and the same code without the cache in none.
 - **Three confirmed third-party defects are pinned in the corpus eval (#1707).** JGroups'
   `NAKACK2.num_messages_sent` (`AtomicityValidator` must name the field) and MINA's
   `TextLineEncoder` (`SharedCharsetCoderDetector`) are agent pairs; DataSketches' `compact()` is a

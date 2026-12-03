@@ -189,6 +189,31 @@ are the read-modify-write users write over commons-lang3's `MutableInt` (`getVal
 `setValue(read + 1)`), alone and inside a `ConcurrentHashMap`, and are reported as not linearizable,
 not merely as over the size bound. Each was run 3 times pinned to 2 CPUs and 3 times on 16.
 
+## Two library defects no detector sees (#1718)
+
+In both, every single access is legal and only the order of whole operations is wrong. Both were
+first found by a hand-written check.
+
+- **MyBatis 3.6.0:** a session reads a row, another session writes it and commits, and then the first
+  session commits. Its commit puts the old row into the second-level cache, and later sessions read it.
+- **nimbus-jose-jwt 10.11:** a lookup waits behind a fetch that began before a key was published, and
+  takes that fetch's answer as its own. This may be by design.
+
+Measured 2026-12-03, JDK 27, no agent, 20 runs per cell. "Forced" makes the bad timing happen;
+"free" leaves it to chance. Each number is how many runs were reported as not linearizable.
+
+| Case | Forced, 16 cores | Forced, 2 cores | Free, 16 cores | Free, 2 cores |
+|---|---|---|---|---|
+| MyBatis, cache on | 20 | 20 | 20 | 20 |
+| MyBatis, cache off | 0 | 0 | 0 | 0 |
+| nimbus, cache on | 20 | 20 | 3 | 0 |
+| nimbus, cache off | 0 | 0 | 0 | 0 |
+
+So both fit `OperationHistory` as it is. The free MyBatis rounds hold 30 operations, under the 64 one
+search takes, and a fresh database per round costs a few milliseconds. The nimbus row shows the limit
+named below: the check cannot make a narrow race happen. `corpus-eval`'s
+`LinearizabilityLibraryDefectTest` pins the four forced cases.
+
 ### The smallest failing scenario (#1025)
 
 The prefix shrinks what was observed. For a round whose operations were drawn with `generate`,

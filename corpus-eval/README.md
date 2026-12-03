@@ -63,6 +63,9 @@ by the test body itself is reported. It runs in the attached lane only.
 `LinearizabilityLibraryPairsTest` runs `OperationHistory` on library subjects in both directions
 (Guava `AtomicLongMap` linearizable, a hand-written read-modify-write over commons-lang3
 `MutableInt` not), see [the design note](../docs/analysis/linearizability-checking.md#corpus-pairs-932).
+`LinearizabilityLibraryDefectTest` runs it on two confirmed library defects that no detector sees
+(MyBatis and nimbus-jose-jwt), each beside a twin without the cache that goes wrong, see
+[the measurements](../docs/analysis/linearizability-checking.md#two-library-defects-no-detector-sees-1718).
 
 ## Adding a subject
 
