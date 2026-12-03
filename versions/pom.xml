@@ -98,6 +98,9 @@
              9.x is Java 25 bytecode. compact() throws in 7.0.1 as it does in 9.1.0. -->
         <jgroups.version>5.5.8.Final</jgroups.version>
         <mina.version>2.2.10</mina.version>
+        <mybatis.version>3.6.0</mybatis.version>
+        <h2.version>2.5.252</h2.version>
+        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <datasketches.version>7.0.1</datasketches.version>
     </properties>
 </project>

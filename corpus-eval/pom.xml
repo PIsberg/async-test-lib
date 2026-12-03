@@ -145,6 +145,27 @@
             <version>${datasketches.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Two libraries whose operations can take effect in an order no one-at-a-time run
+             explains, which no detector sees (#1718). LinearizabilityLibraryDefectTest only; H2 is
+             the database MyBatis reads. -->
+        <dependency>
+            <groupId>org.mybatis</groupId>
+            <artifactId>mybatis</artifactId>
+            <version>${mybatis.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${h2.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus-jose-jwt.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

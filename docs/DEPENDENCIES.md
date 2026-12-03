@@ -102,6 +102,9 @@ in that language.
 | `org.jgroups:jgroups` | `jgroups.version` | Apache-2.0. Agent-pair lane only (#1707). `NAKACK2` counts sent messages with `++` on a plain `int` from every sending thread, a confirmed lost update. One in-JVM channel on `SHARED_LOOPBACK`, so no network. |
 | `org.apache.mina:mina-core` | `mina.version` | Apache-2.0. Agent-pair lane only (#1707). `TextLineEncoder` shares one `CharsetEncoder` per session between writing threads, a confirmed message loss, and the only corpus library that reaches `SHARED_CHARSET_CODER`. `ProtocolCodecSession` stands in for the socket. |
 | `org.apache.datasketches:datasketches-java` | `datasketches.version` | Apache-2.0. `LibraryDefectKnownMissTest` only (#1707). `compact()` on a shared theta sketch throws while other threads write, and no detector names it. Held at 7.0.1, the newest release the Java 21 leg can load; `versions/pom.xml` has the reason. |
+| `org.mybatis:mybatis` | `mybatis.version` | Apache-2.0. `LinearizabilityLibraryDefectTest` only (#1718). Its second-level cache can keep a row older than the last committed write. Every access is legal, so no detector sees it; `OperationHistory` does. |
+| `com.h2database:h2` | `h2.version` | MPL-2.0 or EPL-1.0. The same test only: the in-memory database MyBatis reads. |
+| `com.nimbusds:nimbus-jose-jwt` | `nimbus-jose-jwt.version` | Apache-2.0. The same test only: its caching key source can answer from a fetch that began before the lookup did. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |
