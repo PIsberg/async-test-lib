@@ -480,3 +480,7 @@ New library: Spring Modulith 2.2.0. **High**: overlapping resubmissions of faile
 ## Iteration 63 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Ebean 19.6.0 and ArcadeDB 26.11.1. **High, Ebean**: a bean cache miss that overlaps a commit leaves the old row in the L2 cache; later updates through it are refused with `OptimisticLockException` (13 to 17 of 2000 accounts per run when the cache is cleared meanwhile; deterministic with a held reader). ArcadeDB held. No new async-test-lib defect. See [63](63-ebean-arcadedb.md).
+
+## Iteration 64 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: JBeret 3.2.0.Final (Jakarta Batch) and Apache Jena 6.3.0. **High, JBeret**: concurrent restarts of one failed job execution all start, 44 to 50 of 50 instances completed twice with two callers on H2 and PostgreSQL, up to 8 times with eight; 0 when made one after the other. Jena held. No new async-test-lib defect. See [64](64-jberet-jena.md).
