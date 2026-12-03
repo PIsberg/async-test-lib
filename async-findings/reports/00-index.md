@@ -468,3 +468,7 @@ New libraries: Weld SE 7.0.0 and Undertow 2.4.4. Both held what was raced: Weld 
 ## Iteration 60 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: OpenJPA 4.2.0 and Vibur DBCP 26.0. **High, OpenJPA**: with the query cache on, a query can return a value older than the caller's own commit, and can keep returning it after all writes stop (5 of 6100 trials, 0 in every control). **High, Vibur**: a connection closed after a failed transaction is lent on with the transaction open, and the next borrower's commit makes the half transfer permanent. No new async-test-lib defect. See [60](60-openjpa-vibur.md).
+
+## Iteration 61 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Spring Batch (6.0.0 to 6.1.0) and Spring Integration JDBC 7.2.0. **Critical, Spring Batch**: two concurrent restarts of a failed job both run it, on PostgreSQL 36 to 50 of 50 times in 6.x and 0 of 150 in 5.2.6; known upstream as spring-batch#5397. **High, Spring Integration**: after `expireUnusedOlderThan`, two threads can hold the same JDBC lock and another node can take it while one still holds it. No new async-test-lib defect. See [61](61-spring-batch-spring-integration.md).
