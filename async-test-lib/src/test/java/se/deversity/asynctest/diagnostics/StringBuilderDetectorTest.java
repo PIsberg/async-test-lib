@@ -21,6 +21,48 @@ public class StringBuilderDetectorTest {
         }
     }
 
+    // #1727: without a location nobody can tell which object a finding is about.
+    @Test
+    void aFindingSaysWhereTheObjectWasUsed() {
+        StringBuilderDetector detector = new StringBuilderDetector();
+        StringBuilder shared = new StringBuilder();
+        onAnotherThread(() -> useFromOnePlace(detector, shared));
+        onAnotherThread(() -> useFromOnePlace(detector, shared));
+        onAnotherThread(() -> useFromAnotherPlace(detector, shared));
+
+        var report = detector.analyze();
+        assertTrue(report.toString().contains("accessed at: write StringBuilderDetectorTest.useFromOnePlace(StringBuilderDetectorTest.java:"),
+                "was:\n" + report);
+        assertTrue(report.toString().contains("; read StringBuilderDetectorTest.useFromAnotherPlace(StringBuilderDetectorTest.java:"),
+                "the other thread's use is the other half of the race; was:\n" + report);
+        assertEquals(java.util.List.of("useFromOnePlace", "useFromAnotherPlace"),
+                report.structuredViolations.get(0).sites().stream().map(SiteCapture.Site::methodName).toList());
+        assertFalse(report.grades().get(0).summary().contains("accessed at"),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    @Test
+    void aGuardedObjectCapturesNoLocation() {
+        StringBuilderDetector detector = new StringBuilderDetector();
+        StringBuilder guarded = new StringBuilder();
+        for (int i = 0; i < 3; i++) {
+            onAnotherThread(() -> {
+                synchronized (guarded) {
+                    useFromOnePlace(detector, guarded);
+                }
+            });
+        }
+        assertFalse(detector.analyze().toString().contains("accessed at"), "nothing to locate");
+    }
+
+    private static void useFromOnePlace(StringBuilderDetector detector, StringBuilder shared) {
+        detector.recordAppend(shared, "shared");
+    }
+
+    private static void useFromAnotherPlace(StringBuilderDetector detector, StringBuilder shared) {
+        detector.recordRead(shared, "shared");
+    }
+
     @Test
     void anExceptionOnOneThreadIsNotBlamedOnConcurrentAccess() {
         StringBuilderDetector detector = new StringBuilderDetector();

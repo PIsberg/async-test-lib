@@ -57,6 +57,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         final AtomicInteger      writes             = new AtomicInteger();
         /** Reads another thread's update overtook before this thread's own update (#1249). */
         final AtomicInteger      checkThenUpdates   = new AtomicInteger();
+        /** Where the stores behind {@link #wovenUpdates} were made (#1727). */
+        final AccessSites        storeSites         = new AccessSites();
+        /** Where the updates behind {@link #checkThenUpdates} were made (#1727). */
+        final AccessSites        updateSites        = new AccessSites();
         /** The locks every read-then-store pair of this round held throughout; null before one. */
         final AtomicReference<int @Nullable []> roundPairLocks = new AtomicReference<>();
 
@@ -191,6 +195,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
             return;
         }
         s.wovenUpdates.incrementAndGet();
+        s.storeSites.note(true, "set");
         if (firstThisRound && s.details.size() < MAX_WOVEN_DETAILS) {
             s.details.add(String.format(
                 "Thread '%s' read %s then set it, as another thread did in the same round, "
@@ -280,6 +285,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
             return;
         }
         s.checkThenUpdates.incrementAndGet();
+        s.updateSites.note(true, "update");
         if (s.details.size() < MAX_WOVEN_DETAILS) {
             s.details.add(String.format(
                 "Thread '%s' read %s, another thread updated it, then the first updated it as if "
@@ -317,9 +323,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
             if (s.nonAtomicUpdates.get() > 0 && s.sawUnguardedRound()) {
                 String finding = String.format("%s: %d non-atomic get+set sequence(s) detected" + SelfGuard.REPORT_NOTE,
                     s.name, s.nonAtomicUpdates.get());
-                r.violations.add(finding);
-                r.structuredViolations.add(new Violation("AtomicNonAtomicUpdate", IssueSeverity.HIGH,
-                        finding, List.of(), Map.of(), Instant.now()));
+                r.add(finding, new AccessSites()); // the test's own record call is the place
                 r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.VERDICT, finding,
                         DetectorTrust.Evidence.CONTEXTUAL));
                 r.details.addAll(s.details);
@@ -331,9 +335,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 String finding = String.format("%s: %d get+set sequence(s) from two threads of a round, "
                     + "with no lock held across both" + SelfGuard.REPORT_NOTE,
                     s.name, s.wovenUpdates.get());
-                r.violations.add(finding);
-                r.structuredViolations.add(new Violation("AtomicNonAtomicUpdate", IssueSeverity.HIGH,
-                        finding, List.of(), Map.of(), Instant.now()));
+                r.add(finding, s.storeSites);
                 r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
                         DetectorTrust.Evidence.HEURISTIC));
                 r.details.addAll(s.details);
@@ -344,9 +346,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 String finding = String.format("%s: %d check-then-update sequence(s): a thread read it, "
                     + "another thread updated it, then the first updated it with no lock held across "
                     + "its read and update" + SelfGuard.REPORT_NOTE, s.name, s.checkThenUpdates.get());
-                r.violations.add(finding);
-                r.structuredViolations.add(new Violation("AtomicNonAtomicUpdate", IssueSeverity.HIGH,
-                        finding, List.of(), Map.of(), Instant.now()));
+                r.add(finding, s.updateSites);
                 r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
                         DetectorTrust.Evidence.HEURISTIC));
                 if (s.wovenUpdates.get() == 0) {
@@ -360,10 +360,19 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     /** Report produced by {@link #analyze()}. */
     public static class AtomicNonAtomicUpdateReport implements GradedFindings {
         final List<String> violations = new ArrayList<>();
+        /** Where each finding's atomic was updated, by its index in {@link #violations}. */
+        private final List<AccessSites> sites = new ArrayList<>();
         final List<GradedFindings.Grade> grades = new ArrayList<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> details    = new ArrayList<>();
+
+        private void add(String finding, AccessSites where) {
+            violations.add(finding);
+            sites.add(where);
+            structuredViolations.add(new Violation("AtomicNonAtomicUpdate", IssueSeverity.HIGH,
+                    finding, where.sites(), Map.of(), Instant.now()));
+        }
 
         /**
          * {@return whether there are issues}
@@ -380,7 +389,9 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder("ATOMIC NON-ATOMIC UPDATE DETECTED:\n");
-            for (String v : violations) sb.append("  - ").append(v).append("\n");
+            for (int i = 0; i < violations.size(); i++) {
+                sites.get(i).print(sb, "  ", violations.get(i));
+            }
             for (String d : details)    sb.append("    * ").append(d).append("\n");
             sb.append("  Why: A get() followed by set() on an AtomicXxx is not atomic as a compound operation — another thread\n")
               .append("       can write a new value between the get() and the set(), and that write is silently overwritten by\n")

@@ -86,6 +86,16 @@ public final class SiteCapture {
     /** Name suffix that, with {@link #AGENT_HOOKS_PREFIX}, marks a hook rather than a test of one. */
     private static final String AGENT_HOOKS_SUFFIX = "Hooks";
 
+    /**
+     * Library classes skipped by exact name, with their nested classes (#1727): where a woven field
+     * or atomic call enters the library, and the helper detectors capture a place through. A test of
+     * one is a user frame, and so is a user's class with a similar name.
+     */
+    private static final String[] FRAMEWORK_CLASSES = {
+            "se.deversity.asynctest.telemetry.TelemetryRegistry",
+            "se.deversity.asynctest.diagnostics.AccessSites",
+    };
+
     private SiteCapture() {}
 
     /**
@@ -149,6 +159,11 @@ public final class SiteCapture {
             if (cls.startsWith(prefix)) return true;
         }
         if (isAgentHook(cls)) return true;
+        for (String name : FRAMEWORK_CLASSES) {
+            if (cls.startsWith(name) && (cls.length() == name.length() || cls.charAt(name.length()) == '$')) {
+                return true;
+            }
+        }
         // Detectors live in the diagnostics package and have a known set of
         // class-name suffixes. We must not surface a detector's own frame as
         // the "user site" of an access it recorded. A class nested in one, such

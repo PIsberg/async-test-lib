@@ -97,64 +97,13 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
          */
         volatile boolean sawUnguardedWrites;
 
-        /** One access whose place in the code was kept: the place, the thread, and what it did. */
-        private record Access(SiteCapture.@Nullable Site site, long threadId, boolean write) { }
+        /** Where the collection was used once it was shared unguarded (#1721). */
+        final AccessSites sites = new AccessSites();
 
-        /** The first access kept, and one by another thread that can race with it (#1721). */
-        private final AtomicReference<@Nullable Access> firstSite = new AtomicReference<>();
-        private final AtomicReference<@Nullable Access> secondSite = new AtomicReference<>();
-
-        /**
-         * Keeps where the calling thread used the collection, for at most two accesses that can
-         * race: two threads, one of them writing. Reading a stack allocates over 1,100 bytes, so
-         * nothing is read until the collection was shared unguarded, or once both are kept.
-         */
         void noteSite(boolean write) {
-            if (!sawUnguardedSharing() || secondSite.get() != null) {
-                return;
+            if (sawUnguardedSharing()) {
+                sites.note(write, write ? "write" : "read");
             }
-            long thread = Thread.currentThread().threadId();
-            Access first = firstSite.get();
-            if (first == null) {
-                firstSite.compareAndSet(null, new Access(SiteCapture.capture().orElse(null), thread, write));
-            } else if (first.threadId != thread && (first.write || write)) {
-                secondSite.compareAndSet(null, new Access(SiteCapture.capture().orElse(null), thread, write));
-            }
-        }
-
-        /** {@return the kept accesses whose place is known, in the order they were kept} */
-        private List<Access> located() {
-            List<Access> out = new ArrayList<>();
-            for (AtomicReference<@Nullable Access> slot : List.of(firstSite, secondSite)) {
-                Access access = slot.get();
-                if (access != null && access.site != null) {
-                    out.add(access);
-                }
-            }
-            return out;
-        }
-
-        /** {@return the kept places, for the finding's {@link Violation}} */
-        List<SiteCapture.Site> sites() {
-            List<SiteCapture.Site> out = new ArrayList<>();
-            for (Access access : located()) {
-                if (access.site != null) {
-                    out.add(access.site);
-                }
-            }
-            return out;
-        }
-
-        /** {@return the report line naming the kept places, empty when none is known} */
-        String siteLine() {
-            StringBuilder sb = new StringBuilder();
-            for (Access access : located()) {
-                if (access.site != null) {
-                    sb.append(sb.isEmpty() ? SiteCapture.REPORT_LINE : "; ")
-                            .append(access.write ? "write " : "read ").append(access.site.render());
-                }
-            }
-            return sb.toString();
         }
 
         CollectionState(String name, String collectionType) {
@@ -494,18 +443,14 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         private void addViolations(List<String> findings, List<CollectionState> states, IssueSeverity severity) {
             for (int i = 0; i < findings.size(); i++) {
                 structuredViolations.add(new Violation("SharedCollections", severity,
-                        findings.get(i), states.get(i).sites(), Map.of(), Instant.now()));
+                        findings.get(i), states.get(i).sites.sites(), Map.of(), Instant.now()));
             }
         }
 
         /** Each finding, with the line saying where its collection was used below it when known. */
         private static void print(StringBuilder sb, List<String> findings, List<CollectionState> states) {
             for (int i = 0; i < findings.size(); i++) {
-                sb.append("    - ").append(findings.get(i)).append("\n");
-                String sites = states.get(i).siteLine();
-                if (!sites.isEmpty()) {
-                    sb.append("      ").append(sites).append("\n");
-                }
+                states.get(i).sites.print(sb, "    ", findings.get(i));
             }
         }
 

@@ -332,7 +332,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 26. SimpleDateFormat Sharing Detector
 * **Severity**: `HIGH`
-* **Description**: Tracks concurrent `format()`/`parse()` calls on a single `SimpleDateFormat` instance, which is not thread-safe and can silently corrupt its internal `Calendar` state under concurrent access instead of throwing.
+* **Description**: Tracks concurrent `format()`/`parse()` calls on a single `SimpleDateFormat` instance, which is not thread-safe and can silently corrupt its internal `Calendar` state under concurrent access instead of throwing. A finding names the place in the code on an `accessed at:` line when it is known (#1727).
 * **Buggy Code**:
   ```java
   static final SimpleDateFormat SDF = new SimpleDateFormat("yyyy-MM-dd");

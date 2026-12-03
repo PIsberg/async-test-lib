@@ -67,6 +67,10 @@ class SharedInstanceWeavingTest {
                             + "resolves AsyncTestContext.currentSimpleDateFormatDetector(), and "
                             + "that the agent adds sharedInstanceSubstitutions when collections "
                             + "weaving is on. Findings were: " + findings.violations());
+            assertTrue(findings.violations().stream().filter(v -> v.detector().contains("SimpleDateFormat"))
+                            .anyMatch(v -> String.valueOf(v.attributes().get("report")).contains("accessed at: format SharedFormatterBean.render(SharedFormatterBean.java:")),
+                    "#1727: the report must name the woven code that formatted. Findings were: "
+                            + findings.violations());
         } finally {
             findings.close();
         }
