@@ -109,6 +109,32 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a handler that throws or restores inside an unrelated outer catch is not named (#1761)")
+    void anUnrelatedOuterCatchDoesNotTakeWhatTheHandlerThrows() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        for (String method : List.of("wrapInsideAnUnrelatedCatch", "wrapWithAMessageInsideAnUnrelatedCatch",
+                "logAndRethrowInsideAnUnrelatedCatch", "logAndRestoreInsideAnUnrelatedCatch")) {
+            assertEquals("", entered(sample, method),
+                    method + " hands the interrupt on; the outer catch does not take what it throws");
+        }
+    }
+
+    @Test
+    @DisplayName("a wrapper that an outer catch takes, or a handler that only logs, is still named (#1761)")
+    void aWrapperTheOuterCatchTakesIsSwallowed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        for (String method : List.of("wrapCaughtByItsOwnType", "wrapCaughtByASupertype",
+                "wrapCaughtByTheSecondCatch", "logOnlyInsideAnUnrelatedCatch",
+                "restoreOnlyIfTheNextCallSucceeds")) {
+            assertTrue(entered(sample, method)
+                            .startsWith(InterruptHandlingShapes.class.getName() + "." + method + ":"),
+                    method + " returns with the interrupt lost; got " + ENTERED);
+        }
+    }
+
+    @Test
     @DisplayName("a handler that keeps the exception for later is judged by what the later code does with it (#1606)")
     void aStoredExceptionIsFollowed() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();

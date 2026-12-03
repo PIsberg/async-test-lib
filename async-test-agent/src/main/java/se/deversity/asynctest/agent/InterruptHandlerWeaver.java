@@ -45,7 +45,8 @@ import java.util.function.Consumer;
  * buffered whole, and each such handler is followed through the method's control flow from its
  * first instruction:
  * <ul>
- *   <li>a path that reaches an {@code ATHROW} hands the exception, or a wrapper of it, on;</li>
+ *   <li>a path that reaches an {@code ATHROW} hands the exception, or a wrapper of it, on, unless an
+ *       outer catch of the same method takes the wrapper (#1761);</li>
  *   <li>a call to a method named {@code interrupt}, or to a helper whose name mentions an
  *       interrupt other than {@code interrupted}, {@code isInterrupted} and the
  *       {@code *Interruptibly} family, restores it and ends that path. The walk goes on through
@@ -147,7 +148,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     return delegate;
                 }
                 return new HandlerReadingVisitor(delegate, hookOwner,
-                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor));
+                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor), typePool);
             }
         };
     }
@@ -164,6 +165,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final String hookOwner;
         private final String methodName;
         private final boolean threadRun;
+        private final TypePool typePool;
 
         /** Replays of every visit since visitCode, while buffering. */
         private final List<Consumer<MethodVisitor>> actions = new ArrayList<>();
@@ -181,12 +183,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final List<Block> blocks = new ArrayList<>();
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
-                              boolean threadRun) {
+                              boolean threadRun, TypePool typePool) {
             super(Opcodes.ASM9);
             this.target = target;
             this.hookOwner = hookOwner;
             this.methodName = methodName;
             this.threadRun = threadRun;
+            this.typePool = typePool;
         }
 
         /**
@@ -556,7 +559,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * the exception or a wrapper of it on, and at a call that restores the flag. A handler
          * swallows when some path reaches a return without passing such a call, the caller then
          * never learning of the interrupt (#996: a restoring call on one branch used to answer for
-         * every path). The walk carries which {@code int} locals are known to hold a non-zero value,
+         * every path). A new exception thrown where a catch of this method takes its type has not left
+         * the method, so the walk goes on in that catch (#1761). The walk carries which {@code int} locals are known to hold a non-zero value,
          * set by a constant stored into them, so {@code if (interrupted) interrupt()} after the
          * handler set {@code interrupted = true} follows only the branch that restores. A
          * {@code run()} that returns is a thread's own policy, and a walk that runs past its bound
@@ -579,7 +583,14 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
-                if (restoresTheFlag(insn) || opcode == Opcodes.ATHROW) {
+                if (restoresTheFlag(insn)) {
+                    continue;
+                }
+                if (opcode == Opcodes.ATHROW) {
+                    int taken = handlerTaking(at);
+                    if (taken >= 0) {
+                        work.push(new Visit(taken, visit.knownTrue()));
+                    }
                     continue;
                 }
                 if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
@@ -719,6 +730,60 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     && "currentThread".equals(insn.name()));
         }
 
+        /**
+         * {@return whether the code after {@code at}, up to the first branch or return, throws or
+         * restores the flag} A handler that logs or builds its wrapper and then throws it handles the
+         * interrupt. That one of those calls might fail first, and an outer catch of something else
+         * take what it threw, is a bug elsewhere, not a swallowed interrupt (#1761).
+         */
+        private boolean leadsStraightToAThrowOrARestore(int at) {
+            for (int i = at + 1; i < insns.size(); i++) {
+                Insn insn = insns.get(i);
+                int opcode = insn.opcode();
+                if (opcode == Opcodes.ATHROW || restoresTheFlag(insn)) {
+                    return true;
+                }
+                if (insn.targets().length > 0 || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * {@return the handler of this method that takes the new exception thrown at {@code at}, or -1
+         * for none} Only {@code throw new X(...)} says what is thrown; any other throw leaves.
+         */
+        private int handlerTaking(int at) {
+            Insn before = at > 0 ? insns.get(at - 1) : null;
+            if (before == null || before.opcode() != Opcodes.INVOKESPECIAL || !"<init>".equals(before.name())) {
+                return -1;
+            }
+            for (Block block : blocks) {
+                Integer start = labelAt.get(block.start());
+                Integer end = labelAt.get(block.end());
+                Integer handler = labelAt.get(block.handler());
+                if (start != null && end != null && handler != null && at >= start && at < end
+                        && takes(block.type(), before.owner())) {
+                    return handler;
+                }
+            }
+            return -1;
+        }
+
+        /** {@return whether a catch of {@code caught}, empty for a finally, takes {@code thrown}; no when a type cannot be read} */
+        private boolean takes(String caught, String thrown) {
+            if (caught.isEmpty() || caught.equals(thrown)) {
+                return true;
+            }
+            try {
+                return typePool.describe(thrown.replace('/', '.')).resolve()
+                        .isAssignableTo(typePool.describe(caught.replace('/', '.')).resolve());
+            } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
+                return false;
+            }
+        }
+
         /** {@return the indexes control can pass to after the instruction at {@code at}} */
         private List<Integer> successors(int at) {
             List<Integer> next = new ArrayList<>(2);
@@ -736,7 +801,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (!ends) {
                 next.add(at + 1);
             }
-            if (!mayThrowIntoAHandler(insn)) {
+            if (!mayThrowIntoAHandler(insn) || leadsStraightToAThrowOrARestore(at)) {
                 return next;
             }
             for (Block block : blocks) {

@@ -532,4 +532,40 @@ public class SemaphoreMisuseDetectorTest {
         org.junit.jupiter.api.Assertions.assertFalse(detector.analyze().overReleases.isEmpty(),
                 "two permits drained, three returned");
     }
+
+    // #1760: several permits recorded at once give the report the same permits give one by one.
+    @org.junit.jupiter.api.Test
+    void permitsRecordedAtOnceReadLikePermitsRecordedOneByOne() {
+        java.util.Random random = new java.util.Random(1760);
+        int reported = 0;
+        for (int run = 0; run < 300; run++) {
+            java.util.concurrent.Semaphore pool = new java.util.concurrent.Semaphore(0);
+            SemaphoreMisuseDetector atOnce = new SemaphoreMisuseDetector();
+            SemaphoreMisuseDetector oneByOne = new SemaphoreMisuseDetector();
+            for (int step = 0; step < 6; step++) {
+                int permits = random.nextInt(4); // 0 to 3
+                int kind = random.nextInt(4);
+                record(atOnce, pool, kind, permits);
+                for (int i = 0; i < permits; i++) {
+                    record(oneByOne, pool, kind, 1);
+                }
+            }
+            SemaphoreMisuseDetector.SemaphoreMisuseReport report = atOnce.analyze();
+            reported += report.hasIssues() ? 1 : 0;
+            org.junit.jupiter.api.Assertions.assertEquals(oneByOne.analyze().toString(), report.toString(),
+                    "run " + run);
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(reported > 20 && reported < 280,
+                "both kinds of report were compared: " + reported);
+    }
+
+    private static void record(SemaphoreMisuseDetector detector, java.util.concurrent.Semaphore pool,
+                               int kind, int permits) {
+        switch (kind) {
+            case 0 -> detector.recordAcquire(pool, "pool", permits);
+            case 1 -> detector.recordRelease(pool, "pool", permits);
+            case 2 -> detector.recordHelperAcquire(pool, "pool", permits);
+            default -> detector.recordHelperRelease(pool, "pool", permits);
+        }
+    }
 }
