@@ -251,7 +251,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Weaves {@code Semaphore.acquireUninterruptibly(int)}, each permit recorded as
+     * Weaves {@code Semaphore.acquireUninterruptibly(int)}, its permits recorded as
      * {@link #acquire(Semaphore, int)} records it (#1501).
      *
      * @param receiver the semaphore
@@ -282,9 +282,7 @@ public final class AgentConcurrencyUtilHooks {
             } else {
                 detector = AsyncTestContext.helperSemaphoreMisuseDetector();
                 if (detector != null) {
-                    for (int i = 0; i < drained; i++) {
-                        detector.recordHelperAcquire(receiver, receiver.getClass().getName());
-                    }
+                    detector.recordHelperAcquire(receiver, receiver.getClass().getName(), drained);
                 }
             }
         }
@@ -499,16 +497,12 @@ public final class AgentConcurrencyUtilHooks {
         HappensBefore.acquire(receiver);
         SemaphoreMisuseDetector detector = AsyncTestContext.currentSemaphoreMisuseDetector();
         if (detector != null) {
-            for (int i = 0; i < permits; i++) {
-                detector.recordAcquire(receiver, receiver.getClass().getName());
-            }
+            detector.recordAcquire(receiver, receiver.getClass().getName(), permits);
             return;
         }
         detector = AsyncTestContext.helperSemaphoreMisuseDetector();
         if (detector != null) {
-            for (int i = 0; i < permits; i++) {
-                detector.recordHelperAcquire(receiver, receiver.getClass().getName());
-            }
+            detector.recordHelperAcquire(receiver, receiver.getClass().getName(), permits);
         }
     }
 
@@ -520,16 +514,12 @@ public final class AgentConcurrencyUtilHooks {
     private static void recordReleasing(Semaphore receiver, int permits) {
         SemaphoreMisuseDetector detector = AsyncTestContext.currentSemaphoreMisuseDetector();
         if (detector != null) {
-            for (int i = 0; i < permits; i++) {
-                detector.recordRelease(receiver, receiver.getClass().getName());
-            }
+            detector.recordRelease(receiver, receiver.getClass().getName(), permits);
             return;
         }
         detector = AsyncTestContext.helperSemaphoreMisuseDetector();
         if (detector != null) {
-            for (int i = 0; i < permits; i++) {
-                detector.recordHelperRelease(receiver, receiver.getClass().getName());
-            }
+            detector.recordHelperRelease(receiver, receiver.getClass().getName(), permits);
         }
     }
 

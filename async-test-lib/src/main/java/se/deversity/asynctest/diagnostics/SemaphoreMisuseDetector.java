@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Detects semaphore misuse patterns in concurrent code.
@@ -45,25 +46,25 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         final String name;
         final Semaphore semaphore;
         final AtomicInteger initialPermits;
-        final AtomicInteger acquireCount = new AtomicInteger(0);
-        final AtomicInteger releaseCount = new AtomicInteger(0);
+        final AtomicLong acquireCount = new AtomicLong();
+        final AtomicLong releaseCount = new AtomicLong();
         /**
          * Permits taken and returned on threads that work for the run without being its workers:
          * a pool thread running a handed task, a thread the body started. Kept apart because
          * such a thread may outlive the run, so what it does alone is never a finding; it only
          * balances what the run's own threads did (see {@link #recordHelperRelease}).
          */
-        final AtomicInteger helperAcquireCount = new AtomicInteger(0);
-        final AtomicInteger helperReleaseCount = new AtomicInteger(0);
+        final AtomicLong helperAcquireCount = new AtomicLong();
+        final AtomicLong helperReleaseCount = new AtomicLong();
         /**
          * Permits a run's thread took with {@code drainPermits} (#1501). They offset the releases
          * that return them, but are not acquisitions: a pool drained to close it is no leak.
          */
-        final AtomicInteger drainedCount = new AtomicInteger(0);
+        final AtomicLong drainedCount = new AtomicLong();
         final Set<Long> acquiringThreads = ConcurrentHashMap.newKeySet();
         final Set<Long> releasingThreads = ConcurrentHashMap.newKeySet();
-        final AtomicInteger maxConcurrentAcquires = new AtomicInteger(0);
-        final AtomicInteger currentAcquires = new AtomicInteger(0);
+        final AtomicLong maxConcurrentAcquires = new AtomicLong();
+        final AtomicLong currentAcquires = new AtomicLong();
         /**
          * Whether a release was recorded while no acquisition had been. A holder records its
          * acquisition before its release, so this is a release by a thread that holds nothing: a
@@ -90,9 +91,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * it has ever acquired one, and how many releases it made while holding none after that.
      */
     static final class ThreadPermits {
-        final AtomicInteger held = new AtomicInteger();
+        final AtomicLong held = new AtomicLong();
         volatile boolean acquiredBefore;
-        final AtomicInteger returnedTwice = new AtomicInteger();
+        final AtomicLong returnedTwice = new AtomicLong();
     }
 
     private static ThreadPermits permitsOf(SemaphoreState state) {
@@ -102,8 +103,8 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     }
 
     /** {@return the releases threads made with none of their own permits left to return} */
-    private static int returnedTwice(SemaphoreState state) {
-        int extra = 0;
+    private static long returnedTwice(SemaphoreState state) {
+        long extra = 0;
         for (ThreadPermits permits : state.byThread.values()) {
             extra += permits.returnedTwice.get();
         }
@@ -141,19 +142,33 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param name the semaphore name (should match registration)
      */
     public void recordAcquire(Semaphore semaphore, String name) {
-        if (!enabled || semaphore == null) {
+        recordAcquire(semaphore, name, 1);
+    }
+
+    /**
+     * Record that the calling thread acquired {@code permits} permits at once. The count is added,
+     * not looped over: a release of {@code Integer.MAX_VALUE / 2} permits, which opens a gate for
+     * good, took longer than the test's timeout (#1760).
+     *
+     * @param semaphore the semaphore being recorded, tracked by identity
+     * @param name the semaphore name (should match registration)
+     * @param permits how many permits; zero or less records nothing
+     * @since 1.16.0
+     */
+    public void recordAcquire(Semaphore semaphore, String name, int permits) {
+        if (!enabled || semaphore == null || permits <= 0) {
             return;
         }
         // Auto-registers with unknown permits, once: get-then-put let two racing threads each
         // keep a private state, so acquiringThreads and currentAcquires undercounted exactly when
         // contention made them matter.
         SemaphoreState state = stateFor(semaphore, name, "semaphore");
-        state.acquireCount.incrementAndGet();
+        state.acquireCount.addAndGet(permits);
         ThreadPermits mine = permitsOf(state);
-        mine.held.incrementAndGet();
+        mine.held.addAndGet(permits);
         mine.acquiredBefore = true;
         state.acquiringThreads.add(Thread.currentThread().threadId());
-        int current = state.currentAcquires.incrementAndGet();
+        long current = state.currentAcquires.addAndGet(permits);
         state.maxConcurrentAcquires.updateAndGet(max -> Math.max(max, current));
     }
 
@@ -164,7 +179,20 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param name the semaphore name (should match registration)
      */
     public void recordRelease(Semaphore semaphore, String name) {
-        if (!enabled || semaphore == null) {
+        recordRelease(semaphore, name, 1);
+    }
+
+    /**
+     * Record that the calling thread released {@code permits} permits at once; see
+     * {@link #recordAcquire(Semaphore, String, int)}.
+     *
+     * @param semaphore the semaphore being recorded, tracked by identity
+     * @param name the semaphore name (should match registration)
+     * @param permits how many permits; zero or less records nothing
+     * @since 1.16.0
+     */
+    public void recordRelease(Semaphore semaphore, String name, int permits) {
+        if (!enabled || semaphore == null || permits <= 0) {
             return;
         }
         // Registered on first sight, like an acquisition. A release used to count only against a
@@ -174,18 +202,18 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         if (state.acquireCount.get() == 0) {
             state.releasedBeforeAcquired = true;
         }
-        state.releaseCount.incrementAndGet();
+        state.releaseCount.addAndGet(permits);
         // Recorded by the releasing thread itself, so its counts follow its own program order: a
         // release while it holds a permit returns one, a release before it ever acquired is a
         // signal, and one after it has returned everything it took is the over-release (#1292).
         ThreadPermits mine = permitsOf(state);
-        if (mine.held.get() > 0) {
-            mine.held.decrementAndGet();
-        } else if (mine.acquiredBefore) {
-            mine.returnedTwice.incrementAndGet();
+        long own = Math.min(permits, mine.held.get());
+        mine.held.addAndGet(-own);
+        if (mine.acquiredBefore) {
+            mine.returnedTwice.addAndGet(permits - own);
         }
         state.releasingThreads.add(Thread.currentThread().threadId());
-        state.currentAcquires.decrementAndGet();
+        state.currentAcquires.addAndGet(-permits);
     }
 
     /**
@@ -220,10 +248,22 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @since 1.14.3
      */
     public void recordHelperAcquire(Semaphore semaphore, String name) {
-        if (!enabled || semaphore == null) {
+        recordHelperAcquire(semaphore, name, 1);
+    }
+
+    /**
+     * {@link #recordHelperAcquire(Semaphore, String)} for several permits taken at once (#1760).
+     *
+     * @param semaphore the semaphore being recorded, tracked by identity
+     * @param name the semaphore name
+     * @param permits how many permits; zero or less records nothing
+     * @since 1.16.0
+     */
+    public void recordHelperAcquire(Semaphore semaphore, String name, int permits) {
+        if (!enabled || semaphore == null || permits <= 0) {
             return;
         }
-        stateFor(semaphore, name, "semaphore").helperAcquireCount.incrementAndGet();
+        stateFor(semaphore, name, "semaphore").helperAcquireCount.addAndGet(permits);
     }
 
     /**
@@ -238,10 +278,22 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @since 1.14.3
      */
     public void recordHelperRelease(Semaphore semaphore, String name) {
-        if (!enabled || semaphore == null) {
+        recordHelperRelease(semaphore, name, 1);
+    }
+
+    /**
+     * {@link #recordHelperRelease(Semaphore, String)} for several permits returned at once (#1760).
+     *
+     * @param semaphore the semaphore being recorded, tracked by identity
+     * @param name the semaphore name
+     * @param permits how many permits; zero or less records nothing
+     * @since 1.16.0
+     */
+    public void recordHelperRelease(Semaphore semaphore, String name, int permits) {
+        if (!enabled || semaphore == null || permits <= 0) {
             return;
         }
-        stateFor(semaphore, name, "semaphore").helperReleaseCount.incrementAndGet();
+        stateFor(semaphore, name, "semaphore").helperReleaseCount.addAndGet(permits);
     }
 
     /**
@@ -254,16 +306,16 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         report.enabled = enabled;
 
         for (SemaphoreState state : states()) {
-            int acquires = state.acquireCount.get();
-            int releases = state.releaseCount.get();
+            long acquires = state.acquireCount.get();
+            long releases = state.releaseCount.get();
             int available = state.semaphore.availablePermits();
             int initialPermits = state.initialPermits.get();
 
             // What helper threads did beyond their own use: permits they returned for the run,
             // and permits they took that the run returned.
-            int helperNet = state.helperReleaseCount.get() - state.helperAcquireCount.get();
-            int returnedByHelpers = Math.max(0, helperNet);
-            int takenByHelpers = Math.max(0, -helperNet);
+            long helperNet = state.helperReleaseCount.get() - state.helperAcquireCount.get();
+            long returnedByHelpers = Math.max(0, helperNet);
+            long takenByHelpers = Math.max(0, -helperNet);
 
             // Check for permit leaks (more acquires than releases)
             if (acquires > releases + returnedByHelpers) {
@@ -278,7 +330,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
             // more permits than it took has over-released (#1292): a thread that releases without
             // having acquired is a signal, sent ahead of or beside its waiters, or returns a permit
             // another thread took. Permits helper threads took and never returned cover as many.
-            int drained = state.drainedCount.get();
+            long drained = state.drainedCount.get();
             if (initialPermits >= 0) {
                 if (releases > acquires + drained + takenByHelpers) {
                     report.overReleases.add(String.format(
@@ -290,7 +342,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
                 // And only beyond what the run acquired in all: a thread that returns a permit
                 // another thread took held none itself, which counted as returning twice, though
                 // the run's acquisitions and releases balance (#1501).
-                int extra = Math.min(returnedTwice(state) - takenByHelpers,
+                long extra = Math.min(returnedTwice(state) - takenByHelpers,
                         releases - acquires - drained - takenByHelpers);
                 if (extra > 0) {
                     report.overReleases.add(String.format(

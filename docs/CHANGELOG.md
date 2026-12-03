@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `Semaphore.release(n)` with a huge `n` no longer hangs the test (#1760).** With the agent, the
+  permits were counted one at a time, so a release of `Integer.MAX_VALUE / 2` (Apache Artemis does
+  this when a session closes) took about 50 seconds and the test failed as a possible deadlock. The
+  count is now added once, for acquire, release and drain alike.
 - **`InterruptMonitor` no longer says an interrupt was caught when none arrived (#1757).** With the
   agent it read a catch in the code and reported "InterruptedException caught at". It now says that the
   catch would ignore an interrupt, under its own heading. What is reported, and when, is the same. A

@@ -280,7 +280,7 @@ class NewlyWovenOverloadHooksTest {
 
             // Three permits out and one back is a leak of two. Recording one event per call
             // would make the counts 1 and 1, which reads as balanced - the bug this hook has to
-            // avoid, and the reason the loop inside it is not an accident.
+            // avoid: it hands the detector the count.
             assertTrue(AsyncTestContext.semaphoreMisuseDetector().analyze().hasIssues(),
                     "acquire(3) followed by release(1) leaks two permits and must report");
         } catch (InterruptedException e) {
@@ -312,6 +312,88 @@ class NewlyWovenOverloadHooksTest {
         } finally {
             AsyncTestContext.uninstall();
         }
+    }
+
+    /** Runs {@code body} in a run of its own, on a thread stopped if it hangs (#1760). */
+    private static void inARunThatMustNotHang(org.junit.jupiter.api.function.Executable body) {
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            AsyncTestContext.install(new AsyncTestContext(
+                    AsyncTestConfig.builder().monitorSemaphore(true).build()));
+            try {
+                body.execute();
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+    }
+
+    private static final int HUGE = Integer.MAX_VALUE / 2;
+
+    @Test
+    @DisplayName("a release of a huge permit count returns at once and reports nothing")
+    void aHugeReleaseDoesNotHang() {
+        inARunThatMustNotHang(() -> {
+            Semaphore gate = new Semaphore(0);
+            AgentConcurrencyUtilHooks.release(gate, HUGE);
+            assertEquals(HUGE, gate.availablePermits(), "the permits were really returned");
+            assertFalse(AsyncTestContext.semaphoreMisuseDetector().analyze().hasIssues(),
+                    AsyncTestContext.semaphoreMisuseDetector().analyze().toString());
+        });
+    }
+
+    @Test
+    @DisplayName("a huge acquire, timed or not, returns at once and its permits are counted")
+    void aHugeAcquireDoesNotHang() {
+        inARunThatMustNotHang(() -> {
+            Semaphore pool = new Semaphore(Integer.MAX_VALUE);
+            AgentConcurrencyUtilHooks.acquire(pool, HUGE);
+            assertTrue(AgentConcurrencyUtilHooks.tryAcquire(pool, HUGE), "enough are left");
+            AgentConcurrencyUtilHooks.release(pool, HUGE);
+            AgentConcurrencyUtilHooks.release(pool, HUGE - 1);
+            assertTrue(AsyncTestContext.semaphoreMisuseDetector().analyze().toString()
+                            .contains("(1 permits potentially leaked)"),
+                    AsyncTestContext.semaphoreMisuseDetector().analyze().toString());
+        });
+    }
+
+    @Test
+    @DisplayName("huge counts on a thread the run started do not hang either")
+    void hugeCountsOnAHelperThreadDoNotHang() {
+        inARunThatMustNotHang(() -> {
+            Semaphore pool = new Semaphore(0);
+            AsyncTestContext run = AsyncTestContext.get();
+            Thread helper = new Thread(() -> {
+                AsyncTestContext before = AsyncTestContext.lend(run);
+                try {
+                    AgentConcurrencyUtilHooks.release(pool, HUGE);
+                    AgentConcurrencyUtilHooks.acquireUninterruptibly(pool, HUGE - 5);
+                    AgentConcurrencyUtilHooks.drainPermits(pool);
+                    AgentConcurrencyUtilHooks.release(pool, HUGE);
+                    AgentConcurrencyUtilHooks.drainPermits(pool);
+                } finally {
+                    AsyncTestContext.restoreLent(before);
+                }
+            }, "helper");
+            helper.start();
+            helper.join();
+            assertEquals(0, pool.availablePermits(), "the helper did its work");
+        });
+    }
+
+    @Test
+    @DisplayName("more permits than an int counts are still balanced")
+    void countsBeyondAnIntDoNotOverflow() {
+        inARunThatMustNotHang(() -> {
+            Semaphore pool = new Semaphore(Integer.MAX_VALUE);
+            for (int i = 0; i < 5; i++) {
+                AgentConcurrencyUtilHooks.acquire(pool, HUGE);
+                AgentConcurrencyUtilHooks.release(pool, HUGE);
+            }
+            AgentConcurrencyUtilHooks.acquire(pool, 1);
+            assertTrue(AsyncTestContext.semaphoreMisuseDetector().analyze().toString()
+                            .contains("(1 permits potentially leaked)"),
+                    AsyncTestContext.semaphoreMisuseDetector().analyze().toString());
+        });
     }
 
     @Test
