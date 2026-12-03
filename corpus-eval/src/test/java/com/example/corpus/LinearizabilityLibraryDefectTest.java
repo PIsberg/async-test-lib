@@ -33,6 +33,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +43,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Two third-party defects that no detector reports, because every access is legal and only the
- * order of whole operations is wrong, written as {@link OperationHistory} checks (#1718). Each
+ * order of whole operations is wrong, written as {@link OperationHistory} checks (#1718) with the
+ * ready-made {@link SequentialSpec#latestWrite} (#1719). Each
  * stands beside the same library, used without the cache that goes wrong, which must stay silent.
  *
  * <ul>
@@ -146,14 +148,8 @@ class LinearizabilityLibraryDefectTest {
         }
     }
 
-    private static final SequentialSpec<int[]> ACCOUNT = SequentialSpec.of(() -> new int[1], int[]::clone,
-            (state, op, arg) -> {
-                if (op.equals("bump")) {
-                    state[0]++;
-                    return null;
-                }
-                return state[0];
-            });
+    private static final SequentialSpec<?> ACCOUNT = SequentialSpec.latestWrite(id -> 0);
+    private static final int ID = 1;
 
     /** One worker reads, the other bumps before that reader commits, and then both read again. */
     private static AsyncFindings readAcrossAWrite(Class<? extends Accounts> mapper) throws Throwable {
@@ -162,17 +158,17 @@ class LinearizabilityLibraryDefectTest {
         return run(() -> {
             Bank bank = history.subject();
             if (roles.getAndIncrement() == 0) {
-                history.call("read", null, () -> bank.read(() -> {
+                history.call("read", ID, () -> bank.read(() -> {
                     AsyncTestContext.rendezvous(); // the row is read
                     AsyncTestContext.rendezvous(); // the write is committed
                 }));
             } else {
                 AsyncTestContext.rendezvous();
-                history.run("bump", null, bank::bump);
+                history.run("write", Map.entry(ID, 1), bank::bump);
                 AsyncTestContext.rendezvous();
             }
             AsyncTestContext.rendezvous();
-            history.call("read", null, () -> bank.read(() -> { }));
+            history.call("read", ID, () -> bank.read(() -> { }));
         });
     }
 
@@ -279,32 +275,26 @@ class LinearizabilityLibraryDefectTest {
         }
     }
 
-    private static final SequentialSpec<boolean[]> ONE_KEY = SequentialSpec.of(() -> new boolean[1], boolean[]::clone,
-            (state, op, key) -> {
-                if (op.equals("publish")) {
-                    state[0] = true;
-                    return null;
-                }
-                return state[0];
-            });
+    private static final SequentialSpec<?> PUBLISHED = SequentialSpec.latestWrite(key -> false);
 
     /** A key is published, and then looked up, while a fetch that began before it is still running. */
     private static AsyncFindings lookupBehindAnOlderFetch(boolean cached) throws Throwable {
         OperationHistory<KeyServer> history =
-                OperationHistory.of(() -> new KeyServer(cached)).verifiedAgainst(ONE_KEY, (op, key) -> key);
+                OperationHistory.of(() -> new KeyServer(cached))
+                        .verifiedAgainst(PUBLISHED, OperationHistory.Partition.byKey());
         AtomicInteger roles = new AtomicInteger();
         return run(() -> {
             KeyServer keys = history.subject();
             if (roles.getAndIncrement() == 0) {
-                history.call("lookup", UNKNOWN_KEY, () -> keys.lookup(UNKNOWN_KEY)); // the held fetch
+                history.call("read", UNKNOWN_KEY, () -> keys.lookup(UNKNOWN_KEY)); // the held fetch
                 return;
             }
             await(keys.snapshotTaken);
-            history.run("publish", NEW_KEY, () -> keys.publish(NEW_KEY));
+            history.run("write", Map.entry(NEW_KEY, true), () -> keys.publish(NEW_KEY));
             CountDownLatch returned = new CountDownLatch(1);
             keys.releaseOnceWaiting(Thread.currentThread(), returned);
             try {
-                history.call("lookup", NEW_KEY, () -> keys.lookup(NEW_KEY));
+                history.call("read", NEW_KEY, () -> keys.lookup(NEW_KEY));
             } finally {
                 returned.countDown();
             }

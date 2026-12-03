@@ -910,6 +910,17 @@ public final class OperationHistory<S> {
          * @param argument  its argument, as recorded
          */
         Object keyOf(String operation, @Nullable Object argument);
+
+        /**
+         * {@return the partition for {@link SequentialSpec#latestWrite}: the key, which is the
+         * argument of a read and the key of a write's {@code Map.entry(key, value)}}
+         *
+         * @since 1.16.0
+         */
+        static Partition byKey() {
+            return (operation, argument) -> Objects.requireNonNull(
+                    argument instanceof Map.Entry<?, ?> entry ? entry.getKey() : argument, "key");
+        }
     }
 
     private List<RoundLog> recordedRounds() {

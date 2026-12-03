@@ -4,7 +4,13 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -13,8 +19,8 @@ import java.util.function.UnaryOperator;
  * the object's state, and what it returns, when nothing else runs at the same time.
  *
  * <p>{@link OperationHistory#assertLinearizable(SequentialSpec)} searches for an order of a round's
- * operations, consistent with real time, in which applying them one at a time to this model returns
- * exactly what the workers saw. The search backtracks, so it works on copies: {@link #copy} must
+ * operations, consistent with real time, in which applying them one at a time to this model gives
+ * what the workers saw. The search backtracks, so it works on copies: {@link #copy} must
  * return a state that later {@link #apply} calls cannot change through the original. A state should
  * also implement {@code equals} and {@code hashCode} by value, which lets the search skip a
  * (placed operations, state) pair it already ruled out; arrays are compared by content.
@@ -46,6 +52,123 @@ public interface SequentialSpec<M> {
      *         {@link Objects#equals}
      */
     @Nullable Object apply(M state, String operation, @Nullable Object argument);
+
+    /**
+     * Applies one operation to {@code state}, as {@link #apply} does, and says whether
+     * {@code result} is an answer the object may give. By default only the one {@link #apply} returns
+     * is. Override it when several answers are right, such as for a cache that may return an old
+     * value for a while (#1737). {@link #apply} still handles a call that threw, which has no result.
+     *
+     * @param state     the model's state, to update
+     * @param operation the operation's name, as recorded
+     * @param argument  the operation's argument, as recorded
+     * @param result    the result the worker saw
+     * @return whether the object may return {@code result} here
+     * @since 1.16.0
+     */
+    default boolean accepts(M state, String operation, @Nullable Object argument, @Nullable Object result) {
+        return Objects.equals(apply(state, operation, argument), result);
+    }
+
+    /**
+     * {@return a ready-made spec for a cache or a loader: a read that starts after a write has
+     * finished must see that write, or a newer one} A read that overlaps a write may see either value.
+     *
+     * <p>Record {@code write} with {@code Map.entry(key, value)} as its argument, around the change
+     * of the source the cache reads from, and {@code read} with the key as its argument. What a
+     * {@code write} returns is not checked. A waiter that joins another caller's fetch breaks the
+     * rule when that fetch began before a write the waiter should see. Use
+     * {@link OperationHistory.Partition#byKey()} to check each key on its own.
+     *
+     * <p>A cache that returns old values on purpose, such as one with a time to live, breaks this rule
+     * and is reported. Write a spec with its own {@link #accepts} for it.
+     *
+     * @param initial the value of a key before its first write
+     * @since 1.16.0
+     */
+    static SequentialSpec<Map<Object, Object>> latestWrite(Function<Object, ?> initial) {
+        Objects.requireNonNull(initial, "initial");
+        return new SequentialSpec<>() {
+            @Override
+            public Map<Object, Object> initial() {
+                return new HashMap<>();
+            }
+
+            @Override
+            public Map<Object, Object> copy(Map<Object, Object> state) {
+                return new HashMap<>(state);
+            }
+
+            @Override
+            public @Nullable Object apply(Map<Object, Object> state, String operation, @Nullable Object argument) {
+                if ("read".equals(operation)) {
+                    return state.containsKey(argument) ? state.get(argument) : initial.apply(argument);
+                }
+                if ("write".equals(operation) && argument instanceof Map.Entry<?, ?> entry) {
+                    state.put(entry.getKey(), entry.getValue());
+                    return null;
+                }
+                throw new IllegalArgumentException("latestWrite knows read(key) and write(Map.entry(key, value)), not "
+                        + operation + "(" + argument + ")");
+            }
+
+            @Override
+            public boolean accepts(Map<Object, Object> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                Object expected = apply(state, operation, argument);
+                return "write".equals(operation) || Objects.equals(expected, result);
+            }
+        };
+    }
+
+    /**
+     * {@return a ready-made spec for a pool: no item is lent to two callers at once, and at most
+     * {@code limit} items are out} Items are told apart by identity, not by {@code equals}.
+     *
+     * <p>Record {@code borrow} around the call that takes an item, returning that item, or
+     * {@code null} when the pool had none, and {@code giveBack} with the item as its argument around
+     * the call that returns it. Giving back an item that is not out is reported. What
+     * {@code giveBack} returns is not checked. A pool that takes items back by itself, such as after
+     * a timeout, does not fit this rule.
+     *
+     * @param limit the most items that may be out at once, at least 1
+     * @since 1.16.0
+     */
+    static SequentialSpec<Set<Object>> loans(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1, was " + limit);
+        }
+        return new SequentialSpec<>() {
+            @Override
+            public Set<Object> initial() {
+                return Collections.newSetFromMap(new IdentityHashMap<>());
+            }
+
+            @Override
+            public Set<Object> copy(Set<Object> state) {
+                Set<Object> copy = initial();
+                copy.addAll(state);
+                return copy;
+            }
+
+            @Override
+            public @Nullable Object apply(Set<Object> state, String operation, @Nullable Object argument) {
+                accepts(state, operation, argument, null); // a borrow that threw lent nothing
+                return null;
+            }
+
+            @Override
+            public boolean accepts(Set<Object> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                return switch (operation) {
+                    case "borrow" -> result == null || state.size() < limit && state.add(result);
+                    case "giveBack" -> state.remove(argument);
+                    default -> throw new IllegalArgumentException(
+                            "loans knows borrow() and giveBack(item), not " + operation);
+                };
+            }
+        };
+    }
 
     /**
      * {@return a spec built from three functions}

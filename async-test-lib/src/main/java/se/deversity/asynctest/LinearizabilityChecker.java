@@ -172,14 +172,21 @@ final class LinearizabilityChecker {
                     continue;
                 }
                 M next = spec.copy(state);
-                Object result = spec.apply(next, op.operation(), op.argument());
-                if ((op.pending() || Objects.equals(result, op.result()))
-                        && from(placed | (1L << i), next)) {
+                if (explains(next, op) && from(placed | (1L << i), next)) {
                     return true;
                 }
             }
             ruledOut.add(key);
             return false;
+        }
+
+        /** {@return whether {@code op} may run in {@code state}, which this updates} A pending call has no result. */
+        private boolean explains(M state, Op op) {
+            if (op.pending()) {
+                spec.apply(state, op.operation(), op.argument());
+                return true;
+            }
+            return spec.accepts(state, op.operation(), op.argument(), op.result());
         }
     }
 

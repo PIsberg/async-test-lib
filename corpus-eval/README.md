@@ -66,6 +66,8 @@ by the test body itself is reported. It runs in the attached lane only.
 `LinearizabilityLibraryDefectTest` runs it on two confirmed library defects that no detector sees
 (MyBatis and nimbus-jose-jwt), each beside a twin without the cache that goes wrong, see
 [the measurements](../docs/analysis/linearizability-checking.md#two-library-defects-no-detector-sees-1718).
+`CacheLimitLibraryDefectTest` asserts that a bounded cache stays within its limit: JsonPath's
+`LRUCache` does not, and the same cache under a lock does.
 
 ## Adding a subject
 

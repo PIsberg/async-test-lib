@@ -105,6 +105,7 @@ in that language.
 | `org.mybatis:mybatis` | `mybatis.version` | Apache-2.0. `LinearizabilityLibraryDefectTest` only (#1718). Its second-level cache can keep a row older than the last committed write. Every access is legal, so no detector sees it; `OperationHistory` does. |
 | `com.h2database:h2` | `h2.version` | MPL-2.0 or EPL-1.0. The same test only: the in-memory database MyBatis reads. |
 | `com.nimbusds:nimbus-jose-jwt` | `nimbus-jose-jwt.version` | Apache-2.0. The same test only: its caching key source can answer from a fetch that began before the lookup did. |
+| `com.jayway.jsonpath:json-path` | `json-path.version` | Apache-2.0. `CacheLimitLibraryDefectTest` only (#1719). Its default path cache grows past its limit under concurrent reads, a confirmed defect. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |
