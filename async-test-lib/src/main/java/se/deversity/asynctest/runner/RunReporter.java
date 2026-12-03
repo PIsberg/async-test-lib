@@ -262,7 +262,8 @@ final class RunReporter {
                                                @Nullable Throwable cause,
                                                Phase2Analysis phase2Analysis,
                                                boolean detectDeadlocks,
-                                               ConcurrencyRunner.RunProgress progress) {
+                                               ConcurrencyRunner.RunProgress progress,
+                                               String earlierWorkers) {
         AsyncTestListenerRegistry.fireTimeout(timeoutMs);
         if (detectDeadlocks) {
             DeadlockDetector.printThreadDump();
@@ -271,7 +272,8 @@ final class RunReporter {
         // Report-only: this is a failure/timeout path, so the failOn gate in
         // analyzeAndGate (success-path-only) is never reached for this run.
         List<AssertionError> strict = printPhase2Reports(phase2Analysis);
-        AssertionError error = new ConcurrencyRunner.RoundTimeoutError(progress.headline(timeoutMs) + findingSummary(phase2Analysis));
+        AssertionError error = new ConcurrencyRunner.RoundTimeoutError(progress.headline(timeoutMs) + earlierWorkers
+                + findingSummary(phase2Analysis));
         if (cause != null) {
             error.initCause(cause);
         }

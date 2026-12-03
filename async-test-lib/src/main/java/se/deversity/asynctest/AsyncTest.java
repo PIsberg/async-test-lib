@@ -100,6 +100,10 @@ public @interface AsyncTest {
      * Whether to use Virtual Threads (Project Loom) instead of standard platform threads.
      * Requires Java 21+.
      *
+     * <p>Set this to {@code false} for a body that spins ({@code Thread.onSpinWait()}) until another
+     * thread acts. A spinning virtual thread never gives its carrier thread back, so when as many
+     * spin as there are carriers, the thread they wait for cannot run and the round times out.
+     *
      * @return {@code true} to run the test body on virtual threads instead of a fixed platform-thread pool
      */
     boolean useVirtualThreads() default true;

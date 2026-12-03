@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads
+  keep the few real threads that virtual threads run on, for the rest of the JVM. The next runs now use
+  platform threads while that lasts, and a `runner.carriers.held` warning names the test to fix. A
+  timeout also names an earlier test whose threads are still running. The spinning test itself still
+  times out: set `useVirtualThreads = false` on it. Runs of more than 256 threads do not switch.
 - **`CountDownLatchDetector` no longer calls extra `countDown()` calls a bug for certain (#1771).** It now
   follows the rule of #1767: nothing for a latch that starts at one, and `PROMPT` and HIGH for a larger
   one. This only affects latches a test registers by hand. An `await()` that timed out on a latch above
