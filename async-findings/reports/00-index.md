@@ -444,3 +444,7 @@ New libraries: Liquibase 5.0.4 and Axon Framework 5.4.2. **Liquibase, high**: th
 ## Iteration 53 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Java-WebSocket 1.6.0 and Xodus 2.0.1. 4800 echoed messages and 4000 transactions came through with nothing lost or damaged. The Xodus probe took 200 to 339 s under `fields=true`, most of it on the telemetry drain thread; added to #1729. No new async-test-lib issue. See [53](53-websocket-xodus.md).
+
+## Iteration 54 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Nitrite 5.4.2 and EclipseStore 4.3.0. The unique index held under eight simultaneous inserts and 1600 concurrently stored entries survived a restart. **async-test-lib defect, #1757 [P3]**: `InterruptMonitor` (FACT) says an `InterruptedException` was caught at a handler that never ran. See [54](54-nitrite-eclipsestore.md).
