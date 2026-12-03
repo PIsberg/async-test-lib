@@ -432,3 +432,7 @@ New libraries: Hibernate ORM 7.4.17 and Jdbi 3.55.0. Ids, optimistic locking, ro
 ## Iteration 50 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Narayana 7.3.4 and JobRunr 9.1.0, picked because their failure is a half-committed transaction or a job run twice. Commits racing the 1 s transaction reaper ended consistently in 960 bodies; 80 jobs enqueued three at a time ran once each. No new async-test-lib issue. See [50](50-narayana-jobrunr.md).
+
+## Iteration 51 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Apache Fory 1.7.8 and Flyway 13.13.0. Shared serialization returned every caller its own object and concurrent migration applied each script once. **Flyway defect, medium**: schema creation retries swallow interrupts, found by `InterruptSwallowingDetector` (FACT) and reproduced without the agent. No new async-test-lib issue. See [51](51-fory-flyway.md).
