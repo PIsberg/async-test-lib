@@ -428,7 +428,7 @@ public class AtomicityValidator implements RoundScoped {
                 collectedOwners.add(number);
             }
         }
-        if (collectedOwners.size() >= RELEASE_BATCH) {
+        if (collectedOwners.size() >= nextBatch) {
             // A collected owner records nothing more, so its records are final and may go now.
             releaseConfinedOwners();
         }
@@ -453,8 +453,39 @@ public class AtomicityValidator implements RoundScoped {
             return;
         }
         synchronized (releaseLock) {
+            if (!worthReleasing()) {
+                nextBatch = collectedOwners.size() + RELEASE_BATCH;
+                return;
+            }
+            nextBatch = RELEASE_BATCH;
             releaseConfinedOwnersLocked();
+            recordsLeft = retainedAccessRecords();
         }
+    }
+
+    /** A history of fewer records than this is always worth looking through. */
+    private static final int SMALL_HISTORY = 1024;
+
+    /** How many records were left the last time {@link #releaseConfinedOwners} looked through them. */
+    private volatile int recordsLeft;
+
+    /**
+     * How many collected owners make the record path look again. Back to {@link #RELEASE_BATCH}
+     * each time the histories are looked through, higher when they were not worth it.
+     */
+    private volatile int nextBatch = RELEASE_BATCH;
+
+    /**
+     * {@return whether looking through the histories is worth its cost now (#1768)} Every look reads
+     * every record, so one a round cost the square of the run's length: 400 rounds of eight
+     * threads took 20 seconds, 800 took 254. A look now waits until the records have grown by
+     * half since the last one, or until one owner has died for every eight of them. So each record
+     * and each dead owner pays for a few reads, and the records kept too long stay a share of the rest.
+     */
+    private boolean worthReleasing() {
+        int left = recordsLeft;
+        return left < SMALL_HISTORY || collectedOwners.size() >= left / 8
+                || retainedAccessRecords() - left >= left / 2;
     }
 
     private void releaseConfinedOwnersLocked() {
@@ -467,6 +498,7 @@ public class AtomicityValidator implements RoundScoped {
         for (Map.Entry<String, List<FieldAccessRecord>> entry : fieldHistory.entrySet()) {
             List<FieldAccessRecord> history = entry.getValue();
             synchronized (history) {
+                recordsReadToRelease.addAndGet(history.size());
                 Map<Integer, Map<Long, Long>> threadByRound = new HashMap<>();
                 Set<Integer> raced = new HashSet<>();
                 for (FieldAccessRecord access : history) {
@@ -483,13 +515,13 @@ public class AtomicityValidator implements RoundScoped {
                     continue;
                 }
                 Set<Integer> fieldRemoved = new HashSet<>();
-                for (java.util.Iterator<FieldAccessRecord> each = history.iterator(); each.hasNext(); ) {
-                    FieldAccessRecord access = each.next();
+                for (FieldAccessRecord access : history) {
                     if (dead.contains(access.instance) && !raced.contains(access.instance)) {
                         fieldRemoved.add(access.identity);
-                        each.remove();
                     }
                 }
+                // All at once: removing one at a time shifts the rest of the list each time (#1768).
+                history.removeIf(access -> dead.contains(access.instance) && !raced.contains(access.instance));
                 for (FieldAccessRecord access : history) {
                     fieldRemoved.remove(access.identity);
                 }
@@ -504,6 +536,7 @@ public class AtomicityValidator implements RoundScoped {
         }
         for (List<FieldAccessRecord> history : fieldHistory.values()) {
             synchronized (history) {
+                recordsReadToRelease.addAndGet(history.size());
                 for (FieldAccessRecord access : history) {
                     removedIdentities.remove(access.identity);
                     removedIdentities.remove(access.storedIdentity);
@@ -520,6 +553,14 @@ public class AtomicityValidator implements RoundScoped {
                 releasedTakes.addAndGet(takers.containsKey(0) ? takers.size() - 1 : takers.size());
             }
         }
+    }
+
+    /** How many records {@link #releaseConfinedOwners} has read, a pass over a history counting each once. */
+    private final java.util.concurrent.atomic.AtomicLong recordsReadToRelease = new java.util.concurrent.atomic.AtomicLong();
+
+    /** {@return how many records looking for owners to let go has read so far} Read by tests (#1768). */
+    long recordsReadToRelease() {
+        return recordsReadToRelease.get();
     }
 
     /** Takes of owners {@link #releaseConfinedOwners} let go, still counted by {@link #ownershipTakes()}. */
@@ -2744,6 +2785,8 @@ public class AtomicityValidator implements RoundScoped {
         coroutineFields.clear();
         activeOperations.clear();
         fieldHistory.clear();
+        recordsLeft = 0;
+        nextBatch = RELEASE_BATCH;
         fieldLocks.clear();
         forgottenFields.clear();
         // Per run, like everything else here. A stale entry would answer "this object was still

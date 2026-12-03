@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Long runs no longer get slower every round (#1768).** With the agent, `AtomicityValidator` read its
+  whole history at the start of each round to find dropped objects, and deleted their records one at a
+  time. Now it looks only when enough has changed, and deletes them all at once. With eight threads, a
+  run of 800 rounds went from 254 to 17 seconds, and one of 400 rounds from 20 to 8.
 - **Opening a `Semaphore` for good is no longer reported as releasing too much (#1763).** Code that
   closes down may take a few permits and then release a huge number in one call, to let every waiter
   through. `SemaphoreMisuseDetector` ignores such a call if it returns at least 500 permits more than

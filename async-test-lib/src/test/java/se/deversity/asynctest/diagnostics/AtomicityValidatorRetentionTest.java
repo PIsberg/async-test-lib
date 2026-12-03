@@ -179,6 +179,69 @@ class AtomicityValidatorRetentionTest {
         assertTrue(validator.analyzeAtomicity().hasIssues(), "the race must survive the run being shortened");
     }
 
+    @Test
+    @DisplayName("looking for owners to let go costs a few reads of each record, however long the run (#1768)")
+    void theCostOfLettingGoGrowsWithTheRunNotWithItsSquare() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        java.util.List<Holder> kept = new java.util.ArrayList<>();
+        int rounds = 100;
+        int recorded = 0;
+        for (int round = 0; round < rounds; round++) {
+            validator.markInvocationStart();
+            for (int i = 0; i < 200; i++) {
+                Holder h = new Holder();
+                kept.add(h);
+                validator.recordFieldAccessOn(h, FIELD, i, true);
+                validator.recordFieldAccessOn(h, FIELD, i, false);
+            }
+            WeakReference<Holder> dropped = recordConfined(validator, 20);
+            recorded += 2 * 220;
+            for (int i = 0; i < 20 && dropped.get() != null; i++) {
+                System.gc();
+                Thread.sleep(2);
+            }
+            assertNull(dropped.get(), "the owners were not collected");
+        }
+        validator.markInvocationStart();
+        long read = validator.recordsReadToRelease();
+        assertTrue(read > 0, "nothing was ever looked at");
+        assertTrue(read <= 20L * recorded, "read " + read + " records to let some go, of " + recorded + " recorded");
+        assertEquals(rounds * 200, kept.size()); // the kept owners are alive to here
+        int letGo = recorded - validator.retainedAccessRecords();
+        assertTrue(letGo >= 2000, "let go of " + letGo + " records of the 4000 on dropped owners");
+    }
+
+    @Test
+    @DisplayName("owners dropped late, after a long history, are let go once there are enough of them (#1768)")
+    void ownersDroppedAfterALongHistoryAreLetGo() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        java.util.List<Holder> kept = new java.util.ArrayList<>();
+        for (int i = 0; i < 2000; i++) {
+            Holder h = new Holder();
+            kept.add(h);
+            validator.recordFieldAccessOn(h, FIELD, i, true);
+            validator.recordFieldAccessOn(h, FIELD, i, false);
+        }
+        WeakReference<Holder> first = recordConfined(validator, 10);
+        for (int i = 0; i < 50 && (first.get() != null || validator.recordsReadToRelease() == 0); i++) {
+            System.gc();
+            Thread.sleep(20);
+            validator.markInvocationStart();
+        }
+        assertTrue(validator.recordsReadToRelease() > 0, "the first clean-up set the size to compare with");
+        // Fewer new records than half the history, but enough dead owners to be worth a look.
+        WeakReference<Holder> last = recordConfined(validator, 600);
+        for (int i = 0; i < 50 && (last.get() != null || validator.retainedAccessRecords() > 4100); i++) {
+            System.gc();
+            Thread.sleep(20);
+            validator.markInvocationStart();
+        }
+        assertTrue(validator.retainedAccessRecords() <= 4100,
+                "kept " + validator.retainedAccessRecords() + " records, 4000 of them on live owners");
+        assertEquals(2000, kept.size()); // the kept owners are alive to here
+    }
+
     /** Records a write then a read on each of {@code n} fresh owners from one fresh thread. */
     private static WeakReference<Holder> recordConfined(AtomicityValidator validator, int n) throws InterruptedException {
         AtomicReference<WeakReference<Holder>> last = new AtomicReference<>();
