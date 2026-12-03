@@ -452,3 +452,7 @@ New libraries: Nitrite 5.4.2 and EclipseStore 4.3.0. The unique index held under
 ## Iteration 56 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Apache Artemis 2.57.0 and ZooKeeper 3.10.0. **High, Artemis**: concurrent sends with the same duplicate-detection id are all accepted (transacted: 366 to 400 delivered for 50 ids, open upstream as ARTEMIS-6366; auto-commit: 55 to 59, not mentioned there). ZooKeeper's version checks, transactions and sequential nodes held. **Two async-test-lib defects, both P1**: #1760, the agent hangs a test on `Semaphore.release(Integer.MAX_VALUE / 2)`; #1761, a wrapped rethrow of an interrupt reported as swallowed when an outer try catches something else. See [56](56-artemis-zookeeper.md).
+
+## Iteration 57 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Agroal 3.3 and Atomikos 6.0.1. **High, Agroal**: closing a connection with an open transaction commits it (auto-commit on) or leaves it for the next user to commit (auto-commit off); HikariCP rolls it back. A connection shared by two borrowers after a concurrent close was also seen, known upstream and fixed on main. Atomikos committed no half transaction across 960 transactions timed around its timeout. No new async-test-lib defect. See [57](57-agroal-atomikos.md).
