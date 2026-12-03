@@ -476,3 +476,7 @@ New libraries: Spring Batch (6.0.0 to 6.1.0) and Spring Integration JDBC 7.2.0. 
 ## Iteration 62 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Spring Modulith 2.2.0. **High**: overlapping resubmissions of failed event publications run a listener twice, 10 to 45 of 400 events per run with 8 threads and no induced delay, 0 when resubmissions are made one at a time; known upstream as spring-modulith#1971 with fix #1972 open. No new async-test-lib defect. See [62](62-spring-modulith.md).
+
+## Iteration 63 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Ebean 19.6.0 and ArcadeDB 26.11.1. **High, Ebean**: a bean cache miss that overlaps a commit leaves the old row in the L2 cache; later updates through it are refused with `OptimisticLockException` (13 to 17 of 2000 accounts per run when the cache is cleared meanwhile; deterministic with a held reader). ArcadeDB held. No new async-test-lib defect. See [63](63-ebean-arcadedb.md).
