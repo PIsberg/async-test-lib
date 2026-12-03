@@ -472,3 +472,7 @@ New libraries: OpenJPA 4.2.0 and Vibur DBCP 26.0. **High, OpenJPA**: with the qu
 ## Iteration 61 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Spring Batch (6.0.0 to 6.1.0) and Spring Integration JDBC 7.2.0. **Critical, Spring Batch**: two concurrent restarts of a failed job both run it, on PostgreSQL 36 to 50 of 50 times in 6.x and 0 of 150 in 5.2.6; known upstream as spring-batch#5397. **High, Spring Integration**: after `expireUnusedOlderThan`, two threads can hold the same JDBC lock and another node can take it while one still holds it. No new async-test-lib defect. See [61](61-spring-batch-spring-integration.md).
+
+## Iteration 62 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Spring Modulith 2.2.0. **High**: overlapping resubmissions of failed event publications run a listener twice, 10 to 45 of 400 events per run with 8 threads and no induced delay, 0 when resubmissions are made one at a time; known upstream as spring-modulith#1971 with fix #1972 open. No new async-test-lib defect. See [62](62-spring-modulith.md).
