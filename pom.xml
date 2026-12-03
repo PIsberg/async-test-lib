@@ -107,7 +107,7 @@
         <sonar.organization>pisberg</sonar.organization>
         <sonar.projectKey>PIsberg_async-test-lib</sonar.projectKey>
         <sonar.coverage.jacoco.xmlReportPaths>${maven.multiModuleProjectDirectory}/async-test-agent/target/site/jacoco-aggregate/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
-        <build-helper-maven-plugin.version>3.8.0</build-helper-maven-plugin.version>
+        <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
         <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
