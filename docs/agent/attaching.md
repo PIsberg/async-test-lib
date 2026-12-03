@@ -240,7 +240,9 @@ detector of its state if it holds nothing to report
 same thread's on the same object in the same round, with nothing changed between, is not kept again
 ([#1620](https://github.com/PIsberg/async-test-lib/issues/1620)). A thread's run of reads that differ
 only in their ordering clock keeps its first and its latest read
-([#1629](https://github.com/PIsberg/async-test-lib/issues/1629)). Objects that stay alive and shared
+([#1629](https://github.com/PIsberg/async-test-lib/issues/1629)). The atomicity model looks for
+collected objects only when enough has changed since it last looked, because each look reads every
+record it keeps ([#1768](https://github.com/PIsberg/async-test-lib/issues/1768)). Objects that stay alive and shared
 still cost a record for each thread, round and object read: a body that grows a shared structure
 and walks all of it, as the Commons VFS probe does with a folder of 1,800 files, holds hundreds of
 megabytes by its last rounds ([#1637](https://github.com/PIsberg/async-test-lib/issues/1637)).
