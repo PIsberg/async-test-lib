@@ -155,8 +155,11 @@ them, so an object put into an array under a lock and taken from the same array 
 lock is ordered after everything its last owner did. That is how an object pool kept in an array
 hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
 and any element of the array counts, since a pool puts an object back in whichever slot is free
-([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). A method that takes no monitor
-pays nothing for either.
+([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). The same calls are placed after a
+call named `lock`, `lockInterruptibly` or `tryLock`, and in every method of a class that declares or
+inherits a `java.util.concurrent.locks` field, since its helpers may run under that lock
+([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
+either. Objects kept in a plain list or map under a lock are not ordered this way.
 
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,

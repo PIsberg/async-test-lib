@@ -504,8 +504,8 @@ public final class TelemetryRegistry {
 
     /**
      * The acquire half of a guarded hand-off, called by woven code right after a plain reference
-     * field load made in a {@code synchronized} method, or after a {@code synchronized} block has
-     * begun in its method, with the reference it returned (#1247).
+     * field load made where a lock may be held, a monitor or a {@code java.util.concurrent} lock
+     * (#1723), with the reference it returned (#1247).
      *
      * <p>When the calling thread holds a lock the object was stored into this field under, by a
      * store of the same field of the same object, it receives what that store published: the
@@ -531,8 +531,8 @@ public final class TelemetryRegistry {
 
     /**
      * The release half of a guarded hand-off through an array element, called by woven code just
-     * before a reference {@code AASTORE} made in a {@code synchronized} method, or after a
-     * {@code synchronized} block has begun in its method (#1596): what the calling thread did so
+     * before a reference {@code AASTORE} made where a lock may be held, a monitor or a
+     * {@code java.util.concurrent} lock (#1723, #1596): what the calling thread did so
      * far is published to an element load of the same array, under a lock it holds now, that
      * returns this very object. An object pool kept in an array (EventBus's
      * {@code FIND_STATE_POOL}, Velocity's {@code SimplePool}) hands its objects over this way, the
@@ -550,8 +550,7 @@ public final class TelemetryRegistry {
 
     /**
      * The acquire half of {@link #guardedElementStore}, called by woven code right after a
-     * reference {@code AALOAD} made in a {@code synchronized} method, or after a
-     * {@code synchronized} block has begun in its method, with the array and the reference the
+     * reference {@code AALOAD} made where a lock may be held, as for the store, with the array and the reference the
      * load returned (#1596). A load under no lock returns at once and allocates nothing.
      *
      * @param array the array loaded from
