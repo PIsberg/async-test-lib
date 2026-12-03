@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence" version="3.0">
+  <persistence-unit name="probe" transaction-type="RESOURCE_LOCAL">
+    <provider>org.apache.openjpa.persistence.PersistenceProviderImpl</provider>
+    <class>com.example.model.Counter</class>
+    <class>com.example.model.Item</class>
+    <shared-cache-mode>ALL</shared-cache-mode>
+    <properties>
+      <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+      <property name="jakarta.persistence.jdbc.url" value="jdbc:h2:mem:openjpa;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000"/>
+      <property name="openjpa.jdbc.SynchronizeMappings" value="buildSchema(ForeignKeys=true)"/>
+      <property name="openjpa.DataCache" value="true"/>
+      <property name="openjpa.QueryCache" value="true"/>
+      <property name="openjpa.RemoteCommitProvider" value="sjvm"/>
+      <property name="openjpa.RuntimeUnenhancedClasses" value="unsupported"/>
+      <property name="openjpa.Log" value="none"/>
+    </properties>
+  </persistence-unit>
+</persistence>

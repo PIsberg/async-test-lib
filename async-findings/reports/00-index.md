@@ -464,3 +464,7 @@ New libraries: EclipseLink 5.0.2 and ActiveMQ Classic 6.4.0 with KahaDB. Both he
 ## Iteration 59 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Weld SE 7.0.0 and Undertow 2.4.4. Both held what was raced: Weld built every singleton once across 600 fresh containers and kept request beans per thread; no Undertow session survived a logout racing a session-id change in 2000 bodies. No new async-test-lib defect. See [59](59-weld-undertow.md).
+
+## Iteration 60 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: OpenJPA 4.2.0 and Vibur DBCP 26.0. **High, OpenJPA**: with the query cache on, a query can return a value older than the caller's own commit, and can keep returning it after all writes stop (5 of 6100 trials, 0 in every control). **High, Vibur**: a connection closed after a failed transaction is lent on with the transaction open, and the next borrower's commit makes the half transfer permanent. No new async-test-lib defect. See [60](60-openjpa-vibur.md).
