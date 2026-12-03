@@ -113,6 +113,34 @@ class MissedSignalBackEdgeWeavingTest {
     }
 
     @Test
+    @DisplayName("a guarded loop whose deadline test comes last is marked, and its wait confirms itself (#1725)")
+    void guardedDeadlineLastLoopsAreMarked() {
+        for (String guarded : new String[] {"deadlineLastLoop", "sshdAwait", "deadlineLastWithMoreBody",
+                "wrappedDeadlineLastLoop"}) {
+            assertEquals(1, marksByMethod.get(guarded), guarded + " reads its predicate before the first "
+                    + "wait and after each one; only the deadline closes the loop. Marks were " + marksByMethod);
+            assertEquals(1, returnsByMethod.get(guarded), guarded + " leaves through the predicate test, "
+                    + "before the back-edge, so the wait must confirm itself. Returns were " + returnsByMethod);
+        }
+        assertEquals(1, marksByMethod.get("conditionDeadlineLast"),
+                "the same loop around a Condition, guarded under its lock. Marks were " + marksByMethod);
+    }
+
+    @Test
+    @DisplayName("a deadline-last loop whose predicate does not cover every wait is not marked (#1725)")
+    void deadlineLastLoopsWithAGapAreNotMarked() {
+        for (String gap : new String[] {"unguardedDeadlineLast", "otherGuardDeadlineLast",
+                "otherObjectGuardDeadlineLast", "oppositeGuardDeadlineLast", "guardOutsideTheMonitor",
+                "sidesteppedGuard", "sometimesUncheckedWakeup", "ifGuardedInACountingLoop", "interruptSkipsTheTest",
+                "twoWaitsPerRead", "catchSidestepsTheGuard", "waitAheadOfTheLoop", "halfHeartedGuard",
+                "reassignedObject", "guardOutsideTheLock", "relockedAfterTheTest"}) {
+            assertEquals(0, marksByMethod.get(gap), gap + " can wait without having read its predicate. "
+                    + "Marks were " + marksByMethod);
+            assertEquals(0, returnsByMethod.get(gap), gap + ": " + returnsByMethod);
+        }
+    }
+
+    @Test
     @DisplayName("an if in front of a do/while that does not guard its predicate is not marked (#1605)")
     void unrelatedGuardsDoNotMark() {
         assertEquals(0, marksByMethod.get("unrelatedIfThenDoWhile"),

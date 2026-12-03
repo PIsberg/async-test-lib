@@ -254,6 +254,455 @@ public class WaitLoopShapesSample {
         }
     }
 
+    /**
+     * A guard, then two exits after the wait, the predicate and last the deadline, whose test is
+     * the back-edge (#1725). The predicate is read before the first wait and after each one. One mark.
+     */
+    public void deadlineLastLoop() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Apache MINA SSHD's {@code DefaultSshFuture.await0}: a second guard, a catch, branching exits. One mark. */
+    public Object sshdAwait(long millis, boolean interruptible) throws InterruptedException {
+        long now = System.currentTimeMillis();
+        long end = now + millis;
+        boolean notify = false;
+        try {
+            synchronized (monitor) {
+                if (item != null) {
+                    return item;
+                }
+                if (millis <= 0) {
+                    item = monitor;
+                    notify = item != null;
+                    return null;
+                }
+                for (;;) {
+                    try {
+                        monitor.wait(end - now);
+                    } catch (InterruptedException e) {
+                        if (interruptible) {
+                            now = System.currentTimeMillis();
+                            throw e;
+                        }
+                    }
+                    if (item != null) {
+                        return item;
+                    }
+                    now = System.currentTimeMillis();
+                    if (now >= end) {
+                        notify = true;
+                        return null;
+                    }
+                }
+            }
+        } finally {
+            if (notify) {
+                bail = true;
+            }
+        }
+    }
+
+    /** The same loop with work after the deadline test, so a goto closes it. One mark. */
+    public void deadlineLastWithMoreBody() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            int polls = 0;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+                polls++;
+                bail = polls > 9;
+            }
+        }
+    }
+
+    /** The guard wraps the loop and the exits are breaks. One mark. */
+    public void wrappedDeadlineLastLoop() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (!ready) {
+                for (;;) {
+                    monitor.wait(5);
+                    if (ready) {
+                        break;
+                    }
+                    if (System.nanoTime() - deadline > 0) {
+                        break;
+                    }
+                }
+            }
+            bail = true;
+        }
+    }
+
+    /** No guard: the first wait comes before any read of the predicate. No mark. */
+    public void unguardedDeadlineLast() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard reads another field than the loop. No mark. */
+    public void otherGuardDeadlineLast() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (bail) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard reads the same field of another object. No mark. */
+    public void otherObjectGuardDeadlineLast(WaitLoopShapesSample other) throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (other.ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard leaves on the opposite of what the loop leaves on. No mark. */
+    public void oppositeGuardDeadlineLast() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (!ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard runs before the monitor is taken, so a notify in between is lost. No mark. */
+    public void guardOutsideTheMonitor() throws InterruptedException {
+        long deadline = System.nanoTime() + 20_000_000L;
+        if (ready) {
+            return;
+        }
+        synchronized (monitor) {
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard does not cover every way into the loop. No mark. */
+    public void sidesteppedGuard() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (!bail) {
+                if (ready) {
+                    return;
+                }
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** A wakeup may go round again without reading the predicate. No mark. */
+    public void sometimesUncheckedWakeup() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (bail) {
+                    if (ready) {
+                        return;
+                    }
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Two waits for each read of the predicate. No mark. */
+    public void twoWaitsPerRead() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** An interrupted wait goes round again without the test. No mark. */
+    public void interruptSkipsTheTest() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                try {
+                    monitor.wait(5);
+                    if (ready) {
+                        return;
+                    }
+                } catch (InterruptedException e) {
+                    bail = true;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** A caught exception enters the loop past the guard. No mark. */
+    public void catchSidestepsTheGuard() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            try {
+                Integer.parseInt(String.valueOf(item));
+                if (ready) {
+                    return;
+                }
+            } catch (NumberFormatException e) {
+                bail = true;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** A wait between the guard and the loop. No mark. */
+    public void waitAheadOfTheLoop() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            monitor.wait(5);
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** A guard that does not always leave when the predicate holds. No mark. */
+    public void halfHeartedGuard() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready && !bail) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** The guard reads the field through a local the loop reads another object through. No mark. */
+    public void reassignedObject(WaitLoopShapesSample other) throws InterruptedException {
+        synchronized (monitor) {
+            WaitLoopShapesSample subject = other;
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (subject.ready) {
+                return;
+            }
+            subject = this;
+            for (;;) {
+                monitor.wait(5);
+                if (subject.ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private final java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.ReentrantLock();
+    private final java.util.concurrent.locks.Condition changed = lock.newCondition();
+
+    /** The deadline-last loop around a condition, its guard under the lock (#1725). One mark. */
+    public void conditionDeadlineLast() throws InterruptedException {
+        lock.lock();
+        try {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The same with the guard in front of the lock, so a signal in between is lost. No mark. */
+    public void guardOutsideTheLock() throws InterruptedException {
+        long deadline = System.nanoTime() + 20_000_000L;
+        if (ready) {
+            return;
+        }
+        lock.lock();
+        try {
+            for (;;) {
+                changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (ready) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The lock is given up between the test and the next await. No mark. */
+    public void relockedAfterTheTest() throws InterruptedException {
+        lock.lock();
+        try {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (ready) {
+                    return;
+                }
+                lock.unlock();
+                lock.lock();
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** An if around a single wait, inside a loop that only counts. No mark. */
+    public void ifGuardedInACountingLoop() throws InterruptedException {
+        synchronized (monitor) {
+            int rounds = 0;
+            do {
+                if (!ready) {
+                    monitor.wait(5);
+                }
+                rounds++;
+            } while (rounds < 3);
+        }
+    }
+
     /** The loop is here and the wait is in {@link #awaitOnce}. One mark, on this method. */
     public void crossMethodLoop() throws InterruptedException {
         synchronized (monitor) {

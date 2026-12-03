@@ -378,7 +378,8 @@ and marks the backward jump around a wait, which is what separates `while (!read
 `if (!ready) wait()`. The loop may be in the caller of the method that waits (#707). A shape that
 enters `wait` before it has read the predicate, `do { wait(); } while (!ready)` among them, is not
 a marked loop; the same `do`/`while` behind an entry guard on its predicate,
-`if (ready) return;` or an `if (!ready)` around it, is (#1605). A `SpuriousWakeupDetector` finding
+`if (ready) return;` or an `if (!ready)` around it, is (#1605). So is a guarded loop that reads its
+predicate after each wait and is closed by another test, such as a deadline (#1725). A `SpuriousWakeupDetector` finding
 names five of its threads and counts the rest.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
