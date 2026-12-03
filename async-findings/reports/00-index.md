@@ -436,3 +436,7 @@ New libraries: Narayana 7.3.4 and JobRunr 9.1.0, picked because their failure is
 ## Iteration 51 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Apache Fory 1.7.8 and Flyway 13.13.0. Shared serialization returned every caller its own object and concurrent migration applied each script once. **Flyway defect, medium**: schema creation retries swallow interrupts, found by `InterruptSwallowingDetector` (FACT) and reproduced without the agent. No new async-test-lib issue. See [51](51-fory-flyway.md).
+
+## Iteration 52 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Liquibase 5.0.4 and Axon Framework 5.4.2. **Liquibase, high**: threads of one JVM updating even separate databases leave changelog locks held after `update()` returns (30 to 49 of 100, control 0), blocking the next deployment. Known upstream (liquibase#7956), fixed by #7957 and not yet released. Axon's optimistic appends held; its in-memory engine never releases opened streams (medium). No new async-test-lib issue. See [52](52-liquibase-axon.md).
