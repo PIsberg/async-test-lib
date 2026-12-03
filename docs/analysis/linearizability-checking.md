@@ -54,7 +54,8 @@ static void everyRoundIsLinearizable() {
   identity, so round 1 of one run is never round 1 of another.
 - **The model.** `SequentialSpec<M>` gives an initial state, a copy of a state and the sequential
   effect of one operation (which may mutate the copy and returns the expected result). Results are
-  compared with `Objects.equals`.
+  compared with `Objects.equals`, unless the spec overrides `accepts`, which may take more than one
+  result (#1737). A call that threw has no result, so it goes through `apply`.
 
 ## The checker
 
@@ -213,6 +214,22 @@ So both fit `OperationHistory` as it is. The free MyBatis rounds hold 30 operati
 search takes, and a fresh database per round costs a few milliseconds. The nimbus row shows the limit
 named below: the check cannot make a narrow race happen. `corpus-eval`'s
 `LinearizabilityLibraryDefectTest` pins the four forced cases.
+
+## Ready-made specs (#1719)
+
+`SequentialSpec.latestWrite` covers caches and shared loaders, and `SequentialSpec.loans` covers
+pools; [ASYNC_ASSERT.md](../ASYNC_ASSERT.md#ready-made-specs-1160) says how to use them. The loader
+rule is the cache rule: a waiter that takes an older fetch is a read that misses a finished write.
+`loans` needed `accepts`, since any idle item is a right answer to a `borrow`.
+
+There is no spec for the size of a cache. A cache may be over its limit for a moment, so the rule
+holds only once the workers are done, where one assertion checks it.
+
+`LinearizabilityReadyMadeSpecTest` runs each spec both ways on a small cache, loader and pool. On
+real libraries, MyBatis and nimbus above use `latestWrite`. JsonPath 3.0.0's `LRUCache(8)` went
+over its limit in 20 of 20 runs within 1 round on 16 cores, and in 20 of 20 within 10 rounds on 2
+(2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. No
+broken library pool was at hand, so `loans` has run only on the small pool.
 
 ### The smallest failing scenario (#1025)
 

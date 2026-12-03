@@ -252,6 +252,38 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
+### Ready-made specs (1.16.0)
+
+| You test | Rule | Spec | Record |
+|---|---|---|---|
+| A cache | a read that starts after a write has finished sees it, or a newer one | `SequentialSpec.latestWrite(key -> initialValue)` | `write` with `Map.entry(key, value)` around the change of the source; `read` with the key |
+| A loader callers share | a waiter does not accept a fetch that began before the waiter's own request | the same | the same: `write` is the change of the source, `read` the load |
+| A pool | nothing is lent to two callers at once, and at most `limit` items are out | `SequentialSpec.loans(limit)` | `borrow`, returning the item or `null`; `giveBack` with the item |
+
+```java
+private static final OperationHistory<Accounts> HISTORY = OperationHistory.of(Accounts::new)
+        .verifiedAgainst(SequentialSpec.latestWrite(id -> 0), OperationHistory.Partition.byKey());
+
+@AsyncTest(threads = 2, invocations = 50)
+void readsSeeWrites() {
+    Accounts accounts = HISTORY.subject();
+    HISTORY.run("write", Map.entry(1, 10), () -> accounts.save(1, 10));
+    HISTORY.call("read", 1, () -> accounts.balance(1));
+}
+```
+
+- **A loader, once per key:** count the fetches with `RunOutcomes.assertExactlyOnce`.
+- **A cache's size:** call `AsyncTestContext.rendezvous()` when the workers are done, then assert
+  `cache.size() <= limit`. Before that a cache may be over its limit for a moment.
+- **A counter:** it needs no ready-made spec; see the first example in this section.
+- **Pools:** items are told apart by identity. A pool that hands out a new wrapper each time
+  needs the wrapped object recorded instead. A pool that takes items back by itself does not fit.
+
+**A cache that returns old values on purpose** (a time to live, refresh-ahead) breaks the
+`latestWrite` rule and is reported. Write a spec for it that overrides
+`accepts(state, operation, argument, result)`, which says whether a result is one the object may
+give. Passing time is an operation like any other: record the step of the test's clock.
+
 To make a failed check a finding instead of an assertion, verify the history when you build it:
 `OperationHistory.of(AtomicInteger::new).verifiedAgainst(spec)`. Each run then checks its own rounds
 at analysis and reports a round with no linearization as `Linearizability` (severity HIGH, trust

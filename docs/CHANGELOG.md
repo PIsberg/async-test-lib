@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
+  shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
+  that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
+- **A spec may accept more than one answer (#1737).** Override `SequentialSpec.accepts`, for example for
+  a cache that may return old values for a while.
 - **A `SharedCollectionDetector` finding says where in the code the collection was used (#1721).** An
   `accessed at:` line below the finding names up to two accesses that can race, on the console and
   in SARIF. A stack is read only for a collection already shared without a lock, and at most about
