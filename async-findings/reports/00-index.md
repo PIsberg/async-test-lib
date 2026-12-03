@@ -448,3 +448,7 @@ New libraries: Java-WebSocket 1.6.0 and Xodus 2.0.1. 4800 echoed messages and 40
 ## Iteration 54 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Nitrite 5.4.2 and EclipseStore 4.3.0. The unique index held under eight simultaneous inserts and 1600 concurrently stored entries survived a restart. **async-test-lib defect, #1757 [P3]**: `InterruptMonitor` (FACT) says an `InterruptedException` was caught at a handler that never ran. See [54](54-nitrite-eclipsestore.md).
+
+## Iteration 56 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: Apache Artemis 2.57.0 and ZooKeeper 3.10.0. **High, Artemis**: concurrent sends with the same duplicate-detection id are all accepted (transacted: 366 to 400 delivered for 50 ids, open upstream as ARTEMIS-6366; auto-commit: 55 to 59, not mentioned there). ZooKeeper's version checks, transactions and sequential nodes held. **Two async-test-lib defects, both P1**: #1760, the agent hangs a test on `Semaphore.release(Integer.MAX_VALUE / 2)`; #1761, a wrapped rethrow of an interrupt reported as swallowed when an outer try catches something else. See [56](56-artemis-zookeeper.md).
