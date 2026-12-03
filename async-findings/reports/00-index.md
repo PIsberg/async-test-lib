@@ -488,3 +488,7 @@ New libraries: JBeret 3.2.0.Final (Jakarta Batch) and Apache Jena 6.3.0. **High,
 ## Iteration 65 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Cayenne 4.2.3. **High**: a lookup by primary key keeps returning an old row after reads and commits overlap (192 to 200 of 200 accounts with one writer and a few readers, H2 and PostgreSQL); with optimistic locking the row can then not be written, without it a single writer silently loses updates. Controls with the shared cache off: 0. 5.0-RC1: 0. Not reported upstream. No new async-test-lib defect. See [65](65-cayenne.md).
+
+## Iteration 66 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: DataNucleus 6.0.11 (JPA). **High**: with `Cache.evict` running beside writes, the second level cache hands out mixed or old state; eight writers lose 6 to 41 successful commits per run despite `@Version`, and a single writer loses updates or is locked out of the row (PostgreSQL). Cache off, or nothing evicted: 0. Not reported upstream. No new async-test-lib defect. See [66](66-datanucleus.md).
