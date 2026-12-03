@@ -103,8 +103,9 @@ class AgentConcurrencyUtilHooksTest {
         installContext();
         try {
             LatchMisuseDetector detector = AsyncTestContext.latchMisuseDetector();
-            CountDownLatch overCounted = new CountDownLatch(1);
+            CountDownLatch overCounted = new CountDownLatch(2);
 
+            AgentConcurrencyUtilHooks.countDown(overCounted);
             AgentConcurrencyUtilHooks.countDown(overCounted);
             AgentConcurrencyUtilHooks.countDown(overCounted);
             assertTrue(AgentConcurrencyUtilHooks.await(overCounted, 1, TimeUnit.SECONDS),
@@ -112,7 +113,7 @@ class AgentConcurrencyUtilHooksTest {
 
             LatchMisuseDetector.LatchMisuseReport report = detector.analyze();
             assertTrue(report.hasIssues(),
-                    "two countDown() calls on a latch of one is the extraCountDowns condition; "
+                    "three countDown() calls on a latch of two is the extraCountDowns condition; "
                             + "the agent is the only feed here, so a silent report means the "
                             + "hooks never registered the latch. Report: " + report);
             assertEquals(1, report.extraCountDowns.size(),
@@ -120,6 +121,26 @@ class AgentConcurrencyUtilHooksTest {
             assertTrue(report.missingCountDowns.isEmpty(),
                     "the latch did reach zero, so nothing is missing; got "
                             + report.missingCountDowns);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a latch of one counted down from two places stays silent (#1767)")
+    void aLatchOfOneCountedDownTwiceStaysSilent() throws InterruptedException {
+        installContext();
+        try {
+            CountDownLatch done = new CountDownLatch(1);
+            try {
+                AgentConcurrencyUtilHooks.countDown(done); // the success path
+            } finally {
+                AgentConcurrencyUtilHooks.countDown(done); // the safety net
+            }
+            AgentConcurrencyUtilHooks.await(done);
+
+            LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
+            assertFalse(report.hasIssues(), report.toString());
         } finally {
             AsyncTestContext.uninstall();
         }

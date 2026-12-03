@@ -41,12 +41,20 @@ under load.
 ```
 LATCH MISUSE DETECTED:
   - service-startup-latch: countDown() called 4 times for initial count 3
+  Why: If countDown() is called fewer times than await() needs, the latch count never reaches zero
+       and await() blocks indefinitely — the test or downstream logic hangs silently.
+       Extra countDown() calls do nothing once the latch is at zero. They are a bug
+       only if each call stands for one arrival: then await() may have returned too early.
   Fix:
     - Ensure every thread that participates in the latch calls countDown() exactly once, even on exception paths
     - Use try/finally to guarantee countDown() is called: try { doWork(); } finally { latch.countDown(); }
 ```
 
 `failOn = FailOn.LOW` turns that report into a failed run.
+
+The report is a hint (`PROMPT`), not proof. Here each call stands for one service, so the extra call is
+a bug. Calling `countDown()` from several places to send one signal is fine, and a latch that starts at
+one is never reported for it.
 
 ## How the Detector Is Fed
 

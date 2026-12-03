@@ -65,8 +65,10 @@ class UnwiredExecutorDetectorsFixtureTest {
         // More countDowns than the latch was created with: the extra one is silently lost,
         // which is how a latch ends up open before the work it guards has finished.
         var latchDetector = AsyncTestContext.latchMisuseDetector();
-        CountDownLatch latch = new CountDownLatch(1);
-        latchDetector.registerLatch(latch, "fixture-latch", 1);
+        CountDownLatch latch = new CountDownLatch(2);
+        latchDetector.registerLatch(latch, "fixture-latch", 2);
+        latch.countDown();
+        latchDetector.recordCountDown(latch);
         latch.countDown();
         latchDetector.recordCountDown(latch);
         latch.countDown();               // extra countDown on an already-open latch

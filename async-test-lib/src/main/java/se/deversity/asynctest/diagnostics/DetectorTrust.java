@@ -181,7 +181,8 @@ public final class DetectorTrust {
      * executor finding with an advisory churn threshold. Since #754 lock leak, blocking queue,
      * thread leak, calendar, simple date format and string builder grade too: each has a primary
      * finding beside a threshold, a recorded error or an opt-in count, and is classified by the
-     * primary path while its row keeps the weaker path's tier.
+     * primary path while its row keeps the weaker path's tier. Latch misuse grades since #1767: a
+     * latch that never reached zero is a verdict, and extra countdowns are a prompt.
      *
      * <p>The last column is the {@link Evidence} class, read from each detector's record path and
      * {@code analyze()} on 2026-09-26. A graded detector is classified by the path behind its
@@ -331,7 +332,7 @@ public final class DetectorTrust {
             row(DetectorType.LAZY_CONSTANT_MISUSE, "LazyConstantMisuseDetector", "LazyConstantMisuse", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.FINAL_FIELD_MUTATION, "FinalFieldMutationDetector", "FinalFieldMutation", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.SHARED_KDF, "SharedKdfDetector", "SharedKdf", TrustTier.VERDICT, Evidence.CONTEXTUAL),
-            row(DetectorType.LATCH_MISUSE, "LatchMisuseDetector", "LatchMisuse", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.LATCH_MISUSE, "LatchMisuseDetector", "LatchMisuse", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.EXECUTOR_DEADLOCK, "ExecutorDeadlockDetector", "ExecutorDeadlock", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.FUTURE_BLOCKING, "FutureBlockingDetector", "FutureBlocking", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.FLOW_PUBLISHER_CONCURRENCY, "FlowPublisherConcurrencyDetector", "FlowPublisherConcurrency", TrustTier.PROMPT, Evidence.ASSERTED),

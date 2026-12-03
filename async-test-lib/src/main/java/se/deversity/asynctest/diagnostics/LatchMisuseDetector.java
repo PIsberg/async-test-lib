@@ -201,7 +201,9 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
                     state.initialCount.get()
                 ));
             }
-            if (state.countDownCalls.get() > state.initialCount.get()) {
+            // At zero countDown() does nothing, so counting a latch of one down from several places
+            // is correct, and it cannot open too early. Only a latch of two or more can (#1767).
+            if (state.initialCount.get() > 1 && state.countDownCalls.get() > state.initialCount.get()) {
                 report.extraCountDowns.add(String.format(
                     "%s: countDown() called %d times for initial count %d",
                     state.name,
@@ -214,27 +216,53 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
         if (report.hasIssues()) {
             // The severity the failOn gate read from this text before #801: a marker in it,
             // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.CRITICAL);
+            IssueSeverity severity = report.missingSeverity();
             for (String finding : report.missingCountDowns) {
                 report.structuredViolations.add(new Violation("LatchMisuse", severity,
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.extraCountDowns) {
-                report.structuredViolations.add(new Violation("LatchMisuse", severity,
+                report.structuredViolations.add(new Violation("LatchMisuse", EXTRA_SEVERITY,
                         finding, List.of(), Map.of(), Instant.now()));
             }
         }
         return DetectorFailurePolicy.checkedReport(this, report);
     }
 
-    public static class LatchMisuseReport {
+    /** An extra countDown() may open the latch early, and may be harmless, so it ranks below a missing one. */
+    private static final IssueSeverity EXTRA_SEVERITY = IssueSeverity.HIGH;
+
+    public static class LatchMisuseReport implements GradedFindings {
         /** Latches never counted down to zero. */
         public final Set<String> missingCountDowns = new HashSet<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
-        /** Latches counted down more times than they were created for. */
+        /** Latches of two or more counted down more times than they were created for. */
         public final Set<String> extraCountDowns = new HashSet<>();
+
+        private IssueSeverity missingSeverity() {
+            return IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
+        }
+
+        /**
+         * One grade per finding, in the order {@link #toString()} lists them. A latch that was
+         * awaited and never reached zero is a verdict. Extra countdowns are a prompt: the counts
+         * cannot tell one arrival counted twice, which opens the latch early, from a signal sent
+         * from several places, which {@code CountDownLatch} allows (#1767).
+         */
+        @Override
+        public List<GradedFindings.Grade> grades() {
+            List<GradedFindings.Grade> out = new ArrayList<>();
+            for (String finding : missingCountDowns) {
+                out.add(new GradedFindings.Grade(missingSeverity(), TrustTier.VERDICT, finding,
+                        DetectorTrust.Evidence.OBSERVED));
+            }
+            for (String finding : extraCountDowns) {
+                out.add(new GradedFindings.Grade(EXTRA_SEVERITY, TrustTier.PROMPT, finding,
+                        DetectorTrust.Evidence.HEURISTIC));
+            }
+            return List.copyOf(out);
+        }
 
         /**
          * {@return whether there are issues}
@@ -259,8 +287,8 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
             sb.append("""
   Why: If countDown() is called fewer times than await() needs, the latch count never reaches zero
        and await() blocks indefinitely — the test or downstream logic hangs silently.
-       Calling countDown() more times than the initial count is a no-op after zero but indicates
-       a logic error in how threads are coordinated.
+       Extra countDown() calls do nothing once the latch is at zero. They are a bug
+       only if each call stands for one arrival: then await() may have returned too early.
   Fix:
     - Ensure every thread that participates in the latch calls countDown() exactly once, even on exception paths
     - Use try/finally to guarantee countDown() is called: try { doWork(); } finally { latch.countDown(); }

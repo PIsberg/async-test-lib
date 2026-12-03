@@ -69,13 +69,56 @@ class LatchMisuseDetectorTest {
     @Test
     void extraCountdownDetected() {
         Object latch = new Object();
-        detector.registerLatch(latch, "overCountedLatch", 1);
+        detector.registerLatch(latch, "overCountedLatch", 2);
+        detector.recordCountDown(latch);
         detector.recordCountDown(latch);
         detector.recordCountDown(latch);
 
         LatchMisuseDetector.LatchMisuseReport report = detector.analyze();
         assertTrue(report.hasIssues());
         assertFalse(report.extraCountDowns.isEmpty());
+    }
+
+    // #1767: at zero countDown() does nothing, and a latch of one cannot open too early.
+    @Test
+    void aLatchOfOneCountedDownAgainIsCorrect() {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        for (int i = 0; i < 5; i++) {
+            detector.observeLatch(done);
+            detector.recordCountDown(done);
+            done.countDown();
+        }
+        assertFalse(detector.analyze().hasIssues(), detector.analyze().toString());
+    }
+
+    @Test
+    void anExtraCountdownIsAPromptAndAMissingOneAVerdict() {
+        Object over = new Object();
+        detector.registerLatch(over, "over", 2);
+        for (int i = 0; i < 3; i++) {
+            detector.recordCountDown(over);
+        }
+        Object shortOf = new Object();
+        detector.registerLatch(shortOf, "short", 2);
+        detector.recordCountDown(shortOf);
+        detector.recordAwait(shortOf);
+
+        LatchMisuseDetector.LatchMisuseReport report = detector.analyze();
+        assertEquals(1, report.extraCountDowns.size(), report.toString());
+        assertEquals(1, report.missingCountDowns.size(), report.toString());
+        assertEquals(java.util.List.of(
+                        "short VERDICT CRITICAL", "over PROMPT HIGH"),
+                report.grades().stream().map(g -> g.summary().split(":")[0] + " " + g.tier() + " "
+                        + g.severity()).toList());
+        assertEquals(java.util.Set.of("short CRITICAL", "over HIGH"),
+                report.structuredViolations.stream().map(v -> v.message().split(":")[0] + " "
+                        + v.severity()).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(report.toString().contains("only if each call stands for one arrival"), report.toString());
+    }
+
+    @Test
+    void anUnusedReportHasNoGrades() {
+        assertTrue(detector.analyze().grades().isEmpty());
     }
 
     @Test

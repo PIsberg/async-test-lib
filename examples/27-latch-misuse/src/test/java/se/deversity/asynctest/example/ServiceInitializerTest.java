@@ -163,7 +163,7 @@ class ServiceInitializerTest {
     /**
      * The bug: service-1 calls countDown() twice (catch + finally), so the
      * latch receives more countDown() calls than its initial count of 3.
-     * LatchMisuseDetector reports this as a coordination logic error.
+     * LatchMisuseDetector reports this as a hint to check, since extra calls can also be harmless.
      *
      * To see the detection:
      * 1. Remove @Disabled

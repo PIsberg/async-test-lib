@@ -1117,19 +1117,26 @@ final class Corpus {
                     "java.util.concurrent.CountDownLatch",
                     DetectorType.LATCH_MISUSE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
-                    "a latch of one counted down twice is the extraCountDowns condition exactly. "
+                    "a latch of two counted down three times is the extraCountDowns condition exactly. "
                             + "Nothing declares the count here: it has to be read off getCount() "
                             + "before the first countDown, which is the inference this row "
-                            + "measures. A latch counted past zero released waiters its author "
-                            + "believed were still gated",
-                    IssueSeverity.CRITICAL),
+                            + "measures. If each call stands for one arrival, the latch opened "
+                            + "early. A latch of one cannot, so it is never reported (#1767)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_latchMisuse_oneSignalSentTwice", JDK,
+                    "java.util.concurrent.CountDownLatch",
+                    DetectorType.LATCH_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "a latch of one counted down on the success path and again in finally. At zero "
+                            + "countDown() does nothing, so nothing can go wrong (#1767)"),
 
             new RecordingSubject("agent_latchMisuse_countedDownExactly", JDK,
                     "java.util.concurrent.CountDownLatch",
                     DetectorType.LATCH_MISUSE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same latch and the same two call sites, counted down once. Neither "
-                            + "condition holds: one is not above one, and one is not below one. "
+                    "the same latch and the same two call sites, counted down twice. Neither "
+                            + "condition holds: two is not above two, and two is not below two. "
                             + "An inferred count that came out too small would fire here, which "
                             + "is what makes this row the evidence and not the ceremony"),
 
@@ -2456,17 +2463,17 @@ final class Corpus {
                     "java.util.concurrent.CountDownLatch",
                     DetectorType.LATCH_MISUSE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
-                    "the latch is registered with a count of one and counted down twice, which is "
-                            + "the extraCountDowns condition exactly. A latch counted past zero "
-                            + "released waiters that its author believed were still gated",
-                    IssueSeverity.CRITICAL),
+                    "the latch is registered with a count of two and counted down three times, which is "
+                            + "the extraCountDowns condition exactly. If each call stands for one "
+                            + "arrival, the latch opened early (#1767)",
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("recorded_latch_countedDownExactly", JDK,
                     "java.util.concurrent.CountDownLatch",
                     DetectorType.LATCH_MISUSE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same registration and the same await, counted down once. Neither "
-                            + "condition holds: one is not above one, and one is not below one. "
+                    "the same registration and the same await, counted down twice. Neither "
+                            + "condition holds: two is not above two, and two is not below two. "
                             + "The rows differ by a single recorded call"),
 
             new RecordingSubject("recorded_blockingQueue_filledToCapacity", JDK,
