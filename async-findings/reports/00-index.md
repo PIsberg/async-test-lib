@@ -420,3 +420,7 @@ New libraries: UnboundID LDAP SDK 7.0.6 and Apache MINA SSHD 2.20.1, picked for 
 ## Iteration 46 (2026-12-02, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Spring Security 7.2.0 (session control and crypto) and Google Tink 1.24.0. Spring Security's `maximumSessions = 1` is bypassed by simultaneous logins (87 of 100 users over the limit in the probe, up to 6 sessions; reproduced without the agent; high severity, known upstream as spring-security #18155). Its crypto and Tink are clean. async-test-lib: `fields=true` made BCrypt about 100x slower outside a run and about 400x inside one, and the timeout reported a possible deadlock (issue #1729 [P3]). See [46](46-spring-security-tink.md).
+
+## Iteration 47 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: ShedLock 7.12.0 and db-scheduler 17.3.0, picked because their failure is a task run twice. Both held under contention with no detector report. One low, documented behaviour: a ShedLock holder that overruns `lockAtMostFor` releases its successor's lock when it unlocks. See [47](47-shedlock-db-scheduler.md).
