@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A catch that wraps and rethrows an `InterruptedException` is no longer reported as losing it
+  (#1761).** With an outer `catch` of an unrelated type around it (Apache Artemis),
+  `InterruptSwallowingDetector` and `InterruptMonitor` reported it as a fact. The same was true when
+  the catch logged something before it threw or restored the flag. A wrapper that the outer `catch`
+  really takes is still reported.
 - **A `Semaphore.release(n)` with a huge `n` no longer hangs the test (#1760).** With the agent, the
   permits were counted one at a time, so a release of `Integer.MAX_VALUE / 2` (Apache Artemis does
   this when a session closes) took about 50 seconds and the test failed as a possible deadlock. The

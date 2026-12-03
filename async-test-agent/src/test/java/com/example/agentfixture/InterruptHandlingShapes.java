@@ -3,6 +3,7 @@ package com.example.agentfixture;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.logging.Logger;
@@ -207,6 +208,136 @@ public class InterruptHandlingShapes {
             }
         } catch (RuntimeException ex) {
             LOG.fine("something else went wrong");
+        }
+    }
+
+    /** Handled: wraps and throws inside an outer catch of an unrelated type (#1761, Artemis). */
+    public void wrapInsideAnUnrelatedCatch() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
+        }
+    }
+
+    /** Handled: the same, with calls that build the message first (#1761). */
+    public void wrapWithAMessageInsideAnUnrelatedCatch() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted in " + name() + calls, e);
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
+        }
+    }
+
+    private String name() {
+        return getClass().getSimpleName();
+    }
+
+    /** Handled: logs, then throws the exception itself, inside an outer catch (#1761). */
+    public void logAndRethrowInsideAnUnrelatedCatch() throws InterruptedException {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                LOG.fine("interrupted");
+                throw e;
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
+        }
+    }
+
+    /** Handled: logs, then restores the flag, inside an outer catch (#1761). */
+    public void logAndRestoreInsideAnUnrelatedCatch() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                LOG.fine("interrupted");
+                Thread.currentThread().interrupt();
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
+        }
+    }
+
+    /** Swallowed: the outer catch takes the wrapper by its exact type (#1761). */
+    public void wrapCaughtByItsOwnType() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        } catch (IllegalStateException ex) {
+            LOG.fine("lost");
+        }
+    }
+
+    /** Swallowed: the outer catch takes the wrapper by a supertype (#1761). */
+    public void wrapCaughtByASupertype() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("interrupted", e);
+            }
+        } catch (RuntimeException ex) {
+            LOG.fine("lost");
+        }
+    }
+
+    /** Swallowed: only the second outer catch takes the wrapper (#1761). */
+    public void wrapCaughtByTheSecondCatch() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        } catch (RejectedExecutionException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            LOG.fine("lost");
+        }
+    }
+
+    /** Swallowed: a call before the restoring branch may fail, and the outer catch then returns (#1761). */
+    public void restoreOnlyIfTheNextCallSucceeds() {
+        boolean interrupted = false;
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+            LOG.fine(name());
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
+        }
+    }
+
+    /** Swallowed: only logs, inside an outer catch (#1761). */
+    public void logOnlyInsideAnUnrelatedCatch() {
+        try {
+            try {
+                Thread.sleep(0);
+            } catch (InterruptedException e) {
+                LOG.fine("interrupted");
+            }
+        } catch (RejectedExecutionException ex) {
+            LOG.fine("rejected");
         }
     }
 

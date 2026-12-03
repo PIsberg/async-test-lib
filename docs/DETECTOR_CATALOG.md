@@ -471,7 +471,9 @@ the corpus. The walk carries which `int` locals a constant made non-zero, so the
 local the handler stored the caught exception in, and copies of it, as known non-null too (#1606):
 tomcat-jdbc's `FairBlockingQueue.poll` keeps the exception, cleans up under its lock, and then
 restores the flag or throws it inside `if (null != interruptedException)`, and the walk now
-follows only that branch. A handler that keeps the exception and only logs it is still named. A handler entered only on a thread that is not one of the run's
+follows only that branch. A handler that keeps the exception and only logs it is still named. A call
+that leads straight to a throw or a restore is not followed into an outer `catch`, so wrapping and
+rethrowing inside one stays silent unless that `catch` takes the wrapper's own type (#1761). A handler entered only on a thread that is not one of the run's
 workers, such as Netty's `HashedWheelTimer` worker or OkHttp's task coordinator, is graded a prompt
 rather than a fact: on a thread a library started for itself an interrupt is often that thread's
 stop command (#1612). A location a worker entered stays a fact. A `run()` that returns on interrupt is a thread's own
