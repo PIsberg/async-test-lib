@@ -484,3 +484,7 @@ New libraries: Ebean 19.6.0 and ArcadeDB 26.11.1. **High, Ebean**: a bean cache 
 ## Iteration 64 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: JBeret 3.2.0.Final (Jakarta Batch) and Apache Jena 6.3.0. **High, JBeret**: concurrent restarts of one failed job execution all start, 44 to 50 of 50 instances completed twice with two callers on H2 and PostgreSQL, up to 8 times with eight; 0 when made one after the other. Jena held. No new async-test-lib defect. See [64](64-jberet-jena.md).
+
+## Iteration 65 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Cayenne 4.2.3. **High**: a lookup by primary key keeps returning an old row after reads and commits overlap (192 to 200 of 200 accounts with one writer and a few readers, H2 and PostgreSQL); with optimistic locking the row can then not be written, without it a single writer silently loses updates. Controls with the shared cache off: 0. 5.0-RC1: 0. Not reported upstream. No new async-test-lib defect. See [65](65-cayenne.md).
