@@ -238,7 +238,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 21. CompletableFuture Completion Leak Detector
 * **Severity**: `HIGH`
-* **Description**: Registers manually-created `CompletableFuture` instances and flags ones that are never completed on any code path, a common source of indefinitely hanging `get()`/`join()` calls and thread-pool starvation.
+* **Description**: Registers manually-created `CompletableFuture` instances and flags ones that are never completed on any code path, a common source of indefinitely hanging `get()`/`join()` calls and thread-pool starvation. A future registered by name counts whenever it stays pending. One the agent saw being built counts only when something waits for it: a woven `get` met it pending, a thread waits in it at the end, or a step is chained to it (#1735). A pending future that nothing waited for in the test is not reported.
 * **Buggy Code**:
   ```java
   CompletableFuture<String> future = new CompletableFuture<>();

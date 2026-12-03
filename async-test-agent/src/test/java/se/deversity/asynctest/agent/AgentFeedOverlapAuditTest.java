@@ -188,10 +188,17 @@ class AgentFeedOverlapAuditTest {
     void completionLeak_isReportedByCompletableFutureCompletionLeakDetector() {
         assertRow("3 COMPLETABLE_FUTURE_COMPLETION_LEAKS buggy", Set.of("CompletableFutureCompletionLeakDetector"),
                 detectorsReporting("3 COMPLETABLE_FUTURE_COMPLETION_LEAKS buggy",
-                        slot -> FeedAuditSubjects.fetchLeaking(slot == 0)));
+                        slot -> FeedAuditSubjects.awaitBriefly(FeedAuditSubjects.fetchLeaking(slot == 0))));
         assertRow("3 COMPLETABLE_FUTURE_COMPLETION_LEAKS fixed", Set.of(),
                 detectorsReporting("3 COMPLETABLE_FUTURE_COMPLETION_LEAKS fixed",
-                        slot -> FeedAuditSubjects.fetchCompleting(slot == 0)));
+                        slot -> FeedAuditSubjects.awaitBriefly(FeedAuditSubjects.fetchCompleting(slot == 0))));
+    }
+
+    @Test
+    void aFutureThatLostPutIfAbsent_isNotReported() {
+        FeedAuditSubjects.PutIfAbsentCache cache = new FeedAuditSubjects.PutIfAbsentCache();
+        assertRow("3b COMPLETABLE_FUTURE_COMPLETION_LEAKS dropped future", Set.of(),
+                detectorsReporting("3b COMPLETABLE_FUTURE_COMPLETION_LEAKS dropped future", slot -> cache.load()));
     }
 
     @Test

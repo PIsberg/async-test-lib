@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Detects CompletableFuture instances that are created but never completed.
@@ -24,6 +23,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>Left pending when exception paths skip completion</li>
  *   <li>Completion called on wrong code path (e.g., only on success, not failure)</li>
  * </ul>
+ *
+ * <p>A future the test registers by name is reported whenever it stays pending. A future the agent saw
+ * being built is reported only when something waits for it: a woven {@code get} met it
+ * pending, a thread waits in it at the end, or a step is chained to it. One that nothing waits for
+ * cannot leave anyone stuck. Code that builds a future before {@code putIfAbsent} and drops it when it
+ * loses leaves many of those (#1735).
  *
  * <p><strong>Usage:</strong>
  * <pre>{@code
@@ -65,18 +70,15 @@ public class CompletableFutureCompletionLeakDetector {
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
 
     private static class FutureState {
-        final String name;
+        volatile String name;
         final long createdTimeNanos = System.nanoTime();
         final long creatorThreadId = Thread.currentThread().threadId();
         final StackTraceElement[] creationStackTrace = Thread.currentThread().getStackTrace();
-        /**
-         * Claimed exactly once, by whichever of the {@code whenComplete} callback and
-         * {@code recordFutureCompleted} gets there first. Both used to read the flag, see false,
-         * and set it, so a future completed on one thread and reported on another decremented
-         * {@code leakCount} twice and the detector under-counted its own leaks (#501).
-         */
-        final java.util.concurrent.atomic.AtomicBoolean completed =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
+        /** Set when the test reports the completion; the future itself is asked as well. */
+        volatile boolean completed;
+
+        /** Whether the test registered it, or a woven wait met it pending; either way it counts. */
+        volatile boolean wanted;
 
         FutureState(CompletableFuture<?> future, @Nullable String name, UnnamedLabels labels) {
             this.name = name != null ? name : labels.of(future, "future");
@@ -84,7 +86,6 @@ public class CompletableFutureCompletionLeakDetector {
     }
 
     private final Map<IdentityKey, FutureState> futures = new ConcurrentHashMap<>();
-    private final AtomicInteger leakCount = new AtomicInteger(0);
     private volatile boolean enabled = true;
 
     /**
@@ -92,25 +93,59 @@ public class CompletableFutureCompletionLeakDetector {
      *
      * @param future the CompletableFuture to monitor
      * @param name a descriptive name for reporting (e.g., "user-lookup-future"), or {@code null}
-     *             for a numbered label, which is what the agent passes for a woven future (#1054)
+     *             for a numbered label
      */
-    @SuppressWarnings("FutureReturnValueIgnored")
     public void recordFutureCreated(CompletableFuture<?> future, @Nullable String name) {
         if (!enabled || future == null) {
             return;
         }
-        IdentityKey identity = new IdentityKey(future);
-        FutureState state = new FutureState(future, name, unnamedLabels);
-        futures.put(identity, state);
-        leakCount.incrementAndGet();
+        FutureState state = futures.computeIfAbsent(new IdentityKey(future),
+                key -> new FutureState(future, name, unnamedLabels));
+        if (name != null) {
+            state.name = name; // the agent may have seen it first, without a name
+        }
+        state.wanted = true;
+    }
 
-        // Attach a completion listener to auto-track completion
-        future.whenComplete((result, ex) -> {
-            if (state.completed.compareAndSet(false, true)) {
-                // Mark as completed via whenComplete (not explicit call)
-                leakCount.decrementAndGet();
-            }
-        });
+    /**
+     * Registers a future the agent saw being built (#1054). It counts as a leak only when something
+     * waits for it, see {@link #recordObservedWait} (#1735).
+     *
+     * @param future the future the constructor built
+     * @since 1.16.0
+     */
+    public void recordObservedFutureCreated(CompletableFuture<?> future) {
+        if (!enabled || future == null) {
+            return;
+        }
+        futures.computeIfAbsent(new IdentityKey(future), key -> new FutureState(future, null, unnamedLabels));
+    }
+
+    /**
+     * Records that a woven {@code get} met this future pending, so someone depends on its completion
+     * (#1735), even if that wait timed out since. A future that was never registered is ignored.
+     *
+     * @param future the future waited for
+     * @since 1.16.0
+     */
+    public void recordObservedWait(CompletableFuture<?> future) {
+        if (!enabled || future == null) {
+            return;
+        }
+        FutureState state = futures.get(new IdentityKey(future));
+        if (state != null) {
+            state.wanted = true;
+        }
+    }
+
+    /**
+     * {@return whether a future is pending and something depends on it} The future counts the threads
+     * waiting in it and the steps chained to it.
+     */
+    private static boolean isLeak(IdentityKey key, FutureState state) {
+        CompletableFuture<?> future = (CompletableFuture<?>) key.referent();
+        return !state.completed && !future.isDone()
+                && (state.wanted || future.getNumberOfDependents() > 0);
     }
 
     /**
@@ -139,8 +174,8 @@ public class CompletableFutureCompletionLeakDetector {
         }
         IdentityKey identity = new IdentityKey(future);
         FutureState state = futures.get(identity);
-        if (state != null && state.completed.compareAndSet(false, true)) {
-            leakCount.decrementAndGet();
+        if (state != null) {
+            state.completed = true;
         }
     }
 
@@ -157,8 +192,9 @@ public class CompletableFutureCompletionLeakDetector {
         }
 
         List<LeakedFuture> leaked = new ArrayList<>();
-        for (FutureState state : futures.values()) {
-            if (!state.completed.get()) {
+        for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
+            FutureState state = tracked.getValue();
+            if (isLeak(tracked.getKey(), state)) {
                 long ageMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - state.createdTimeNanos);
                 leaked.add(new LeakedFuture(
                     state.name,
@@ -180,7 +216,7 @@ public class CompletableFutureCompletionLeakDetector {
      * @return true if uncompleted futures were detected
      */
     public boolean hasLeaks() {
-        return enabled && leakCount.get() > 0;
+        return enabled && getLeakCount() > 0;
     }
 
     /**
@@ -189,7 +225,13 @@ public class CompletableFutureCompletionLeakDetector {
      * @return number of leaked futures
      */
     public int getLeakCount() {
-        return leakCount.get();
+        int leaks = 0;
+        for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
+            if (isLeak(tracked.getKey(), tracked.getValue())) {
+                leaks++;
+            }
+        }
+        return leaks;
     }
 
     /**
@@ -208,7 +250,6 @@ public class CompletableFutureCompletionLeakDetector {
      */
     public void clear() {
         futures.clear();
-        leakCount.set(0);
     }
 
     /**

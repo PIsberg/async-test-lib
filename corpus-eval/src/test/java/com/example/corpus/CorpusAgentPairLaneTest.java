@@ -1373,16 +1373,25 @@ class CorpusAgentPairLaneTest {
         return loaded;
     }
 
+    /** A caller that waits for the result and gives up after a moment. */
+    private static void waitForAMoment(CompletableFuture<Integer> loaded) throws InterruptedException {
+        try {
+            loaded.get(1, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException noResult) {
+            // left pending, or the load failed
+        }
+    }
+
     /** The failure path skips the completion, so anyone joining that future waits forever. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_completableFuture_failurePathLeavesItPending() {
-        counted(() -> loadByHand(false));
+        counted(() -> waitForAMoment(loadByHand(false)));
     }
 
     /** The same future, completed exceptionally on the failure path. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_completableFuture_failurePathCompletesIt() {
-        counted(() -> loadByHand(true));
+        counted(() -> waitForAMoment(loadByHand(true)));
     }
 
     /**

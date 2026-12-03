@@ -117,7 +117,7 @@ public final class AgentConstructionHooks {
      *
      * <p>Hands it to the run's {@code CompletableFutureCompletionLeakDetector}, which learns of its
      * completion from the future itself, so a future the code never completes, typically on an
-     * exception path, is reported with no record call. Outside a run, or on a thread the run does
+     * exception path, is reported with no record call, provided something waits for it (#1735). Outside a run, or on a thread the run does
      * not own, this is one context lookup.
      *
      * @param future the future the constructor initialised; the weaver hands over that reference,
@@ -127,7 +127,7 @@ public final class AgentConstructionHooks {
         CompletableFutureCompletionLeakDetector leaks =
                 AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
         if (leaks != null) {
-            leaks.recordFutureCreated(future, null);
+            leaks.recordObservedFutureCreated(future);
         }
     }
 }
