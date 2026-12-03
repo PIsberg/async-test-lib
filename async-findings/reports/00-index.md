@@ -456,3 +456,7 @@ New libraries: Apache Artemis 2.57.0 and ZooKeeper 3.10.0. **High, Artemis**: co
 ## Iteration 57 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New libraries: Agroal 3.3 and Atomikos 6.0.1. **High, Agroal**: closing a connection with an open transaction commits it (auto-commit on) or leaves it for the next user to commit (auto-commit off); HikariCP rolls it back. A connection shared by two borrowers after a concurrent close was also seen, known upstream and fixed on main. Atomikos committed no half transaction across 960 transactions timed around its timeout. No new async-test-lib defect. See [57](57-agroal-atomikos.md).
+
+## Iteration 58 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New libraries: EclipseLink 5.0.2 and ActiveMQ Classic 6.4.0 with KahaDB. Both held: no lost update, stale read or duplicate id in EclipseLink; no lost or twice-committed message in ActiveMQ across a broker restart. Two async-test-lib defects: a repeated `countDown()`, which `CountDownLatch` permits, is graded VERDICT (#1767, P1), and `AtomicityValidator` makes run time grow quadratically with rounds (#1768, P2). EclipseLink's statement cache fill is a second real instance of #1693. See [58](58-eclipselink-activemq.md).
