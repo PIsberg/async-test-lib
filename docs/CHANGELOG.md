@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The corpus eval no longer loses most of a lane to one starved round.** Its Surefire forks run with 16
+  virtual-thread carriers, more than the 6 threads of a row, because rows that spin until a peer publishes
+  could hold all four carriers of a CI runner: 86 of 253 idiom rows timed out on one run. The same thing
+  can happen to a user's test and is open as #1786.
 - **`CountDownLatchDetector` no longer calls extra `countDown()` calls a bug for certain (#1771).** It now
   follows the rule of #1767: nothing for a latch that starts at one, and `PROMPT` and HIGH for a larger
   one. This only affects latches a test registers by hand. An `await()` that timed out on a latch above
