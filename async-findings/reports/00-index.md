@@ -524,3 +524,7 @@ New library: Kafka clients 4.4.0, against a single-node embedded KRaft broker (n
 ## Iteration 74 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Eclipse JGit 7.8.1. **High, not reported upstream**: on a reftable repository, threads sharing one `Repository` can all win the same compare-and-swap; 397 to 620 updates reported successful left 200 commits on the branch, and two callers can both create the same tag or branch. Files backend, per-thread instances and atomic batches held. Cause confirmed by a patch. No new async-test-lib defect. See [74](74-jgit.md).
+
+## Iteration 75 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: QuestDB 10.2.0, in-process. Held: 8 concurrent writers beside schema changes, dedup upserts, counter updates, two-row transactions, materialized views and HTTP line protocol ingestion lost, duplicated or mis-aggregated nothing that was acknowledged. A `@AsyncTest` run was clean; an earlier hang came from the probe leaking connections up to the server's limit of 64. No new async-test-lib defect. See [75](75-questdb.md).
