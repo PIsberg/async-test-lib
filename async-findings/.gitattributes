@@ -2,3 +2,6 @@
 probes/delta-kernel/run-wsl.sh text eol=lf
 probes/moquette/fetch.sh text eol=lf
 probes/ignite3/patch/run.sh text eol=lf
+probes/rocketmq/run-wsl.sh text eol=lf
+probes/rocketmq/run-test-wsl.sh text eol=lf
+probes/rocketmq/patch/build.sh text eol=lf
