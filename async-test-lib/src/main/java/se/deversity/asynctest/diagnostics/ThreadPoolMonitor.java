@@ -5,12 +5,15 @@ import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.jspecify.annotations.Nullable;
 
 /**
  * Monitors thread pool / executor health and issues.
@@ -46,6 +49,8 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
         volatile long peakQueueSize = 0;
         volatile long maxTaskDuration = 0;
         final List<String> rejections = Collections.synchronizedList(new ArrayList<>());
+        /** Where the first rejected task was submitted, for the report (#1727); null until one is. */
+        volatile SiteCapture.@Nullable Site rejectedAt;
         /**
          * Whether {@code maxSize} and {@code queueCapacity} came from a caller.
          *
@@ -149,6 +154,10 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
         
         state.rejectedTasks.incrementAndGet();
         state.rejections.add(reason + " (queued: " + state.queuedTasks.get() + ")");
+        if (state.rejectedAt == null) {
+            // Once per pool, and a rejection is rare: the stack read costs nothing a run notices.
+            state.rejectedAt = SiteCapture.capture().orElse(null);
+        }
     }
     
     /**
@@ -174,6 +183,11 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
 
         state.thrownRejections.incrementAndGet();
         state.rejectedTasks.incrementAndGet();
+        if (state.rejectedAt == null) {
+            // The exception already holds the stack of the refused submit, so nothing is walked.
+            StackTraceElement submit = SiteCapture.firstUserFrame(rejection.getStackTrace());
+            state.rejectedAt = submit != null ? SiteCapture.Site.of(submit) : SiteCapture.capture().orElse(null);
+        }
         state.rejections.add("the executor threw " + rejection.getClass().getSimpleName()
                 + " (queued: " + state.queuedTasks.get() + ")");
     }
@@ -191,6 +205,10 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
                 String finding = String.format("%s: %d tasks rejected",
                     state.poolName, state.rejectedTasks.get());
                 report.poolsWithRejections.add(finding);
+                SiteCapture.Site rejectedAt = state.rejectedAt;
+                if (rejectedAt != null) {
+                    report.rejectedAt.putIfAbsent(finding, rejectedAt);
+                }
                 if (state.thrownRejections.get() > 0) {
                     report.thrown.add(finding);
                 }
@@ -221,8 +239,9 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
         if (report.hasIssues()) {
             IssueSeverity severity = report.severity();
             for (String finding : report.poolsWithRejections) {
+                SiteCapture.Site rejectedAt = report.rejectedAt.get(finding);
                 report.structuredViolations.add(new Violation("ThreadPoolMonitor", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                        finding, rejectedAt == null ? List.of() : List.of(rejectedAt), Map.of(), Instant.now()));
             }
             for (String finding : report.saturatedQueues) {
                 report.structuredViolations.add(new Violation("ThreadPoolMonitor", severity,
@@ -280,6 +299,8 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
         public final Set<String> threadStarvation = new HashSet<>();
         /** The rejection findings at least one of which the executor itself threw; see {@link #grades()}. */
         final Set<String> thrown = new HashSet<>();
+        /** Where the first rejected task of each rejection finding was submitted (#1727). */
+        final Map<String, SiteCapture.Site> rejectedAt = new HashMap<>();
         
         /**
          * {@return whether there are issues}
@@ -348,6 +369,11 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
                 sb.append("\nPools with task rejections:\n");
                 for (String issue : poolsWithRejections) {
                     sb.append("  - ").append(issue).append("\n");
+                    SiteCapture.Site site = rejectedAt.get(issue);
+                    if (site != null) {
+                        sb.append("    ").append(SiteCapture.REPORT_LINE).append("submitted ")
+                                .append(site.render()).append('\n');
+                    }
                 }
                 sb.append("  Fix: Increase pool size or queue capacity\n");
             }

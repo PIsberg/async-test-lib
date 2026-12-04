@@ -225,4 +225,52 @@ class ThreadPoolMonitorTest {
         ThreadPoolMonitor d = new ThreadPoolMonitor();
         AbstractInstanceDetectorTest.assertNotRetained(Object::new, e -> d.registerPool(e, null, 1, 1, 1));
     }
+
+    // #1727: a rejection is easier to fix when the report says which submit was refused.
+    @Test
+    void aRejectionTheExecutorThrewSaysWhereTheTaskWasSubmitted() {
+        ThreadPoolMonitor monitor = new ThreadPoolMonitor();
+        Object pool = new Object();
+        submitHere(monitor, pool);
+        submitHere(monitor, pool);
+
+        assertRejectionLocatedAt(monitor.analyzePoolHealth(), "submitHere");
+    }
+
+    @Test
+    void aRejectionTheTestReportedSaysWhereItWasReported() {
+        ThreadPoolMonitor monitor = new ThreadPoolMonitor();
+        reportRejectionHere(monitor, new Object());
+
+        assertRejectionLocatedAt(monitor.analyzePoolHealth(), "reportRejectionHere");
+    }
+
+    @Test
+    void aPoolWithoutRejectionsPrintsNoPlace() {
+        ThreadPoolMonitor monitor = new ThreadPoolMonitor();
+        Object pool = new Object();
+        monitor.registerPool(pool, "busy", 1, 1, 10);
+        monitor.recordTaskStarted(pool);
+
+        ThreadPoolMonitor.ThreadPoolReport report = monitor.analyzePoolHealth();
+        assertTrue(report.hasIssues(), "the busy pool is reported, so there is a report to read");
+        assertFalse(report.toString().contains(SiteCapture.REPORT_LINE), "nothing was rejected; was:\n" + report);
+    }
+
+    private static void assertRejectionLocatedAt(ThreadPoolMonitor.ThreadPoolReport report, String method) {
+        assertTrue(report.toString().contains("    " + SiteCapture.REPORT_LINE + "submitted ThreadPoolMonitorTest."
+                + method + "(ThreadPoolMonitorTest.java:"), "was:\n" + report);
+        assertEquals(List.of(method), report.structuredViolations.get(0).sites().stream()
+                .map(SiteCapture.Site::methodName).toList());
+        assertFalse(report.grades().get(0).summary().contains(SiteCapture.REPORT_LINE),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    private static void submitHere(ThreadPoolMonitor monitor, Object pool) {
+        monitor.recordRejectedExecution(pool, new RejectedExecutionException("queue full"));
+    }
+
+    private static void reportRejectionHere(ThreadPoolMonitor monitor, Object pool) {
+        monitor.recordTaskRejected(pool, "queue full");
+    }
 }
