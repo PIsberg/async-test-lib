@@ -526,9 +526,9 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * The acquire half of a guarded hand-off, called by woven code right after a plain reference
-     * field load made where a lock may be held, a monitor or a {@code java.util.concurrent} lock
-     * (#1723), with the reference it returned (#1247).
+     * The acquire half of a guarded hand-off, called by woven code right after every plain
+     * reference field load, with the reference it returned (#1247). Every load, not only one where
+     * a lock shows, since a helper may run under its caller's monitor (#1754).
      *
      * <p>When the calling thread holds a lock the object was stored into this field under, by a
      * store of the same field of the same object, it receives what that store published: the
