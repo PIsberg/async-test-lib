@@ -161,6 +161,14 @@ inherits a `java.util.concurrent.locks` field, since its helpers may run under t
 ([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
 either. Objects kept in a plain list or map under a lock are not ordered this way.
 
+A thread that reads the same field of the same object again, with nothing changed in between (its
+locks, its ordering clock, the round, any access of the object by another thread), does not send the
+read to the detectors again, because they would drop it
+([#1729](https://github.com/PIsberg/async-test-lib/issues/1729)). What is left is the cost of looking.
+Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of strength 6, which
+does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
+without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
+
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
