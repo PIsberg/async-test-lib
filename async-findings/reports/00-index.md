@@ -532,3 +532,7 @@ New library: QuestDB 10.2.0, in-process. Held: 8 concurrent writers beside schem
 ## Iteration 76 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Delta Kernel 4.4.1, tables on a local filesystem, run on Linux (WSL2). **High, not reported upstream**, on storage Delta documents as possibly unsupported for concurrent writes: 8 writers left the table unreadable in 12 of 12 cases, and commits reported successful were gone. The guard in `HDFSLogStore` never engages for `file:` paths, on 4.4.1 or on `master` after upstream's lock fix; adding one condition held. No new async-test-lib defect. See [76](76-delta-kernel.md).
+
+## Iteration 77 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Moquette 0.18.2, embedded MQTT broker. **High, no upstream report found**: two ways to lose QoS 1 and 2 messages the publisher was told had arrived. A fixed 32-message session queue, new in 0.18.1, discards the rest (1000 published to an away subscriber, 32 delivered; 0.17 delivered 1000). On both versions, publishes after a reconnect reuse the packet ids of unacknowledged ones and replace them (8 unacked then 8 new: 0 redelivered), confirmed by a patch. No new async-test-lib defect. See [77](77-moquette.md).
