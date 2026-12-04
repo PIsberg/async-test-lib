@@ -536,3 +536,7 @@ New library: Delta Kernel 4.4.1, tables on a local filesystem, run on Linux (WSL
 ## Iteration 77 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Moquette 0.18.2, embedded MQTT broker. **High, no upstream report found**: two ways to lose QoS 1 and 2 messages the publisher was told had arrived. A fixed 32-message session queue, new in 0.18.1, discards the rest (1000 published to an away subscriber, 32 delivered; 0.17 delivered 1000). On both versions, publishes after a reconnect reuse the packet ids of unacknowledged ones and replace them (8 unacked then 8 new: 0 redelivered), confirmed by a patch. No new async-test-lib defect. See [77](77-moquette.md).
+
+## Iteration 78 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: OrientDB 3.2.58, embedded. **High, no open upstream report found**: a transaction that updates a record another transaction has deleted commits successfully, the update is discarded and the rest is stored; on graphs this leaves edges pointing at deleted vertices (122 to 161 per threaded run, surviving reopen). Cause confirmed by a patch. Counters, unique indexes, transfers and sequences held. No new async-test-lib defect. See [78](78-orientdb.md).
