@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
 - **A spec may accept more than one answer (#1737).** Override `SequentialSpec.accepts`, for example for
   a cache that may return old values for a while.
+- **Three more detectors say where in the code the object was used (#1727).** `StringBuilderDetector`,
+  `SimpleDateFormatDetector` and, for what the agent sees, `AtomicNonAtomicUpdateDetector` now print the
+  `accessed at:` line described in the next entry, under the same limits.
 - **A `SharedCollectionDetector` finding says where in the code the collection was used (#1721).** An
   `accessed at:` line below the finding names up to two accesses that can race, on the console and
   in SARIF. A stack is read only for a collection already shared without a lock, and at most about

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -46,6 +47,10 @@ class AtomicDerivedStoreWeavingEndToEndTest {
     static void lostUpdateIsReported() {
         try {
             findings.assertReported("AtomicNonAtomicUpdate");
+            assertTrue(findings.violations().stream().filter(v -> v.detector().contains("AtomicNonAtomicUpdate"))
+                            .anyMatch(v -> String.valueOf(v.attributes().get("report")).contains("accessed at: set ReadThenDerivedStoreBean.increment(ReadThenDerivedStoreBean.java:")),
+                    "#1727: the report must name the woven code that stored, not the agent's hook. Findings were: "
+                            + findings.violations());
         } finally {
             findings.close();
         }

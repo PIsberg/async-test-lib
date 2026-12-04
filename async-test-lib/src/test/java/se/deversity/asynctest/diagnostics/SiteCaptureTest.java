@@ -38,6 +38,17 @@ class SiteCaptureTest {
     }
 
     @Test
+    void theAgentsTelemetryEntryPointIsSkippedAndItsTestsAreNot() {
+        // #1727: a woven atomic call reaches its detector through TelemetryRegistry.
+        String registry = se.deversity.asynctest.telemetry.TelemetryRegistry.class.getName();
+        assertTrue(SiteCapture.isFrameworkClass(registry), "the library's code, never the user's");
+        assertTrue(SiteCapture.isFrameworkClass(registry + "$1"), "nor is a class nested in it");
+        assertFalse(SiteCapture.isFrameworkClass(registry + "Test"), "a test of it calls from there");
+        assertTrue(SiteCapture.isFrameworkClass(AccessSites.class.getName()), "the helper that captures");
+        assertFalse(SiteCapture.isFrameworkClass("com.acme.AccessSites"), "a user's class of that name");
+    }
+
+    @Test
     void aClassNestedInAnAgentHookIsSkipped() throws ClassNotFoundException {
         // HandedTask wraps the task a body submits to an executor; its run() sits under the task.
         // Resolved rather than spelled out: the literal outlived the class's move to

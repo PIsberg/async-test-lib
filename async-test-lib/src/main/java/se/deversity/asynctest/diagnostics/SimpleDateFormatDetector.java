@@ -57,6 +57,8 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
         final Set<String> errorTypes = ConcurrentHashMap.newKeySet();
         final Map<String, AtomicInteger> methodCounts = new ConcurrentHashMap<>();
         volatile @Nullable Long firstAccessTime = null;
+        /** Where the formatter was used once it was shared unguarded (#1727). */
+        final AccessSites sites = new AccessSites();
 
         FormatterState(String name) {
             this.name = name;
@@ -135,6 +137,9 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
         }
         FormatterState state = stateFor(formatter, name, "formatter");
         state.noteAccess(formatter);
+        if (state.sawUnguardedSharing()) {
+            state.sites.note(true, methodName); // both methods change the formatter's calendar
+        }
 
         long now = System.currentTimeMillis();
         state.accessingThreads.add(Thread.currentThread().threadId());
@@ -170,6 +175,7 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
                         + SelfGuard.REPORT_NOTE,
                     state.name, state.accessingThreads.size(),
                     state.formatCount.get(), state.parseCount.get()));
+                report.sharedSites.add(state.sites);
 
                 // Build method breakdown
                 StringBuilder methods = new StringBuilder();
@@ -209,9 +215,9 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
             // else the value DetectorDefaultSeverity declared for the detector.
             IssueSeverity severity = IssueSeverity.markedIn(report.toString())
                     .orElse(IssueSeverity.HIGH);
-            for (String finding : report.sharedFormatters) {
+            for (int i = 0; i < report.sharedFormatters.size(); i++) {
                 report.structuredViolations.add(new Violation("SimpleDateFormat", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                        report.sharedFormatters.get(i), report.sharedSites.get(i).sites(), Map.of(), Instant.now()));
             }
             for (String finding : report.formattingErrors) {
                 report.structuredViolations.add(new Violation("SimpleDateFormat", severity,
@@ -227,6 +233,8 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
     public static class SimpleDateFormatReport implements GradedFindings {
         private boolean enabled = true;
         final List<String> sharedFormatters = new ArrayList<>();
+        /** Where each formatter was used, by its index in {@link #sharedFormatters}. */
+        private final List<AccessSites> sharedSites = new ArrayList<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> formattingErrors = new ArrayList<>();
@@ -281,8 +289,8 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
 
             if (!sharedFormatters.isEmpty()) {
                 sb.append("  Shared Formatter Instances (NOT THREAD SAFE):\n");
-                for (String issue : sharedFormatters) {
-                    sb.append("    - ").append(issue).append("\n");
+                for (int i = 0; i < sharedFormatters.size(); i++) {
+                    sharedSites.get(i).print(sb, "    ", sharedFormatters.get(i));
                 }
             }
 

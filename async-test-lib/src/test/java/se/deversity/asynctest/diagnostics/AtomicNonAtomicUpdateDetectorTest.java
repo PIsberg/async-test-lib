@@ -291,6 +291,57 @@ public class AtomicNonAtomicUpdateDetectorTest {
         assertTrue(s.contains("compareAndSet"));
     }
 
+    // #1727: without a location nobody can tell which AtomicInteger a finding is about.
+    @Test
+    void aWovenFindingSaysWhereTheAtomicWasUpdated() throws InterruptedException {
+        var pair = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger stored = new AtomicInteger();
+        for (int i = 0; i < 3; i++) {
+            onAnotherThread(() -> storeFromOnePlace(pair, stored));
+        }
+        assertNames(pair.analyze(), "accessed at: set AtomicNonAtomicUpdateDetectorTest.storeFromOnePlace("
+                + "AtomicNonAtomicUpdateDetectorTest.java:", "storeFromOnePlace");
+
+        var check = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger admitted = new AtomicInteger();
+        check.agentRead(admitted);
+        onAnotherThread(() -> check.agentIncrement(admitted));
+        admitFromAnotherPlace(check, admitted);
+        assertNames(check.analyze(), "accessed at: update AtomicNonAtomicUpdateDetectorTest.admitFromAnotherPlace("
+                + "AtomicNonAtomicUpdateDetectorTest.java:", "admitFromAnotherPlace");
+    }
+
+    @Test
+    void anUpdateUnderALockCapturesNoLocation() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        for (int i = 0; i < 3; i++) {
+            onAnotherThread(() -> {
+                synchronized (counter) {
+                    storeFromOnePlace(d, counter);
+                }
+            });
+        }
+        assertFalse(d.analyze().toString().contains("accessed at"), "nothing to locate: " + d.analyze());
+    }
+
+    private static void assertNames(AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report,
+                                    String place, String method) {
+        assertTrue(report.toString().contains(place), "was:\n" + report);
+        assertEquals(method, report.structuredViolations.get(0).sites().get(0).methodName());
+        assertFalse(report.violations.get(0).contains("accessed at"),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    private static void storeFromOnePlace(AtomicNonAtomicUpdateDetector d, AtomicInteger atomic) {
+        d.agentRead(atomic);
+        d.agentStore(atomic);
+    }
+
+    private static void admitFromAnotherPlace(AtomicNonAtomicUpdateDetector d, AtomicInteger atomic) {
+        d.agentIncrement(atomic);
+    }
+
     /** Runs {@code step} on its own thread and waits for it. */
     private static void onAnotherThread(Runnable step) throws InterruptedException {
         Thread thread = new Thread(step);
