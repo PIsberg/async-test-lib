@@ -540,3 +540,7 @@ New library: Moquette 0.18.2, embedded MQTT broker. **High, no upstream report f
 ## Leftover pool and cache findings (2026-12-04, local build with the fixes for #1752, #1753, #1754 and #1755)
 
 Reruns the 8 probes #1755 named. HikariCP's `PoolEntry.connection` and FreeMarker's three field findings are now silent. Mustache's `GuardedBinding.prevWrappers` is a real race that fixes itself. **Velocity's `DuckType` caches are plain `HashMap`s written by every rendering thread with no lock, a real race still in Velocity 2.5.** Pebble's and Thymeleaf's list reports are false alarms with one cause, fixed in #1820: a reader that came after every write was still counted as overlapping them. Their remaining field reports are real but harmless caches. **Camel's filter and choice statistics lose 2.3% to 6.7% of their counts under 8 threads, still in 4.24.0.** EventBus's method cache is harmless, and FreeMarker's built-in map is the static-initializer false alarm in #1616. See [78](78-leftover-pool-findings.md).
+
+## Iteration 78 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: OrientDB 3.2.58, embedded. **High, no open upstream report found**: a transaction that updates a record another transaction has deleted commits successfully, the update is discarded and the rest is stored; on graphs this leaves edges pointing at deleted vertices (122 to 161 per threaded run, surviving reopen). Cause confirmed by a patch. Counters, unique indexes, transfers and sequences held. No new async-test-lib defect. See [78](78-orientdb.md).
