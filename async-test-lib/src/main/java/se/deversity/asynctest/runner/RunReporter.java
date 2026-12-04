@@ -149,7 +149,7 @@ final class RunReporter {
                     folded++;
                 } else {
                     System.err.println(trustBanner(e.getKey(), grades));
-                    System.err.println(e.getValue());
+                    System.err.println(onConsole(e.getValue()));
                 }
                 AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
                 if (trips) {
@@ -382,10 +382,15 @@ final class RunReporter {
         String span = lowest == highest ? lowest.toString() : lowest + ".." + highest;
         StringBuilder banner = new StringBuilder("[AsyncTest] ").append(detectorName)
                 .append(" trust=").append(span).append(' ').append(trustHint(lowest));
-        for (GradedFindings.Grade grade : grades) {
-            banner.append(System.lineSeparator()).append("[AsyncTest]   finding trust=")
-                    .append(grade.tier()).append(" severity=").append(grade.severity())
-                    .append(": ").append(grade.summary());
+        List<String> lines = grades.stream().map(grade -> "finding trust=" + grade.tier()
+                + " severity=" + grade.severity() + ": " + grade.summary()).toList();
+        for (List<String> same : Boolean.getBoolean(FULL_REPORT_PROPERTY)
+                ? lines.stream().map(List::of).toList() : RepeatedLines.alike(lines)) {
+            banner.append(System.lineSeparator()).append("[AsyncTest]   ").append(same.get(0));
+            if (same.size() > 1) {
+                banner.append(System.lineSeparator()).append("[AsyncTest]     ")
+                        .append(RepeatedLines.more(same.size() - 1));
+            }
         }
         return banner.toString();
     }
@@ -444,6 +449,11 @@ final class RunReporter {
         return "[AsyncTest] " + detectorName + " trust=" + tier + " findings=" + count + ": " + headline;
     }
 
+    /** {@return a report as the console shows it: repeated lines once, unless full reports are asked for (#1722)} */
+    static String onConsole(String report) {
+        return Boolean.getBoolean(FULL_REPORT_PROPERTY) ? report : RepeatedLines.collapse(report);
+    }
+
     /** {@return the line right below {@code finding} in the report, when it says where its object was used} */
     private static String siteBelow(String report, String finding) {
         boolean atFinding = false;
@@ -475,7 +485,7 @@ final class RunReporter {
             for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
                 List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
                 System.err.println("\n" + trustBanner(finding.getKey(), grades));
-                System.err.println(finding.getValue());
+                System.err.println(onConsole(finding.getValue()));
                 AsyncTestListenerRegistry.fireDetectorReport(finding.getKey(), finding.getValue(),
                         structured.get(finding.getKey()), grades);
             }

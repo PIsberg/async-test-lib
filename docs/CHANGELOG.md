@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in SARIF. A stack is read only for a collection already shared without a lock, and at most about
   twice. Baseline files keep matching, because that line is not compared.
 
+### Changed
+
+- **The console shows repeated report lines once (#1722).** Lines that differ only in numbers, such as a
+  thread or object number, are shown as the first one and `... and 9 more like it, different only in
+  numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
+  shows every line. Listeners, report files and baseline files are unchanged.
+
 ### Fixed
 
 - **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads
