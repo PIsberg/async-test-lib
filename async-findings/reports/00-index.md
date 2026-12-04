@@ -528,3 +528,7 @@ New library: Eclipse JGit 7.8.1. **High, not reported upstream**: on a reftable 
 ## Iteration 75 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: QuestDB 10.2.0, in-process. Held: 8 concurrent writers beside schema changes, dedup upserts, counter updates, two-row transactions, materialized views and HTTP line protocol ingestion lost, duplicated or mis-aggregated nothing that was acknowledged. A `@AsyncTest` run was clean; an earlier hang came from the probe leaking connections up to the server's limit of 64. No new async-test-lib defect. See [75](75-questdb.md).
+
+## Leftover pool and cache findings, first pass (2026-12-04, local build with the fixes for #1752, #1753 and #1754)
+
+Reruns the 8 probes #1755 named. HikariCP's `PoolEntry.connection` and FreeMarker's three field findings are now silent. Mustache's `GuardedBinding.prevWrappers` is a real race that fixes itself. **Velocity's `DuckType` caches are plain `HashMap`s written by every rendering thread with no lock, a real race still in Velocity 2.5.** Thymeleaf's attribute list is a false alarm whose cause was narrowed but not found (#1817). Pebble, Camel, Thymeleaf's cached-value fields and EventBus are not looked at yet. See [76](76-leftover-pool-findings.md).
