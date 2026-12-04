@@ -528,3 +528,7 @@ New library: Eclipse JGit 7.8.1. **High, not reported upstream**: on a reftable 
 ## Iteration 75 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: QuestDB 10.2.0, in-process. Held: 8 concurrent writers beside schema changes, dedup upserts, counter updates, two-row transactions, materialized views and HTTP line protocol ingestion lost, duplicated or mis-aggregated nothing that was acknowledged. A `@AsyncTest` run was clean; an earlier hang came from the probe leaking connections up to the server's limit of 64. No new async-test-lib defect. See [75](75-questdb.md).
+
+## Iteration 76 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Delta Kernel 4.4.1, tables on a local filesystem, run on Linux (WSL2). **High, not reported upstream**, on storage Delta documents as possibly unsupported for concurrent writes: 8 writers left the table unreadable in 12 of 12 cases, and commits reported successful were gone. The guard in `HDFSLogStore` never engages for `file:` paths, on 4.4.1 or on `master` after upstream's lock fix; adding one condition held. No new async-test-lib defect. See [76](76-delta-kernel.md).
