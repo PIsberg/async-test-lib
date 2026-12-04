@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A correct `Condition` loop that gives up at its deadline is no longer reported (#1732).** With the agent
+  and `collections=true`, `while (!ready) { cond.await(..); if (late()) return; work(); }` was reported as a
+  lost signal by `ConditionVariableDetector`. An `await` behind an `if` is still reported.
 - **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads
   keep the few real threads that virtual threads run on, for the rest of the JVM. The next runs now use
   platform threads while that lasts, and a `runner.carriers.held` warning names the test to fix. A

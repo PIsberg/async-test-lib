@@ -644,6 +644,66 @@ public class WaitLoopShapesSample {
         }
     }
 
+    /** A condition's loop left by a return past the goto that closes it (#1732). One mark. */
+    public void conditionLoopLeftEarly() throws InterruptedException {
+        lock.lock();
+        try {
+            long deadline = System.nanoTime() + 20_000_000L;
+            while (!ready) {
+                changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+                Thread.onSpinWait();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The same around an await whose result says whether to give up. One mark. */
+    public void conditionLoopGivingUp() throws InterruptedException {
+        lock.lock();
+        try {
+            while (!ready) {
+                if (!changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    return;
+                }
+                Thread.onSpinWait();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** A loop around a helper that awaits: nothing but Object.wait makes a waiting helper. No mark. */
+    public void conditionAwaitedInAHelper() throws InterruptedException {
+        lock.lock();
+        try {
+            while (!ready) {
+                conditionAwaitOnce();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void conditionAwaitOnce() throws InterruptedException {
+        changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** A condition awaited behind an if: the defect. No mark. */
+    public void conditionIfGuarded() throws InterruptedException {
+        lock.lock();
+        try {
+            if (!ready) {
+                changed.await(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** The same with the guard in front of the lock, so a signal in between is lost. No mark. */
     public void guardOutsideTheLock() throws InterruptedException {
         long deadline = System.nanoTime() + 20_000_000L;

@@ -2199,6 +2199,8 @@ final class CollectionAccessWeaver {
         private final Map<String, Boolean> related;
 
         private boolean directlyWaits;
+        /** The name of every method called, whatever its owner (#1732). */
+        private final Set<String> calledNames = new HashSet<>();
         private final Set<String> calledLocalMethods = new HashSet<>();
         private final List<Consumer<MethodVisitor>> actions = new ArrayList<>();
 
@@ -2221,6 +2223,11 @@ final class CollectionAccessWeaver {
 
         boolean directlyWaits() {
             return directlyWaits;
+        }
+
+        /** {@return whether this method may call one of {@code names}, going by the name alone} */
+        boolean callsAnyOf(Set<String> names) {
+            return !Collections.disjoint(calledNames, names);
         }
 
         Set<String> calledLocalMethods() {
@@ -2260,6 +2267,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            calledNames.add(name);
             if ("java/lang/Object".equals(owner) && "wait".equals(name)) {
                 directlyWaits = true;
             } else if (owner.equals(ownerInternalName)) {
@@ -2718,6 +2726,12 @@ final class CollectionAccessWeaver {
             // shaded ASM ships no tree API to hold a method in. Buffering is bounded by one
             // class, which the format already bounds; what it costs is paid once per woven class.
             Target finalLoopHook = loopHook;
+            Set<String> trackedNames = new HashSet<>();
+            for (Target target : targets) {
+                if (target.hasLoopBackEdgeHook()) {
+                    trackedNames.add(target.methodName());
+                }
+            }
             List<BufferedMethod> bufferedMethods = new ArrayList<>();
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
                 @Override
@@ -2773,9 +2787,11 @@ final class CollectionAccessWeaver {
                     for (BufferedMethod bm : bufferedMethods) {
                         // A method that waits, here or through a helper of this class, is first
                         // replayed into nothing to learn which of its waits a marked loop
-                        // encloses (#1555); the emitting replay confirms each as it returns.
+                        // encloses (#1555); the emitting replay confirms each as it returns. So is
+                        // one that awaits a Condition, which is no waiting helper to its callers
+                        // (#1732). Going by the name only costs a replay that finds nothing.
                         Set<Integer> enclosed = new HashSet<>();
-                        if (waitingMethods.contains(bm.methodKey())
+                        if ((waitingMethods.contains(bm.methodKey()) || bm.callsAnyOf(trackedNames))
                                 && finalLoopHook.waitReturnedHookName() != null) {
                             bm.replay(new SubstitutingMethodVisitor(new MethodVisitor(Opcodes.ASM9) { },
                                     targets, typePool, assignable, bm.access(), bm.name(),
