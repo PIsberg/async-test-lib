@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Detects missed (lost) signals: a {@code notify()} or {@code notifyAll()} that found no thread
  * waiting, followed by a wait that received no notify of its own.
@@ -230,6 +232,11 @@ public class MissedSignalDetector implements RoundScoped {
          */
         private int lostBeforeThisRound;
         private boolean lastNotifyLost;
+        /**
+         * Where the first wait that began after a lost notify was made, for the report (#1727). Read
+         * once per condition, and only after a notify found nobody, so correct code rarely pays.
+         */
+        private SiteCapture.@Nullable Site waitedAt;
         /** Whether any thread has marked a loop on this condition; its marks then decide (#669). */
         private boolean loopsMarked;
         /** How many marked loops each thread is inside; a thread leaves the map at depth zero. */
@@ -284,6 +291,9 @@ public class MissedSignalDetector implements RoundScoped {
             }
             int lost = guard == Guard.OBSERVED ? notifiesWithNoWaiter - lostBeforeThisRound
                     : notifiesWithNoWaiter;
+            if (lastNotifyLost && waitedAt == null) {
+                waitedAt = SiteCapture.capture().orElse(null);
+            }
             openWaits.add(new OpenWait(thread, guard, notifies, lastNotifyLost, lost, backEdge, helper));
             return true;
         }
@@ -425,7 +435,8 @@ public class MissedSignalDetector implements RoundScoped {
             return openWaits.size() + pendingWaits.size() + openLoops.size();
         }
 
-        synchronized void describeInto(List<String> findings, String waitWord, String signalWord) {
+        synchronized void describeInto(List<String> findings, Map<String, SiteCapture.Site> sites,
+                                       String waitWord, String signalWord) {
             int ended = unsignalledWaits;
             for (Map.Entry<Thread, PendingWait> entry : pendingWaits.entrySet()) {
                 PendingWait wait = entry.getValue();
@@ -442,13 +453,17 @@ public class MissedSignalDetector implements RoundScoped {
                 }
             }
             if (ended + stillWaiting > 0) {
-                findings.add(String.format(
+                String finding = String.format(
                         "%s: %d %s(s) began after a %s no thread was waiting for and received "
                                 + "no %s of their own (%d ended unsignalled, %d still waiting; "
                                 + "%d of %d %s call(s) found no waiter) — SIGNAL LOST, "
                                 + "potential indefinite wait!",
                         label, ended + stillWaiting, waitWord, signalWord, signalWord, ended,
-                        stillWaiting, notifiesWithNoWaiter, notifies, signalWord));
+                        stillWaiting, notifiesWithNoWaiter, notifies, signalWord);
+                findings.add(finding);
+                if (waitedAt != null) {
+                    sites.putIfAbsent(finding, waitedAt);
+                }
             }
         }
     }
@@ -824,7 +839,7 @@ public class MissedSignalDetector implements RoundScoped {
     public MissedSignalReport analyze() {
         MissedSignalReport report = new MissedSignalReport();
         for (ConditionState state : conditions.values()) {
-            state.describeInto(report.missedConditions, waitWord, signalWord);
+            state.describeInto(report.missedConditions, report.waitedAt, waitWord, signalWord);
         }
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);
@@ -832,11 +847,15 @@ public class MissedSignalDetector implements RoundScoped {
 
     // ---- Internal ----------------------------------------------------------
 
-    /** {@return the findings {@link #analyze()} would report, for a detector that embeds this one} */
-    List<String> lostSignals() {
+    /**
+     * {@return the findings {@link #analyze()} would report, for a detector that embeds this one}
+     *
+     * @param waitedAt receives, for each finding, where its first wait after a lost signal was made
+     */
+    List<String> lostSignals(Map<String, SiteCapture.Site> waitedAt) {
         List<String> findings = new ArrayList<>();
         for (ConditionState state : conditions.values()) {
-            state.describeInto(findings, waitWord, signalWord);
+            state.describeInto(findings, waitedAt, waitWord, signalWord);
         }
         return findings;
     }
@@ -867,6 +886,8 @@ public class MissedSignalDetector implements RoundScoped {
     public static class MissedSignalReport {
 
         final List<String> missedConditions = new ArrayList<>();
+        /** Where the first wait of each finding was made, after a lost notify (#1727). */
+        final Map<String, SiteCapture.Site> waitedAt = new HashMap<>();
 
         /**
          * Returns {@code true} when at least one condition suffered a missed signal.
@@ -889,8 +910,9 @@ public class MissedSignalDetector implements RoundScoped {
             // else the value DetectorDefaultSeverity declared for the detector.
             IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
             for (String entry : missedConditions) {
+                SiteCapture.Site site = waitedAt.get(entry);
                 structuredViolations.add(new Violation("MissedSignal", severity,
-                        entry, List.of(), Map.of(), Instant.now()));
+                        entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
         }
 
@@ -902,6 +924,11 @@ public class MissedSignalDetector implements RoundScoped {
                 sb.append("  Conditions with lost notify() calls:\n");
                 for (String entry : missedConditions) {
                     sb.append("    - ").append(entry).append("\n");
+                    SiteCapture.Site site = waitedAt.get(entry);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("waited ")
+                                .append(site.render()).append('\n');
+                    }
                 }
             } else {
                 sb.append("  No missed signals detected.\n");

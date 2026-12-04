@@ -623,7 +623,7 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
     public ConditionVariableReport analyze() {
         ConditionVariableReport report = new ConditionVariableReport();
         report.enabled = enabled;
-        report.lostSignals.addAll(observed.lostSignals());
+        report.lostSignals.addAll(observed.lostSignals(report.lostSignalSites));
 
         for (ConditionState state : states()) {
             synchronized (state) {
@@ -745,6 +745,8 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
         private boolean enabled = true;
         /** Findings from the woven path: awaits judged by the monitor rule (#1255). */
         final List<String> lostSignals = new ArrayList<>();
+        /** Where the first await of each lost-signal finding was made (#1727). */
+        final Map<String, SiteCapture.Site> lostSignalSites = new HashMap<>();
         /** The findings: threads parked while their registered predicate holds (#643, #666). */
         final List<String> stuckWaiters = new ArrayList<>();
         /**
@@ -837,8 +839,9 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
             // else the value DetectorDefaultSeverity declared for the detector.
             IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
             for (String lost : lostSignals) {
+                SiteCapture.Site site = lostSignalSites.get(lost);
                 structuredViolations.add(new Violation("ConditionVariables", severity,
-                        lost, List.of(), Map.of(), Instant.now()));
+                        lost, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
             for (String waiter : stuckWaiters) {
                 structuredViolations.add(new Violation("ConditionVariables", severity,
@@ -860,6 +863,11 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
                         + "waiting for, with no loop re-testing the state):\n");
                 for (String issue : lostSignals) {
                     sb.append("    - ").append(issue).append("\n");
+                    SiteCapture.Site site = lostSignalSites.get(issue);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("waited ")
+                                .append(site.render()).append('\n');
+                    }
                 }
             }
 

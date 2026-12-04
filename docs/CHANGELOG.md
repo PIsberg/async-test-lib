@@ -14,13 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
 - **A spec may accept more than one answer (#1737).** Override `SequentialSpec.accepts`, for example for
   a cache that may return old values for a while.
-- **Three more detectors say where in the code the problem started (#1727).**
+- **Five more detectors say where in the code the problem started (#1727).**
   - `ExecutorShutdownDetector` names the line that created the executor.
   - `ThreadPoolMonitor` names the line of the first task a pool refused.
   - `BlockingQueueDetector` names the line of the first `offer` that dropped an element.
+  - `MissedSignalDetector` names the first `wait` that started after a lost `notify`.
+  - `ConditionVariableDetector` does the same for a lost `signal` and the `await` after it.
 
-  Each reads the call stack at most once per executor, pool or queue. A refused task's place comes
-  from the exception the pool throws, so it reads no extra stack.
+  Each reads the call stack at most once per executor, pool, queue or monitor. A refused task's place
+  comes from the exception the pool throws, so it reads no extra stack.
 - **Three more detectors say where in the code the object was used (#1727).** `StringBuilderDetector`,
   `SimpleDateFormatDetector` and, for what the agent sees, `AtomicNonAtomicUpdateDetector` now print the
   `accessed at:` line described in the next entry, under the same limits.
