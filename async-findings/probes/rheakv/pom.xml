@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>hunt</groupId>
+  <artifactId>probe-rheakv</artifactId>
+  <version>0</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency><groupId>io.netty</groupId><artifactId>netty-bom</artifactId><version>4.2.21.Final</version><type>pom</type><scope>import</scope></dependency>
+      <dependency><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>33.8.0-jre</version></dependency>
+      <dependency><groupId>org.apache.commons</groupId><artifactId>commons-compress</artifactId><version>1.28.0</version></dependency>
+      <dependency><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.22.0</version></dependency>
+      <dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.22.0</version></dependency>
+      <dependency><groupId>com.alipay.sofa</groupId><artifactId>hessian</artifactId><version>4.0.4</version></dependency>
+      <dependency><groupId>com.alipay.sofa.common</groupId><artifactId>sofa-common-tools</artifactId><version>2.1.1</version></dependency>
+      <dependency><groupId>org.rocksdb</groupId><artifactId>rocksdbjni</artifactId><version>11.14.0</version></dependency>
+      <dependency><groupId>net.java.dev.jna</groupId><artifactId>jna</artifactId><version>5.19.1</version></dependency>
+      <dependency><groupId>net.java.dev.jna</groupId><artifactId>jna-platform</artifactId><version>5.19.1</version></dependency>
+      <dependency><groupId>org.ow2.asm</groupId><artifactId>asm</artifactId><version>9.11.1</version></dependency>
+      <dependency><groupId>io.netty</groupId><artifactId>netty-all</artifactId><version>4.2.21.Final</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>6.1.3</version><scope>test</scope></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-lib</artifactId><version>1.15.0</version><scope>test</scope></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-agent</artifactId><version>1.15.0</version><scope>test</scope></dependency>
+    <dependency><groupId>com.alipay.sofa</groupId><artifactId>jraft-rheakv-core</artifactId><version>1.4.1</version></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-simple</artifactId><version>2.0.20</version></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.11.0</version>
+        <executions><execution><goals><goal>properties</goal></goals></execution></executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>
+        <configuration>
+          <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;com.alipay.sofa.jraft --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED -Dlicense.mock.mode=true -Dasync-test.report.full=true</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

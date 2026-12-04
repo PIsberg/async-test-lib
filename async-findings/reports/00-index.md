@@ -544,3 +544,7 @@ Reruns the 8 probes #1755 named. HikariCP's `PoolEntry.connection` and FreeMarke
 ## Iteration 78 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: OrientDB 3.2.58, embedded. **High, no open upstream report found**: a transaction that updates a record another transaction has deleted commits successfully, the update is discarded and the rest is stored; on graphs this leaves edges pointing at deleted vertices (122 to 161 per threaded run, surviving reopen). Cause confirmed by a patch. Counters, unique indexes, transfers and sequences held. No new async-test-lib defect. See [78](78-orientdb.md).
+
+## Iteration 79 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: SOFAJRaft RheaKV 1.4.1, three nodes in one JVM. **Critical, no upstream report found**: on RocksDB, the default storage, `compareAndPut`, `putIfAbsent` and `getAndPut` applied in one batch are all judged against the value before the batch. Several callers win, the three replicas keep different values (47 to 72 of 100 contended keys), and reads change at failover; a follower that catches up after a restart diverges with a single sequential client. Cause confirmed by a patch. New async-test-lib defect: InterruptMonitor reports as FACT a catch that rethrows through a helper (#1821). See [79](79-rheakv.md).
