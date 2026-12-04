@@ -178,8 +178,8 @@ public final class StaticInitDeadlockDetector {
      * takes at construction, for the same reason: an initializer deadlock cannot be unwedged, so
      * one leaked by an earlier test would otherwise be re-reported by every detector constructed
      * after it, and {@code ConcurrencyRunner} constructs detectors before the test body runs.
-     * Costs one live-thread walk at construction, mirroring the thread dump
-     * {@link DeadlockDetector#enableVirtualThreadScan()} already pays per run.
+     * Costs one live-thread walk at construction, plus a thread dump on JDKs whose dump carries
+     * thread state; {@link DeadlockDetector} stopped paying one per run in #1682.
      */
     private final Set<String> preexistingParked;
 
