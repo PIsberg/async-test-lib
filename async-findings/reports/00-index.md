@@ -504,3 +504,7 @@ New library: Spring Statemachine 4.0.2. **High, known upstream, project unmainta
 ## Iteration 69 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Iceberg 1.12.0. Held: concurrent writers racing a JDBC catalog table (appends, compactions, property updates, table creation, rollback-vs-expiry, two-step transactions) never lost or duplicated an acknowledged commit; losers were refused with an exception. No new async-test-lib defect. See [69](69-iceberg.md).
+
+## Iteration 70 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Redisson 4.8.0, run against jedis-mock (a pure-Java, in-process RESP server, no Docker). Held: `RLock` and `RSemaphore` under concurrent racing never let two threads inside at once or lost a count. An explicit lease shorter than the critical section lets a second thread in while the first is still running, matching Redisson's own documented watchdog trade-off, not a defect. No new async-test-lib defect; two VERDICT findings read as jedis-mock artifacts (a connection-pool semaphore snapshot, and a Redisson-specific pub/sub subscribe jedis-mock likely does not support), not confirmed. See [70](70-redisson.md).
