@@ -548,3 +548,7 @@ New library: OrientDB 3.2.58, embedded. **High, no open upstream report found**:
 ## Iteration 79 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: SOFAJRaft RheaKV 1.4.1, three nodes in one JVM. **Critical, no upstream report found**: on RocksDB, the default storage, `compareAndPut`, `putIfAbsent` and `getAndPut` applied in one batch are all judged against the value before the batch. Several callers win, the three replicas keep different values (47 to 72 of 100 contended keys), and reads change at failover; a follower that catches up after a restart diverges with a single sequential client. Cause confirmed by a patch. New async-test-lib defect: InterruptMonitor reports as FACT a catch that rethrows through a helper (#1821). See [79](79-rheakv.md).
+
+## Iteration 80 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Ignite 3.1.0, one embedded node. **Critical, known upstream (IGNITE-24233, open since 2025-01)**: a read-write transaction that outlives its timeout is rolled back, and `commit`, `commitAsync`, `runInTransaction` and `runInTransactionAsync` report success, embedded and thin client, also at the default 30 s timeout. A contended counter loses committed increments with no sleep anywhere. Cause confirmed by a patch. Serializability checks otherwise held. No new async-test-lib defect. See [80](80-ignite3.md).
