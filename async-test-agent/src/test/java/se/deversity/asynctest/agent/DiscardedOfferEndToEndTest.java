@@ -79,6 +79,10 @@ class DiscardedOfferEndToEndTest {
                             + "if the BlockingQueue.offer entries carry whenResultDiscarded, the "
                             + "visitor replaces the POP with offerResultDiscarded, and the detector "
                             + "attributes it to the offer recorded just before. Reports: " + reports);
+            assertTrue(reports.stream().anyMatch(r -> r.contains("2/2")
+                            && r.contains("accessed at: dropped DroppingOfferBean.enqueue(DroppingOfferBean.java:")),
+                    "the dropped-element finding must name the offer that dropped the element, "
+                            + "not the hook the woven call went through (#1727). Reports: " + reports);
             assertTrue(reports.stream().anyMatch(r -> r.contains("3/3")),
                     "the checked bean's queue of three must have saturated and been reported, or "
                             + "its silence below is vacuous. Reports: " + reports);

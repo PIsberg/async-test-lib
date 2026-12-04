@@ -5,6 +5,7 @@ import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.HashMap;
 
 import java.util.Locale;
 import java.util.Map;
@@ -74,6 +75,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         // The subset of offerFailureCount whose boolean the caller never read. The agent tells
         // the two apart from the bytecode (#454); a manual recorder says so explicitly.
         final AtomicInteger discardedRejectionCount = new AtomicInteger(0);
+        /** Where the first dropped element was offered, for the report (#1727); null until one is. */
+        volatile SiteCapture.@Nullable Site droppedAt;
         final AtomicInteger pollSuccessCount = new AtomicInteger(0);
         final AtomicInteger pollFailureCount = new AtomicInteger(0);
         final AtomicInteger putCount = new AtomicInteger(0);
@@ -250,8 +253,10 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
         QueueState state = lastOffer.get();
         lastOffer.set(null);
-        if (state != null && !success) {
-            state.discardedRejectionCount.incrementAndGet();
+        if (state != null && !success && state.discardedRejectionCount.incrementAndGet() == 1) {
+            // Once per queue, and only for a drop, which is already a finding: the stack read
+            // costs nothing on the offers that work (#1727).
+            state.droppedAt = SiteCapture.capture().orElse(null);
         }
     }
 
@@ -491,10 +496,15 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
             // the element is gone and nothing in the program knows. This is the defect the count
             // above only hinted at, and the one rejected offer that is a finding (#454).
             if (state.discardedRejectionCount.get() > 0) {
-                report.droppedElements.add(String.format(
+                String dropped = String.format(
                     "%s: offer() returned false %d times and the caller discarded the result "
                         + "(those elements were dropped and nothing in the program knows)",
-                    state.name, state.discardedRejectionCount.get()));
+                    state.name, state.discardedRejectionCount.get());
+                report.droppedElements.add(dropped);
+                SiteCapture.Site droppedAt = state.droppedAt;
+                if (droppedAt != null) {
+                    report.droppedAt.putIfAbsent(dropped, droppedAt);
+                }
             }
 
             // Likewise a null poll(): the canonical correct drain loop
@@ -561,8 +571,9 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.droppedElements) {
+                SiteCapture.Site droppedAt = report.droppedAt.get(finding);
                 report.structuredViolations.add(new Violation("BlockingQueue", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                        finding, droppedAt == null ? List.of() : List.of(droppedAt), Map.of(), Instant.now()));
             }
             for (String finding : report.overtakenChecks) {
                 report.structuredViolations.add(new Violation("BlockingQueue", IssueSeverity.HIGH,
@@ -578,6 +589,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
     public static class BlockingQueueReport implements GradedFindings {
         private boolean enabled = true;
         final List<String> droppedElements = new ArrayList<>();
+        /** Where the first dropped element of each dropped-element finding was offered (#1727). */
+        final Map<String, SiteCapture.Site> droppedAt = new HashMap<>();
         final List<String> silentFailures = new ArrayList<>();
         final List<String> emptyPolls = new ArrayList<>();
         final List<String> saturation = new ArrayList<>();
@@ -665,6 +678,11 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
                 sb.append("  Dropped Elements (offer returned false, result discarded):\n");
                 for (String issue : droppedElements) {
                     sb.append("    - ").append(issue).append("\n");
+                    SiteCapture.Site site = droppedAt.get(issue);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("dropped ")
+                                .append(site.render()).append('\n');
+                    }
                 }
             }
 

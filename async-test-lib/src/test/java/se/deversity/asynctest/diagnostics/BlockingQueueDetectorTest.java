@@ -691,4 +691,39 @@ public class BlockingQueueDetectorTest {
                             + "depend on what ran before it in the JVM (#860)");
         }
     }
+
+    // #1727: a dropped element is easier to fix when the report says which offer dropped it.
+    @Test
+    void aDroppedElementSaysWhereTheOfferWas() {
+        BlockingQueueDetector detector = new BlockingQueueDetector();
+        BlockingQueue<String> handoff = new SynchronousQueue<>();
+        detector.observeQueue(handoff);
+        dropHere(detector, handoff);
+        dropHere(detector, handoff);
+
+        BlockingQueueDetector.BlockingQueueReport report = detector.analyze();
+        assertTrue(report.toString().contains("      " + SiteCapture.REPORT_LINE
+                        + "dropped BlockingQueueDetectorTest.dropHere(BlockingQueueDetectorTest.java:"),
+                "was:\n" + report);
+        assertEquals(List.of("dropHere"), report.structuredViolations.get(0).sites().stream()
+                .map(SiteCapture.Site::methodName).toList());
+        assertFalse(report.grades().get(0).summary().contains(SiteCapture.REPORT_LINE),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    @Test
+    void aCheckedRejectionPrintsNoPlace() {
+        BlockingQueueDetector detector = new BlockingQueueDetector();
+        BlockingQueue<String> handoff = new SynchronousQueue<>();
+        detector.observeQueue(handoff);
+        detector.recordOffer(handoff, "handoff", handoff.offer("item"));
+
+        assertFalse(detector.analyze().toString().contains(SiteCapture.REPORT_LINE), "nothing was dropped");
+    }
+
+    private static void dropHere(BlockingQueueDetector detector, BlockingQueue<String> queue) {
+        boolean added = queue.offer("item");
+        detector.recordOffer(queue, "handoff", added);
+        detector.recordOfferResultDiscarded(added);
+    }
 }
