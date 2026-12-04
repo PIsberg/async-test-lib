@@ -516,3 +516,7 @@ New library: RocksDB 11.14.0 (rocksdbjni). Held: a `WriteBatch` never landed hal
 ## Iteration 72 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Lettuce 7.9.0 against jedis-mock. Held: a shared connection racing INCR never lost a count; a connection-pool borrower's own INCR sequence never ended wrong; async SET/GET pairs never resolved to another caller's value. A @AsyncTest attempt crashed afterward with an IllegalStateException from Lettuce's new MaintenanceAwareExpiryWriter timer, not chased further (may be a real Lettuce 7.x issue or a harness artifact). See [72](72-lettuce.md).
+
+## Iteration 73 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Kafka clients 4.4.0, against a single-node embedded KRaft broker (no Docker). Held: a shared idempotent KafkaProducer raced by 1, 4 and 8 producer threads never lost or duplicated a send, and kept each thread's own records in order within their partition. A @AsyncTest sharing one producer across 6 threads/100 invocations ran clean on all 149 detectors. Transactional producers under concurrency were tried but the embedded single-broker setup made concurrent coordinator discovery too slow to reach a result; not reported as a finding. See [73](73-kafka-clients.md).
