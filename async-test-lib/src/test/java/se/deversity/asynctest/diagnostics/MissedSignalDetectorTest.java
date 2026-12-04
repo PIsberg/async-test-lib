@@ -213,4 +213,36 @@ public class MissedSignalDetectorTest {
         assertTrue(text.contains("Fix:"), "Should suggest a fix");
         assertTrue(text.contains("wait()"), "Should mention wait()");
     }
+
+    // #1727: a lost signal is fixed at the wait, so the report says where that wait is.
+    @Test
+    void aLostSignalSaysWhereTheWaitWas() {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        detector.recordNotify("dataReady");
+        waitHere(detector);
+        detector.recordWakeup("dataReady");
+
+        MissedSignalDetector.MissedSignalReport report = detector.analyze();
+        assertTrue(report.toString().contains("      " + SiteCapture.REPORT_LINE
+                        + "waited MissedSignalDetectorTest.waitHere(MissedSignalDetectorTest.java:"),
+                "was:\n" + report);
+        assertEquals(java.util.List.of("waitHere"), report.structuredViolations.get(0).sites().stream()
+                .map(SiteCapture.Site::methodName).toList());
+        assertFalse(report.missedConditions.get(0).contains(SiteCapture.REPORT_LINE),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    @Test
+    void aWaitThatMissedNothingPrintsNoPlace() {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        waitHere(detector);
+        detector.recordNotify("dataReady");
+        detector.recordWakeup("dataReady");
+
+        assertFalse(detector.analyze().toString().contains(SiteCapture.REPORT_LINE), "nothing was lost");
+    }
+
+    private static void waitHere(MissedSignalDetector detector) {
+        detector.recordWait("dataReady");
+    }
 }

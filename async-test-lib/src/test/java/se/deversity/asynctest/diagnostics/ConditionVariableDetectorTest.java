@@ -210,4 +210,26 @@ public class ConditionVariableDetectorTest {
         ConditionVariableDetector d = new ConditionVariableDetector();
         AbstractInstanceDetectorTest.assertNotRetained(() -> new java.util.concurrent.locks.ReentrantLock().newCondition(), c -> d.registerCondition(c, null));
     }
+
+    // #1727: a lost signal on a Condition is fixed at the await, so the report names that line.
+    @Test
+    void aLostSignalSaysWhereTheAwaitWas() {
+        ConditionVariableDetector detector = new ConditionVariableDetector();
+        Condition ready = new ReentrantLock().newCondition();
+        detector.recordObservedSignal(ready);      // nobody is waiting yet: the signal is lost
+        awaitHere(detector, ready);
+        detector.recordObservedAwaitExit(ready);   // woken with no signal of its own, and no loop
+
+        ConditionVariableDetector.ConditionVariableReport report = detector.analyze();
+        assertTrue(report.toString().contains("      " + SiteCapture.REPORT_LINE
+                        + "waited ConditionVariableDetectorTest.awaitHere(ConditionVariableDetectorTest.java:"),
+                "was:\n" + report);
+        assertTrue(report.structuredViolations.stream().anyMatch(v -> v.sites().stream()
+                        .anyMatch(site -> "awaitHere".equals(site.methodName()))),
+                "the place goes to SARIF too: " + report.structuredViolations);
+    }
+
+    private static void awaitHere(ConditionVariableDetector detector, Condition condition) {
+        detector.recordObservedAwait(condition);
+    }
 }
