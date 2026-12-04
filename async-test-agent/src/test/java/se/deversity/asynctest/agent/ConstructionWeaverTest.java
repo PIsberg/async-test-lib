@@ -3,12 +3,14 @@ package se.deversity.asynctest.agent;
 import com.example.agentfixture.ConstructorReturnSample;
 import com.example.agentfixture.FutureConstructionSample;
 import com.example.agentfixture.OrderedMapConstructionSample;
+import com.example.agentfixture.ReturnedFutureSample;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,16 @@ class ConstructionWeaverTest {
 
     /** The futures the woven code reported building, in order. */
     public static final List<CompletableFuture<?>> FUTURES = new CopyOnWriteArrayList<>();
+
+    /** A future and the method the woven code said it was built in or returned from (#1741). */
+    record Sited(CompletableFuture<?> future, String site) {
+    }
+
+    /** Futures built in a method that returns a future, with that method. */
+    public static final List<Sited> BUILT_IN = new CopyOnWriteArrayList<>();
+
+    /** Futures a method that returns a future returned, with that method. */
+    public static final List<Sited> RETURNED = new CopyOnWriteArrayList<>();
 
     /** Stands in for the library hooks, recording instead of reporting. */
     public static class Recorder {
@@ -93,6 +105,24 @@ class ConstructionWeaverTest {
         public static void completableFutureConstructed(CompletableFuture<?> future) {
             FUTURES.add(future);
         }
+
+        /**
+         * @param future the future the woven code just built
+         * @param site   the method that built it, which returns a future
+         */
+        public static void completableFutureConstructedIn(CompletableFuture<?> future, String site) {
+            BUILT_IN.add(new Sited(future, site));
+        }
+
+        /**
+         * @param returned what the method is about to return
+         * @param site     the method
+         */
+        public static void completableFutureReturned(Object returned, String site) {
+            if (returned instanceof CompletableFuture<?> future) {
+                RETURNED.add(new Sited(future, site));
+            }
+        }
     }
 
     @BeforeEach
@@ -100,6 +130,78 @@ class ConstructionWeaverTest {
         BUILT.clear();
         EVENTS.clear();
         FUTURES.clear();
+        BUILT_IN.clear();
+        RETURNED.clear();
+    }
+
+    @Test
+    @DisplayName("a method that returns a future says where it built one and what it returns (#1741)")
+    void aReturnedFutureIsReportedWithItsMethod() throws Exception {
+        Class<?> sample = woven(ReturnedFutureSample.class);
+        Object instance = sample.getConstructor().newInstance();
+        assertEquals(1, FUTURES.size(), "the constructor returns no future, so the plain hook: " + FUTURES);
+        Object kept = FUTURES.get(0);
+
+        Object built = sample.getMethod("built").invoke(instance);
+        assertEquals(1, BUILT_IN.size(), "" + BUILT_IN);
+        assertSame(built, BUILT_IN.get(0).future());
+        assertEquals(1, RETURNED.size(), "" + RETURNED);
+        assertSame(built, RETURNED.get(0).future());
+        assertEquals(BUILT_IN.get(0).site(), RETURNED.get(0).site(), "built and returned in the same method");
+        assertTrue(BUILT_IN.get(0).site().contains("built"), BUILT_IN.get(0).site());
+        assertEquals(1, FUTURES.size(), "no second report through the plain hook: " + FUTURES);
+
+        sample.getMethod("held").invoke(instance);
+        assertEquals(2, RETURNED.size(), "" + RETURNED);
+        assertSame(kept, RETURNED.get(1).future());
+        assertTrue(RETURNED.get(1).site().contains("held"), "a getter returns it from another method: "
+                + RETURNED.get(1).site());
+
+        Method stage = sample.getMethod("stage", boolean.class);
+        assertSame(kept, stage.invoke(instance, true));
+        Object fresh = stage.invoke(instance, false);
+        assertEquals(4, RETURNED.size(), "every return of a method declared to return a future: " + RETURNED);
+        assertSame(fresh, RETURNED.get(3).future());
+        assertEquals(BUILT_IN.get(1).site(), RETURNED.get(3).site());
+        assertEquals(RETURNED.get(2).site(), RETURNED.get(3).site(), "one method, one site");
+    }
+
+    @Test
+    @DisplayName("a library without the return hooks gets the plain future hook only (#1741)")
+    void theReturnHooksAreOptional() throws Exception {
+        Class<?> sample = new ByteBuddy()
+                .redefine(ReturnedFutureSample.class)
+                .visit(ConstructionWeaver.of(PlainRecorder.class))
+                .make()
+                .load(ConstructionWeaverTest.class.getClassLoader(), ClassLoadingStrategy.Default.CHILD_FIRST)
+                .getLoaded();
+        Object instance = sample.getConstructor().newInstance();
+        assertTrue(sample.getMethod("built").invoke(instance) instanceof CompletableFuture<?>,
+                "woven with calls only to hooks that exist, or this throws NoSuchMethodError");
+    }
+
+    /** The hooks of a library from before #1741. */
+    public static class PlainRecorder {
+        /** @param accessOrder the order @return it */
+        public static boolean linkedHashMapAccessOrder(boolean accessOrder) {
+            return accessOrder;
+        }
+
+        /** @param map the map */
+        public static void linkedHashMapConstructed(LinkedHashMap<?, ?> map) {
+        }
+
+        /** @param instance this @param declaringClass its class */
+        public static void constructorReturned(Object instance, String declaringClass) {
+        }
+
+        /** @param instance this @param declaringClass its class */
+        public static void constructorResumed(Object instance, String declaringClass) {
+        }
+
+        /** @param future the future */
+        public static void completableFutureConstructed(CompletableFuture<?> future) {
+        }
     }
 
     @Test
@@ -108,8 +210,9 @@ class ConstructionWeaverTest {
         Class<?> sample = woven(FutureConstructionSample.class);
 
         Object built = sample.getMethod("built").invoke(null);
-        assertEquals(1, FUTURES.size(), "one report: " + FUTURES);
-        assertSame(built, FUTURES.get(0), "the future itself");
+        assertTrue(FUTURES.isEmpty(), "built() returns a future, so the hook that names the method (#1741): " + FUTURES);
+        assertEquals(1, BUILT_IN.size(), "one report: " + BUILT_IN);
+        assertSame(built, BUILT_IN.get(0).future(), "the future itself");
 
         FUTURES.clear();
         sample.getMethod("discarded").invoke(null);
