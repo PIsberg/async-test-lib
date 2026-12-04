@@ -46,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The agent no longer breaks classes from a class loader that cannot see the library (#1833).**
+  Plugin hosts and code generators often load classes through a loader that hides the
+  application class path, such as Apache Paimon's `ComponentClassLoader`. The agent wove those
+  classes anyway, so they failed with `NoClassDefFoundError: .../TelemetryRegistry` or
+  `.../AgentConstructionHooks`. That happened even with no agent options, and it looked like a bug
+  in the program under test. Now the agent checks each class loader once and leaves the classes of
+  one that cannot find the library unwoven. Their accesses are not recorded, and the agent says so
+  once on `System.err`. The old workaround, `excludes=` for the isolated package, is no longer
+  needed.
 - **A `catch` that passes the interrupt to a helper that throws it is no longer reported (#1821).**
   SOFAJRaft catches `InterruptedException` and calls `ThrowUtil.throwException(e)`, which always throws
   `e` again. `InterruptMonitor` and `InterruptSwallowingDetector` reported it as a swallowed interrupt,
