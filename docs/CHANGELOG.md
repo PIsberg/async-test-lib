@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `catch` that passes the interrupt to a helper that throws it is no longer reported (#1821).**
+  SOFAJRaft catches `InterruptedException` and calls `ThrowUtil.throwException(e)`, which always throws
+  `e` again. `InterruptMonitor` and `InterruptSwallowingDetector` reported it as a swallowed interrupt,
+  because the agent looked only at the method with the `catch` and did not know the helper never
+  returns. Now a call that takes the exception and is named to throw it (`throwException`,
+  `sneakyThrow`, `rethrow`) counts as a throw. `throwIfUnchecked(e)` and `logThrowable(e)` still
+  count as swallowing, because they return.
 - **A list changed in place under a lock, then taken out of its field, no longer reads as raced
   (#1814).** Netty's promise adds each listener to a list that sits in one of its fields, under the
   promise's lock. To notify, it takes the list out of the field under the same lock, leaving `null`,

@@ -328,6 +328,61 @@ public class InterruptHandlingShapes {
         }
     }
 
+    /**
+     * Handled: hands the exception to a helper that always throws it, a sneaky throw such as
+     * SOFAJRaft's {@code ThrowUtil.throwException} (#1821).
+     */
+    public void rethrowThroughASneakyHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            throwException(e);
+        }
+        calls++;
+    }
+
+    /**
+     * Swallowed: Guava's {@code throwIfUnchecked} returns for a checked exception, so the
+     * interrupt is lost and the method goes on (#1821).
+     */
+    public void swallowThroughAConditionalThrowHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            throwIfUnchecked(e);
+        }
+        calls++;
+    }
+
+    /** Swallowed: a helper whose name mentions a Throwable but only logs it (#1821). */
+    public void swallowThroughALogThrowableHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            logThrowable(e);
+        }
+        calls++;
+    }
+
+    private static void throwException(Throwable t) {
+        InterruptHandlingShapes.<RuntimeException>raise(t);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void raise(Throwable t) throws E {
+        throw (E) t;
+    }
+
+    private static void throwIfUnchecked(Throwable t) {
+        if (t instanceof RuntimeException unchecked) {
+            throw unchecked;
+        }
+    }
+
+    private static void logThrowable(Throwable t) {
+        LOG.fine("failed: " + t);
+    }
+
     /** Swallowed: only logs, inside an outer catch (#1761). */
     public void logOnlyInsideAnUnrelatedCatch() {
         try {
