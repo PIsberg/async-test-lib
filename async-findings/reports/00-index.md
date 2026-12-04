@@ -520,3 +520,7 @@ New library: Lettuce 7.9.0 against jedis-mock. Held: a shared connection racing 
 ## Iteration 73 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Kafka clients 4.4.0, against a single-node embedded KRaft broker (no Docker). Held: a shared idempotent KafkaProducer raced by 1, 4 and 8 producer threads never lost or duplicated a send, and kept each thread's own records in order within their partition. A @AsyncTest sharing one producer across 6 threads/100 invocations ran clean on all 149 detectors. Transactional producers under concurrency were tried but the embedded single-broker setup made concurrent coordinator discovery too slow to reach a result; not reported as a finding. See [73](73-kafka-clients.md).
+
+## Iteration 74 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse JGit 7.8.1. **High, not reported upstream**: on a reftable repository, threads sharing one `Repository` can all win the same compare-and-swap; 397 to 620 updates reported successful left 200 commits on the branch, and two callers can both create the same tag or branch. Files backend, per-thread instances and atomic batches held. Cause confirmed by a patch. No new async-test-lib defect. See [74](74-jgit.md).
