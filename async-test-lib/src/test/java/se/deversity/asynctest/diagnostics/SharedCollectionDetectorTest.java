@@ -535,6 +535,89 @@ public class SharedCollectionDetectorTest {
     }
 
     /**
+     * One thread fills a list, publishes it through {@code published} and then reads it; the other
+     * reads it once that read is done, after acquiring {@code published} or not. Optionally the
+     * reader writes afterwards, or the builder writes again after the reader's read. The order of
+     * the accesses is forced with latches, which the model does not see.
+     */
+    private static boolean builtThenReadReported(boolean acquire, boolean readerWrites,
+                                                 boolean builderWritesAgain) throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        List<String> list = new ArrayList<>();
+        detector.registerCollection(list, "built-list", "ArrayList");
+        Object published = new Object();
+        java.util.concurrent.CountDownLatch builderRead = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch readerDone = new java.util.concurrent.CountDownLatch(1);
+        Thread builder = new Thread(() -> {
+            detector.recordWrite(list, "built-list", "add");
+            detector.recordWrite(list, "built-list", "add");
+            HappensBefore.release(published); // as a ConcurrentHashMap.computeIfAbsent publishes
+            detector.recordRead(list, "built-list", "get");
+            builderRead.countDown();
+            if (builderWritesAgain) {
+                try {
+                    readerDone.await(); // timing only
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                detector.recordWrite(list, "built-list", "add");
+            }
+        }, "builder");
+        Thread reader = new Thread(() -> {
+            try {
+                builderRead.await(); // timing only: the builder's read is not ordered before this
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (acquire) {
+                HappensBefore.acquire(published);
+            }
+            detector.recordRead(list, "built-list", "get");
+            if (readerWrites) {
+                detector.recordWrite(list, "built-list", "add");
+            }
+            readerDone.countDown();
+        }, "reader");
+        builder.start();
+        reader.start();
+        builder.join();
+        reader.join();
+        return detector.analyze().hasIssues();
+    }
+
+    /**
+     * #1755: a list filled while a value was built, published through a ConcurrentHashMap and then
+     * read both by the thread that built it and by one that got it from the map. The second read is
+     * ordered after every write but not after the builder's own later read, and only reads overlap,
+     * yet the window counted the writes against it and the list was reported.
+     */
+    @Test
+    void aReadOrderedAfterTheLastWriteOverlappingOnlyReadsIsNotReported() throws InterruptedException {
+        assertFalse(builtThenReadReported(true, false, false),
+                "both reads follow every write, and reads cannot race reads");
+    }
+
+    @Test
+    void aReadNotOrderedAfterTheWritesIsReported() throws InterruptedException {
+        assertTrue(builtThenReadReported(false, false, false),
+                "without the publication the read may overlap the writes");
+    }
+
+    @Test
+    void aWriteAfterThePublicationOverlappingTheBuildersReadIsReported() throws InterruptedException {
+        assertTrue(builtThenReadReported(true, true, false),
+                "the reader's write is not ordered after the builder's later read");
+    }
+
+    @Test
+    void theBuilderWritingAgainAfterTheOtherReadIsReported() throws InterruptedException {
+        assertTrue(builtThenReadReported(true, false, true),
+                "the builder's second write is not ordered after the other thread's read");
+    }
+
+    /**
      * #1499: two threads reading a map at once made its window shared for the rest of the round,
      * and a shared window looked for no hand-off again. Reads alone cannot race, and once both
      * readers' reads were ordered before a write, the write overlapped none of them, but it was
