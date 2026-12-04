@@ -159,4 +159,19 @@ class InterruptHandlerWeaverTest {
                 "Worker.run returns when interrupted, which ends the thread's own loop: the one "
                         + "place an interrupt may be consumed. Got " + ENTERED);
     }
+
+    @Test
+    @DisplayName("a handler that hands the exception to a helper named to throw it is not named (#1821)")
+    void aSneakyThrowHelperHandsTheInterruptOn() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        assertEquals("", entered(sample, "rethrowThroughASneakyHelper"),
+                "throwException(e) always throws e, as SOFAJRaft's ThrowUtil does, so the caller sees "
+                        + "the interrupt; the code after the call is not a path the handler can take");
+        for (String method : List.of("swallowThroughAConditionalThrowHelper", "swallowThroughALogThrowableHelper")) {
+            assertTrue(entered(sample, method)
+                            .startsWith(InterruptHandlingShapes.class.getName() + "." + method + ":"),
+                    method + " returns from its helper with the interrupt lost; got " + ENTERED);
+        }
+    }
 }

@@ -14,6 +14,7 @@ import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Label;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.jar.asm.TypePath;
 import net.bytebuddy.pool.TypePool;
 
@@ -47,6 +48,8 @@ import java.util.function.Consumer;
  * <ul>
  *   <li>a path that reaches an {@code ATHROW} hands the exception, or a wrapper of it, on, unless an
  *       outer catch of the same method takes the wrapper (#1761);</li>
+ *   <li>a call that takes an exception and whose name says it throws ({@code throwException},
+ *       {@code sneakyThrow}, {@code rethrow}) hands it on too, and ends that path (#1821);</li>
  *   <li>a call to a method named {@code interrupt}, or to a helper whose name mentions an
  *       interrupt other than {@code interrupted}, {@code isInterrupted} and the
  *       {@code *Interruptibly} family, restores it and ends that path. The walk goes on through
@@ -194,8 +197,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
         /**
          * One instruction, as much of it as the walk needs: {@code operand} is the local of a
-         * variable instruction or an {@code IINC}, or the value of a {@code BIPUSH}/{@code SIPUSH},
-         * and -1 otherwise.
+         * variable instruction or an {@code IINC}, the value of a {@code BIPUSH}/{@code SIPUSH},
+         * 1 for a call that takes an exception (#1821), and -1 otherwise.
          */
         private record Insn(int opcode, Label[] targets, String owner, String name, int operand) {
             static final Label[] NONE = new Label[0];
@@ -376,7 +379,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
-            instruction(opcode, Insn.NONE, owner, name);
+            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
             action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
         }
 
@@ -586,6 +589,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 if (restoresTheFlag(insn)) {
                     continue;
                 }
+                if (throwsItsArgument(insn)) {
+                    continue;
+                }
                 if (opcode == Opcodes.ATHROW) {
                     int taken = handlerTaking(at);
                     if (taken >= 0) {
@@ -713,6 +719,25 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         }
 
         /**
+         * {@return whether {@code insn} is a call that throws the exception it is given}: a call that
+         * takes an exception and whose name says it throws, such as {@code throwException},
+         * {@code sneakyThrow} or {@code rethrow}. SOFAJRaft's {@code ThrowUtil.throwException} never
+         * returns, so the code after it is not a path the handler can take (#1821). A name with
+         * {@code If} in it throws only sometimes (Guava's {@code throwIfUnchecked} returns for an
+         * {@code InterruptedException}), and {@code Throwable} in a name does not count as
+         * {@code throw}, so {@code logThrowable(e)} still swallows. Like {@link #restoresTheFlag},
+         * the name is taken at its word, which errs toward not reporting.
+         */
+        private static boolean throwsItsArgument(Insn insn) {
+            if (insn.opcode() < Opcodes.INVOKEVIRTUAL || insn.opcode() > Opcodes.INVOKEINTERFACE
+                    || insn.operand() != 1) {
+                return false;
+            }
+            String name = insn.name().replace("Throwable", "");
+            return name.contains("hrow") && !name.contains("If"); // throw or Throw, with no case mapping
+        }
+
+        /**
          * {@return whether {@code insn} can throw, for the walk, into an enclosing handler}: a call,
          * other than {@code Thread.currentThread()}. A load, a store or a constant cannot, and an
          * edge from each of them let a handler that restores the flag reach an outer catch of
@@ -740,7 +765,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             for (int i = at + 1; i < insns.size(); i++) {
                 Insn insn = insns.get(i);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || restoresTheFlag(insn)) {
+                if (opcode == Opcodes.ATHROW || restoresTheFlag(insn) || throwsItsArgument(insn)) {
                     return true;
                 }
                 if (insn.targets().length > 0 || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
@@ -782,6 +807,18 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
                 return false;
             }
+        }
+
+        /** {@return whether a call with {@code descriptor} takes a {@code Throwable}, {@code Exception} or {@code InterruptedException}} */
+        private static boolean takesAnException(String descriptor) {
+            for (Type argument : Type.getArgumentTypes(descriptor)) {
+                String name = argument.getInternalName();
+                if ("java/lang/Throwable".equals(name) || "java/lang/Exception".equals(name)
+                        || "java/lang/InterruptedException".equals(name)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** {@return the indexes control can pass to after the instruction at {@code at}} */
