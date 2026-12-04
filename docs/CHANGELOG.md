@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
   shows every line. Listeners, report files and baseline files are unchanged.
 
+- **Code that mostly reads fields runs faster under `fields=true` (#1729).** A thread's read is no longer
+  sent to the detectors when it repeats the thread's previous read and nothing changed in between; they
+  dropped such reads already. A Spring Security BCrypt hash went from about 1,100 to about 150 ms. Your
+  own consumer of agent events sees fewer reads. A timeout after more than 5 million tracked accesses
+  now says that the test may be slow and not stuck. New: `TelemetryRegistry.trackedAccesses()`.
+
 ### Fixed
 
 - **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads

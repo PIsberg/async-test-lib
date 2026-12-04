@@ -231,6 +231,10 @@ public final class TelemetryRegistry {
         BUFFER.publish(threadId, qualifiedName, isWrite, HeldLocks.lockFingerprint(isWrite),
                 volatileField, constantTag, identity, afterVolatileRead, 0, 0, 0, null,
                 HappensBefore.current(), HappensBefore.round());
+        if (identity != 0) {
+            // An agent from before the receiver travelled: what others know of the object ends too.
+            RepeatedReads.forgetAll();
+        }
     }
 
     /**
@@ -281,10 +285,31 @@ public final class TelemetryRegistry {
         int ownMonitor = receiver != null && Thread.holdsLock(receiver)
                 ? System.identityHashCode(receiver) : 0;
         int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
-        BUFFER.publish(threadId, qualifiedName, isWrite, HeldLocks.lockFingerprint(isWrite),
-                volatileField, constantTag, identity, afterVolatileRead, ownMonitor, method, 0,
-                identity == 0 ? null : receiver, HappensBefore.current(), HappensBefore.round());
+        publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
+                afterVolatileRead, ownMonitor, method, 0);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+    }
+
+    /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
+    private static void publishField(@Nullable Object receiver, int identity, long threadId,
+                                     String qualifiedName, boolean isWrite, boolean volatileField,
+                                     int constantTag, boolean afterVolatileRead, int ownMonitor,
+                                     int methodMonitor, int storedIdentity) {
+        long locks = HeldLocks.lockFingerprint(isWrite);
+        HappensBefore.Stamp stamp = HappensBefore.current();
+        long round = HappensBefore.round();
+        if (identity == 0) {
+            BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, 0,
+                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, null, stamp, round);
+            return;
+        }
+        RepeatedReads reads = RepeatedReads.mine();
+        if (reads.starts(identity, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead,
+                locks, ownMonitor, methodMonitor, stamp, round)) {
+            BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, identity,
+                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, receiver, stamp, round);
+            reads.published();
+        }
     }
 
     /**
@@ -489,10 +514,8 @@ public final class TelemetryRegistry {
         int storedIdentity = stored == null ? 0 : System.identityHashCode(stored);
         // The receiver rides along so the drain side can tell apart two objects whose identity
         // hashes collide; the ring lends it for one callback and then clears the slot.
-        BUFFER.publish(threadId, qualifiedName, isWrite, HeldLocks.lockFingerprint(isWrite),
-                volatileField, constantTag, identity, afterVolatileRead, ownMonitor, method,
-                storedIdentity, identity == 0 ? null : receiver, HappensBefore.current(),
-                HappensBefore.round());
+        publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
+                afterVolatileRead, ownMonitor, method, storedIdentity);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
         if (isWrite && !volatileField && stored != null) {
             // A reference stored under a lock is released to a load of it under the same lock
@@ -5409,6 +5432,7 @@ public final class TelemetryRegistry {
                 ordersNothing ? HeldLocks.registeredLockFingerprint(ifHeld(monitor), true) : 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(taken), false, 0, 0,
                 container == null ? 0 : System.identityHashCode(container));
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -5442,6 +5466,7 @@ public final class TelemetryRegistry {
         }
         BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_IGNORED, false, 0L, false,
                 Integer.MIN_VALUE, 0, false, 0, 0, 0);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -5463,6 +5488,7 @@ public final class TelemetryRegistry {
         }
         BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_STARTED, false, 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(lock), false, 0, 0, 0);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -5483,6 +5509,7 @@ public final class TelemetryRegistry {
         }
         BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_VALIDATED, valid, 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(lock), false, 0, 0, 0);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -5544,6 +5571,7 @@ public final class TelemetryRegistry {
                 ordersNothing ? HeldLocks.registeredLockFingerprint(ifHeld(monitor), true) : 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(offered), false, 0, 0,
                 System.identityHashCode(container));
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -5628,6 +5656,7 @@ public final class TelemetryRegistry {
         BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_OFFERED, false, 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(offered), false, 0, 0,
                 slotIdentity(holder, within));
+        RepeatedReads.forgetAll();
     }
 
     /** {@link #ownershipTaken(Object, Object)} for a slot inside {@code holder}. */
@@ -5638,6 +5667,7 @@ public final class TelemetryRegistry {
         BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_TAKEN, false, 0L, false,
                 Integer.MIN_VALUE, System.identityHashCode(taken), false, 0, 0,
                 holder == null ? 0 : slotIdentity(holder, within));
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7277,6 +7307,7 @@ public final class TelemetryRegistry {
         int identity = System.identityHashCode(container);
         BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_DRAINED, false, 0L, false,
                 Integer.MIN_VALUE, identity, false, 0, 0, identity);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7324,6 +7355,7 @@ public final class TelemetryRegistry {
             return;
         }
         BUFFER.publish(Thread.currentThread().threadId(), THREAD_STARTING, false, child.threadId());
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7342,6 +7374,7 @@ public final class TelemetryRegistry {
             return;
         }
         BUFFER.publish(Thread.currentThread().threadId(), TASK_SUBMITTED, false, token);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7371,6 +7404,7 @@ public final class TelemetryRegistry {
         }
         BUFFER.publish(Thread.currentThread().threadId(), TASK_STARTED, false, token, false,
                 running);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7387,6 +7421,7 @@ public final class TelemetryRegistry {
             return;
         }
         BUFFER.publish(Thread.currentThread().threadId(), TASK_ENDED, false, 0L, false, running);
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7399,7 +7434,9 @@ public final class TelemetryRegistry {
      * @since 1.9.8
      */
     public static void publishedByVolatile(String qualifiedName) {
-        PUBLISHED_BY_VOLATILE.add(qualifiedName);
+        if (PUBLISHED_BY_VOLATILE.add(qualifiedName)) {
+            RepeatedReads.forgetAll();
+        }
     }
 
     /**
@@ -7415,7 +7452,9 @@ public final class TelemetryRegistry {
      * @since 1.9.8
      */
     public static void atomicallyManaged(String qualifiedName) {
-        ATOMICALLY_MANAGED.add(qualifiedName);
+        if (ATOMICALLY_MANAGED.add(qualifiedName)) {
+            RepeatedReads.forgetAll();
+        }
     }
 
     /**
@@ -7477,6 +7516,7 @@ public final class TelemetryRegistry {
         // are buffered (the pre-start capture behavior), not dropped.
         STOPPED.set(false);
         drainCallback = callback;
+        RepeatedReads.forgetAll();
         drainExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "async-test-telemetry-drain");
             t.setDaemon(true);
@@ -7516,6 +7556,7 @@ public final class TelemetryRegistry {
      */
     public static void setCallback(TelemetryEventBuffer.@Nullable DrainCallback callback) {
         drainCallback = callback;
+        RepeatedReads.forgetAll();
     }
 
     /**
@@ -7605,6 +7646,16 @@ public final class TelemetryRegistry {
      */
     public static long publishedEvents() {
         return BUFFER.publishedCount();
+    }
+
+    /**
+     * {@return about how many access events woven code made in this JVM}, the repeated reads that
+     * were not published included (#1729)
+     *
+     * @since 1.16.0
+     */
+    public static long trackedAccesses() {
+        return BUFFER.publishedCount() + RepeatedReads.leftOut();
     }
 
     /**

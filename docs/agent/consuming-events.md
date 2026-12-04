@@ -36,6 +36,10 @@ on the `@AsyncTest`, and an active context — call it from the worker/test body
 getter/setter ran and on which thread, but has no field *value*. So the bridge routes to
 exactly one detector:
 
+A consumer of its own sees the same events, and not every read: a thread's read that repeats its
+previous one, with nothing changed in between, is not sent again
+([#1729](https://github.com/PIsberg/async-test-lib/issues/1729)). Do not count reads.
+
 - **`AtomicityValidator` — routed.** Its cross-thread mixed read/write analysis
   (`analyzeAtomicity()`) depends only on the thread id and the read/write flag, both of which
   the agent supplies, and it tolerates a `null` value. Events are forwarded through

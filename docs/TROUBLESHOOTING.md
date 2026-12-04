@@ -45,6 +45,9 @@ which way it ran out (#1386):
 * `... rounds completed; every worker still in the body was blocked or waiting with no timeout.`:
   the round would not have finished with more budget, whatever was left of it. A lock or monitor
   cycle, or a wait nothing will signal, is the usual cause (#1393).
+* `About 12,345,678 field accesses were tracked during this run`, added to any of them: the agent's
+  `fields=true` slows each field access down, so the test may be slow and not stuck. Name fewer
+  packages in `includes=`, do less work per body, or raise `timeoutMs` (#1729).
 
 * **Solution 1**: Scale timeouts for test runs in CI/CD using JUnit configuration properties or the `timeoutMs` attribute:
   ```java

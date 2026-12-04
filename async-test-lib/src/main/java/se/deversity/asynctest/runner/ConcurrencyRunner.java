@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BrokenBarrierException;
@@ -260,6 +261,7 @@ public class ConcurrencyRunner {
         // A controlled schedule runs one worker at a time, so virtual workers buy it nothing, and
         // on JDK 21 a virtual worker the schedule parks inside synchronized pins its carrier: with
         // enough of them the worker granted the next turn has no carrier left to run on.
+        final long accessesBefore = TelemetryRegistry.trackedAccesses();
         final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule
                 && carriersAreFree(invocationContext.getExecutable(), actualThreads);
 
@@ -445,7 +447,7 @@ public class ConcurrencyRunner {
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
-                            config.detectDeadlocks, progress, earlierWorkers(virtualWorkers));
+                            config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore));
                 }
 
                 // Seed for this round — fixed from annotation, or freshly drawn.
@@ -543,7 +545,7 @@ public class ConcurrencyRunner {
             quiesceWorkers(executor, testMethod);
             if (isTimeoutLike(e)) {
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
-                        progressAfter(e, progress), earlierWorkers(virtualWorkers));
+                        progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
             }
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
@@ -630,9 +632,20 @@ public class ConcurrencyRunner {
         return false;
     }
 
-    /** {@return what a timeout of this run says about workers earlier runs left behind, or ""} */
-    private static String earlierWorkers(boolean virtualWorkers) {
-        return virtualWorkers ? AbandonedWorkers.timeoutNote() : "";
+    /** How many tracked field accesses make a timed-out run one that may only have been slow. */
+    private static final long MANY_ACCESSES = 5_000_000;
+
+    /**
+     * {@return what a timeout of this run says about workers earlier runs left behind, and about
+     * the field accesses the agent tracked meanwhile (#1729), or ""}
+     */
+    private static String timeoutNotes(boolean virtualWorkers, long accessesBefore) {
+        String workers = virtualWorkers ? AbandonedWorkers.timeoutNote() : "";
+        long accesses = TelemetryRegistry.trackedAccesses() - accessesBefore;
+        return accesses < MANY_ACCESSES ? workers : workers + String.format(Locale.ROOT,
+                " About %,d field accesses were tracked during this run, and tracking slows each one down:"
+                        + " the test may be slow rather than stuck. Give the agent a narrower includes=, do less"
+                        + " work per body, or raise timeoutMs.", accesses);
     }
 
     /**
