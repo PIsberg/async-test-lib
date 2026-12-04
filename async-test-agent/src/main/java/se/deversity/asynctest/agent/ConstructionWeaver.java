@@ -38,7 +38,12 @@ import net.bytebuddy.pool.TypePool;
  * <p>After every {@code INVOKESPECIAL java/util/concurrent/CompletableFuture.<init>()V} that closes a
  * {@code NEW} of {@code CompletableFuture}, a {@code DUP} of the built future and a call to the
  * hook's {@code completableFutureConstructed}, counted the way the map's {@code NEW}s are. A
- * superclass call from a subclass constructor is left alone.
+ * superclass call from a subclass constructor is left alone. In a method declared to return a
+ * {@code CompletableFuture}, {@code CompletionStage} or {@code Future}, the call is to
+ * {@code completableFutureConstructedIn} instead, with an {@code LDC} of the method's name, and each
+ * {@code ARETURN} gets a {@code DUP}, the same {@code LDC} and a call to
+ * {@code completableFutureReturned}, so the library can tell a future the method built and returned
+ * from one a getter hands out (#1741). Both are optional: a library without them gets the plain call.
  *
  * <p>A constructor's return ends the construction of its object only when it is the constructor of
  * the object's own class and not one another constructor of that class delegated to, and nothing
@@ -80,6 +85,12 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     /** Takes the built future after a {@code new CompletableFuture<>()}. */
     static final String FUTURE_CONSTRUCTED_HOOK = "completableFutureConstructed";
 
+    /** Takes the built future and the method building it, in a method that returns a future (#1741). */
+    static final String FUTURE_CONSTRUCTED_IN_HOOK = "completableFutureConstructedIn";
+
+    /** Takes what a method declared to return a future returns, and the method (#1741). */
+    static final String FUTURE_RETURNED_HOOK = "completableFutureReturned";
+
     /** Takes {@code this} and the class name before a constructor's {@code RETURN}. */
     static final String RETURNED_HOOK = "constructorReturned";
 
@@ -97,6 +108,15 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     private static final String FUTURE_CONSTRUCTED_DESCRIPTOR =
             "(Ljava/util/concurrent/CompletableFuture;)V";
 
+    private static final String FUTURE_CONSTRUCTED_IN_DESCRIPTOR =
+            "(Ljava/util/concurrent/CompletableFuture;Ljava/lang/String;)V";
+
+    /** The return types that make a method's returns and futures worth naming (#1741). */
+    private static final java.util.Set<String> FUTURE_RETURN_TYPES = java.util.Set.of(
+            ")Ljava/util/concurrent/CompletableFuture;",
+            ")Ljava/util/concurrent/CompletionStage;",
+            ")Ljava/util/concurrent/Future;");
+
     private static final String CONSTRUCTOR = "<init>";
 
     private static final String ACCESS_ORDER_DESCRIPTOR = "(Z)Z";
@@ -112,9 +132,32 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     /** The module of the class holding the hooks, which a woven class has to read. */
     private final Module hookModule;
 
-    private ConstructionWeaver(Class<?> hooks) {
+    /** Whether the hooks have the two calls for methods that return a future (#1741). */
+    private final boolean namesFutureSites;
+
+    private ConstructionWeaver(Class<?> hooks, boolean namesFutureSites) {
         this.hookOwner = Type.getInternalName(hooks);
         this.hookModule = hooks.getModule();
+        this.namesFutureSites = namesFutureSites;
+    }
+
+    /**
+     * {@return whether {@code hooks} has the two calls for methods that return a future} Optional,
+     * unlike the others: a library without them only misses a future returned pending that nothing
+     * waits for, which it missed before #1741, so the weave goes on without them.
+     */
+    private static boolean hasFutureSiteHooks(Class<?> hooks) {
+        try {
+            return isStaticVoid(hooks.getMethod(FUTURE_CONSTRUCTED_IN_HOOK,
+                            java.util.concurrent.CompletableFuture.class, String.class))
+                    && isStaticVoid(hooks.getMethod(FUTURE_RETURNED_HOOK, Object.class, String.class));
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    private static boolean isStaticVoid(java.lang.reflect.Method hook) {
+        return hook.getReturnType() == void.class && java.lang.reflect.Modifier.isStatic(hook.getModifiers());
     }
 
     /**
@@ -152,7 +195,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             throw new IllegalStateException("no construction hook on " + hooks.getName()
                     + "; agent and library versions disagree", e);
         }
-        return new ConstructionWeaver(hooks);
+        return new ConstructionWeaver(hooks, hasFutureSiteHooks(hooks));
     }
 
     private static void require(java.lang.reflect.Method hook, Class<?> returns) {
@@ -191,10 +234,18 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate =
                         super.visitMethod(access, name, descriptor, signature, exceptions);
+                String futureSite = namesFutureSites && returnsAFuture(descriptor)
+                        ? internalName + "." + name + descriptor : null;
                 return new MarkingVisitor(delegate, hookOwner, CONSTRUCTOR.equals(name),
-                        internalName, binaryName);
+                        internalName, binaryName, futureSite);
             }
         };
+    }
+
+    /** {@return whether a method with {@code descriptor} is declared to return a future} */
+    private static boolean returnsAFuture(String descriptor) {
+        int close = descriptor.indexOf(')');
+        return close >= 0 && FUTURE_RETURN_TYPES.contains(descriptor.substring(close));
     }
 
     /**
@@ -226,14 +277,22 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
         /** Whether local 0 still holds {@code this}: in a constructor, until a store to it. */
         private boolean thisInLocalZero;
 
+        /**
+         * The method's name for the future hooks when it is declared to return a future and the
+         * library has those hooks; {@code null} otherwise (#1741).
+         */
+        private final @org.jspecify.annotations.Nullable String futureSite;
+
         MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean constructor,
-                       String ownInternalName, String ownBinaryName) {
+                       String ownInternalName, String ownBinaryName,
+                       @org.jspecify.annotations.Nullable String futureSite) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
             this.constructor = constructor;
             this.ownInternalName = ownInternalName;
             this.ownBinaryName = ownBinaryName;
             this.thisInLocalZero = constructor;
+            this.futureSite = futureSite;
         }
 
         @Override
@@ -254,6 +313,14 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
         public void visitInsn(int opcode) {
             if (opcode == Opcodes.RETURN && constructor && thisInLocalZero) {
                 callWithThis(RETURNED_HOOK);
+            }
+            String site = futureSite;
+            if (opcode == Opcodes.ARETURN && site != null) {
+                // A copy of what is returned and the method's name: stack-neutral.
+                super.visitInsn(Opcodes.DUP);
+                super.visitLdcInsn(site);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, FUTURE_RETURNED_HOOK,
+                        CONSTRUCTOR_HOOK_DESCRIPTOR, false);
             }
             super.visitInsn(opcode);
         }
@@ -294,7 +361,13 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                 // public no-argument one is a future the code will complete by hand.
                 if (openFutures > 0) {
                     openFutures--;
-                    if (NO_ARGUMENTS.equals(descriptor)) {
+                    String site = futureSite;
+                    if (NO_ARGUMENTS.equals(descriptor) && site != null) {
+                        super.visitInsn(Opcodes.DUP);
+                        super.visitLdcInsn(site);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, FUTURE_CONSTRUCTED_IN_HOOK,
+                                FUTURE_CONSTRUCTED_IN_DESCRIPTOR, false);
+                    } else if (NO_ARGUMENTS.equals(descriptor)) {
                         super.visitInsn(Opcodes.DUP);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, FUTURE_CONSTRUCTED_HOOK,
                                 FUTURE_CONSTRUCTED_DESCRIPTOR, false);

@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
+import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector;
 import se.deversity.asynctest.diagnostics.ConstructorSafetyValidator;
@@ -49,7 +50,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054).")
+@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054); so must completableFutureConstructedIn and completableFutureReturned, which run for every future built in, and everything returned from, a woven method declared to return a future (#1741).")
 public final class AgentConstructionHooks {
 
     /**
@@ -110,6 +111,43 @@ public final class AgentConstructionHooks {
      */
     public static void constructorResumed(Object instance, String declaringClass) {
         ConstructorSafetyValidator.constructorResumed(instance, declaringClass);
+    }
+
+    /**
+     * Called with the future a woven {@code new CompletableFuture<>()} just built, in a method that
+     * returns a future (#1741). Like {@link #completableFutureConstructed}, and the detector also
+     * keeps {@code site}, so a return from the same method can be told from a getter's.
+     *
+     * @param future the future the constructor initialised, never {@code null}
+     * @param site   the method that built it: its class's internal name, its name and descriptor
+     * @since 1.16.0
+     */
+    public static void completableFutureConstructedIn(CompletableFuture<?> future, String site) {
+        CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureCreated(future, site);
+        }
+    }
+
+    /**
+     * Called with what a woven method declared to return a future is about to return (#1741). A
+     * future the same method built is handed to the caller, so it counts once it stays pending,
+     * even when nothing waits for it.
+     *
+     * @param returned what the method returns, possibly {@code null} or not a {@code CompletableFuture}
+     * @param site     the returning method, spelled as for {@link #completableFutureConstructedIn}
+     * @since 1.16.0
+     */
+    public static void completableFutureReturned(@Nullable Object returned, String site) {
+        if (!(returned instanceof CompletableFuture<?> future)) {
+            return;
+        }
+        CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureReturned(future, site);
+        }
     }
 
     /**

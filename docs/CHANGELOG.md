@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A method that returns a future it never completes is reported again, even if the test ignores it
+  (#1741).** With the agent and `collections=true`, a future built and returned by the same method now
+  counts when it stays pending. Since #1735 it counted only when something waited for it. A future that a
+  getter returns, or one that lost a `putIfAbsent`, stays silent.
 - **A correct `Condition` loop that gives up at its deadline is no longer reported (#1732).** With the agent
   and `collections=true`, `while (!ready) { cond.await(..); if (late()) return; work(); }` was reported as a
   lost signal by `ConditionVariableDetector`. An `await` behind an `if` is still reported.
@@ -104,8 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`CompletableFutureCompletionLeakDetector` no longer reports futures nobody can be stuck on (#1735).**
   Code that builds a future, loses `putIfAbsent` and drops it was reported once per drop: 31,790 times
   in one clean Jdbi run. A future the agent saw being built is now reported only when something waits
-  for it. This also leaves out an unfinished future that nobody in the test waits for; register it
-  with `recordFutureCreated` to have it checked anyway.
+  for it, or when the method that built it returns it (#1741).
 - **A new baseline file tells `slot1` from `slot2` (#1580, contract step).** It is written in format
   version 3, which 1.15.0 already reads. An entry for a race on `slot1` used to accept a new race on
   `slot2`. An existing file keeps its version and accepts what it accepted before; delete it and

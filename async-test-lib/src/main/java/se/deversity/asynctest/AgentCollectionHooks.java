@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.NoSuchElementException;
 import java.util.Queue;
 import java.util.concurrent.BlockingDeque;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -625,6 +626,9 @@ public final class AgentCollectionHooks {
         try {
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
+            if (!stored) {
+                droppedFuture(present, value);
+            }
             return received(receiver, present);
         } finally {
             if (!stored) {
@@ -1661,6 +1665,22 @@ public final class AgentCollectionHooks {
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
         return received(receiver, receiver.remove(key));
+    }
+
+    /**
+     * Tells the run that a future lost a {@code putIfAbsent} and was dropped (#1741), unless the map
+     * already held that same future.
+     */
+    @SuppressWarnings("ReferenceEquality") // the same object, not an equal one
+    private static void droppedFuture(Object present, Object offered) {
+        if (present == offered || !(offered instanceof CompletableFuture<?> loser)) { // NOPMD CompareObjectsWithEquals - the same object, not an equal one
+            return;
+        }
+        se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureDropped(loser);
+        }
     }
 
     /** {@return {@code value}, after acquiring what its entry published when the container orders it} */
