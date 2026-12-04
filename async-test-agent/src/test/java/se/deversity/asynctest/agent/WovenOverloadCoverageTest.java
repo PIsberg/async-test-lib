@@ -59,6 +59,10 @@ class WovenOverloadCoverageTest {
     private static final Map<String, String> KNOWN_GAP = new LinkedHashMap<>();
 
     static {
+        decided("java.util.List#add(java.lang.Object)",
+                "woven as Collection.add, which List inherits; only the index form needs its own row (#1752)");
+        decided("java.util.List#remove(java.lang.Object)",
+                "woven as Collection.remove, which List inherits; only the index form needs its own row (#1752)");
         decided("java.lang.StringBuilder#append([C)",
                 "appending a raw char[] to a builder shared across threads is rare enough that a "
                         + "hook and a load-time descriptor match cost more than the coverage buys");

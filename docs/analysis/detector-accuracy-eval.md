@@ -274,7 +274,8 @@ names the digest inside it, moves no take counter. It is still handed over when 
 happens-before edge (a woven `BlockingQueue`), but not behind a plain deque and the pool's monitor,
 which the model takes no edge from (#747). There the taker declares the wrapped instance,
 `AsyncTestContext.ownershipTaken(holder.digest)`; the corpus idiom lane pins both the undeclared
-row, as a known gap, and the declared one.
+row, as a known gap, and the declared one. Since #1752 a take and a put-back under the same lock
+are a hand-off, so the undeclared row is silent too and no longer a known gap.
 
 Within an owner's window the verdict also follows the shared `HappensBefore` model (1.12.3). Two
 threads in one round that the program ordered, one using a `MessageDigest` and counting a latch

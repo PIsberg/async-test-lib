@@ -2127,6 +2127,11 @@ after the take and must stay silent. Both have broken twins over `peek()`, one u
 declared, which must still fire: a declaration cannot turn every thread using one digest at once
 into a hand-off.
 
+**The holder pool gap closed by #1752.** A put into a plain collection under a lock now releases
+the element under that lock, and a take under the same lock acquires it, so the undeclared row went
+silent and `Corpus.idiomKnownGaps()` is empty. The declared row stays, and both `peek()` twins
+still fire.
+
 **A check-then-act that puts one instance (#827, #833).** Two rows were added after run L, both on
 the manual API with the value overload of `recordCheckThenAct`. In
 `idiom_checkThenAct_everyCallerPutsTheRoundsOneInstance` every thread of a round runs get-then-put

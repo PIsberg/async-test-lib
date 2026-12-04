@@ -159,7 +159,12 @@ and any element of the array counts, since a pool puts an object back in whichev
 call named `lock`, `lockInterruptibly` or `tryLock`, and in every method of a class that declares or
 inherits a `java.util.concurrent.locks` field, since its helpers may run under that lock
 ([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
-either. Objects kept in a plain list or map under a lock are not ordered this way.
+either. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
+itself, such as an `ArrayList`, `LinkedList` or `HashMap`
+([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
+(`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
+the same lock (`get`, `remove(int)`, `Map.get`, `Map.remove`, or the iterator's `next`) is
+ordered after everything its last owner did. Under no lock this costs nothing.
 
 A thread that reads the same field of the same object again, with nothing changed in between (its
 locks, its ordering clock, the round, any access of the object by another thread), does not send the

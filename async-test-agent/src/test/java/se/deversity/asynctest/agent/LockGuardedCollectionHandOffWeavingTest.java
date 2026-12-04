@@ -1,0 +1,160 @@
+package se.deversity.asynctest.agent;
+
+import com.example.agentfixture.LockGuardedCollectionPoolBean;
+import net.bytebuddy.agent.ByteBuddyAgent;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.AtomicityValidator;
+import se.deversity.asynctest.telemetry.TelemetryBridge;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
+
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * An object handed over through a plain list or map that is used only under one lock (#1752), end
+ * to end: the collection form of #1723's field and array hand-off. Each broken twin differs by the
+ * one thing the edge needs and must keep its finding.
+ *
+ * <p>Own class: {@code selfAttach} is at most once per JVM and this needs {@code fields=true}.
+ */
+@Tag("e2e")
+class LockGuardedCollectionHandOffWeavingTest {
+
+    @BeforeAll
+    static void attachWithFieldWeaving() {
+        boolean supported;
+        try {
+            ByteBuddyAgent.install();
+            supported = true;
+        } catch (Throwable t) { // NOPMD - broad by design: any attach failure means "unsupported"
+            supported = false;
+        }
+        assumeTrue(supported,
+                "self-attach not permitted (run with -Djdk.attach.allowAttachSelf=true)");
+
+        AsyncTestAgent.selfAttach("includes=com.example.agentfixture,collections=true,fields=true");
+    }
+
+    @AfterEach
+    void stopRegistry() {
+        TelemetryRegistry.stop();
+    }
+
+    private final LockGuardedCollectionPoolBean pool = new LockGuardedCollectionPoolBean();
+
+    private static void assertOrdered(IntSupplier first, IntSupplier second) throws InterruptedException {
+        int[] uses = new int[1];
+        List<String> findings = findings(first::getAsInt, () -> uses[0] = second.getAsInt());
+        assertEquals(2, uses[0], "the second owner got the first one's item, or nothing was measured");
+        assertFalse(findings.stream().anyMatch(f -> f.contains("uses")),
+                "the item was taken under the lock it was put back under: " + findings);
+    }
+
+    private static void assertReported(int expected, IntSupplier first, IntSupplier second)
+            throws InterruptedException {
+        int[] uses = new int[1];
+        List<String> findings = findings(first::getAsInt, () -> uses[0] = second.getAsInt());
+        assertEquals(expected, uses[0], "the second owner got the first one's item, or nothing was measured");
+        assertTrue(findings.stream().anyMatch(f -> f.contains("uses")), "must be reported: " + findings);
+    }
+
+    @Test
+    @DisplayName("an ArrayList used under a lock hands its object over: remove(int) and add(int, E)")
+    void throughAList() throws InterruptedException {
+        assertOrdered(pool::useFromTheList, pool::useFromTheList);
+    }
+
+    @Test
+    @DisplayName("the same under the list's own monitor: remove(int) and add(E)")
+    void throughAListUnderItsMonitor() throws InterruptedException {
+        assertOrdered(pool::useFromTheListUnderItsMonitor, pool::useFromTheListUnderItsMonitor);
+    }
+
+    @Test
+    @DisplayName("a LinkedList walked and emptied by its iterator under a lock hands its object over")
+    void throughAnIterator() throws InterruptedException {
+        assertOrdered(pool::useThroughTheIterator, pool::useThroughTheIterator);
+    }
+
+    @Test
+    @DisplayName("taken by the iterator and put back with addFirst, as HttpClient 4's pool does")
+    void throughAnIteratorAndAddFirst() throws InterruptedException {
+        assertOrdered(pool::useLikeHttpClient4, pool::useLikeHttpClient4);
+    }
+
+    @Test
+    @DisplayName("an object read in place with get under the lock it was stored under is ordered")
+    void inPlace() throws InterruptedException {
+        assertOrdered(pool::useInPlace, pool::useInPlace);
+    }
+
+    @Test
+    @DisplayName("a HashMap used under a lock hands its object over: remove and put")
+    void throughAMap() throws InterruptedException {
+        assertOrdered(pool::useFromTheMap, pool::useFromTheMap);
+    }
+
+    @Test
+    @DisplayName("an object taken under another lock keeps its finding")
+    void underAnotherLock() throws InterruptedException {
+        assertReported(2, pool::useFromTheList, pool::useTakenUnderAnotherLock);
+    }
+
+    @Test
+    @DisplayName("an object taken under no lock keeps its finding")
+    void underNoLock() throws InterruptedException {
+        assertReported(2, pool::useFromTheList, pool::useTakenWithoutTheLock);
+    }
+
+    @Test
+    @DisplayName("an object used after it was given back keeps its finding")
+    void usedAfterItWasGivenBack() throws InterruptedException {
+        assertReported(3, pool::useAfterGivingItBack, pool::useFromTheList);
+    }
+
+    /** Runs the writer to completion, then the reader, on two workers the model does not order. */
+    private static List<String> findings(Runnable writer, Runnable reader) throws InterruptedException {
+        AtomicityValidator validator = new AtomicityValidator();
+        Set<Long> workers = ConcurrentHashMap.newKeySet();
+        try (TelemetryBridge bridge = TelemetryBridge.activateWithFilter(validator, workers::contains)) {
+            CountDownLatch written = new CountDownLatch(1);
+            CountDownLatch done = new CountDownLatch(2);
+            new Thread(() -> {
+                workers.add(Thread.currentThread().threadId());
+                try {
+                    writer.run();
+                } finally {
+                    written.countDown();
+                    done.countDown();
+                }
+            }, "handoff-writer").start();
+            new Thread(() -> {
+                workers.add(Thread.currentThread().threadId());
+                try {
+                    assertTrue(written.await(10, TimeUnit.SECONDS), "the writer never finished");
+                    reader.run();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    done.countDown();
+                }
+            }, "handoff-reader").start();
+            assertTrue(done.await(10, TimeUnit.SECONDS), "worker threads did not finish");
+            TelemetryRegistry.flush();
+        }
+        return validator.analyzeAtomicity().unsafeFieldAccesses.stream().toList();
+    }
+}

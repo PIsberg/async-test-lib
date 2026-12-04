@@ -514,6 +514,14 @@ class CollectionAccessWeaverTest {
             return receiver.set(index, element);
         }
 
+        public static void listAddAt(List<Object> receiver, int index, Object element) {
+            receiver.add(index, element);
+        }
+
+        public static Object listRemoveAt(List<Object> receiver, int index) {
+            return receiver.remove(index);
+        }
+
         public static boolean queueOffer(Queue<Object> receiver, Object element) {
             return receiver.offer(element);
         }

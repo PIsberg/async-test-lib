@@ -365,8 +365,14 @@ public final class AgentCollectionHooks {
         java.util.Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
         // nothing keeps its own iterator.
-        return elements != null && HappensBefore.publishesElements(receiver)
-                ? new ReceivingIterator(elements) : elements;
+        if (elements == null) {
+            return elements;
+        }
+        if (HappensBefore.publishesElements(receiver)) {
+            return new ReceivingIterator(elements);
+        }
+        // Under a lock, a walk of a plain container takes each element as a get would (#1752).
+        return HappensBefore.holdsAnyLock() ? new GuardedIterator(receiver, elements) : elements;
     }
 
     /**
@@ -622,6 +628,7 @@ public final class AgentCollectionHooks {
         HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
         boolean published = publishing(receiver, value);
+        storingGuarded(receiver, value);
         boolean stored = false;
         try {
             Object present = receiver.putIfAbsent(key, value);
@@ -1584,6 +1591,7 @@ public final class AgentCollectionHooks {
         HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
         publishingKey(receiver, key);
         boolean published = publishing(receiver, value);
+        storingGuarded(receiver, value);
         boolean stored = false;
         try {
             Object previous = receiver.put(key, value);
@@ -1683,12 +1691,49 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** {@return {@code value}, after acquiring what its entry published when the container orders it} */
+    /**
+     * {@return {@code value}, after acquiring what its entry published when the container orders it}
+     * A plain container orders nothing, but an object taken out of it under a lock it was put in
+     * under is ordered after that put (#1752).
+     */
     private static @Nullable Object received(Object receiver, @Nullable Object value) {
-        if (value != null && HappensBefore.publishesElements(receiver)) {
+        if (value == null) {
+            return null;
+        }
+        if (HappensBefore.publishesElements(receiver)) {
             HappensBefore.acquire(value);
+        } else {
+            HappensBefore.acquireGuarded(receiver, ELEMENTS, value);
         }
         return value;
+    }
+
+    /**
+     * The name a plain container's elements are released and acquired under (#1752): one slot for
+     * the whole container, since a pool takes an object from wherever it is.
+     */
+    private static final String ELEMENTS = "<elements>";
+
+    /**
+     * Releases {@code element} on its way into a plain container under each lock the thread holds
+     * (#1752): a thread that takes that very object out of the same container under the same lock
+     * has it only because this put it there. Before the call. Nothing under no lock.
+     */
+    private static void storingGuarded(Object receiver, @Nullable Object element) {
+        if (element != null && !HappensBefore.publishesElements(receiver)) {
+            HappensBefore.releaseGuarded(receiver, ELEMENTS, element);
+        }
+    }
+
+    /**
+     * Acquires what a put of {@code element} into the same plain container under a lock held now
+     * released (#1752). A queue or deque take; a container that orders what passes through it is
+     * left to the queue's own hand-off.
+     */
+    private static void takenGuarded(Object receiver, @Nullable Object element) {
+        if (element != null && !HappensBefore.publishesElements(receiver)) {
+            HappensBefore.acquireGuarded(receiver, ELEMENTS, element);
+        }
     }
 
     /**
@@ -1770,6 +1815,42 @@ public final class AgentCollectionHooks {
                 receive(element);
                 action.accept(element);
             });
+        }
+    }
+
+    /**
+     * The iterator of a plain container walked under a lock (#1752): each element it hands out is
+     * taken as a {@code get} would take it, under the locks held when {@code next} is called. It
+     * delegates every call, so it behaves as the original does, but it is not the original's class.
+     */
+    private static final class GuardedIterator implements java.util.Iterator<Object> {
+        private final Object container;
+        private final java.util.Iterator<Object> delegate;
+
+        GuardedIterator(Object container, java.util.Iterator<Object> delegate) {
+            this.container = container;
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return delegate.hasNext();
+        }
+
+        @Override
+        public @Nullable Object next() {
+            return received(container, delegate.next());
+        }
+
+        @Override
+        public void remove() {
+            delegate.remove();
+        }
+
+        @Override
+        public void forEachRemaining(java.util.function.Consumer<? super Object> action) {
+            Objects.requireNonNull(action);
+            delegate.forEachRemaining(element -> action.accept(received(container, element)));
         }
     }
 
@@ -2009,6 +2090,7 @@ public final class AgentCollectionHooks {
         if (receiver instanceof Queue) {
             // Queue.add is an offer that throws instead of returning false (#630).
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
             boolean added = false;
             try {
                 added = receiver.add(element);
@@ -2020,6 +2102,7 @@ public final class AgentCollectionHooks {
             return added;
         }
         boolean published = publishing(receiver, element);
+        storingGuarded(receiver, element);
         boolean added = false;
         try {
             added = receiver.add(element);
@@ -2103,6 +2186,7 @@ public final class AgentCollectionHooks {
             try {
                 for (Object element : elements) {
                     TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
                 }
             } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
                 // addAll below reads the same source and reports what is wrong with it.
@@ -2215,6 +2299,7 @@ public final class AgentCollectionHooks {
         boolean modified = false;
         for (Object element : elements) {
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
             boolean added = false;
             try {
                 added = receiver.add(element);
@@ -2276,7 +2361,47 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "set", true);
         publishing(receiver, element);
+        storingGuarded(receiver, element);
         return receiver.set(index, element);
+    }
+
+    /**
+     * Weaves {@code List.add(int, E)}, an insertion (#1752).
+     *
+     * @param receiver the list
+     * @param index    where the element goes
+     * @param element  the object put in, released under each lock the thread holds when the list
+     *                 orders nothing itself
+     * @since 1.16.0
+     */
+    public static void listAddAt(List<Object> receiver, int index, Object element) {
+        ControlledSchedule.point();
+        record(receiver, "add", true);
+        boolean published = publishing(receiver, element);
+        storingGuarded(receiver, element);
+        boolean added = false;
+        try {
+            receiver.add(index, element);
+            added = true;
+        } finally {
+            if (published && !added) {
+                HappensBefore.retract(element);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code List.remove(int)}, a take of the element at {@code index} (#1752).
+     *
+     * @param receiver the list
+     * @param index    the position taken
+     * @return the element removed
+     * @since 1.16.0
+     */
+    public static @Nullable Object listRemoveAt(List<Object> receiver, int index) {
+        ControlledSchedule.point();
+        record(receiver, "remove", true);
+        return received(receiver, receiver.remove(index));
     }
 
     /** Weaves {@code Queue.offer}. @param receiver the queue @param element the element @return whether it was accepted */
@@ -2291,6 +2416,7 @@ public final class AgentCollectionHooks {
         record(receiver, "offer", true);
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offer(element);
@@ -2318,6 +2444,7 @@ public final class AgentCollectionHooks {
             detector.agentPolled(receiver);
         }
         // The element left the queue, so it is this thread's alone as far as the queue goes (#555).
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2354,6 +2481,7 @@ public final class AgentCollectionHooks {
         if (detector != null) {
             detector.agentUncheckedPoll(receiver, taken);
         }
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2440,6 +2568,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element);
@@ -2462,6 +2591,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element);
@@ -2484,6 +2614,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "addFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             receiver.addFirst(element);
@@ -2506,6 +2637,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "addLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             receiver.addLast(element);
@@ -2528,6 +2660,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "push", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
+        storingGuarded(receiver, element);
         boolean accepted = false;
         try {
             receiver.push(element);
@@ -2550,6 +2683,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "pollFirst", true);
         Object taken = receiver.pollFirst();
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2565,6 +2699,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "pollLast", true);
         Object taken = receiver.pollLast();
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2580,6 +2715,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "removeFirst", true);
         Object taken = receiver.removeFirst();
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2595,6 +2731,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "removeLast", true);
         Object taken = receiver.removeLast();
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2610,6 +2747,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "pop", true);
         Object taken = receiver.pop();
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }
@@ -2637,6 +2775,7 @@ public final class AgentCollectionHooks {
         if (detector != null) {
             detector.agentHeadTaken(receiver, taken, false);
         }
+        takenGuarded(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver, monitor);
         return taken;
     }

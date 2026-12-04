@@ -115,6 +115,9 @@ import org.jspecify.annotations.Nullable;
  *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
  *       an array and loaded from any element of the same array, under the same lock, returning
  *       that very object: an object pool kept in an array hands its objects over this way.
+ *   <li>Since #1752, with {@code collections=true}: the same for an object put into a plain list
+ *       or map, one that orders nothing itself, and taken out of the same list or map under the
+ *       same lock, by {@code get}, {@code remove}, or the iterator's {@code next}.
  * </ul>
  *
  * <p>Plain lock and monitor hand-offs are deliberately not edges. The detectors judge lock
@@ -535,6 +538,9 @@ public final class HappensBefore {
             return;
         }
         int depth = HeldLocks.depth();
+        if (depth == 0) {
+            return;
+        }
         long value = guardedValue(owner, stored);
         for (int i = 0; i < depth; i++) {
             Object lock = HeldLocks.heldFromTop(i);
@@ -580,6 +586,17 @@ public final class HappensBefore {
                 acquireStamp(me, clock.publishedBy(value, loaded, true));
             }
         }
+    }
+
+    /**
+     * {@return whether the calling thread holds any lock the library knows of} A guarded hand-off
+     * (#1247, #1752) needs one, so a caller can skip wrapping an iterator when it holds none.
+     *
+     * @since 1.16.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean holdsAnyLock() {
+        return HeldLocks.depth() > 0;
     }
 
     /**

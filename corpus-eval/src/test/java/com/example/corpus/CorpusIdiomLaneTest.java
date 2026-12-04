@@ -1272,8 +1272,9 @@ class CorpusIdiomLaneTest {
 
     /**
      * Take the one holder from a pool guarded by its own monitor, use its digest, put it back. The
-     * take names the holder, while the detector tracks the digest inside it, and the model takes
-     * no edge from a monitor, so nothing it sees hands the digest over.
+     * take names the holder while the detector tracks the digest inside it; the take and the
+     * put-back happen under the same monitor, which the model orders since #1752 (before it, this
+     * row was a known gap, #747).
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void idiom_digestHolderPool_checkedOutUnderALock() {
