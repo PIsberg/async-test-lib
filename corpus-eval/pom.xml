@@ -24,6 +24,13 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- Virtual-thread carriers per Surefire fork. Rows run on virtual threads by default and
+             several spin until a peer publishes; a spinning virtual thread never leaves its
+             carrier, so one carrier per core lets the readers of a six-thread row starve its
+             writer on a four-core runner, and the abandoned spinners then starve every later
+             row. Must exceed THREADS; CorpusCarriersTest. -->
+        <corpus.carriers>16</corpus.carriers>
     </properties>
 
     <dependencies>
@@ -207,7 +214,7 @@
                     <!-- Self-attach needs the flag; Surefire forks its own JVM. The agent-on
                          lane no longer uses self-attach (see below), but the agent-off lane
                          still proves that nothing attaches, so the flag stays harmless here. -->
-                    <argLine>-Djdk.attach.allowAttachSelf=true</argLine>
+                    <argLine>-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers} -Djdk.attach.allowAttachSelf=true</argLine>
                 </configuration>
                 <executions>
                     <!-- Lane one: the agent attached, which is the configuration the write-up
@@ -249,7 +256,7 @@
                                  drain thread (the quiet-window counter, #1480). Woven, it publishes
                                  for every event it counts and feeds itself; every agent line in
                                  this pom carries it (CorpusGatesTest pins that). -->
-                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=org.apache.maven.surefire;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
+                            <argLine>-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers} -Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=org.apache.maven.surefire;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
                             <systemPropertyVariables>
                                 <license.mock.mode>true</license.mock.mode>
                                 <!-- A detector that throws during analysis fails the lane instead of reading as
@@ -321,7 +328,7 @@
                             <includes>
                                 <include>**/CorpusAgentPairLaneTest.java</include>
                             </includes>
-                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.example.corpus.unwoven.,fields=true,collections=true</argLine>
+                            <argLine>-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers} -Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.example.corpus.unwoven.,fields=true,collections=true</argLine>
                             <reportsDirectory>${project.build.directory}/surefire-reports-agent-pairs</reportsDirectory>
                             <systemPropertyVariables>
                                 <license.mock.mode>true</license.mock.mode>
@@ -346,7 +353,7 @@
                             <includes>
                                 <include>**/CorpusAgentPairLaneTest.java</include>
                             </includes>
-                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;org.jgroups;org.apache.mina;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
+                            <argLine>-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers} -Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=com.google;com.fasterxml;com.zaxxer;org.springframework;org.apache.commons;org.codehaus.groovy;org.jgroups;org.apache.mina;com.example.corpus.unwoven.,fields=true,collections=true</argLine>
                             <reportsDirectory>${project.build.directory}/surefire-reports-agent-pairs-library-excluded</reportsDirectory>
                             <systemPropertyVariables>
                                 <license.mock.mode>true</license.mock.mode>
@@ -374,7 +381,7 @@
                             <includes>
                                 <include>**/CorpusIdiomLaneTest.java</include>
                             </includes>
-                            <argLine>-Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=org.apache.maven.surefire;com.example.corpus.unwoven.,fields=true,collections=true,arrays=true</argLine>
+                            <argLine>-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers} -Djdk.attach.allowAttachSelf=true -javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=excludes=org.apache.maven.surefire;com.example.corpus.unwoven.,fields=true,collections=true,arrays=true</argLine>
                             <reportsDirectory>${project.build.directory}/surefire-reports-idioms</reportsDirectory>
                             <systemPropertyVariables>
                                 <license.mock.mode>true</license.mock.mode>
