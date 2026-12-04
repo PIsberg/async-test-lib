@@ -1,6 +1,6 @@
 # Moquette 0.18.2: acknowledged QoS 1 and 2 messages are lost (high)
 
-Build: async-test-lib and async-test-agent **1.15.0** from Maven Central. Moquette broker **0.18.2** (latest GitHub release, read 2026-12-04), embedded. It is not on Maven Central (latest there: 0.17) and its JitPack build of `v0.18.2` fails, so the jar comes from the release asset `distribution-0.18.2-bundle.tar.gz` (sha256 `a1862ccde6bcd6424a15bf6dc228843564f126cbdfa3444e3ddeeeef5b25e374`; `moquette/fetch.sh`). Netty 4.1.116.Final, h2-mvstore 2.1.214, Eclipse Paho mqttv3 1.2.5, JDK 27.0.1.1, Windows 11. Probe `moquette/`, agent `fields=true;collections=true`, `includes=com.example;io.moquette;org.eclipse.paho`, license mock mode.
+Build: async-test-lib and async-test-agent **1.15.0** from Maven Central. Moquette broker **0.18.2** (latest GitHub release, read 2026-12-04), embedded. It is not on Maven Central (latest there: 0.17) and its JitPack build of `v0.18.2` fails, so the jar comes from the release asset `distribution-0.18.2-bundle.tar.gz` (sha256 `a1862ccde6bcd6424a15bf6dc228843564f126cbdfa3444e3ddeeeef5b25e374`; `moquette/fetch.sh`). Netty 4.2.21.Final, h2-mvstore 2.5.252, HikariCP 7.1.0, commons-codec 1.23.0, slf4j 2.0.20, Eclipse Paho mqttv3 1.2.5 (each the latest in Maven Central metadata, read 2026-12-04), JDK 27.0.1.1, Windows 11. The bundle ships older ones (netty 4.1.116.Final, h2-mvstore 2.1.214, HikariCP 2.4.7, commons-codec 1.15, slf4j 1.7.36); the probe first ran with those, and the findings below reproduced with both sets. Numbers are from the latest set unless a line says "bundle set". The 0.17 comparisons were run only with the bundle set. Probe `moquette/`, agent `fields=true;collections=true`, `includes=com.example;io.moquette;org.eclipse.paho`, license mock mode.
 
 Picked for severity: an MQTT broker's QoS 1 and 2 are a promise that an acknowledged message arrives. Losing one is data loss.
 
@@ -10,7 +10,7 @@ Picked for severity: an MQTT broker's QoS 1 and 2 are a promise that an acknowle
 |---|---|---|---|---|
 | At most 32 messages wait for a session; the rest are discarded | high | yes | no | constant still 32 (read) |
 | A new publish after a reconnect replaces an unacknowledged one | high | yes | yes | same lines (read) |
-| SUBSCRIBE sent right after CONNACK can drop the connection | low | 4 of 4000 | 4 of 4000 closed, cause not verified | not run |
+| SUBSCRIBE sent right after CONNACK can drop the connection | low | 9 of 4000 (bundle set: 4) | 4 of 4000 closed, cause not verified | not run |
 
 ## 1. A session holds 32 waiting messages; the broker acknowledges the rest and discards them [high]
 
@@ -21,18 +21,18 @@ Picked for severity: an MQTT broker's QoS 1 and 2 are a promise that an acknowle
 | 0.18.2, QoS 1 and QoS 2 | 10 | 32 | 32 | 32 | 32 |
 | 0.17, QoS 1 and QoS 2 | 10 | 32 | 33 | 100 | 1000 |
 
-Every publish was acknowledged. With `persistence_enabled=false` 0.18.2 also stops at 32; with the H2 queue it stops at 33.
+Every publish was acknowledged. With `persistence_enabled=false` 0.18.2 also stops at 32; with the H2 queue it stops at 33 (both bundle set).
 
-A **connected** subscriber is affected too once publishers outrun it: the 10-slot in-flight window fills, then the 32-slot queue. `Plain.java`, 8 publishers, 200 messages each, one run:
+A **connected** subscriber is affected too once publishers outrun it: the 10-slot in-flight window fills, then the 32-slot queue. `Plain.java`, 8 publishers, 200 messages each, three runs:
 
-| Subscriber | 0.18.2 delivered of 1600 | 0.18.2 with the cap removed (3 runs) |
+| Subscriber | 0.18.2 delivered of 1600 | 0.18.2 with the cap removed |
 |---|---|---|
-| connected, QoS 1, a connection per publisher | 779 | 1600, 1600, 1600 |
-| connected, QoS 2, a connection per publisher | 1156 | 1600, 1600, 1600 |
-| connected, QoS 1, one shared publisher connection | 1594 | 1600, 1600, 1600 |
-| away, QoS 1 and QoS 2 | 32 | 1600, 1600, 1600 |
+| connected, QoS 1, a connection per publisher | 1073, 1198, 1069 | 1600 in all 3 |
+| connected, QoS 2, a connection per publisher | 988 (1599 acknowledged), 969, 953 | 1600 in all 3 |
+| connected, QoS 1, one shared publisher connection | 1312, 1416, 1466 | 1600 in all 3 |
+| away, QoS 1 and QoS 2 | 32 in all 6 | 1600 in all 6 |
 
-One publisher against a connected subscriber lost nothing (200 of 200).
+With the bundle set one run delivered 779, 1156, 1594 and 32. One publisher against a connected subscriber lost nothing (200 of 200, `Diag.java`, bundle set).
 
 **Cause (read and verified).** `BrokerConstants.MAX_ELEMENT_IN_QUEUE = 32`. All three queues throw when full, and `Session.sendPublishInFlightWindowOrQueueing` catches it and logs `Message was dropped: Queue capacity of 32 has been reached` at **INFO**. The publisher has already been, or is then, acknowledged. Compiling the four classes that use the constant with a huge value over the released jar delivered everything.
 
@@ -66,11 +66,11 @@ QoS 1 and QoS 2 (no PUBREC sent) gave the same table. The log of what the subscr
 
 | Broker | QoS 1 lost per run | QoS 2 lost per run | Without reconnects |
 |---|---|---|---|
-| 0.18.2 | 74, 2, 1 | 0, (finding 3), 0 | 0 of 600 in all 6 |
-| 0.18.2, cap removed | 79, 1, 3 | 0, 0, 0 | 0 of 600 in all 6 |
-| 0.18.2, cap removed and packet id patch | 0, (finding 3), 0 | 0, 0, 0 | 0 of 600 in all 6 |
+| 0.18.2 | 5, 1, 0 | 0, 0, 1 | 0 of 600 in all 6 |
+| 0.18.2, cap removed | 1, 2, 1 | 3, 1, 0 | 0 of 600 in all 6 |
+| 0.18.2, cap removed and packet id patch | 0, 0, 0 | 0, 0, 0 | 0 of 600 in all 6 |
 
-No "Message was dropped" line appears in any of these, so this loss is separate from finding 1.
+The amount varies a lot between runs: with the bundle set the cap-removed broker lost 79, 1, 3 (QoS 1) and 0, 0, 0 (QoS 2). No "Message was dropped" line appears in any of these runs, so this loss is separate from finding 1.
 
 `Plain.java` and `Flap.java` also reconnect a Paho subscriber, but they wait only 5 s of quiet at the end, which is no longer than the broker's resend delay. Their reconnect counts may include late messages and are not quoted here.
 
@@ -78,7 +78,7 @@ Upstream search ("inflight reconnect", "packet id lost", pull requests for "infl
 
 ## 3. SUBSCRIBE immediately after CONNACK can be refused [low]
 
-`ConnectThenSubscribe.java`: connect, read CONNACK, subscribe at once. 0.18.2 closed the connection instead of answering in 4 of 4000 attempts and logged `SUBSCRIBE received on already closed connection` 4 times. `MQTTConnection` flushes CONNACK and sets `connected = true` only in the write's listener; `processSubscribe` drops any connection where it is still false (read). The client sees the close, so nothing is silent. It also produced the two "(finding 3)" runs above, where the probe, which does not wait for SUBACK, never became subscribed.
+`ConnectThenSubscribe.java`: connect, read CONNACK, subscribe at once. 0.18.2 closed the connection instead of answering in 9 of 4000 attempts and logged `SUBSCRIBE received on already closed connection` 9 times (bundle set: 4 and 4). `MQTTConnection` flushes CONNACK and sets `connected = true` only in the write's listener; `processSubscribe` drops any connection where it is still false (read). The client sees the close, so nothing is silent. With the bundle set it also cost two `RawFlap.java` runs everything (0 of 600): that probe does not wait for SUBACK, and never became subscribed.
 
 ## async-test-lib
 
@@ -97,7 +97,7 @@ The default selection ran 12 of 149 detectors. All 14 finding lines were Interru
 - `main` was read, not built or run.
 - MQTT 5 subscribers. Their resend path lists the whole in-flight window, so finding 2 may not apply.
 - A broker restart with persisted queues.
-- An early `Plain.java` run stalled in its takeover scenario (four clients, one client id) and was killed after 600 s. With a time limit, Paho reported 3 to 5 connect timeouts in 4 to 7 rounds. A bare-socket version got a CONNACK on all 400 connections on both versions, and 0.18.2 logged 299 "CONNACK is sent but the session created can't transition in CONNECTED state". The timeouts are unexplained.
+- An early bundle-set `Plain.java` run stalled in its takeover scenario (four clients, one client id) and was killed after 600 s. With a time limit, Paho reported 3 to 5 connect timeouts in 4 to 7 rounds. A bare-socket version got a CONNACK on all 400 connections on both versions, and 0.18.2 (bundle set) logged 299 "CONNACK is sent but the session created can't transition in CONNECTED state". The timeouts are unexplained.
 
 ## Also this iteration
 
