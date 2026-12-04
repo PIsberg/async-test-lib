@@ -1,6 +1,6 @@
 # 83. Apache Hudi 1.2.1: with several writers, `commit()` throws after the data is committed, so a rerun duplicates the rows (critical)
 
-Build: `org.apache.hudi:hudi-java-client:1.2.1` (latest release on Maven Central, read from its `maven-metadata.xml`, updated 2026-10-17), `hadoop-client-api` and `hadoop-client-runtime` 3.5.0, `parquet-avro` 1.13.1 and `avro` 1.11.4 (the versions Hudi's parent POM names), `kryo-shaded` 4.0.3, async-test-lib and async-test-agent 1.15.0 from Maven Central. Temurin JDK 21.0.12.1 on Linux (WSL2, Ubuntu 22.04), local file system; Hadoop's local file system needs `winutils.exe` on Windows. Probe: [`probes/hudi/`](../probes/hudi/). Agent: `fields=true;collections=true;includes=com.example;org.apache.hudi`.
+Build: `org.apache.hudi:hudi-java-client:1.2.1` (latest release on Maven Central, read from its `maven-metadata.xml`, updated 2026-10-17), `hadoop-client-api` and `hadoop-client-runtime` 3.5.0, `parquet-avro` 1.18.2 and `avro` 1.11.4 (the version Hudi's parent POM names; for Parquet it names 1.13.1, which has two published advisories, [GHSA-2c59-37c4-qrx5](https://github.com/advisories/GHSA-2c59-37c4-qrx5) and [GHSA-53wx-pr6q-m3j5](https://github.com/advisories/GHSA-53wx-pr6q-m3j5), so the latest release is used), `kryo-shaded` 4.0.3, async-test-lib and async-test-agent 1.15.0 from Maven Central. Temurin JDK 21.0.12.1 on Linux (WSL2, Ubuntu 22.04), local file system; Hadoop's local file system needs `winutils.exe` on Windows. Probe: [`probes/hudi/`](../probes/hudi/). Agent: `fields=true;collections=true;includes=com.example;org.apache.hudi`.
 
 Picked for severity: Hudi tables hold ingestion pipelines' only copy, and a row stored twice is a wrong answer in every sum over it.
 
@@ -14,9 +14,9 @@ Copy-on-write table, optimistic concurrency control with `InProcessLockProvider`
 
 | Operation and retention | Writes that threw | Of those, already in the table | Rows in table |
 |---|---|---|---|
-| `insert`, all other options default | 14, 18 | 14, 18 | 272, 280 |
-| `upsert`, all other options default | 23, 29 | 23, 29 | 244, 244 (the key hides the rerun) |
-| `insert`, 2 commits retained | 11, 15 | 11, 15 | 266, 274 |
+| `insert`, all other options default | 16, 12 | 16, 12 | 276, 268 |
+| `upsert`, all other options default | 21, 16 | 21, 16 | 244, 244 (the key hides the rerun) |
+| `insert`, 2 commits retained | 12, 13 | 12, 13 | 268, 270 |
 | `insert`, 2 retained, `hoodie.write.can.ignore.post.commit.failures=true` | 0, 0 | | 244, 244 |
 | `insert`, 2 retained, one writer (61 keys) | 0 | | 61 |
 
@@ -28,9 +28,9 @@ No key was missing in any run.
 
 | Agent | Writes that threw | Rows in table | Wall time of the run |
 |---|---|---|---|
-| off | 151 | 630 | 63 s |
-| on, default detectors | 120 | 568 | 117 s |
-| on, `detectAll` | 95 | 518 | 140 s |
+| off | 137 | 602 | 58 s |
+| on, default detectors | 130 | 588 | 115 s |
+| on, `detectAll` | 110 | 548 | 137 s |
 
 In each, extra rows are twice the writes that threw: two keys per write, every one of them committed.
 
@@ -54,13 +54,13 @@ Read at tag `release-1.2.1`:
 2. After a commit, every writer picks up any pending clean. Two that find the same one both try to move it from requested to inflight, outside the transaction lock, and one fails on the existing file.
 3. `CleanActionExecutor.checkIfOtherWriterCommitted` forgives the loser only if the winner has already **completed** the clean. While the winner is still cleaning, the loser throws.
 
-Confirmed by patch: [`patch/leave-clean-to-other-writer.py`](../probes/hudi/patch/leave-clean-to-other-writer.py) lets the loser return when the failure is that file. With it, all 9 runs of `Retry` had no write that threw and exactly one row per key, and the patched branch was taken 268 times. It shows the cause; it is not a proposed fix, since it leaves a clean that nobody finishes if the winner dies, which the next writer would then have to pick up.
+Confirmed by patch: [`patch/leave-clean-to-other-writer.py`](../probes/hudi/patch/leave-clean-to-other-writer.py) lets the loser return when the failure is that file. With it, all 9 runs of `Retry` had no write that threw and exactly one row per key, and the patched branch was taken 265 times. It shows the cause; it is not a proposed fix, since it leaves a clean that nobody finishes if the winner dies, which the next writer would then have to pick up.
 
 `master` at 70ad3825f (2026-12-04) has the same `checkIfOtherWriterCommitted` and the same rethrow. Read, not run.
 
 ### A second route to the same result
 
-With a clustering service beside four writers and 2 commits retained ([`Services.java`](../probes/hudi/src/main/java/com/example/Services.java)), 18 writes threw `HoodieRollbackException: ... Could not delete instant` from the same post-commit clean, which also rolls back failed writes. Their keys were in the table. The patch above does not touch this route, and it was run once.
+With a clustering service beside four writers and 2 commits retained ([`Services.java`](../probes/hudi/src/main/java/com/example/Services.java)), 17 writes threw `HoodieRollbackException: ... Could not delete instant` from the same post-commit clean, which also rolls back failed writes. Their keys were in the table. The patch above does not touch this route, and it was run once.
 
 ## Upstream search
 
@@ -74,10 +74,10 @@ With a clustering service beside four writers and 2 commits retained ([`Services
 |---|---|
 | one writer, 15 upsert commits | exact |
 | 4 writers upserting their own keys in one shared file group | 44 of 60 commits rejected as conflicts; no acknowledged value lost or duplicated |
-| 4 writers adding new keys | 43 of 60 rejected; no acknowledged key lost |
+| 4 writers adding new keys | 44 of 60 rejected; no acknowledged key lost |
 | writers with their own partitions beside clean and archive | no acknowledged key lost (13 of 80 commits threw, all committed) |
 | writers beside a clustering service | no acknowledged key lost |
-| merge-on-read writers beside a compaction service, final compaction | no acknowledged key lost (6 of 80 threw, all committed) |
+| merge-on-read writers beside a compaction service, final compaction | no acknowledged key lost (1 of 80 threw, and had committed) |
 
 ## async-test-lib
 
@@ -109,7 +109,7 @@ mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt
 - HDFS and object stores. The loser fails because the local file system refuses to create an existing file; a store that overwrites would behave differently.
 - `master` (read only).
 - How often this happens at a production commit rate. Here writers commit back to back.
-- A separate log line, `Could not read commit details ... .commit does not exist` from `JavaUpsertPartitioner`, appeared 20 times and was caught by Hudi. Not examined.
+- A separate log line, `Could not read commit details ... .commit does not exist` from `JavaUpsertPartitioner`, appeared 12 times in one run of `Retry` and was caught by Hudi. Not examined.
 
 ## Also this iteration
 
