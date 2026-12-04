@@ -552,3 +552,7 @@ New library: SOFAJRaft RheaKV 1.4.1, three nodes in one JVM. **Critical, no upst
 ## Iteration 80 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Ignite 3.1.0, one embedded node. **Critical, known upstream (IGNITE-24233, open since 2025-01)**: a read-write transaction that outlives its timeout is rolled back, and `commit`, `commitAsync`, `runInTransaction` and `runInTransactionAsync` report success, embedded and thin client, also at the default 30 s timeout. A contended counter loses committed increments with no sleep anywhere. Cause confirmed by a patch. Serializability checks otherwise held. No new async-test-lib defect. See [80](80-ignite3.md).
+
+## Iteration 81 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache RocketMQ 5.5.1, one name server and broker. **Critical, no upstream report found**: compacting a topic while it is being written loses the newest acknowledged values of its keys, silently and for good (798 to 1,600 of 3,200 keys in 4 of 7 runs at a 1 s compaction interval, two of them under `@AsyncTest`). `CompactionLog.replaceFiles` empties the live file list without the put lock and a writer starts a new file over the compacted head. Cause confirmed by patches. Delivery, delay, transaction, pop and recall checks held. No new async-test-lib defect. See [81](81-rocketmq.md).
