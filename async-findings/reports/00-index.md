@@ -492,3 +492,11 @@ New library: Apache Cayenne 4.2.3. **High**: a lookup by primary key keeps retur
 ## Iteration 66 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: DataNucleus 6.0.11 (JPA). **High**: with `Cache.evict` running beside writes, the second level cache hands out mixed or old state; eight writers lose 6 to 41 successful commits per run despite `@Version`, and a single writer loses updates or is locked out of the row (PostgreSQL). Cache off, or nothing evicted: 0. Not reported upstream. No new async-test-lib defect. See [66](66-datanucleus.md).
+
+## Iteration 67 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Ratis 3.3.1. A replicated counter held: 45 leader stops under linearizable reads and 13 under the default option, no increment lost or applied twice, no old read. No new async-test-lib defect. See [67](67-ratis.md).
+
+## Iteration 68 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Spring Statemachine 4.0.2. **High, known upstream, project unmaintained**: of two events sent at once to one machine, both callers are told `ACCEPTED` and one event is silently dropped (984 to 996 of 1000 rounds; 0 in sequence); no listener reports it. No new async-test-lib defect. See [68](68-spring-statemachine.md).
