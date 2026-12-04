@@ -321,7 +321,9 @@ model orders after the previous thread's, through a latch, a queue or map hand-o
 `Thread.start` or a `join` that the agent wove or the test declared, takes the instance over
 instead of sharing it. Two threads using it at once still report, edge or no edge. Several threads
 reading it at once do not, and an access ordered after every one of those reads takes it over the
-same way, as a write after a barrier the readers passed (#1499). A take-over
+same way, as a write after a barrier the readers passed (#1499). A read that comes after every
+write, while the thread that wrote is still reading, is not sharing either: only reads overlap. So a
+value built inside `computeIfAbsent` and then read by every thread is not reported (#1755). A take-over
 also starts the lockset again, so unlocked set-up before the hand-off does not count against
 locked use after it, as long as every later access is ordered after the hand-off; one that is
 not brings back the accesses since the latest earlier hand-off it is ordered after, or every

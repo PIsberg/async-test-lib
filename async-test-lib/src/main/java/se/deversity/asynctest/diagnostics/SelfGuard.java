@@ -525,6 +525,19 @@ public final class SelfGuard {
         final boolean windowWrote;
 
         /**
+         * The thread that made this window's latest write, while the window is unshared; read only
+         * when {@code writeStamp} is set.
+         */
+        final long writer;
+
+        /**
+         * The writer's clock at that write, {@code null} before the first write or when that write
+         * had no clock. While the window is unshared, every write in it happens before this one,
+         * so a read ordered after it is ordered after all of them (#1755).
+         */
+        final HappensBefore.@Nullable Stamp writeStamp;
+
+        /**
          * The threads of a window shared by reads alone, each with its clock at its latest read,
          * so an access ordered after all of them can take the instance over (#1499); {@code null}
          * once the window wrote, before it is shared, or when a reader's clock is not known.
@@ -534,12 +547,15 @@ public final class SelfGuard {
         Window(long key, long owner, HappensBefore.@Nullable Stamp ownerStamp, boolean shared,
                int[] locks, int[] windowLocks, @Nullable HandOff handOff, boolean wrote,
                boolean windowWrote) {
-            this(key, owner, ownerStamp, shared, locks, windowLocks, handOff, wrote, windowWrote, null);
+            // A window starts at one access, so its latest write is that access or none.
+            this(key, owner, ownerStamp, shared, locks, windowLocks, handOff, wrote, windowWrote, null,
+                    owner, windowWrote ? ownerStamp : null);
         }
 
         Window(long key, long owner, HappensBefore.@Nullable Stamp ownerStamp, boolean shared,
                int[] locks, int[] windowLocks, @Nullable HandOff handOff, boolean wrote,
-               boolean windowWrote, @Nullable Readers readers) {
+               boolean windowWrote, @Nullable Readers readers, long writer,
+               HappensBefore.@Nullable Stamp writeStamp) {
             this.key = key;
             this.owner = owner;
             this.ownerStamp = ownerStamp;
@@ -550,6 +566,8 @@ public final class SelfGuard {
             this.wrote = wrote;
             this.windowWrote = windowWrote;
             this.readers = readers;
+            this.writer = writer;
+            this.writeStamp = writeStamp;
         }
     }
 
@@ -990,6 +1008,9 @@ public final class SelfGuard {
             long owner = current.owner;
             HappensBefore.@Nullable Stamp ownerStamp = current.ownerStamp;
             boolean handedOff = false;
+            boolean readAfterLastWrite = false;
+            long writer = current.writer;
+            HappensBefore.@Nullable Stamp writeStamp = current.writeStamp;
             if (!shared) {
                 if (threadId == owner) {
                     ownerStamp = stamp;
@@ -999,6 +1020,16 @@ public final class SelfGuard {
                     handedOff = true;
                     owner = threadId;
                     ownerStamp = stamp;
+                } else if (!writes && writeStamp != null
+                        && HappensBefore.ordered(writer, writeStamp, threadId, stamp)) {
+                    // A read ordered after the window's latest write, and so after every write in
+                    // it, that overlaps only reads the owner made since: a value built, published
+                    // through a ConcurrentHashMap and then read by the thread that built it as
+                    // well as by those that got it from the map (#1755). Reads cannot race reads,
+                    // so the writes are left behind at that write, as at a hand-off.
+                    shared = true;
+                    readAfterLastWrite = true;
+                    readers = null;
                 } else {
                     shared = true;
                     readers = current.windowWrote || writes
@@ -1015,6 +1046,10 @@ public final class SelfGuard {
             HandOff handOff = current.handOff;
             int[] locks;
             boolean wrote;
+            if (writes && !shared) {
+                writer = threadId;
+                writeStamp = stamp;
+            }
             if (handedOff) {
                 // Every earlier access of the window happens before this one, so none of them can
                 // overlap it or anything ordered after it: the lockset starts again here (#746),
@@ -1028,6 +1063,16 @@ public final class SelfGuard {
                         current.wrote);
                 locks = probe(null, instance, forWrite);
                 wrote = writes;
+            } else if (readAfterLastWrite) {
+                // The lockset goes on from the previous hand-off rather than starting again, since
+                // it must still cover the owner's reads since the write: a later write has to
+                // share a lock with those too.
+                handOff = HandOff.after(current.handOff, writer, Objects.requireNonNull(writeStamp),
+                        current.locks, current.wrote);
+                locks = current.locks.length == 0
+                        ? current.locks
+                        : probe(current.locks, instance, forWrite);
+                wrote = false;
             } else if (handOff == null) {
                 locks = windowLocks;
                 wrote = windowWrote;
@@ -1070,11 +1115,13 @@ public final class SelfGuard {
                     && handOff == current.handOff // NOPMD CompareObjectsWithEquals - a hand-off is replaced, never mutated
                     && wrote == current.wrote
                     && windowWrote == current.windowWrote
-                    && readers == current.readers) { // NOPMD CompareObjectsWithEquals - with() returns itself when nothing changed
+                    && readers == current.readers // NOPMD CompareObjectsWithEquals - with() returns itself when nothing changed
+                    && writer == current.writer
+                    && writeStamp == current.writeStamp) { // NOPMD CompareObjectsWithEquals - a clock is replaced, never mutated
                 return current;
             }
             return new Window(current.key, owner, ownerStamp, shared, locks, windowLocks,
-                    handOff, wrote, windowWrote, readers);
+                    handOff, wrote, windowWrote, readers, writer, writeStamp);
         }
 
         private static int[] probe(int @Nullable [] candidate, @Nullable Object instance,

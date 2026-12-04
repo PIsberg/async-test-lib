@@ -90,6 +90,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read and written under one `java.util.concurrent` lock now hands its object over, as it already did
   under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking
   the object under another lock or no lock, or using it after giving it back, is still reported.
+- **A value built inside `computeIfAbsent` and then read by every thread no longer reads as raced (#1755,
+  #1817).** One thread fills a list while it builds a value, puts the value in a `ConcurrentHashMap`,
+  and then reads the list itself. Other threads get the value from the map and read the list too. The
+  map makes sure they see the finished list, but the detectors that track which threads use an object
+  (`SharedCollectionDetector`, `AtomicityValidator` and about 35 others) only checked whether a reader came after the builder's latest use, which was a read. They now also
+  check whether it came after the latest write: if so, only reads overlap, and reads cannot race. A
+  write that overlaps those reads is still reported. This removes the list reports in Pebble's template
+  cache and Thymeleaf's attribute list.
 - **A helper that runs inside its caller's `synchronized` block no longer reads as raced (#1754).**
   With `fields=true`, the agent only watched object hand-offs in methods that visibly lock. A
   helper in another class that takes or returns a pooled object inside its caller's `synchronized`
