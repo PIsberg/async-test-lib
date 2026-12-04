@@ -510,6 +510,9 @@ final class CollectionAccessWeaver {
             Entry.call(Collection.class, "clear", "collectionClear"),
             Entry.call(List.class, "get", "listGet", int.class),
             Entry.call(List.class, "set", "listSet", int.class, Object.class),
+            // The index forms a pool kept in a list uses (#1752).
+            Entry.call(List.class, "add", "listAddAt", int.class, Object.class),
+            Entry.call(List.class, "remove", "listRemoveAt", int.class),
             Entry.call(Queue.class, "offer", "queueOffer", Object.class)
                     .whenSynchronized("queueOffer"),
             Entry.call(Queue.class, "poll", "queuePoll")

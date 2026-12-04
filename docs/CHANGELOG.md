@@ -90,6 +90,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read and written under one `java.util.concurrent` lock now hands its object over, as it already did
   under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking
   the object under another lock or no lock, or using it after giving it back, is still reported.
+- **A pool kept in a plain list or map under one lock no longer reads as raced (#1752).** With the agent,
+  an object put into an `ArrayList`, `LinkedList` or `HashMap` under a lock and taken out under the
+  same lock now counts as handed over, as #1723 did for fields and arrays. The agent now also sees
+  `List.remove(int)` and `List.add(int, E)`, and a plain `ArrayDeque` or `LinkedList` used as a queue
+  under a lock works the same way. Taking the object under another lock or no lock, or using it
+  after giving it back, is still reported. This also clears the holder pool of #747: a pool that hands
+  out a wrapper around a `MessageDigest` under its monitor no longer needs
+  `AsyncTestContext.ownershipTaken` to stay silent.
 - **An object whose `toString()` returns `null` or throws no longer breaks a detector (#1704).**
   `NonAtomicConcurrentMapUpdateDetector` was skipped for the whole run on such a map key (seen on
   Apache Derby) while the test passed. `ConcurrentMapComputeRecursionDetector`,

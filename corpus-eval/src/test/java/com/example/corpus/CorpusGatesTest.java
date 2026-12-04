@@ -2,6 +2,7 @@ package com.example.corpus;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
@@ -858,7 +859,8 @@ class CorpusGatesTest {
                 CorpusGates.everyCorpusBackedVerdictResolvesToItsPair(
                         "SHARED_MESSAGE_DIGEST = idiom_digestHolderPool_peekedByEveryThread, "
                                 + "idiom_digestHolderPool_checkedOutUnderALock",
-                        Corpus::recordingByTestMethod));
+                        Corpus::recordingByTestMethod,
+                        Map.of("idiom_digestHolderPool_checkedOutUnderALock", "a gap for this test")));
         assertTrue(failure.getMessage().contains("idiom_digestHolderPool_checkedOutUnderALock is a known gap"),
                 failure.getMessage());
     }
