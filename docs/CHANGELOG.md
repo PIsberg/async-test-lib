@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A list changed in place under a lock, then taken out of its field, no longer reads as raced
+  (#1814).** Netty's promise adds each listener to a list that sits in one of its fields, under the
+  promise's lock. To notify, it takes the list out of the field under the same lock, leaving `null`,
+  and reads it after letting go. Every add came before the take, because an add can only find the
+  list in the field, but `AtomicityValidator` reported `DefaultFutureListeners.size` and `.listeners`.
+  The library now remembers which objects a thread loaded from a field under a lock, publishes what the
+  thread did when it lets go, and orders a later take of the same object after all of it. A thread that
+  reads the list and leaves it in the field, or changes it after letting go, is still reported.
 - **A method that returns a future it never completes is reported again, even if the test ignores it
   (#1741).** With the agent and `collections=true`, a future built and returned by the same method now
   counts when it stays pending. Since #1735 it counted only when something waited for it. A future that a

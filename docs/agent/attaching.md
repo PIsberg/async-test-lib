@@ -152,6 +152,16 @@ reference load, not only in methods that visibly lock, because a helper in anoth
 inside its caller's `synchronized` block with nothing in its own code showing a lock
 ([#1754](https://github.com/PIsberg/async-test-lib/issues/1754)). Under no lock it returns at once.
 On Spring Security's BCrypt, a loop of such loads, it made a hash about 5% slower (148 to 155 ms).
+An object can also be changed in place while it sits in the field. Netty's listener list works this
+way: each add finds the list in the promise's field and changes it under the promise's lock. Later,
+one thread takes the list out of the field under the same lock, leaving `null`, and reads it after
+letting go. So the library remembers each object a thread loads from a field under a lock, and when
+the thread lets go of that lock, it publishes what the thread did. A thread that then stores
+something else into the field under the same lock has taken the object out, and it is ordered after
+every one of those uses. That holds in every schedule: once the object is out of the field, nobody
+can load it from there to change it
+([#1814](https://github.com/PIsberg/async-test-lib/issues/1814)). A thread that only reads the
+object and leaves it in the field gets nothing from this, since another add may still follow.
 The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) in a
 `synchronized` method, or after a `synchronized` block has begun in its method, get a call around
 them, so an object put into an array under a lock and taken from the same array under the same

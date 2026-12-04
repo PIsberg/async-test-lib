@@ -319,6 +319,41 @@ public final class HeldLocks {
     }
 
     /**
+     * Remembers that the calling thread loaded {@code value} from {@code owner}'s {@code field}
+     * under each exclusive lock it holds now (#1814), until it lets go of that lock: then
+     * {@link HappensBefore} publishes what the thread did while holding it to whoever later takes
+     * {@code value} out of the field under the same lock. At most a few uses are kept per thread;
+     * one not kept publishes nothing, which can only report.
+     *
+     * @param owner the object the field belongs to, the declaring class for a static field
+     * @param field the field's name, qualified as the agent names it
+     * @param value the object the load returned
+     */
+    static void noteUse(Object owner, String field, Object value) {
+        Frame frame = current();
+        if (frame.depth > 0) {
+            frame.noteUse(owner, field, value);
+        }
+    }
+
+    /**
+     * A store of {@code stored} into {@code owner}'s {@code field}: for each other object the
+     * calling thread loaded from that field under a lock it still holds, a take (#1814). It
+     * receives what every thread that used that object under the same lock published when it let
+     * go, and forgets the use.
+     *
+     * @param owner  the object the field belongs to, the declaring class for a static field
+     * @param field  the field's name, qualified as the agent names it
+     * @param stored the value stored, {@code null} included
+     */
+    static void take(Object owner, String field, @Nullable Object stored) {
+        Frame frame = FRAMES.get();
+        if (frame.uses > 0) {
+            frame.take(owner, field, stored);
+        }
+    }
+
+    /**
      * Clears the calling thread's declared locks.
      *
      * <p>Called from {@code AsyncTestContext.uninstall()} so the set cannot outlive the invocation
@@ -644,6 +679,117 @@ public final class HeldLocks {
 
     /** One thread's lock stack. Confined to its own thread, so it needs no synchronization. */
     private static final class Frame {
+
+        /** The most uses one thread keeps (#1814): a few fields read in one critical section. */
+        private static final int MAX_USES = 8;
+
+        /**
+         * The objects this thread loaded from a field under a lock it still holds (#1814): the
+         * lock and when it was taken, the field's owner and name, and the object. Allocated on
+         * the first use, then reused.
+         */
+        private Object @Nullable [] useLocks;
+        private long[] useAcquiredAt = new long[0];
+        private Object[] useOwners = new Object[0];
+        private String[] useFields = new String[0];
+        private Object[] useValues = new Object[0];
+        private int uses;
+
+        void noteUse(Object owner, String field, Object value) {
+            for (int i = 0; i < depth; i++) {
+                if (!shared[i]) {
+                    addUse(locks[i], acquiredAt[i], owner, field, value);
+                }
+            }
+        }
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        private void addUse(Object lock, long at, Object owner, String field, Object value) {
+            Object[] held = useLocks;
+            if (held == null) {
+                held = new Object[MAX_USES];
+                useLocks = held;
+                useAcquiredAt = new long[MAX_USES];
+                useOwners = new Object[MAX_USES];
+                useFields = new String[MAX_USES];
+                useValues = new Object[MAX_USES];
+            }
+            for (int r = 0; r < uses; r++) {
+                if (held[r] == lock && useAcquiredAt[r] == at && useOwners[r] == owner
+                        && useValues[r] == value && useFields[r].equals(field)) {
+                    return;
+                }
+            }
+            if (uses == MAX_USES) {
+                return;
+            }
+            held[uses] = lock;
+            useAcquiredAt[uses] = at;
+            useOwners[uses] = owner;
+            useFields[uses] = field;
+            useValues[uses] = value;
+            uses++;
+        }
+
+        /** Publishes, then forgets, the uses made under the entry at {@code at}, which is let go. */
+        private void publishUses(int at) {
+            forgetUses(at, true);
+        }
+
+        private void discardUses(int at) {
+            forgetUses(at, false);
+        }
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        private void forgetUses(int at, boolean publish) {
+            Object[] held = useLocks;
+            if (uses == 0 || held == null) {
+                return;
+            }
+            Object lock = locks[at];
+            long taken = acquiredAt[at];
+            for (int r = uses - 1; r >= 0; r--) {
+                if (held[r] == lock && useAcquiredAt[r] == taken) {
+                    if (publish) {
+                        HappensBefore.releaseUse(lock, useOwners[r], useFields[r], useValues[r]);
+                    }
+                    removeUse(r);
+                }
+            }
+        }
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        void take(Object owner, String field, @Nullable Object stored) {
+            Object[] held = useLocks;
+            if (held == null) {
+                return;
+            }
+            for (int r = uses - 1; r >= 0; r--) {
+                if (useOwners[r] == owner && useValues[r] != stored && useFields[r].equals(field)) {
+                    HappensBefore.acquireUse(held[r], owner, field, useValues[r]);
+                    removeUse(r);
+                }
+            }
+        }
+
+        /** Moves the last use into {@code r}; one already visited by a loop running downwards. */
+        private void removeUse(int r) {
+            Object[] held = useLocks;
+            if (held == null) {
+                return;
+            }
+            int last = uses - 1;
+            held[r] = held[last];
+            useAcquiredAt[r] = useAcquiredAt[last];
+            useOwners[r] = useOwners[last];
+            useFields[r] = useFields[last];
+            useValues[r] = useValues[last];
+            held[last] = null;
+            useOwners[last] = null;
+            useFields[last] = null;
+            useValues[last] = null;
+            uses = last;
+        }
         private Object[] locks = new Object[8];
         private int[] hashes = new int[8];
         private boolean[] shared = new boolean[8];
@@ -720,6 +866,7 @@ public final class HeldLocks {
                     return;
                 }
             }
+            publishUses(at);
             removeAt(at);
         }
 
@@ -728,6 +875,7 @@ public final class HeldLocks {
         void popMethodMonitor(Object monitor) {
             for (int i = depth - 1; i >= 0; i--) {
                 if (ofMethod[i] && locks[i] == monitor) {
+                    publishUses(i);
                     removeAt(i);
                     return;
                 }
@@ -735,6 +883,9 @@ public final class HeldLocks {
         }
 
         private void removeAt(int at) {
+            // A lock left without a release the frame saw, an exception out of a synchronized
+            // method, publishes nothing: the thread may have done more since it let go (#1814).
+            discardUses(at);
             if (ofMethod[at] || locks[at] instanceof Revocable) {
                 revocable--;
             }
