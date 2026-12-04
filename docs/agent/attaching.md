@@ -166,6 +166,12 @@ itself, such as an `ArrayList`, `LinkedList` or `HashMap`
 the same lock (`get`, `remove(int)`, `Map.get`, `Map.remove`, or the iterator's `next`) is
 ordered after everything its last owner did. Under no lock this costs nothing.
 
+A busy pool also works ([#1753](https://github.com/PIsberg/async-test-lib/issues/1753)). A lock
+remembers its last four put-backs for each field or container. When an older put-back drops out of
+that window, the object remembers it instead, for up to four containers per object, so an object
+that sat in a pool of 16 is still handed over when it is taken again. The object is held weakly,
+and each field or container remembers at most 4,096 objects this way.
+
 A thread that reads the same field of the same object again, with nothing changed in between (its
 locks, its ordering clock, the round, any access of the object by another thread), does not send the
 read to the detectors again, because they would drop it
