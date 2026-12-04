@@ -81,6 +81,13 @@ class ExecutorFeedWeavingTest {
                             + "CollectionAccessWeaver.CONCURRENCY_ENTRIES and "
                             + "AgentConcurrencyUtilHooks.created. Findings were: "
                             + findings.violations());
+            assertTrue(findings.violationsFrom("ExecutorShutdown").stream()
+                            .flatMap(v -> v.sites().stream())
+                            .anyMatch(s -> s.className().endsWith("ExecutorUsingBean")
+                                    && "leakPool".equals(s.methodName())),
+                    "the leaked pool's finding must say where it was made, ExecutorUsingBean.leakPool, "
+                            + "not the woven factory's hook (#1727). Findings were: "
+                            + findings.violations());
             assertFalse(findings.violationsFrom("FutureIgnored").isEmpty(),
                     "dropFailingSubmit discards the future of a task that throws. Nothing was "
                             + "reported, so the POP after submit did not reach "

@@ -80,10 +80,13 @@ public class ExecutorShutdownDetector {
         final AtomicInteger tasksSubmitted = new AtomicInteger(0);
         volatile boolean shutdownCalled = false;
         volatile boolean awaitTerminationCalled = false;
+        /** Where the executor was declared created, for the report (#1727); null when not found. */
+        final SiteCapture.@Nullable Site createdAt;
 
-        ExecutorState(String name, ExecutorService executor) {
+        ExecutorState(String name, ExecutorService executor, SiteCapture.@Nullable Site createdAt) {
             this.name = name;
             this.executor = executor;
+            this.createdAt = createdAt;
         }
     }
 
@@ -107,11 +110,13 @@ public class ExecutorShutdownDetector {
      * @param name     a descriptive label for reports; if null the report numbers it, {@code executor@1}
      */
     public void recordExecutorCreated(ExecutorService executor, @Nullable String name) {
-        if (executor == null) return;
+        if (executor == null || executors.containsKey(executor)) return;
         String resolved = name != null ? name : unnamedLabels.of(executor, "executor");
+        // Read once per executor, before the map, whose own frames would come first (#1727).
+        SiteCapture.@Nullable Site createdAt = SiteCapture.capture().orElse(null);
         // computeIfAbsent, not put: re-declaring an executor already tracked would reset
         // tasksSubmitted and shutdownCalled, and analyze() gates on both.
-        executors.computeIfAbsent(executor, k -> new ExecutorState(resolved, executor));
+        executors.computeIfAbsent(executor, k -> new ExecutorState(resolved, executor, createdAt));
     }
 
     /**
@@ -184,15 +189,15 @@ public class ExecutorShutdownDetector {
         ExecutorShutdownReport report = new ExecutorShutdownReport();
         for (ExecutorState state : heldUntilTeardown) {
             if (!state.executor.isShutdown()) {
-                report.notShutDown.add(neverShutDown(state)
-                        + ", not in the test's @AfterEach either");
+                report.add(report.notShutDown, neverShutDown(state)
+                        + ", not in the test's @AfterEach either", state.createdAt);
             } else if (!state.executor.isTerminated()) {
-                report.stillRunning.add(String.format(
+                report.add(report.stillRunning, String.format(
                     "%s: shut down in @AfterEach but still running when teardown ended — "
                     + "its tasks outlive the test%s",
                     state.name, state.awaitTerminationCalled
                             ? " although awaitTermination() was called, so the wait timed out"
-                            : ""));
+                            : ""), state.createdAt);
             }
         }
         heldUntilTeardown.clear();
@@ -225,24 +230,24 @@ public class ExecutorShutdownDetector {
             // make, which is how the recording API has always been usable (#568).
             boolean reallyShutDown = state.executor.isShutdown();
             if (reallyShutDown && !state.executor.isTerminated()) {
-                report.stillRunning.add(String.format(
+                report.add(report.stillRunning, String.format(
                     "%s: shut down but still running when the test ended — "
                     + "its tasks outlive the test%s",
                     state.name, state.awaitTerminationCalled
                             ? " although awaitTermination() was called, so the wait timed out"
-                            : ""));
+                            : ""), state.createdAt);
             } else if (state.tasksSubmitted.get() > 0 && !state.shutdownCalled && !reallyShutDown) {
                 if (holdUntilTeardown) {
                     heldUntilTeardown.add(state);
                 } else {
-                    report.notShutDown.add(neverShutDown(state));
+                    report.add(report.notShutDown, neverShutDown(state), state.createdAt);
                 }
             } else if (state.shutdownCalled && !state.awaitTerminationCalled
                     && !state.executor.isTerminated()) {
-                report.noAwaitTermination.add(String.format(
+                report.add(report.noAwaitTermination, String.format(
                     "%s: shutdown() called but awaitTermination() never called — "
                     + "in-flight tasks may be abandoned when the test ends",
-                    state.name));
+                    state.name), state.createdAt);
             }
         }
         report.fillStructuredViolations();
@@ -257,6 +262,35 @@ public class ExecutorShutdownDetector {
 
         final List<String> noAwaitTermination = new ArrayList<>();
         final List<String> stillRunning       = new ArrayList<>();
+        /**
+         * Where each finding's executor was created, by the finding's text object (#1727). By
+         * identity, so two executors with the same name and counts keep their own places.
+         */
+        private final Map<String, SiteCapture.Site> createdAt = new IdentityHashMap<>();
+
+        /** Adds {@code finding} to {@code kind}, and remembers where its executor was created. */
+        void add(List<String> kind, String finding, SiteCapture.@Nullable Site created) {
+            kind.add(finding);
+            if (created != null) {
+                createdAt.put(finding, created);
+            }
+        }
+
+        private List<SiteCapture.Site> sitesOf(String finding) {
+            SiteCapture.Site site = createdAt.get(finding);
+            return site == null ? List.of() : List.of(site);
+        }
+
+        private void print(StringBuilder sb, List<String> kind) {
+            for (String issue : kind) {
+                sb.append("  - ").append(issue).append('\n');
+                SiteCapture.Site site = createdAt.get(issue);
+                if (site != null) {
+                    sb.append("    ").append(SiteCapture.REPORT_LINE).append("created ")
+                            .append(site.render()).append('\n');
+                }
+            }
+        }
 
         /** Adds a Violation per finding, at the severity the text resolves to (#801). */
         void fillStructuredViolations() {
@@ -269,7 +303,7 @@ public class ExecutorShutdownDetector {
             for (List<String> findings : List.of(notShutDown, noAwaitTermination, stillRunning)) {
                 for (String finding : findings) {
                     structuredViolations.add(new Violation("ExecutorShutdown", severity,
-                            finding, List.of(), Map.of(), Instant.now()));
+                            finding, sitesOf(finding), Map.of(), Instant.now()));
                 }
             }
         }
@@ -284,9 +318,9 @@ public class ExecutorShutdownDetector {
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder("EXECUTOR SHUTDOWN ISSUES DETECTED:\n");
-            for (String issue : stillRunning)       sb.append("  - ").append(issue).append("\n");
-            for (String issue : notShutDown)        sb.append("  - ").append(issue).append("\n");
-            for (String issue : noAwaitTermination) sb.append("  - ").append(issue).append("\n");
+            print(sb, stillRunning);
+            print(sb, notShutDown);
+            print(sb, noAwaitTermination);
             sb.append("""
   Why: An executor that is never shut down keeps its worker threads alive indefinitely. Those threads
        are non-daemon by default, so they prevent JVM exit and consume OS thread resources. Without

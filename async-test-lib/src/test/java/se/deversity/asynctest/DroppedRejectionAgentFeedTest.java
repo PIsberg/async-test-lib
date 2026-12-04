@@ -1,6 +1,7 @@
 package se.deversity.asynctest;
 
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.report.Violation;
 
 import java.util.List;
@@ -68,6 +69,10 @@ class DroppedRejectionAgentFeedTest {
         // apart from a recorded rejection (#1061); that path labels the pool by its class.
         assertTrue(found.stream().anyMatch(v -> text(v).contains("- ThreadPoolExecutor@")),
                 "the woven path records through recordRejectedExecution, not recordTaskRejected: " + found);
+        // The place is the body's submit, read from the exception, not the hook it went through (#1727).
+        assertTrue(found.stream().anyMatch(v -> text(v).contains(SiteCapture.REPORT_LINE
+                        + "submitted DroppedRejectionAgentFeedTest.lambda$threadPoolFindings")),
+                "the finding must say which submit was refused: " + found);
         // The feed knows nothing of the pool's bounds, so no rule that compares against one may
         // fire: declaring zeros once made it report "All 0 threads busy" (#501).
         assertFalse(found.stream().anyMatch(v -> text(v).contains("threads busy")),

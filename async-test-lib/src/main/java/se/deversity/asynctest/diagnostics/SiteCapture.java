@@ -230,6 +230,12 @@ public final class SiteCapture {
                     f.getLineNumber());
         }
 
+        static Site of(StackTraceElement e) {
+            return new Site(e.getClassName(), e.getMethodName(),
+                    e.getFileName() != null ? e.getFileName() : "Unknown",
+                    e.getLineNumber());
+        }
+
         /**
          * Human-readable {@code Class.method(File.java:42)} form.
          *

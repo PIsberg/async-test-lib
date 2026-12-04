@@ -247,4 +247,44 @@ public class ExecutorShutdownDetectorTest {
             second.shutdownNow();
         }
     }
+
+    // #1727: a pool nobody shuts down is easier to fix when the report says where it was made.
+    @Test
+    @DisplayName("an executor finding says where the executor was created (#1727)")
+    void aFindingSaysWhereTheExecutorWasCreated() {
+        ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        try {
+            createHere(detector, ex);
+            detector.recordTaskSubmitted(ex);
+
+            ExecutorShutdownDetector.ExecutorShutdownReport report = detector.analyze();
+            assertTrue(report.toString().contains("    " + SiteCapture.REPORT_LINE
+                            + "created ExecutorShutdownDetectorTest.createHere(ExecutorShutdownDetectorTest.java:"),
+                    "was:\n" + report);
+            assertEquals(java.util.List.of("createHere"), report.structuredViolations.get(0).sites().stream()
+                    .map(SiteCapture.Site::methodName).toList());
+            assertFalse(report.notShutDown.get(0).contains(SiteCapture.REPORT_LINE),
+                    "the finding's own line must not change, or recorded baselines stop matching");
+        } finally {
+            ex.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a closed executor prints no place (#1727)")
+    void aClosedExecutorPrintsNoPlace() throws InterruptedException {
+        ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        createHere(detector, ex);
+        detector.recordTaskSubmitted(ex);
+        ex.shutdown();
+        assertTrue(ex.awaitTermination(5, TimeUnit.SECONDS));
+
+        assertFalse(detector.analyze().toString().contains(SiteCapture.REPORT_LINE), "nothing to locate");
+    }
+
+    private static void createHere(ExecutorShutdownDetector detector, ExecutorService ex) {
+        detector.recordExecutorCreated(ex, "leaking-pool");
+    }
 }
