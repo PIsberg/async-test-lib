@@ -5,3 +5,5 @@ probes/ignite3/patch/run.sh text eol=lf
 probes/rocketmq/run-wsl.sh text eol=lf
 probes/rocketmq/run-test-wsl.sh text eol=lf
 probes/rocketmq/patch/build.sh text eol=lf
+probes/paimon/patch/run.sh text eol=lf
+probes/paimon/isolated/run.sh text eol=lf
