@@ -264,7 +264,8 @@ Findings below the floor are still printed and still reach every listener, the J
 output. They just cannot fail the build, which is the difference between a report a team reads and
 one it learns to ignore. On a passing run a PROMPT or ADVISORY report prints as one line (detector,
 tier, finding count, first finding) unless you pass `-Dasync-test.report.full=true`; listeners and
-the report files always get the full text.
+the report files always get the full text. Report lines that differ only in numbers are shown once
+with a count, also on a failing run; the same option shows them all.
 
 Severity is now worth gating on, which it was not before 1.9.7. Until then 86 of the detectors
 shipping at the time, 142 in all, set no severity at all and `IssueSeverity.fromReport`

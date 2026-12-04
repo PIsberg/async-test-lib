@@ -22,8 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in SARIF. A stack is read only for a collection already shared without a lock, and at most about
   twice. Baseline files keep matching, because that line is not compared.
 
+### Changed
+
+- **The console shows repeated report lines once (#1722).** Lines that differ only in numbers, such as a
+  thread or object number, are shown as the first one and `... and 9 more like it, different only in
+  numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
+  shows every line. Listeners, report files and baseline files are unchanged.
+
 ### Fixed
 
+- **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads
+  keep the few real threads that virtual threads run on, for the rest of the JVM. The next runs now use
+  platform threads while that lasts, and a `runner.carriers.held` warning names the test to fix. A
+  timeout also names an earlier test whose threads are still running. The spinning test itself still
+  times out: set `useVirtualThreads = false` on it. Runs of more than 256 threads do not switch.
 - **The corpus eval no longer loses most of a lane to one starved round.** Its Surefire forks run with 16
   virtual-thread carriers, more than the 6 threads of a row, because rows that spin until a peer publishes
   could hold all four carriers of a CI runner: 86 of 253 idiom rows timed out on one run. The same thing

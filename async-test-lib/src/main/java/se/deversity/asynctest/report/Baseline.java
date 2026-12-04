@@ -404,8 +404,12 @@ public final class Baseline {
      * number, and becomes {@code #} as before, so {@code Thread-7} and {@code Foo.java:42} still match
      * across runs (#1580). So do a repeat count ({@code (x3)}) and the numbers the JVM gives classes
      * in load order ({@code $Proxy12}, {@code $$Lambda$14}), which follow a letter or {@code $}.
+     *
+     * @param text one finding, or one line of a report
+     * @since 1.16.0
      */
-    static String nameKeepingFingerprint(String text) {
+    @API(status = Status.INTERNAL)
+    public static String nameKeepingFingerprint(String text) {
         String s = ANSI.matcher(text).replaceAll("");
         s = HEX_LITERAL.matcher(s).replaceAll("0x#");
         s = IDENTITY_HASH.matcher(s).replaceAll("@#");

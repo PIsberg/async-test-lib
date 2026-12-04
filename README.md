@@ -472,7 +472,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `threadCounts` | `{}` | Schedule matrix — one invocation per entry; ignored when empty. Sweeps thread counts cheaply since race sensitivity is count-dependent |
 | `invocations` | 100 | Number of barrier rounds |
 | `timeoutMs` | 5000 | Whole-test timeout (ms) |
-| `useVirtualThreads` | true | Use `Thread.ofVirtual()` (Java 21+) |
+| `useVirtualThreads` | true | Use `Thread.ofVirtual()` (Java 21+). Set `false` for a body that spins while it waits |
 | `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE` |
 | `detectAll` | false | Enable every detector, whatever `preset` says (`includes` still wins) |
 | `includes` | `{}` | Enable exactly these detectors — overrides `preset`/`detectAll` when non-empty |
@@ -521,7 +521,8 @@ even when the same detector has other findings in the file. Two-field lines writ
 before 1.12.3 keep accepting the whole detector for that test.
 
 On a passing run, PROMPT and ADVISORY reports print as one line each; add
-`-Dasync-test.report.full=true` to print them in full. Listeners and report files always get the
+`-Dasync-test.report.full=true` to print them in full. Report lines that differ only in numbers are
+shown once with a count; the same option shows them all. Listeners and report files always get the
 full text.
 
 ---

@@ -30,7 +30,9 @@ counted by its bullets.
 
 Pass `-Dasync-test.report.full=true` to print every report in full. A report that fails the build
 always prints in full, and so does every report of a test that failed or timed out, because there
-a prompt is a candidate cause. Listeners, and the JSON, JUnit XML and SARIF output, receive the full
+a prompt is a candidate cause. In both cases, lines that differ only in numbers, such as the same race
+on ten objects, are shown once with `... and 9 more like it, different only in numbers` below; the same
+option shows them all. Listeners, and the JSON, JUnit XML and SARIF output, receive the full
 text either way.
 
 ### Adopting into an existing suite
