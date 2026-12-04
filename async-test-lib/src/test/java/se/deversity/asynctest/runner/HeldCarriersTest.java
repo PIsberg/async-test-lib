@@ -6,8 +6,10 @@ import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.E2E;
 import se.deversity.asynctest.Preset;
 
+import java.lang.management.ManagementFactory;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -72,11 +74,15 @@ class HeldCarriersTest {
     }
 
     private static List<String> inAJvmWith(int carriers, String what) throws Exception {
-        Process child = new ProcessBuilder(
+        List<String> command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Djdk.virtualThreadScheduler.parallelism=" + carriers,
-                "-Dasync-test.quiesce.grace.ms=100",
-                "-cp", System.getProperty("java.class.path"), Runs.class.getName(), what)
+                "-Dasync-test.quiesce.grace.ms=100"));
+        // The coverage agent of this JVM, when it has one, so that what the child runs is counted too.
+        ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+                .filter(arg -> arg.startsWith("-javaagent:") && arg.contains("jacoco")).forEach(command::add);
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), Runs.class.getName(), what));
+        Process child = new ProcessBuilder(command)
                 .redirectErrorStream(true)
                 .start();
         try {
