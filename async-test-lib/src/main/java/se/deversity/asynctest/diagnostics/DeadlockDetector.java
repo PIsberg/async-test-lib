@@ -151,12 +151,11 @@ public class DeadlockDetector {
      * deadlock between the runner's own workers is not reported at all.
      */
     public void enableVirtualThreadScan() {
-        if (!Boolean.parseBoolean(System.getProperty(VIRTUAL_SCAN_PROPERTY, "true"))
-                || !VirtualThreadLockGraph.canSeeMonitors()) {
+        if (!Boolean.parseBoolean(System.getProperty(VIRTUAL_SCAN_PROPERTY, "true"))) {
             return;
         }
         firstNewThreadId = Thread.ofVirtual().unstarted(() -> { }).threadId();
-        virtualScanEnabled = true;
+        virtualScanEnabled = VirtualThreadLockGraph.canSeeMonitors();
     }
 
     /**
