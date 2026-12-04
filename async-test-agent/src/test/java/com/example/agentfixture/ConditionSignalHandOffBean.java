@@ -54,6 +54,32 @@ public class ConditionSignalHandOffBean {
         }
     }
 
+    /**
+     * Signals whoever is waiting, then awaits in a loop that gives up at its deadline, past the
+     * back-edge, as a correct timed wait may (#1732).
+     *
+     * @return how often the loop went round
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public int signalThenAwaitUntilTheDeadline() throws InterruptedException {
+        signal();
+        lock.lock();
+        try {
+            int rounds = 0;
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5);
+            while (!handedOff) {
+                ready.await(10, TimeUnit.MILLISECONDS);
+                if (System.nanoTime() - deadline > 0) {
+                    return rounds;
+                }
+                rounds++;
+            }
+            return rounds;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void signal() {
         lock.lock();
         try {
