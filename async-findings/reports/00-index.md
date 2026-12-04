@@ -500,3 +500,7 @@ New library: Apache Ratis 3.3.1. A replicated counter held: 45 leader stops unde
 ## Iteration 68 (2026-12-03, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Spring Statemachine 4.0.2. **High, known upstream, project unmaintained**: of two events sent at once to one machine, both callers are told `ACCEPTED` and one event is silently dropped (984 to 996 of 1000 rounds; 0 in sequence); no listener reports it. No new async-test-lib defect. See [68](68-spring-statemachine.md).
+
+## Iteration 69 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Iceberg 1.12.0. Held: concurrent writers racing a JDBC catalog table (appends, compactions, property updates, table creation, rollback-vs-expiry, two-step transactions) never lost or duplicated an acknowledged commit; losers were refused with an exception. No new async-test-lib defect. See [69](69-iceberg.md).
