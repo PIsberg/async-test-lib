@@ -512,3 +512,7 @@ New library: Redisson 4.8.0, run against jedis-mock (a pure-Java, in-process RES
 ## Iteration 71 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: RocksDB 11.14.0 (rocksdbjni). Held: a `WriteBatch` never landed half of its two puts; `OptimisticTransactionDB`'s conflict detection matched its final value exactly to its non-conflicting commit count, over 4 and 8 racing writers; `TransactionDB` (pessimistic) lost nothing; a reader's `Snapshot` never disagreed with itself while writers raced underneath. A plain get-then-put control (no transaction) lost updates as expected, since RocksDB makes no such promise there. No async-test-lib run this iteration: a `@AsyncTest` body crashed the forked Surefire JVM even with the agent off, so unrelated to async-test-lib; not investigated further. See [71](71-rocksdb.md).
+
+## Iteration 72 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Lettuce 7.9.0 against jedis-mock. Held: a shared connection racing INCR never lost a count; a connection-pool borrower's own INCR sequence never ended wrong; async SET/GET pairs never resolved to another caller's value. A @AsyncTest attempt crashed afterward with an IllegalStateException from Lettuce's new MaintenanceAwareExpiryWriter timer, not chased further (may be a real Lettuce 7.x issue or a harness artifact). See [72](72-lettuce.md).
