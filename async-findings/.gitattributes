@@ -1,3 +1,4 @@
 # Shell scripts must stay LF: a CRLF checkout breaks them under sh.
 probes/delta-kernel/run-wsl.sh text eol=lf
 probes/moquette/fetch.sh text eol=lf
+probes/ignite3/patch/run.sh text eol=lf
