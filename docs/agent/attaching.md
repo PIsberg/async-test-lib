@@ -144,13 +144,16 @@ common shape of a real race — it is why the README's own counter example repor
 this option existed. `fields=true` instruments the instruction stream instead, inserting a
 stack-neutral, branch-free observation call before each field instruction, and for a volatile field
 a second one that hands the value to the happens-before model: just before a store, and just after
-a load ([#742](https://github.com/PIsberg/async-test-lib/issues/742)). A plain reference load in a
-`synchronized` method, or after a `synchronized` block has begun in its method, gets that second
-call too: an object stored into a field under a lock and loaded from the same field of the same
-object under the same lock is a hand-off, ordered like a queue element, because the reader has the
-object only because the store put it there
-([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). The same holds for an array:
-a reference element store (`AASTORE`) and load (`AALOAD`) in such a method get a call around
+a load ([#742](https://github.com/PIsberg/async-test-lib/issues/742)). Every plain reference load gets that second call too. An object stored into a field under a lock
+and loaded from the same field of the same object under the same lock is a hand-off, ordered like a
+queue element, because the reader has the object only because the store put it there
+([#1247](https://github.com/PIsberg/async-test-lib/issues/1247)). The call goes after every
+reference load, not only in methods that visibly lock, because a helper in another class may run
+inside its caller's `synchronized` block with nothing in its own code showing a lock
+([#1754](https://github.com/PIsberg/async-test-lib/issues/1754)). Under no lock it returns at once.
+On Spring Security's BCrypt, a loop of such loads, it made a hash about 5% slower (148 to 155 ms).
+The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) in a
+`synchronized` method, or after a `synchronized` block has begun in its method, get a call around
 them, so an object put into an array under a lock and taken from the same array under the same
 lock is ordered after everything its last owner did. That is how an object pool kept in an array
 hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
@@ -159,12 +162,19 @@ and any element of the array counts, since a pool puts an object back in whichev
 call named `lock`, `lockInterruptibly` or `tryLock`, and in every method of a class that declares or
 inherits a `java.util.concurrent.locks` field, since its helpers may run under that lock
 ([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
-either. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
+the array calls, so an array pool whose take and put-back run in a helper of another class is not
+ordered yet. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
 itself, such as an `ArrayList`, `LinkedList` or `HashMap`
 ([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
 (`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
 the same lock (`get`, `remove(int)`, `Map.get`, `Map.remove`, or the iterator's `next`) is
 ordered after everything its last owner did. Under no lock this costs nothing.
+
+A busy pool also works ([#1753](https://github.com/PIsberg/async-test-lib/issues/1753)). A lock
+remembers its last four put-backs for each field or container. When an older put-back drops out of
+that window, the object remembers it instead, for up to four containers per object, so an object
+that sat in a pool of 16 is still handed over when it is taken again. The object is held weakly,
+and each field or container remembers at most 4,096 objects this way.
 
 A thread that reads the same field of the same object again, with nothing changed in between (its
 locks, its ordering clock, the round, any access of the object by another thread), does not send the

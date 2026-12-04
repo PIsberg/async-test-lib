@@ -184,9 +184,10 @@ import org.jspecify.annotations.Nullable;
  *       nothing, and neither does a {@code close} reached through {@code AutoCloseable} rather
  *       than {@code ExecutorService} (#1266).
  *   <li>A guarded hand-off (#1247) is found among the last four guarded stores of that field
- *       under that lock, as a volatile read is among four releases; a lock guarding the same
- *       field of many owners can push the store a load returned out of that window, which leaves
- *       the load with nothing. The owner is compared by identity hash. A load the weaver does not
+ *       under that lock, as a volatile read is among four releases, and once a store leaves that
+ *       window, under the object it stored, for up to four owners per object and 4,096 objects
+ *       per field (#1753). Past those bounds, or when two puts of one object race, the load is
+ *       left with nothing. The owner is compared by identity hash. A load the weaver does not
  *       see as guarded, in a helper called from inside a {@code synchronized} block of another
  *       method, or under a lock taken in a class that has no lock field, takes nothing either.
  *   <li>A {@code Phaser} phase is keyed by the root phaser and the phase number, for the last
@@ -367,11 +368,25 @@ public final class HappensBefore {
     private static void releaseVolatile(@Nullable Object owner, String field, long value,
                                         boolean known, @Nullable Object stored,
                                         boolean reference) {
+        releaseVolatile(owner, field, value, known, stored, reference, false);
+    }
+
+    /**
+     * The same, and when {@code guarded} the field is a lock's guarded hand-off ({@link
+     * #releaseGuarded}), whose releases are kept per object once they leave the field's window
+     * (#1753).
+     */
+    private static void releaseVolatile(@Nullable Object owner, String field, long value,
+                                        boolean known, @Nullable Object stored,
+                                        boolean reference, boolean guarded) {
         if (owner == null) {
             return;
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
+        if (guarded && !clock.guarded) {
+            clock.guarded = true;
+        }
         Release installed = clock.release(me.current, value, known, stored, reference);
         me.lastVolatileClock = installed == null ? null : clock;
         me.lastVolatileRelease = installed;
@@ -545,7 +560,7 @@ public final class HappensBefore {
         for (int i = 0; i < depth; i++) {
             Object lock = HeldLocks.heldFromTop(i);
             if (lock != null && !HeldLocks.sharedFromTop(i)) {
-                releaseVolatile(lock, field, value, true, stored, true);
+                releaseVolatile(lock, field, value, true, stored, true, true);
             }
         }
     }
@@ -583,7 +598,9 @@ public final class HappensBefore {
             }
             FieldClock clock = existingFieldClock(me, lock, field);
             if (clock != null) {
-                acquireStamp(me, clock.publishedBy(value, loaded, true));
+                Stamp published = clock.publishedBy(value, loaded, true);
+                // A busy pool stores more objects under the lock than the window keeps (#1753).
+                acquireStamp(me, published != null ? published : clock.agedPublishedBy(value, loaded));
             }
         }
     }
@@ -1251,6 +1268,9 @@ public final class HappensBefore {
         private static final AtomicReferenceFieldUpdater<FieldClock, Swappers> SWAPPERS =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Swappers.class, "swappers");
 
+        private static final AtomicReferenceFieldUpdater<FieldClock, AgedReleases> AGED =
+                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, AgedReleases.class, "aged");
+
         final SyncClock owner;
 
         final String field;
@@ -1263,6 +1283,18 @@ public final class HappensBefore {
 
         /** The threads swapping into the field right now; {@code null} until the first swap. */
         private volatile @Nullable Swappers swappers;
+
+        /**
+         * Whether a lock's guarded hand-off releases to this field ({@link
+         * HappensBefore#releaseGuarded}); set once, never cleared.
+         */
+        volatile boolean guarded;
+
+        /**
+         * For a guarded field, the last release of each object that has left the window, by the
+         * object; {@code null} until the first leaves (#1753).
+         */
+        private volatile @Nullable AgedReleases aged;
 
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
@@ -1286,7 +1318,10 @@ public final class HappensBefore {
                     return null;
                 }
                 if (LATEST.compareAndSet(this, seen, next)) {
-                    next.trim(kept());
+                    Release dropped = next.trim(kept());
+                    if (dropped != null && guarded) {
+                        age(dropped);
+                    }
                     return next;
                 }
             }
@@ -1355,6 +1390,38 @@ public final class HappensBefore {
             return null;
         }
 
+        /**
+         * Keeps {@code dropped}, a guarded release that just left the window, under the object it
+         * stored, so a take of that object under the lock still finds it (#1753). An object
+         * stored under a lock is the one a later take under it returns, however many other
+         * objects the lock saw in between, unlike a volatile read, which returns the latest value.
+         */
+        private void age(Release dropped) {
+            Object stored = dropped.reference ? dropped.get() : null;
+            if (stored == null) {
+                return;
+            }
+            AgedReleases table = aged;
+            if (table == null) {
+                AGED.compareAndSet(this, null, new AgedReleases());
+                table = aged;
+            }
+            if (table != null) {
+                table.put(stored, dropped);
+            }
+        }
+
+        /**
+         * {@return what the last release that stored {@code read}, as {@code value}, published
+         * once it left the window; {@code null} for none}
+         */
+        @Nullable Stamp agedPublishedBy(long value, Object read) {
+            AgedReleases table = aged;
+            Release release = table == null ? null : table.get(read, value);
+            return release != null && release.refersTo(read)
+                    ? release.stamp : null;
+        }
+
         /** {@return how many releases the field keeps: more once it has been swapped (#1328)} */
         private int kept() {
             return swappers == null ? Release.KEPT : Release.KEPT_SWAPPED;
@@ -1389,6 +1456,71 @@ public final class HappensBefore {
         @SuppressWarnings("ReferenceEquality") // identity is the point
         boolean belongsTo(Object object) {
             return owner.key.get() == object; // NOPMD CompareObjectsWithEquals - identity is the point
+        }
+    }
+
+    /**
+     * The releases of one guarded field that have left its window, by stored object, which is
+     * held weakly (#1753): for each object the last release per owner, since a pool may put one
+     * object into several containers under the same lock (HttpClient 4 puts an entry back into
+     * its route's list and then the pool's), and a take matches the container it reads.
+     * Bounded at {@value #MAX} objects and {@value #OWNERS} owners per object: past that a take
+     * may find nothing, as before.
+     */
+    private static final class AgedReleases {
+
+        /** The most objects one field keeps releases for. */
+        static final int MAX = 4096;
+
+        /** The most owners kept per object; the oldest goes first. */
+        static final int OWNERS = 4;
+
+        /** Keyed by {@link IdentityKey.Weak}, looked up with a strong key (#807). */
+        private final Map<Object, Release[]> byObject = new ConcurrentHashMap<>();
+
+        /** Where the keys arrive once their object is collected. */
+        private final ReferenceQueue<Object> gone = new ReferenceQueue<>();
+
+        void put(Object stored, Release release) {
+            for (Reference<?> key = gone.poll(); key != null; key = gone.poll()) {
+                byObject.remove(key);
+            }
+            Object key = IdentityKey.lookup(stored);
+            Release[] present = byObject.get(key);
+            // A put racing another for the same object may lose: a missed hand-off, never a
+            // wrong one.
+            if (present != null) {
+                byObject.replace(key, present, with(present, release));
+            } else if (byObject.size() < MAX) {
+                byObject.putIfAbsent(new IdentityKey.Weak(stored, gone), new Release[] {release});
+            }
+        }
+
+        /** {@return {@code present} with {@code release} first, replacing the same owner's} */
+        private static Release[] with(Release[] present, Release release) {
+            Release[] next = new Release[Math.min(present.length + 1, OWNERS)];
+            next[0] = release;
+            int n = 1;
+            for (Release kept : present) {
+                if (n < next.length && kept.value != release.value) {
+                    next[n] = kept;
+                    n++;
+                }
+            }
+            return n == next.length ? next : Arrays.copyOf(next, n);
+        }
+
+        /** {@return the kept release of {@code stored} as {@code value}, {@code null} for none} */
+        @Nullable Release get(Object stored, long value) {
+            Release[] releases = byObject.get(IdentityKey.lookup(stored));
+            if (releases != null) {
+                for (Release release : releases) {
+                    if (release.value == value) {
+                        return release;
+                    }
+                }
+            }
+            return null;
         }
     }
 
@@ -1495,15 +1627,23 @@ public final class HappensBefore {
             return new Release(merged, nextValue, nextKnown, nextStored, nextReference, this);
         }
 
-        /** Clears the link past the {@code kept}th release, counting this one as the first. */
-        void trim(int kept) {
+        /**
+         * Clears the link past the {@code kept}th release, counting this one as the first.
+         *
+         * @return the release the link led to, which the field no longer keeps; {@code null} when
+         *         nothing was cut
+         */
+        @Nullable Release trim(int kept) {
             Release last = this;
             for (int i = 1; i < kept && last != null; i++) {
                 last = last.previous;
             }
-            if (last != null) {
-                last.previous = null;
+            if (last == null) {
+                return null;
             }
+            Release dropped = last.previous;
+            last.previous = null;
+            return dropped;
         }
 
         /**

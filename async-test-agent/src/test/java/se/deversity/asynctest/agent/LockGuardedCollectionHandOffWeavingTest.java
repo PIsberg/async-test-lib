@@ -1,6 +1,8 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.BusyLockGuardedPoolBean;
 import com.example.agentfixture.LockGuardedCollectionPoolBean;
+import com.example.agentfixture.MonitorGuardedHelperPoolBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -105,6 +107,55 @@ class LockGuardedCollectionHandOffWeavingTest {
     @DisplayName("a HashMap used under a lock hands its object over: remove and put")
     void throughAMap() throws InterruptedException {
         assertOrdered(pool::useFromTheMap, pool::useFromTheMap);
+    }
+
+    @Test
+    @DisplayName("a pool of 16 in an array: an object put back 16 put-backs ago is still handed over")
+    void throughABusyArray() throws InterruptedException {
+        BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
+        assertOrdered(busy::useTheWholeArray, busy::useFromTheArray);
+    }
+
+    @Test
+    @DisplayName("a pool of 16 in a list: an object put back 16 put-backs ago is still handed over")
+    void throughABusyList() throws InterruptedException {
+        BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
+        assertOrdered(busy::useTheWholeList, busy::useFromTheList);
+    }
+
+    @Test
+    @DisplayName("a pool of 16 that also puts each object into a second list: the take still matches")
+    void throughABusyListKeptInTwoContainers() throws InterruptedException {
+        BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
+        assertOrdered(busy::useTheWholeListAndRecordIt, busy::useFromTheListAndRecordIt);
+    }
+
+    @Test
+    @DisplayName("from a pool of 16, an object taken under another lock keeps its finding")
+    void busyUnderAnotherLock() throws InterruptedException {
+        BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
+        assertReported(2, busy::useTheWholeList, busy::useTakenUnderAnotherLock);
+    }
+
+    @Test
+    @DisplayName("from a pool of 16, an object taken under no lock keeps its finding")
+    void busyUnderNoLock() throws InterruptedException {
+        BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
+        assertReported(2, busy::useTheWholeList, busy::useTakenWithoutTheLock);
+    }
+
+    @Test
+    @DisplayName("a helper of another class that takes the object under its caller's monitor is ordered")
+    void throughAHelperUnderTheCallersMonitor() throws InterruptedException {
+        MonitorGuardedHelperPoolBean helped = new MonitorGuardedHelperPoolBean();
+        assertOrdered(helped::use, helped::use);
+    }
+
+    @Test
+    @DisplayName("the same helper called under no monitor keeps its finding")
+    void throughAHelperUnderNoMonitor() throws InterruptedException {
+        MonitorGuardedHelperPoolBean helped = new MonitorGuardedHelperPoolBean();
+        assertReported(2, helped::use, helped::useWithoutTheMonitor);
     }
 
     @Test

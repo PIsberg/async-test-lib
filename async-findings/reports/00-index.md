@@ -529,6 +529,10 @@ New library: Eclipse JGit 7.8.1. **High, not reported upstream**: on a reftable 
 
 New library: QuestDB 10.2.0, in-process. Held: 8 concurrent writers beside schema changes, dedup upserts, counter updates, two-row transactions, materialized views and HTTP line protocol ingestion lost, duplicated or mis-aggregated nothing that was acknowledged. A `@AsyncTest` run was clean; an earlier hang came from the probe leaking connections up to the server's limit of 64. No new async-test-lib defect. See [75](75-questdb.md).
 
-## Leftover pool and cache findings, first pass (2026-12-04, local build with the fixes for #1752, #1753 and #1754)
+## Iteration 76 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
-Reruns the 8 probes #1755 named. HikariCP's `PoolEntry.connection` and FreeMarker's three field findings are now silent. Mustache's `GuardedBinding.prevWrappers` is a real race that fixes itself. **Velocity's `DuckType` caches are plain `HashMap`s written by every rendering thread with no lock, a real race still in Velocity 2.5.** Thymeleaf's attribute list is a false alarm whose cause was narrowed but not found (#1817). Pebble, Camel, Thymeleaf's cached-value fields and EventBus are not looked at yet. See [76](76-leftover-pool-findings.md).
+New library: Delta Kernel 4.4.1, tables on a local filesystem, run on Linux (WSL2). **High, not reported upstream**, on storage Delta documents as possibly unsupported for concurrent writes: 8 writers left the table unreadable in 12 of 12 cases, and commits reported successful were gone. The guard in `HDFSLogStore` never engages for `file:` paths, on 4.4.1 or on `master` after upstream's lock fix; adding one condition held. No new async-test-lib defect. See [76](76-delta-kernel.md).
+
+## Iteration 77 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Moquette 0.18.2, embedded MQTT broker. **High, no upstream report found**: two ways to lose QoS 1 and 2 messages the publisher was told had arrived. A fixed 32-message session queue, new in 0.18.1, discards the rest (1000 published to an away subscriber, 32 delivered; 0.17 delivered 1000). On both versions, publishes after a reconnect reuse the packet ids of unacknowledged ones and replace them (8 unacked then 8 new: 0 redelivered), confirmed by a patch. No new async-test-lib defect. See [77](77-moquette.md).

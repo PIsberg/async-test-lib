@@ -90,6 +90,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read and written under one `java.util.concurrent` lock now hands its object over, as it already did
   under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking
   the object under another lock or no lock, or using it after giving it back, is still reported.
+- **A helper that runs inside its caller's `synchronized` block no longer reads as raced (#1754).**
+  With `fields=true`, the agent only watched object hand-offs in methods that visibly lock. A
+  helper in another class that takes or returns a pooled object inside its caller's `synchronized`
+  block has no visible lock, so `AtomicityValidator` reported correct code. Every plain reference
+  field load now gets the hand-off call. It returns at once under no lock; on a BCrypt hash, a loop of
+  such loads, it cost about 5%. Array elements are still watched only where a lock is visible.
+- **A busy pool under one lock no longer reads as raced (#1753).** A lock remembered only its last
+  four put-backs, so in a pool of more than four objects, an object taken again after other
+  put-backs had no hand-off to find, and `AtomicityValidator` reported correct code. An object now
+  keeps its own put-back once it leaves that window. Seen on Apache HttpClient 4.5.14's connection
+  pool, which is now silent.
 - **A pool kept in a plain list or map under one lock no longer reads as raced (#1752).** With the agent,
   an object put into an `ArrayList`, `LinkedList` or `HashMap` under a lock and taken out under the
   same lock now counts as handed over, as #1723 did for fields and arrays. The agent now also sees
