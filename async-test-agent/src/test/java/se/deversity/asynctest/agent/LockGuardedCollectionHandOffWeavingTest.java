@@ -2,6 +2,7 @@ package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.BusyLockGuardedPoolBean;
 import com.example.agentfixture.LockGuardedCollectionPoolBean;
+import com.example.agentfixture.MonitorGuardedHelperPoolBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -141,6 +142,20 @@ class LockGuardedCollectionHandOffWeavingTest {
     void busyUnderNoLock() throws InterruptedException {
         BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();
         assertReported(2, busy::useTheWholeList, busy::useTakenWithoutTheLock);
+    }
+
+    @Test
+    @DisplayName("a helper of another class that takes the object under its caller's monitor is ordered")
+    void throughAHelperUnderTheCallersMonitor() throws InterruptedException {
+        MonitorGuardedHelperPoolBean helped = new MonitorGuardedHelperPoolBean();
+        assertOrdered(helped::use, helped::use);
+    }
+
+    @Test
+    @DisplayName("the same helper called under no monitor keeps its finding")
+    void throughAHelperUnderNoMonitor() throws InterruptedException {
+        MonitorGuardedHelperPoolBean helped = new MonitorGuardedHelperPoolBean();
+        assertReported(2, helped::use, helped::useWithoutTheMonitor);
     }
 
     @Test

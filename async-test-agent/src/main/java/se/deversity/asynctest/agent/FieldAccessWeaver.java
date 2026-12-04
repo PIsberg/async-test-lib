@@ -796,9 +796,10 @@ final class FieldAccessWeaver {
         private final boolean classConstantsUsable;
 
         /**
-         * Whether a {@code MONITORENTER} has been visited in this method, so a plain reference
-         * load from here on may be made under a monitor and gets the guarded-load call (#1247), and
-         * a reference array element store or load the guarded-element calls (#1596).
+         * Whether a {@code MONITORENTER} has been visited in this method, so a reference array
+         * element store or load from here on may be made under a monitor and gets the
+         * guarded-element calls (#1596). A plain reference field load gets the guarded-load call
+         * everywhere (#1754).
          * Instruction order, not control flow: a load a loop branches back to from inside a block
          * is missed, which loses an edge and never adds one.
          */
@@ -1126,7 +1127,7 @@ final class FieldAccessWeaver {
             super.visitLdcInsn(value);
         }
 
-        /** {@return whether a lock may be held here, so a reference load or store may hand an object over} */
+        /** {@return whether a lock may be held here, so an array element may hand an object over} */
         private boolean mayBeGuarded() {
             return methodSynchronized || monitorEnteredInThisMethod || lockMayBeHeld;
         }
@@ -1967,9 +1968,10 @@ final class FieldAccessWeaver {
                 if (isWrite && !isStatic) {
                     restoreReceiverBelowValue(descriptor);
                 }
-                // A plain reference load where a monitor may be held: the acquire half of a guarded
-                // hand-off (#1247). Only where mayBeGuarded() says so: other code pays nothing.
-                guardedLoad = !isVolatile && !isWrite && isReference(descriptor) && mayBeGuarded();
+                // A plain reference load: the acquire half of a guarded hand-off (#1247). In every
+                // method, not only where a lock shows, since a helper of another class may run
+                // under its caller's monitor (#1754); under no lock the call returns at once.
+                guardedLoad = !isVolatile && !isWrite && isReference(descriptor);
                 if (isVolatile && isWrite) {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {
