@@ -606,6 +606,75 @@ public final class HappensBefore {
     }
 
     /**
+     * Tags the release of a use (#1814) so that only a take matches it, never a plain load: the
+     * low half is non-zero, so a tagged value cannot equal the plain value of the same object.
+     */
+    private static final long USE_TAG = 0x2B99_2DDFL << 32 | 0x5EED_1814L;
+
+    /**
+     * Remembers that the calling thread loaded {@code loaded} from {@code owner}'s {@code field}
+     * under each exclusive lock it holds (#1814). When it lets go of that lock, what it did while
+     * holding it is published to a later take of the same object out of the same field under the
+     * same lock ({@link #takeGuarded}). Netty's listener list is changed in place this way, under
+     * the promise's monitor, and then taken out of its field to be read after the lock.
+     *
+     * <p>Call it right after the load. A load under no lock, or of {@code null}, keeps nothing.
+     *
+     * @param owner  the object the field belongs to, the declaring class for a static field;
+     *               {@code null} is ignored
+     * @param field  the field's name, qualified as the agent names it
+     * @param loaded the object the load returned
+     * @since 1.16.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void noteGuardedUse(@Nullable Object owner, String field, @Nullable Object loaded) {
+        if (owner != null && loaded != null) {
+            HeldLocks.noteUse(owner, field, loaded);
+        }
+    }
+
+    /**
+     * A store into {@code owner}'s {@code field} under a lock, made by a thread that loaded another
+     * object from that field under the same lock: a take of that object (#1814). The thread
+     * receives what every thread that used the object under the lock published when it let go.
+     *
+     * <p>This is an edge in every schedule, as {@link #releaseGuarded} is: a thread can use the
+     * object only while it is in the field, and the take removes it, so every such use came
+     * first. A thread that only reads the object and leaves it in the field takes nothing, since
+     * a later use may still follow it.
+     *
+     * <p>Call it before the store, from the hook that sees the stored value.
+     *
+     * @param owner  the object the field belongs to, the declaring class for a static field;
+     *               {@code null} is ignored
+     * @param field  the field's name, qualified as the agent names it
+     * @param stored the value stored, {@code null} included
+     * @since 1.16.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void takeGuarded(@Nullable Object owner, String field, @Nullable Object stored) {
+        if (owner != null) {
+            HeldLocks.take(owner, field, stored);
+        }
+    }
+
+    /** Publishes a use as {@code lock} is let go; see {@link #noteGuardedUse}. */
+    static void releaseUse(Object lock, Object owner, String field, Object used) {
+        releaseVolatile(lock, field, guardedValue(owner, used) ^ USE_TAG, true, used, true, true);
+    }
+
+    /** Receives every use of {@code used} published under {@code lock}; see {@link #takeGuarded}. */
+    static void acquireUse(Object lock, Object owner, String field, Object used) {
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = existingFieldClock(me, lock, field);
+        if (clock != null) {
+            long value = guardedValue(owner, used) ^ USE_TAG;
+            Stamp published = clock.publishedBy(value, used, true);
+            acquireStamp(me, published != null ? published : clock.agedPublishedBy(value, used));
+        }
+    }
+
+    /**
      * {@return whether the calling thread holds any lock the library knows of} A guarded hand-off
      * (#1247, #1752) needs one, so a caller can skip wrapping an iterator when it holds none.
      *

@@ -517,6 +517,11 @@ public final class TelemetryRegistry {
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, storedIdentity);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+        if (isWrite && !volatileField) {
+            // A store over an object this thread loaded from the field under a lock it still
+            // holds takes that object: every use of it under the lock came first (#1814).
+            HappensBefore.takeGuarded(receiver, qualifiedName, stored);
+        }
         if (isWrite && !volatileField && stored != null) {
             // A reference stored under a lock is released to a load of it under the same lock
             // (#1247); after the access is published, so the store itself is part of what the
@@ -542,7 +547,10 @@ public final class TelemetryRegistry {
      * @since 1.15.0
      */
     public static void guardedLoad(@Nullable Object owner, @Nullable Object value, String field) {
-        HappensBefore.acquireGuarded(staticOwner(owner, field), field, value);
+        Object fieldOwner = staticOwner(owner, field);
+        HappensBefore.acquireGuarded(fieldOwner, field, value);
+        // Kept until the lock is let go, for a take of the same object (#1814).
+        HappensBefore.noteGuardedUse(fieldOwner, field, value);
     }
 
     /**

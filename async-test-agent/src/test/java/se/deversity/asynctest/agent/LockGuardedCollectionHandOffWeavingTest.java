@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.BusyLockGuardedPoolBean;
+import com.example.agentfixture.ListenerPromiseBean;
 import com.example.agentfixture.LockGuardedCollectionPoolBean;
 import com.example.agentfixture.MonitorGuardedHelperPoolBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
@@ -174,6 +175,50 @@ class LockGuardedCollectionHandOffWeavingTest {
     @DisplayName("an object used after it was given back keeps its finding")
     void usedAfterItWasGivenBack() throws InterruptedException {
         assertReported(3, pool::useAfterGivingItBack, pool::useFromTheList);
+    }
+
+    /**
+     * Adds three listeners on one worker, then notifies on another, and returns the findings about
+     * the listener list (#1814).
+     */
+    private static List<String> listenerFindings(boolean addAfterTheLock, boolean take)
+            throws InterruptedException {
+        ListenerPromiseBean promise = new ListenerPromiseBean();
+        int[] notified = new int[1];
+        List<String> findings = findings(() -> {
+            for (int i = 0; i < 3; i++) {
+                Object listener = "listener-" + i;
+                if (addAfterTheLock) {
+                    promise.addAfterTheLock(listener);
+                } else {
+                    promise.addListener(listener);
+                }
+            }
+        }, () -> notified[0] = take ? promise.notifyListeners() : promise.notifyWithoutTaking());
+        assertEquals(3, notified[0], "the notifier saw every listener, or nothing was measured");
+        return findings.stream().filter(f -> f.contains("Listeners.")).toList();
+    }
+
+    @Test
+    @DisplayName("a list changed under a monitor, then taken out of its field under it, is ordered (Netty)")
+    void listenersTakenUnderTheMonitor() throws InterruptedException {
+        List<String> findings = listenerFindings(false, true);
+        assertTrue(findings.isEmpty(), "every add found the list in the field before the take emptied it: "
+                + findings);
+    }
+
+    @Test
+    @DisplayName("a list read while it is still in its field keeps its finding")
+    void listenersReadWithoutTakingThem() throws InterruptedException {
+        assertFalse(listenerFindings(false, false).isEmpty(),
+                "a later add can still find the list and change it while it is read");
+    }
+
+    @Test
+    @DisplayName("a list added to after the monitor was let go keeps its finding")
+    void listenersAddedToAfterTheMonitor() throws InterruptedException {
+        assertFalse(listenerFindings(true, true).isEmpty(),
+                "the adds after the monitor are not ordered before the take");
     }
 
     /** Runs the writer to completion, then the reader, on two workers the model does not order. */

@@ -46,3 +46,12 @@ The detector groups accesses by the `DefaultFutureListeners` receiver. It sees t
 - In Netty: none. The invariants held, and the source shows the detached list is not shared.
 - In async-test-lib: a hand-off through another object's monitor should count as an ownership transfer, so that accesses to the detached object after the transfer are not grouped with the earlier accesses. This is a proposal and was not tested. The detector's own message names two existing mechanisms for hand-offs, `AsyncTestContext.ownershipTaken(...)` and `HappensBefore.release(...)` with `acquire(...)`. Declaring the detach that way in the probe might silence the finding. I did not try it.
 - Gate for any detector change: invariant 10. A buggy subject that shares a list across threads without a detach must still report, and this Netty shape must go silent.
+
+## Update, 2026-12-04: fixed in async-test-lib (#1814)
+
+The false positive is confirmed and fixed. The library now remembers which object a thread loaded from a field while holding a lock, and publishes what the thread did when it lets go of the lock. When another thread takes that object out of the field under the same lock, it is ordered after all of it. On the fix branch this probe no longer reports `DefaultFutureListeners` (2 of 2 runs).
+
+The gate from the "Fix" section holds. A reduced copy of this shape (`ListenerPromiseBean` in the agent's tests) is silent. Two broken twins are still reported:
+
+- one reads the list but leaves it in the field;
+- one adds to the list after letting go of the lock.

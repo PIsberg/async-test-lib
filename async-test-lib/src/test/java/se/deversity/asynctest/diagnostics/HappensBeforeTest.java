@@ -578,6 +578,62 @@ class HappensBeforeTest {
         return ordered(writer, reader);
     }
 
+    /**
+     * #1814, Netty's listener list: one thread loads {@code list} from the promise's field under
+     * {@code lock} and writes to it, before or after letting go of the lock. Then another thread
+     * loads the same list under the same lock and, when {@code take}, stores {@code null} over it.
+     * {@return whether the first thread's write is ordered before the second thread's access after
+     * that}
+     */
+    private static boolean usedThenTaken(boolean writeUnderTheLock, boolean take)
+            throws InterruptedException {
+        Object promise = new Object();
+        Object lock = new Object();
+        Object list = new Object();
+        String field = "com.example.Promise.listeners";
+        Recorded adder = writeUnderTheLock
+                ? onNewThread(() -> {
+                    HeldLocks.acquired(lock);
+                    HappensBefore.noteGuardedUse(promise, field, list);
+                }, true, () -> HeldLocks.released(lock))
+                : onNewThread(() -> {
+                    HeldLocks.acquired(lock);
+                    HappensBefore.noteGuardedUse(promise, field, list);
+                    HeldLocks.released(lock);
+                }, true, () -> { });
+        Recorded notifier = onNewThread(() -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(promise, field, list);
+            HappensBefore.noteGuardedUse(promise, field, list);
+            if (take) {
+                HappensBefore.takeGuarded(promise, field, null);
+            }
+            HeldLocks.released(lock);
+        }, false, () -> { });
+        return ordered(adder, notifier);
+    }
+
+    @Test
+    @DisplayName("a take out of a field orders every use of the object under the same lock (#1814)")
+    void aTakeOrdersEveryUseUnderTheLock() throws InterruptedException {
+        assertTrue(usedThenTaken(true, true),
+                "the adder found the list in the field, and the take emptied it, so the add came first");
+    }
+
+    @Test
+    @DisplayName("a load that leaves the object in its field orders nothing (#1814)")
+    void aLoadWithoutATakeOrdersNothing() throws InterruptedException {
+        assertFalse(usedThenTaken(true, false),
+                "the list is still in the field, so another add may follow this load");
+    }
+
+    @Test
+    @DisplayName("a write after the lock was let go is not published by the lock (#1814)")
+    void aWriteAfterTheLockIsNotPublished() throws InterruptedException {
+        assertFalse(usedThenTaken(false, true),
+                "the write came after the adder let go, so the take says nothing about it");
+    }
+
     @Test
     @DisplayName("an object stored and loaded under one lock orders the store before the load (#1247)")
     void aGuardedHandOffOrders() throws InterruptedException {
