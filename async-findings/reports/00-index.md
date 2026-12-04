@@ -560,3 +560,7 @@ New library: Apache RocketMQ 5.5.1, one name server and broker. **Critical, no u
 ## Iteration 82 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Paimon 2.1.1, filesystem catalog. **Critical**: a batch `commit()` that throws "File deletion conflicts detected" has already published its rows, so running the job again doubles them (a table that should sum to 800 read 960 to 2,580 over 15 runs; 70 for 60 single threaded with default options). Cause confirmed by patch. Upstream reported the same two-snapshot shape for one Spark path the same day (apache/paimon#11693); the separate-jobs case and the doubled rows were not found. New async-test-lib defect [#1833](https://github.com/PIsberg/async-test-lib/issues/1833) (P1): the agent breaks classes loaded by a loader that cannot see the library, even with no options. See [82](82-paimon.md)
+
+## Iteration 83 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Hudi 1.2.1, Java write client. **Critical**: with several writers, each in its own partition, `commit()` throws after the data is committed (two writers racing on the same pending clean), so rerunning an `insert` duplicates its rows (630 rows for 328 keys under `@AsyncTest`; 272 to 280 for 244 in plain runs with default options). Cause confirmed by patch. Upstream closed this race as fixed (apache/hudi#16187); it still reproduces. No new async-test-lib defect. See [83](83-hudi.md)

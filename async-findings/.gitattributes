@@ -7,3 +7,6 @@ probes/rocketmq/run-test-wsl.sh text eol=lf
 probes/rocketmq/patch/build.sh text eol=lf
 probes/paimon/patch/run.sh text eol=lf
 probes/paimon/isolated/run.sh text eol=lf
+probes/hudi/run-wsl.sh text eol=lf
+probes/hudi/run-test-wsl.sh text eol=lf
+probes/hudi/patch/run.sh text eol=lf
