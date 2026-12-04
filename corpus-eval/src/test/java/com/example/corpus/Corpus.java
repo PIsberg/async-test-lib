@@ -5826,8 +5826,9 @@ final class Corpus {
                             + "with nothing making the two one step",
                     IssueSeverity.HIGH),
 
-            // --- A pool that hands out holders (#747): the first pair is a known gap, the second
-            //     the declaration that closes it for a user today.
+            // --- A pool that hands out holders (#747): the first pair is undeclared, the second
+            //     declares the checkout. The undeclared row was a known gap until #1752 made a
+            //     take and a put-back under the same lock a hand-off.
 
             new RecordingSubject("idiom_digestHolderPool_checkedOutUnderALock", JDK,
                     "java.security.MessageDigest",
@@ -7426,9 +7427,9 @@ final class Corpus {
             Map.entry("idiom_sharedRandom_splittableDrawnByEveryThread",
                     "the twin of the row above, on the SplittableRandom recording API"),
             Map.entry("idiom_digestHolderPool_checkoutDeclared",
-                    "the woven take names the holder, not the digest the detector tracks, and a "
-                            + "monitor is no edge (#747), so the taker declares the checkout with "
-                            + "AsyncTestContext.ownershipTaken, as the API documents for this shape"),
+                    "the taker declares the checkout with AsyncTestContext.ownershipTaken, as the "
+                            + "API documents for this shape (#747); the only way to silence the "
+                            + "pool before #1752, and it must stay silent now the undeclared row is"),
             Map.entry("idiom_digestHolderPool_declaredButPeeked",
                     "the twin of the row above, making the same declaration"),
             Map.entry("idiom_checkThenAct_everyCallerPutsTheRoundsOneInstance",
@@ -7446,13 +7447,7 @@ final class Corpus {
      * directions: the row must still draw the finding, and the day a fix makes it silent the run
      * fails until the entry is deleted, so a closed gap cannot stay listed as open.
      */
-    private static final Map<String, String> IDIOM_KNOWN_GAPS = Map.of(
-            "idiom_digestHolderPool_checkedOutUnderALock",
-            "the woven take names the holder while the detector tracks the digest inside it, "
-                    + "and a monitor is no edge in HappensBefore, so nothing hands the digest "
-                    + "over (#747); idiom_digestHolderPool_checkoutDeclared is the declaration "
-                    + "that silences it today"
-    );
+    private static final Map<String, String> IDIOM_KNOWN_GAPS = Map.of();
 
     private static final Map<String, Subject> BY_METHOD = SUBJECTS.stream()
             .collect(Collectors.toUnmodifiableMap(Subject::testMethod, Function.identity()));

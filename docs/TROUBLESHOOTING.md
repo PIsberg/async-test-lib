@@ -45,6 +45,9 @@ which way it ran out (#1386):
 * `... rounds completed; every worker still in the body was blocked or waiting with no timeout.`:
   the round would not have finished with more budget, whatever was left of it. A lock or monitor
   cycle, or a wait nothing will signal, is the usual cause (#1393).
+* `About 12,345,678 field accesses were tracked during this run`, added to any of them: the agent's
+  `fields=true` slows each field access down, so the test may be slow and not stuck. Name fewer
+  packages in `includes=`, do less work per body, or raise `timeoutMs` (#1729).
 
 * **Solution 1**: Scale timeouts for test runs in CI/CD using JUnit configuration properties or the `timeoutMs` attribute:
   ```java
@@ -69,11 +72,28 @@ worker's last accesses.
 * If the code just unwinds slowly, raise `-Dasync-test.quiesce.grace.ms`.
 * If it never unwinds, the stack in the WARN is where it is stuck.
 
-Such a worker cannot affect later tests. Every run gets its own worker threads, so no thread serves
+Such a worker's results cannot leak into later tests. Every run gets its own worker threads, so no thread serves
 two runs, and a worker's context is per thread: when it finally unwinds, its detector writes go to
 its own finished run and its `uninstall()` clears only its own thread (#1145,
 `ConcurrencyRunnerTest.orphanedWorker_cannotReachTheNextRunsContext`). Platform workers are daemon
 threads, so a stuck one does not keep the JVM alive either.
+
+It can still slow later tests down or block them: see the next symptom.
+
+### Symptom: `runner.carriers.held`, or a timeout that names an earlier test
+
+Virtual threads run on a few real threads, the carriers (one per core by default). A virtual thread
+in a spin loop, such as `while (!done) Thread.onSpinWait();`, never gives its carrier back, and an
+interrupt does not stop it. If as many spin as there are carriers, no other virtual thread runs for
+the rest of the JVM (#1786).
+
+* `runner.carriers.held test=... heldBy=...` (WARN): no virtual thread could start within 500 ms, so
+  this run uses platform threads. A run of more than 256 threads stays on virtual threads.
+* `N virtual thread(s) left by an earlier test (X) are still running` in a timeout message: test X may
+  be the cause. Look at it first.
+
+Fix the test named there: let its loop park (`LockSupport.parkNanos`) or end on an interrupt, or set
+`useVirtualThreads = false` on it.
 
 ---
 

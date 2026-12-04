@@ -552,6 +552,13 @@ final class CorpusGates {
 
     static void everyCorpusBackedVerdictResolvesToItsPair(String content,
                                                          java.util.function.Function<String, RecordingSubject> resolver) {
+        everyCorpusBackedVerdictResolvesToItsPair(content, resolver, Corpus.idiomKnownGaps());
+    }
+
+    /** The same, against {@code knownGaps} instead of the corpus's own list, so a test can name one. */
+    static void everyCorpusBackedVerdictResolvesToItsPair(String content,
+                                                         java.util.function.Function<String, RecordingSubject> resolver,
+                                                         Map<String, String> knownGaps) {
         List<String> broken = new ArrayList<>();
         int lines = 0;
         for (String raw : content.split("\n")) {
@@ -581,9 +588,9 @@ final class CorpusGates {
             String fire = ids[0].strip();
             String silent = ids[1].strip();
             broken.addAll(problemsWith(detector, fire,
-                    RecordingSubject.Expectation.MUST_FIRE, resolver));
+                    RecordingSubject.Expectation.MUST_FIRE, resolver, knownGaps));
             broken.addAll(problemsWith(detector, silent,
-                    RecordingSubject.Expectation.MUST_STAY_SILENT, resolver));
+                    RecordingSubject.Expectation.MUST_STAY_SILENT, resolver, knownGaps));
             // Each lane's bodies and feed differ from the others', so halves drawn from two lanes
             // differ in more than the defect (#842). An id no lane declares is reported above.
             CorpusLane fireLane = Corpus.laneOf(fire);
@@ -607,7 +614,8 @@ final class CorpusGates {
     private static List<String> problemsWith(DetectorType detector,
                                              String id,
                                              RecordingSubject.Expectation expected,
-                                             java.util.function.Function<String, RecordingSubject> resolver) {
+                                             java.util.function.Function<String, RecordingSubject> resolver,
+                                             Map<String, String> knownGaps) {
         RecordingSubject subject = resolver.apply(id);
         if (subject == null) {
             return List.of(detector + " names " + id + ", which is not a recording subject");
@@ -624,7 +632,7 @@ final class CorpusGates {
             // Two kinds of correct row are not held to silence by their lane, so neither is the
             // silent half of a pair: a known gap still draws its detector's finding, and a row
             // that pins a severity expects its detector's note.
-            if (Corpus.idiomKnownGaps().containsKey(id)) {
+            if (knownGaps.containsKey(id)) {
                 problems.add(id + " is a known gap: " + detector + " still reports on it");
             }
             if (subject.expectedSeverity() != null) {

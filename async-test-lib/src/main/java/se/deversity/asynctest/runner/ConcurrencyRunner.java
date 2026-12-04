@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BrokenBarrierException;
@@ -204,6 +205,9 @@ public class ConcurrencyRunner {
     /** Default for {@link #resolveQuiesceGraceMillis()}. */
     private static final long DEFAULT_QUIESCE_GRACE_MS = 2_000L;
 
+    /** The widest run moved to platform threads while the carriers are held (#1786). */
+    private static final int MAX_PLATFORM_FALLBACK = 256;
+
     /** Name prefix for worker threads — see the executor construction in {@link #execute}. */
     private static final String WORKER_THREAD_PREFIX = "async-test-worker-";
 
@@ -257,7 +261,9 @@ public class ConcurrencyRunner {
         // A controlled schedule runs one worker at a time, so virtual workers buy it nothing, and
         // on JDK 21 a virtual worker the schedule parks inside synchronized pins its carrier: with
         // enough of them the worker granted the next turn has no carrier left to run on.
-        final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule;
+        final long accessesBefore = TelemetryRegistry.trackedAccesses();
+        final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule
+                && carriersAreFree(invocationContext.getExecutable(), actualThreads);
 
         @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking
                 ? newBenchmarkRecorder(invocationContext, config, actualThreads)
@@ -441,7 +447,7 @@ public class ConcurrencyRunner {
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
-                            config.detectDeadlocks, progress);
+                            config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore));
                 }
 
                 // Seed for this round — fixed from annotation, or freshly drawn.
@@ -539,7 +545,7 @@ public class ConcurrencyRunner {
             quiesceWorkers(executor, testMethod);
             if (isTimeoutLike(e)) {
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
-                        progressAfter(e, progress));
+                        progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
             }
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
@@ -564,6 +570,7 @@ public class ConcurrencyRunner {
             BodyThreadFailures.uninstall();
             overlap.exit();
             shutDownWorkers(executor);
+            AbandonedWorkers.remember(rounds.stillInBody(), displayNameOf(testMethod));
             // After the executor is down, so no producer is left to publish behind the flush.
             if (telemetryBridge != null) {
                 detachTelemetry(telemetryBridge, testMethod.getName());
@@ -605,6 +612,40 @@ public class ConcurrencyRunner {
                 .valueOf(config.virtualThreadStressMode).threadCount;
         }
         return config.threads;
+    }
+
+    /**
+     * {@return whether a virtual worker can run at all} An earlier run whose body spins keeps the
+     * carriers for the life of the JVM, and this run would time out with nothing wrong in it, so
+     * it uses platform threads instead and says why (#1786). Not for a run too wide for that.
+     */
+    private static boolean carriersAreFree(Method testMethod, int actualThreads) throws InterruptedException {
+        Set<String> holders = actualThreads <= MAX_PLATFORM_FALLBACK
+                ? AbandonedWorkers.testsHoldingTheCarriers() : Set.of();
+        if (holders.isEmpty()) {
+            return true;
+        }
+        log.warn("runner.carriers.held test={} heldBy={} hint=\"no virtual thread can start because threads "
+                + "of that earlier test are still running, so this run uses platform threads; make that "
+                + "test's spin loop end or park, or set useVirtualThreads = false on it\"",
+            testMethod.getName(), String.join(",", holders));
+        return false;
+    }
+
+    /** How many tracked field accesses make a timed-out run one that may only have been slow. */
+    private static final long MANY_ACCESSES = 5_000_000;
+
+    /**
+     * {@return what a timeout of this run says about workers earlier runs left behind, and about
+     * the field accesses the agent tracked meanwhile (#1729), or ""}
+     */
+    private static String timeoutNotes(boolean virtualWorkers, long accessesBefore) {
+        String workers = virtualWorkers ? AbandonedWorkers.timeoutNote() : "";
+        long accesses = TelemetryRegistry.trackedAccesses() - accessesBefore;
+        return accesses < MANY_ACCESSES ? workers : workers + String.format(Locale.ROOT,
+                " About %,d field accesses were tracked during this run, and tracking slows each one down:"
+                        + " the test may be slow rather than stuck. Give the agent a narrower includes=, do less"
+                        + " work per body, or raise timeoutMs.", accesses);
     }
 
     /**
@@ -1087,6 +1128,8 @@ public class ConcurrencyRunner {
         private final AsyncTestContext phase2Context;
         private final boolean useVirtualThreads;
         private final @Nullable Set<Long> workerThreadIds;
+        /** The last round's {@link Round#inBody}; only the runner's thread reads or replaces it. */
+        private Set<Thread> inBody = Set.of();
 
         RoundRunner(ReflectiveInvocationContext<Method> context, Method method, int threads,
                     ExecutorService executor, Phase1DetectorSet phase1, AsyncTestContext phase2Context,
@@ -1116,6 +1159,7 @@ public class ConcurrencyRunner {
                     : createBarrier(threads, roundTimeoutMs, useVirtualThreads);
             Round round = new Round(barrier, threads,
                     roundTimeoutMs, schedule, context.getTarget().orElse(null), context.getArguments().toArray());
+            inBody = round.inBody;
             // Futures are retained (not ignored) so a round timeout can cancel(true) any worker
             // still stuck, instead of leaving it to linger until execute()'s outer
             // executor.shutdownNow(). Worker completion itself is tracked by the round's latch;
@@ -1127,6 +1171,11 @@ public class ConcurrencyRunner {
                 workers.add(executor.submit(() -> runWorker(workerSlot, round)));
             }
             awaitWorkers(round, workers);
+        }
+
+        /** {@return the workers of the last round that have not left the body}; empty after a round that finished */
+        Set<Thread> stillInBody() {
+            return inBody;
         }
 
         /**

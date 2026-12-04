@@ -23,6 +23,48 @@ public class SimpleDateFormatDetectorTest {
         }
     }
 
+    // #1727: without a location nobody can tell which object a finding is about.
+    @Test
+    void aFindingSaysWhereTheObjectWasUsed() {
+        SimpleDateFormatDetector detector = new SimpleDateFormatDetector();
+        SimpleDateFormat shared = new SimpleDateFormat("yyyy");
+        onAnotherThread(() -> useFromOnePlace(detector, shared));
+        onAnotherThread(() -> useFromOnePlace(detector, shared));
+        onAnotherThread(() -> useFromAnotherPlace(detector, shared));
+
+        var report = detector.analyze();
+        assertTrue(report.toString().contains("accessed at: format SimpleDateFormatDetectorTest.useFromOnePlace(SimpleDateFormatDetectorTest.java:"),
+                "was:\n" + report);
+        assertTrue(report.toString().contains("; parse SimpleDateFormatDetectorTest.useFromAnotherPlace(SimpleDateFormatDetectorTest.java:"),
+                "the other thread's use is the other half of the race; was:\n" + report);
+        assertEquals(java.util.List.of("useFromOnePlace", "useFromAnotherPlace"),
+                report.structuredViolations.get(0).sites().stream().map(SiteCapture.Site::methodName).toList());
+        assertFalse(report.grades().get(0).summary().contains("accessed at"),
+                "the finding's own line must not change, or recorded baselines stop matching");
+    }
+
+    @Test
+    void aGuardedObjectCapturesNoLocation() {
+        SimpleDateFormatDetector detector = new SimpleDateFormatDetector();
+        SimpleDateFormat guarded = new SimpleDateFormat("yyyy");
+        for (int i = 0; i < 3; i++) {
+            onAnotherThread(() -> {
+                synchronized (guarded) {
+                    useFromOnePlace(detector, guarded);
+                }
+            });
+        }
+        assertFalse(detector.analyze().toString().contains("accessed at"), "nothing to locate");
+    }
+
+    private static void useFromOnePlace(SimpleDateFormatDetector detector, SimpleDateFormat shared) {
+        detector.recordFormat(shared, "shared");
+    }
+
+    private static void useFromAnotherPlace(SimpleDateFormatDetector detector, SimpleDateFormat shared) {
+        detector.recordParse(shared, "shared");
+    }
+
     @Test
     void aParseErrorOnOneThreadIsNotPotentialDataCorruption() {
         SimpleDateFormatDetector detector = new SimpleDateFormatDetector();

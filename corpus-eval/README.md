@@ -41,6 +41,11 @@ reports any class it never consulted, so the underlying gap is closed - but a la
 takes the file order out of the measurement entirely, and that is worth keeping for a number
 other people are asked to trust.
 
+Every fork runs with `-Djdk.virtualThreadScheduler.parallelism=${corpus.carriers}` (16). Rows run
+on virtual threads by default and several spin until a peer publishes, so a fork needs more carriers
+than a row has threads; with one carrier per core, one starved row on a four-core runner timed out
+and its abandoned spinners starved the 85 rows after it. `CorpusCarriersTest` holds the setting.
+
 ## Exposure, and why the reports lead with it
 
 A finding count with no denominator cannot be read. The two unmodified lanes record nothing by

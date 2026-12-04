@@ -26,9 +26,12 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>A future the test registers by name is reported whenever it stays pending. A future the agent saw
  * being built is reported only when something waits for it: a woven {@code get} met it
- * pending, a thread waits in it at the end, or a step is chained to it. One that nothing waits for
- * cannot leave anyone stuck. Code that builds a future before {@code putIfAbsent} and drops it when it
- * loses leaves many of those (#1735).
+ * pending, a thread waits in it at the end, or a step is chained to it, or the method that built it
+ * returned it to its caller (#1741). One that nothing waits for and that was never handed out cannot
+ * leave anyone stuck. Code that builds a future before {@code putIfAbsent} and drops it when it loses
+ * leaves many of those (#1735), and a loser stays silent even when a helper built and returned it. A
+ * getter returning a future another method built does not count: a request's reply future is pending
+ * until the reply comes.
  *
  * <p><strong>Usage:</strong>
  * <pre>{@code
@@ -80,6 +83,12 @@ public class CompletableFutureCompletionLeakDetector {
         /** Whether the test registered it, or a woven wait met it pending; either way it counts. */
         volatile boolean wanted;
 
+        /** The woven method that built it, when that method returns a future (#1741). */
+        volatile @Nullable String builtIn;
+
+        /** Whether the method that built it returned it, and no {@code putIfAbsent} dropped it since. */
+        volatile boolean returned;
+
         FutureState(CompletableFuture<?> future, @Nullable String name, UnnamedLabels labels) {
             this.name = name != null ? name : labels.of(future, "future");
         }
@@ -122,6 +131,59 @@ public class CompletableFutureCompletionLeakDetector {
     }
 
     /**
+     * Registers a future the agent saw being built in {@code site}, a method that returns a future
+     * (#1741). Counts as a leak when something waits for it, or when that same method returns it.
+     *
+     * @param future the future the constructor built
+     * @param site   the method that built it
+     * @since 1.16.0
+     */
+    public void recordObservedFutureCreated(CompletableFuture<?> future, String site) {
+        if (!enabled || future == null) {
+            return;
+        }
+        futures.computeIfAbsent(new IdentityKey(future), key -> new FutureState(future, null, unnamedLabels))
+                .builtIn = site;
+    }
+
+    /**
+     * Records that a woven method returned this future (#1741). When it is the method that built the
+     * future, the caller was handed it: it counts as a leak if it stays pending, even with nothing
+     * waiting for it, since the caller may never wait. A getter returning a future some other method
+     * built says nothing, and a future never registered is ignored.
+     *
+     * @param future the future returned
+     * @param site   the returning method
+     * @since 1.16.0
+     */
+    public void recordObservedFutureReturned(CompletableFuture<?> future, String site) {
+        if (!enabled || future == null) {
+            return;
+        }
+        FutureState state = futures.get(new IdentityKey(future));
+        if (state != null && site.equals(state.builtIn)) {
+            state.returned = true;
+        }
+    }
+
+    /**
+     * Records that this future was offered to {@code putIfAbsent} and lost (#1741): the map kept
+     * another one, so a return from the method that built it no longer makes it count.
+     *
+     * @param future the future the map did not take
+     * @since 1.16.0
+     */
+    public void recordObservedFutureDropped(CompletableFuture<?> future) {
+        if (!enabled || future == null) {
+            return;
+        }
+        FutureState state = futures.get(new IdentityKey(future));
+        if (state != null) {
+            state.returned = false;
+        }
+    }
+
+    /**
      * Records that a woven {@code get} met this future pending, so someone depends on its completion
      * (#1735), even if that wait timed out since. A future that was never registered is ignored.
      *
@@ -145,7 +207,7 @@ public class CompletableFutureCompletionLeakDetector {
     private static boolean isLeak(IdentityKey key, FutureState state) {
         CompletableFuture<?> future = (CompletableFuture<?>) key.referent();
         return !state.completed && !future.isDone()
-                && (state.wanted || future.getNumberOfDependents() > 0);
+                && (state.wanted || state.returned || future.getNumberOfDependents() > 0);
     }
 
     /**

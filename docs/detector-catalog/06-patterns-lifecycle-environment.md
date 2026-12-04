@@ -215,7 +215,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 73. Atomic/Non-Atomic Update Mixing Detector
 * **Severity**: `HIGH`
-* **Description**: Detects non-atomic compound updates on `AtomicInteger`/`AtomicLong`/`AtomicReference` — a `get()` followed by a later `set()` instead of `compareAndSet()`/`updateAndGet()`. The per-operation atomicity of the Atomic* classes does not make the surrounding read-modify-write sequence atomic, so concurrent updates are silently lost.
+* **Description**: Detects non-atomic compound updates on `AtomicInteger`/`AtomicLong`/`AtomicReference` — a `get()` followed by a later `set()` instead of `compareAndSet()`/`updateAndGet()`. The per-operation atomicity of the Atomic* classes does not make the surrounding read-modify-write sequence atomic, so concurrent updates are silently lost. With the agent, a finding names the place in the code on an `accessed at:` line when it is known (#1727).
 * **Buggy Code**:
   ```java
   AtomicInteger counter = new AtomicInteger();

@@ -109,7 +109,33 @@ class ConsoleReportRenderingTest {
         assertTrue(err.contains(PROMPT_REPORT_BODY), err);
     }
 
+    @Test
+    @DisplayName("#1722: a passing run shows report lines that differ only in numbers once")
+    void aPassingRunShowsRepeatedLinesOnce() {
+        Map<String, String> heard = new ConcurrentHashMap<>();
+        assertRepeatedLinesAreShownOnce(run(RepeatedVerdictDummy.class, heard), heard);
+    }
+
+    @Test
+    @DisplayName("#1722: so does a run that fails")
+    void aFailingRunShowsRepeatedLinesOnce() {
+        Map<String, String> heard = new ConcurrentHashMap<>();
+        assertRepeatedLinesAreShownOnce(run(RepeatedThenFailingDummy.class, heard, 1), heard);
+    }
+
+    private static void assertRepeatedLinesAreShownOnce(String err, Map<String, String> heard) {
+        assertEquals(1, err.lines().filter(l -> l.startsWith("  - Non-atomic 'fill'")).count(), err);
+        assertTrue(err.contains("    ... and 3 more like it, different only in numbers"), err);
+        String report = heard.getOrDefault("NonAtomicConcurrentMapUpdateDetector", "");
+        assertEquals(4, report.lines().filter(l -> l.startsWith("  - Non-atomic 'fill'")).count(),
+                "listeners still get every line; heard: " + heard);
+    }
+
     private static String run(Class<?> fixture, Map<String, String> heard) {
+        return run(fixture, heard, 0);
+    }
+
+    private static String run(Class<?> fixture, Map<String, String> heard, int failed) {
         AsyncTestListener listener = new AsyncTestListener() {
             @Override
             public void onDetectorReport(String detectorName, String report) {
@@ -125,7 +151,7 @@ class ConsoleReportRenderingTest {
                     .selectors(DiscoverySelectors.selectClass(fixture))
                     .execute()
                     .testEvents()
-                    .assertStatistics(s -> s.started(1).succeeded(1));
+                    .assertStatistics(s -> s.started(1).succeeded(1 - failed).failed(failed));
         } finally {
             System.setErr(original);
             AsyncTestListenerRegistry.unregister(listener);
@@ -152,6 +178,36 @@ class ConsoleReportRenderingTest {
         void createUnboundedQueue() {
             AsyncTestContext.unboundedQueueDetector().recordQueueCreation(
                     new java.util.concurrent.LinkedBlockingQueue<String>(), "unbounded-queue", -1);
+        }
+    }
+
+    /** Four maps filled the same wrong way: four findings that differ only in the map. */
+    public static class RepeatedVerdictDummy {
+        private static final List<ConcurrentHashMap<String, String>> MAPS = List.of(new ConcurrentHashMap<>(),
+                new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+
+        @AsyncTest(threads = 2, invocations = 2, licenseMockMode = true,
+                   includes = {DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT})
+        void fillEachMap() {
+            recordFills();
+        }
+
+        static void recordFills() {
+            MAPS.forEach(map -> AsyncTestContext.nonAtomicConcurrentMapUpdateDetector()
+                    .recordCheckThenAct(map, "k", "fill", Thread.currentThread()));
+        }
+    }
+
+    /** The same findings in a run whose body fails in its second round. */
+    public static class RepeatedThenFailingDummy {
+        private static final java.util.concurrent.atomic.AtomicInteger BODIES =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        @AsyncTest(threads = 2, invocations = 2, licenseMockMode = true,
+                   includes = {DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT})
+        void fillEachMapThenFail() {
+            RepeatedVerdictDummy.recordFills();
+            assertTrue(BODIES.incrementAndGet() <= 2, "fails in the second round");
         }
     }
 

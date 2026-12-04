@@ -78,6 +78,11 @@ class StatefulJdkWeavingTest {
                                 + "sharedInstanceSubstitutions. Findings were: "
                                 + findings.violations());
             }
+            assertTrue(findings.violations().stream().filter(v -> v.detector().contains("StringBuilder"))
+                            .anyMatch(v -> String.valueOf(v.attributes().get("report"))
+                                    .contains("accessed at: write SharedStatefulJdkBean.")),
+                    "#1727: the report must name the woven code that appended. Findings were: "
+                            + findings.violations());
         } finally {
             findings.close();
         }

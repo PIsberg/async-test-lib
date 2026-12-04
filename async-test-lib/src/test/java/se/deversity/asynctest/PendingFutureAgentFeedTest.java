@@ -5,6 +5,8 @@ import se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetecto
 import se.deversity.asynctest.report.Violation;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -87,6 +89,56 @@ class PendingFutureAgentFeedTest {
         List<Violation> found = findingsWhen(future -> { });
         assertTrue(found.isEmpty(), "a future that lost a putIfAbsent race is garbage: nobody can be stuck on it"
                 + " (#1735): " + found);
+    }
+
+    /** What a run reports when each body builds one woven future at {@code site} and does {@code use} with it. */
+    private static List<Violation> findingsWhenBuiltIn(String site, Consumer<CompletableFuture<Object>> use)
+            throws Throwable {
+        try (AsyncFindings findings = AsyncFindings.collect()) {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(3)
+                    .includes(new DetectorType[] {DetectorType.COMPLETABLE_FUTURE_COMPLETION_LEAKS})
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                CompletableFuture<Object> future = new CompletableFuture<>();
+                AgentConstructionHooks.completableFutureConstructedIn(future, site);
+                use.accept(future);
+            });
+            return findings.violationsFrom("CompletableFutureCompletionLeak");
+        }
+    }
+
+    @Test
+    void aPendingFutureTheMethodThatBuiltItReturnedIsReported() throws Throwable {
+        assertCounts(6, findingsWhenBuiltIn("Service.lookup()", future ->
+                AgentConstructionHooks.completableFutureReturned(future, "Service.lookup()")),
+                "the method handed its caller a future it never completed, and the test ignored it (#1741)");
+    }
+
+    @Test
+    void aPendingFutureAnotherMethodReturnedIsNotReported() throws Throwable {
+        List<Violation> found = findingsWhenBuiltIn("Request.<init>()", future ->
+                AgentConstructionHooks.completableFutureReturned(future, "Request.replyFuture()"));
+        assertTrue(found.isEmpty(), "a getter returning a future held in a field says nothing about it (#1741): "
+                + found);
+    }
+
+    @Test
+    void aReturnedFutureThatLosesPutIfAbsentIsNotReported() throws Throwable {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        cache.put("key", CompletableFuture.completedFuture("winner"));
+        List<Violation> found = findingsWhenBuiltIn("Cache.newEntry()", future -> {
+            AgentConstructionHooks.completableFutureReturned(future, "Cache.newEntry()");
+            AgentCollectionHooks.mapPutIfAbsent(cache, "key", future);
+        });
+        assertTrue(found.isEmpty(), "the loser is dropped and nobody can be stuck on it (#1735, #1741): " + found);
+    }
+
+    @Test
+    void aReturnedFutureThatIsCompletedIsNotReported() throws Throwable {
+        List<Violation> found = findingsWhenBuiltIn("Service.lookup()", future -> {
+            AgentConstructionHooks.completableFutureReturned(future, "Service.lookup()");
+            future.complete("done");
+        });
+        assertTrue(found.isEmpty(), "" + found);
     }
 
     @Test

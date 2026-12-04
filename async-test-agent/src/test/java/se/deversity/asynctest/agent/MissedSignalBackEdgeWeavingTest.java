@@ -141,6 +141,20 @@ class MissedSignalBackEdgeWeavingTest {
     }
 
     @Test
+    @DisplayName("a Condition's await in a marked loop confirms itself on return too (#1732)")
+    void enclosedConditionAwaitsAreConfirmedOnReturn() {
+        for (String loop : new String[] {"conditionDeadlineLast", "conditionLoopLeftEarly", "conditionLoopGivingUp"}) {
+            assertEquals(1, marksByMethod.get(loop), loop + ": " + marksByMethod);
+            assertEquals(1, returnsByMethod.get(loop), loop + " can leave before its back-edge, and its "
+                    + "method calls no Object.wait: the await must confirm itself. Returns were " + returnsByMethod);
+        }
+        for (String unmarked : new String[] {"conditionIfGuarded", "conditionAwaitedInAHelper", "conditionAwaitOnce"}) {
+            assertEquals(0, marksByMethod.get(unmarked), unmarked + ": " + marksByMethod);
+            assertEquals(0, returnsByMethod.get(unmarked), unmarked + " is no marked loop: " + returnsByMethod);
+        }
+    }
+
+    @Test
     @DisplayName("an if in front of a do/while that does not guard its predicate is not marked (#1605)")
     void unrelatedGuardsDoNotMark() {
         assertEquals(0, marksByMethod.get("unrelatedIfThenDoWhile"),

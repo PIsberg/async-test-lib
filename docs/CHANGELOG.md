@@ -14,13 +14,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
 - **A spec may accept more than one answer (#1737).** Override `SequentialSpec.accepts`, for example for
   a cache that may return old values for a while.
+- **Three more detectors say where in the code the object was used (#1727).** `StringBuilderDetector`,
+  `SimpleDateFormatDetector` and, for what the agent sees, `AtomicNonAtomicUpdateDetector` now print the
+  `accessed at:` line described in the next entry, under the same limits.
 - **A `SharedCollectionDetector` finding says where in the code the collection was used (#1721).** An
   `accessed at:` line below the finding names up to two accesses that can race, on the console and
   in SARIF. A stack is read only for a collection already shared without a lock, and at most about
   twice. Baseline files keep matching, because that line is not compared.
 
+### Changed
+
+- **The console shows repeated report lines once (#1722).** Lines that differ only in numbers, such as a
+  thread or object number, are shown as the first one and `... and 9 more like it, different only in
+  numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
+  shows every line. Listeners, report files and baseline files are unchanged.
+
+- **Code that mostly reads fields runs faster under `fields=true` (#1729).** A thread's read is no longer
+  sent to the detectors when it repeats the thread's previous read and nothing changed in between; they
+  dropped such reads already. A Spring Security BCrypt hash went from about 1,100 to about 150 ms. Your
+  own consumer of agent events sees fewer reads. A timeout after more than 5 million tracked accesses
+  now says that the test may be slow and not stuck. New: `TelemetryRegistry.trackedAccesses()`.
+
 ### Fixed
 
+- **A method that returns a future it never completes is reported again, even if the test ignores it
+  (#1741).** With the agent and `collections=true`, a future built and returned by the same method now
+  counts when it stays pending. Since #1735 it counted only when something waited for it. A future that a
+  getter returns, or one that lost a `putIfAbsent`, stays silent.
+- **A correct `Condition` loop that gives up at its deadline is no longer reported (#1732).** With the agent
+  and `collections=true`, `while (!ready) { cond.await(..); if (late()) return; work(); }` was reported as a
+  lost signal by `ConditionVariableDetector`. An `await` behind an `if` is still reported.
+- **A test that spins on virtual threads no longer makes every later test time out (#1786).** Its threads
+  keep the few real threads that virtual threads run on, for the rest of the JVM. The next runs now use
+  platform threads while that lasts, and a `runner.carriers.held` warning names the test to fix. A
+  timeout also names an earlier test whose threads are still running. The spinning test itself still
+  times out: set `useVirtualThreads = false` on it. Runs of more than 256 threads do not switch.
+- **The corpus eval no longer loses most of a lane to one starved round.** Its Surefire forks run with 16
+  virtual-thread carriers, more than the 6 threads of a row, because rows that spin until a peer publishes
+  could hold all four carriers of a CI runner: 86 of 253 idiom rows timed out on one run. The same thing
+  can happen to a user's test and is open as #1786.
 - **`CountDownLatchDetector` no longer calls extra `countDown()` calls a bug for certain (#1771).** It now
   follows the rule of #1767: nothing for a latch that starts at one, and `PROMPT` and HIGH for a larger
   one. This only affects latches a test registers by hand. An `await()` that timed out on a latch above
@@ -58,6 +90,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read and written under one `java.util.concurrent` lock now hands its object over, as it already did
   under `synchronized`. Alibaba Druid's `DruidConnectionHolder.useCount` was reported this way. Taking
   the object under another lock or no lock, or using it after giving it back, is still reported.
+- **A helper that runs inside its caller's `synchronized` block no longer reads as raced (#1754).**
+  With `fields=true`, the agent only watched object hand-offs in methods that visibly lock. A
+  helper in another class that takes or returns a pooled object inside its caller's `synchronized`
+  block has no visible lock, so `AtomicityValidator` reported correct code. Every plain reference
+  field load now gets the hand-off call. It returns at once under no lock; on a BCrypt hash, a loop of
+  such loads, it cost about 5%. Array elements are still watched only where a lock is visible.
+- **A busy pool under one lock no longer reads as raced (#1753).** A lock remembered only its last
+  four put-backs, so in a pool of more than four objects, an object taken again after other
+  put-backs had no hand-off to find, and `AtomicityValidator` reported correct code. An object now
+  keeps its own put-back once it leaves that window. Seen on Apache HttpClient 4.5.14's connection
+  pool, which is now silent.
+- **A pool kept in a plain list or map under one lock no longer reads as raced (#1752).** With the agent,
+  an object put into an `ArrayList`, `LinkedList` or `HashMap` under a lock and taken out under the
+  same lock now counts as handed over, as #1723 did for fields and arrays. The agent now also sees
+  `List.remove(int)` and `List.add(int, E)`, and a plain `ArrayDeque` or `LinkedList` used as a queue
+  under a lock works the same way. Taking the object under another lock or no lock, or using it
+  after giving it back, is still reported. This also clears the holder pool of #747: a pool that hands
+  out a wrapper around a `MessageDigest` under its monitor no longer needs
+  `AsyncTestContext.ownershipTaken` to stay silent.
 - **An object whose `toString()` returns `null` or throws no longer breaks a detector (#1704).**
   `NonAtomicConcurrentMapUpdateDetector` was skipped for the whole run on such a map key (seen on
   Apache Derby) while the test passed. `ConcurrentMapComputeRecursionDetector`,
@@ -76,8 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`CompletableFutureCompletionLeakDetector` no longer reports futures nobody can be stuck on (#1735).**
   Code that builds a future, loses `putIfAbsent` and drops it was reported once per drop: 31,790 times
   in one clean Jdbi run. A future the agent saw being built is now reported only when something waits
-  for it. This also leaves out an unfinished future that nobody in the test waits for; register it
-  with `recordFutureCreated` to have it checked anyway.
+  for it, or when the method that built it returns it (#1741).
 - **A new baseline file tells `slot1` from `slot2` (#1580, contract step).** It is written in format
   version 3, which 1.15.0 already reads. An entry for a race on `slot1` used to accept a new race on
   `slot2`. An existing file keeps its version and accepts what it accepted before; delete it and

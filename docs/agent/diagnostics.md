@@ -52,6 +52,10 @@ Read a clean report from any of these as "not observed" rather than "nothing the
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
 
+`runner.carriers.held test=... heldBy=...` is logged at WARN for each run that uses platform threads
+because an earlier test's spinning threads keep every virtual thread from starting (#1786). See
+[troubleshooting](../TROUBLESHOOTING.md).
+
 `runner.schedule.unpointed test=...` is logged once per run of a test with
 `controlledSchedule = true`, at the first round that reached no scheduling point: no field access or substituted call was
 woven (the agent is not attached, `fields=true` and `collections=true` are off, or the body's

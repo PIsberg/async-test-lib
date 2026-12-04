@@ -100,6 +100,15 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
          */
         final AtomicReference<SelfGuard.RoundThreads.@Nullable Round> pastErrorRound = new AtomicReference<>();
 
+        /** Where the builder was used once {@link #sharedRound} was set (#1727). */
+        final AccessSites sites = new AccessSites();
+
+        void noteSite(boolean write) {
+            if (sharedRound.get() != null) {
+                sites.note(write, write ? "write" : "read");
+            }
+        }
+
         BuilderState(String name) {
             this.name = name;
         }
@@ -217,6 +226,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
                 checkShared(state, guard, writers);
             }
         }
+        state.noteSite(false);
         state.readCount.incrementAndGet();
     }
 
@@ -315,6 +325,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         if (guard != null) {
             checkShared(state, guard, writers);
         }
+        state.noteSite(true);
         switch (type) {
             case "append"  -> state.appendCount.incrementAndGet();
             case "insert"  -> state.insertCount.incrementAndGet();
@@ -365,6 +376,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
                         state.name, roundWriters,
                         state.appendCount.get(), state.insertCount.get(),
                         state.deleteCount.get(), state.replaceCount.get()));
+                report.sharedSites.add(state.sites);
             }
 
             // Concurrent access is part of the claim, so it has to be part of the evidence.
@@ -394,9 +406,10 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
             // else the value DetectorDefaultSeverity declared for the detector.
             IssueSeverity severity = IssueSeverity.markedIn(report.toString())
                     .orElse(IssueSeverity.HIGH);
-            for (String finding : report.sharedBuilderViolations) {
+            for (int i = 0; i < report.sharedBuilderViolations.size(); i++) {
                 report.structuredViolations.add(new Violation("StringBuilder", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                        report.sharedBuilderViolations.get(i), report.sharedSites.get(i).sites(), Map.of(),
+                        Instant.now()));
             }
             for (String finding : report.builderErrors) {
                 report.structuredViolations.add(new Violation("StringBuilder", severity,
@@ -415,6 +428,8 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
 
         int totalBuilders = 0;
         final List<String> sharedBuilderViolations = new ArrayList<>();
+        /** Where each builder was used, by its index in {@link #sharedBuilderViolations}. */
+        private final List<AccessSites> sharedSites = new ArrayList<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> builderErrors           = new ArrayList<>();
@@ -468,8 +483,8 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
 
             if (!sharedBuilderViolations.isEmpty()) {
                 sb.append("  Shared StringBuilder Mutations (NOT THREAD SAFE):\n");
-                for (String v : sharedBuilderViolations) {
-                    sb.append("    - ").append(v).append("\n");
+                for (int i = 0; i < sharedBuilderViolations.size(); i++) {
+                    sharedSites.get(i).print(sb, "    ", sharedBuilderViolations.get(i));
                 }
             }
 
