@@ -584,3 +584,7 @@ New library: Apache Qpid Broker-J 10.1.1 with qpid-jms 2.11.0. **High**: a trans
 ## Iteration 88 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache TinkerPop 3.8.3 `TinkerTransactionGraph`. **High**: `addEdge` to a vertex another transaction removed commits an edge without it, closing such a graph empties the file it saved before, and concurrent commits of different vertices drop one from the index or half-commit a transaction. Library: with `fields=true` memory grows quadratically on virtual workers (#1857), and a field `isDeleted` is reported as `deleted` (#1858). See [88](88-tinkergraph.md).
+
+## Iteration 89 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Cojen Tupl 1.9.1, an embedded transactional database. **Critical**: a rolled back transaction on one thread can silently replace a large record with Tupl's internal descriptor bytes, persisted (also seen after plain concurrent commits; one-condition patch). **High**: a checkpoint during a rollback leaves a database that never opens again (confirmed by patch), and online snapshots taken during compaction with writers restore corrupt (cause not found). Library: analysis with `fields=true` outlasts its budget quadratically (#1865), and without `collections=true` a lock-guarded setter is reported as unlocked (#1866). See [89](89-tupl.md).
