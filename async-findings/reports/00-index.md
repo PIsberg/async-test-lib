@@ -588,3 +588,7 @@ New library: Apache TinkerPop 3.8.3 `TinkerTransactionGraph`. **High**: `addEdge
 ## Iteration 89 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Cojen Tupl 1.9.1, an embedded transactional database. **Critical**: a rolled back transaction on one thread can silently replace a large record with Tupl's internal descriptor bytes, persisted (also seen after plain concurrent commits; one-condition patch). **High**: a checkpoint during a rollback leaves a database that never opens again (confirmed by patch), and online snapshots taken during compaction with writers restore corrupt (cause not found). Library: analysis with `fields=true` outlasts its budget quadratically (#1865), and without `collections=true` a lock-guarded setter is reported as unlocked (#1866). See [89](89-tupl.md).
+
+## Iteration 90 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: QuickFIX/J 3.0.2, a FIX engine. Reconnects under load lost nothing. **QuickFIX/J defect, high**: a session reset (`ResetOnDisconnect`, `reset()`) running while the application sends damages the message store, so a resend delivers another message under the number and the order is never delivered (patched). **async-test-lib [#1871](https://github.com/PIsberg/async-test-lib/issues/1871) [P1]**: default agent options report a setter on a per-thread object as shared. See [90](90-quickfixj.md).
