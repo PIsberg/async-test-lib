@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker stuck past a timeout is now shown with its stack on virtual threads too (#1840).**
+  When a worker ignores the interrupt after a timeout, the runner logs
+  `runner.quiesce.stuck-worker` with the worker's stack. It found the workers in the JVM's list
+  of all threads, which leaves out virtual threads. Virtual workers are the default, so the line
+  never appeared, and the timeout's thread dump showed only carrier threads. Nothing in the output
+  named the line of code where the run hung. The runner now keeps its own list of the workers it
+  starts, and asks each one for its stack.
 - **A table a static initializer fills through a private helper is no longer reported (#1616).**
   FreeMarker fills a plain `HashMap` in its static initializer by calling a private helper,
   `putBI`. With `collections=true`, `SharedCollectionDetector` reported it as "written by 1

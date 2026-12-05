@@ -312,7 +312,10 @@ public class ConcurrencyRunner {
 
         validateMemoryModelIfRequested();
 
-        ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads);
+        // This run's own workers, kept so a stuck one can be shown with its stack: the JVM's
+        // list of all threads leaves out virtual threads, which are the default (#1840).
+        Set<Thread> liveWorkers = ConcurrentHashMap.newKeySet();
+        ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads, liveWorkers);
 
         // setAccessible once per test, not once per invocation round
         Method testMethod = invocationContext.getExecutable();
@@ -498,7 +501,7 @@ public class ConcurrencyRunner {
                     // a hook that blocks on worker-held state would hang the runner thread with
                     // the deadline loop already exited and nothing left to bound it.
                     if (roundFailure != null) {
-                        quiesceWorkers(executor, testMethod);
+                        quiesceWorkers(executor, testMethod, liveWorkers);
                     }
                     roundFailure = runAfterHooks(testInstance, afterInvocationMethods, roundFailure);
                 }
@@ -542,7 +545,7 @@ public class ConcurrencyRunner {
             // quiesce in the round's finally, so this call is redundant by construction:
             // PIT reports its deletion surviving, and that is expected rather than a
             // missing test (#426). It stays as the guard local to this branch.
-            quiesceWorkers(executor, testMethod);
+            quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
@@ -554,7 +557,7 @@ public class ConcurrencyRunner {
             // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
             // a @Test (#1578): no failure event and no replay seed, since nothing failed. What the
             // rounds before it found is still printed, report-only, as on any run that stops early.
-            quiesceWorkers(executor, testMethod);
+            quiesceWorkers(executor, testMethod, liveWorkers);
             RunReporter.printPhase2Reports(phase2Analysis).forEach(aborted::addSuppressed);
             throw aborted;
         } catch (Throwable t) {
@@ -562,7 +565,7 @@ public class ConcurrencyRunner {
             // with every worker of the round still alive (e.g. the runner thread itself
             // interrupted out of latch.await by a JUnit-level timeout), and the reports
             // below must not read detector state that live workers are still writing.
-            quiesceWorkers(executor, testMethod);
+            quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
             RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
             throw thrown;
@@ -769,11 +772,13 @@ public class ConcurrencyRunner {
      * {@code pool-N-thread-M} entries. Neither executor starts a thread before the first
      * submission, so one that is never used holds nothing.
      */
-    private static ExecutorService newWorkerExecutor(boolean virtualWorkers, int actualThreads) {
+    private static ExecutorService newWorkerExecutor(boolean virtualWorkers, int actualThreads,
+                                                     Set<Thread> liveWorkers) {
         return virtualWorkers
-            ? Executors.newThreadPerTaskExecutor(namedWorkerFactory(Thread.ofVirtual().factory()))
+            ? Executors.newThreadPerTaskExecutor(
+                namedWorkerFactory(Thread.ofVirtual().factory(), liveWorkers))
             : Executors.newFixedThreadPool(actualThreads,
-                namedWorkerFactory(Executors.defaultThreadFactory()));
+                namedWorkerFactory(Executors.defaultThreadFactory(), liveWorkers));
     }
 
     /**
@@ -1682,7 +1687,8 @@ public class ConcurrencyRunner {
      * {@code ConcurrencyRunnerTest.orphanedWorker_cannotReachTheNextRunsContext}). Sharing an
      * executor across runs would break that.
      */
-    private static void quiesceWorkers(ExecutorService executor, Method testMethod) {
+    private static void quiesceWorkers(ExecutorService executor, Method testMethod,
+                                       Set<Thread> liveWorkers) {
         executor.shutdownNow();
         long graceMs = resolveQuiesceGraceMillis();
         try {
@@ -1692,7 +1698,7 @@ public class ConcurrencyRunner {
                         + "code); detector reports below may be missing its last accesses; "
                         + "raise -D{} if the code just unwinds slowly\"",
                     testMethod.getName(), graceMs, QUIESCE_GRACE_PROPERTY);
-                logSurvivingWorkerStacks();
+                logSurvivingWorkerStacks(liveWorkers);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -1718,19 +1724,20 @@ public class ConcurrencyRunner {
     }
 
     /**
-     * WARN-logs the stack of every still-live worker thread (named
-     * {@value #WORKER_THREAD_PREFIX}…) so the user sees <em>where</em> the stuck worker
-     * is, not just that one exists. Only platform workers appear in
-     * {@link Thread#getAllStackTraces()}; a stuck virtual worker is invisible here, and
-     * the {@code runner.quiesce.incomplete} event still reports the situation.
+     * WARN-logs the stack of each of this run's workers that is still alive, so the user sees
+     * <em>where</em> the stuck worker is, not just that one exists.
+     *
+     * <p>The workers come from the run's own list, not from {@link Thread#getAllStackTraces()}:
+     * that leaves out virtual threads, so a stuck worker on the default virtual executor showed
+     * no stack anywhere, while {@link Thread#getStackTrace()} on the thread itself works for both
+     * kinds (#1840). The list also keeps out the workers of another run going on at the same time.
      */
-    private static void logSurvivingWorkerStacks() {
-        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
-            Thread thread = entry.getKey();
-            if (!thread.isAlive() || !thread.getName().startsWith(WORKER_THREAD_PREFIX)) {
+    private static void logSurvivingWorkerStacks(Set<Thread> liveWorkers) {
+        for (Thread thread : liveWorkers) {
+            if (!thread.isAlive()) {
                 continue;
             }
-            StackTraceElement[] stack = entry.getValue();
+            StackTraceElement[] stack = thread.getStackTrace();
             StringBuilder frames = new StringBuilder();
             for (int i = 0; i < Math.min(stack.length, 12); i++) {
                 frames.append("\n    at ").append(stack[i]);
@@ -1762,11 +1769,18 @@ public class ConcurrencyRunner {
      * daemon worker that outlives the JVM is by definition one that was never going to finish.
      */
     private static java.util.concurrent.ThreadFactory namedWorkerFactory(
-            java.util.concurrent.ThreadFactory base) {
+            java.util.concurrent.ThreadFactory base, Set<Thread> liveWorkers) {
         return runnable -> {
-            Thread thread = base.newThread(runnable);
+            Thread thread = base.newThread(() -> {
+                try {
+                    runnable.run();
+                } finally {
+                    liveWorkers.remove(Thread.currentThread());
+                }
+            });
             thread.setName(WORKER_THREAD_PREFIX + WORKER_SEQUENCE.getAndIncrement());
             thread.setDaemon(true);
+            liveWorkers.add(thread);
             return thread;
         };
     }

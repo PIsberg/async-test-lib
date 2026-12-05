@@ -477,6 +477,79 @@ class ConcurrencyRunnerLogContractTest {
                 + "say it twice. Got: " + events());
     }
 
+    @Test
+    @DisplayName("a worker still stuck after the grace is logged with its stack, on virtual and platform threads")
+    void aStuckWorkerIsLoggedWithItsStackOnEitherThreadKind() throws Exception {
+        for (Class<?> dummy : List.of(StuckVirtualDummy.class, StuckPlatformDummy.class)) {
+            appender.list.clear();
+            String previousGrace = System.getProperty("async-test.quiesce.grace.ms");
+            String previousMultiplier = System.getProperty("async-test.timeout.multiplier");
+            System.setProperty("async-test.quiesce.grace.ms", "100");
+            System.setProperty("async-test.timeout.multiplier", "1");
+            STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
+            try {
+                EngineTestKit.engine("junit-jupiter")
+                    .selectors(selectClass(dummy))
+                    .execute()
+                    .testEvents()
+                    .assertStatistics(stats -> stats.failed(1));
+            } finally {
+                STUCK_RELEASE.get().countDown();
+                restoreProperty("async-test.quiesce.grace.ms", previousGrace);
+                restoreProperty("async-test.timeout.multiplier", previousMultiplier);
+            }
+            String stuck = eventStartingWith("runner.quiesce.stuck-worker");
+            assertTrue(stuck.contains("thread=async-test-worker-"), "names the worker: " + stuck);
+            assertTrue(stuck.contains("ignoresInterruptsUntilReleased"),
+                dummy.getSimpleName() + ": the stack must reach the body's own frame, which is what "
+                    + "a user needs to see where the run hung (#1840): " + stuck);
+        }
+    }
+
+    private static void restoreProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, previous);
+        }
+    }
+
+    /** Released by the test once the run has failed, so its stuck workers end. */
+    private static final java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>
+        STUCK_RELEASE = new java.util.concurrent.atomic.AtomicReference<>(new java.util.concurrent.CountDownLatch(0));
+
+    /** Blocks in code that ignores interrupts, so the worker outlives the runner's quiesce grace. */
+    static void ignoresInterruptsUntilReleased() {
+        java.util.concurrent.CountDownLatch release = STUCK_RELEASE.get();
+        long cap = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (System.nanoTime() < cap) {
+            try {
+                if (release.await(20, TimeUnit.MILLISECONDS)) {
+                    return;
+                }
+            } catch (InterruptedException ignored) {
+                // Deliberately swallowed: shutdownNow() must not be able to stop this worker.
+            }
+        }
+    }
+
+    /** A body stuck past its timeout on the default virtual workers. */
+    static class StuckVirtualDummy {
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 300)
+        void stuck() {
+            ignoresInterruptsUntilReleased();
+        }
+    }
+
+    /** The same body on platform workers. */
+    static class StuckPlatformDummy {
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 300,
+            useVirtualThreads = false)
+        void stuck() {
+            ignoresInterruptsUntilReleased();
+        }
+    }
+
     /** Runs under the extension so the narrative is produced by the real code path. */
     static class BareDummy {
         private final AtomicInteger counter = new AtomicInteger();
