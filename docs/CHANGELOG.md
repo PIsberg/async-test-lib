@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A retry inside an interrupt handler is no longer reported as swallowing the interrupt (#1843).**
+  RDF4J's `SailSourceBranch` catches `InterruptedException`, sets `interrupted = true`, and
+  tries again inside the catch. The retry has its own catch, and an outer `finally` restores the
+  interrupt when the flag is set. `InterruptMonitor` and `InterruptSwallowingDetector` reported
+  the inner catch as a FACT, because the agent judged it as if the flag might not be set. The
+  inner catch only runs after the outer one set it. The agent now starts each catch's check with
+  what every path into it has already set.
 - **A worker stuck past a timeout is now shown with its stack on virtual threads too (#1840).**
   When a worker ignores the interrupt after a timeout, the runner logs
   `runner.quiesce.stuck-worker` with the worker's stack. It found the workers in the JVM's list

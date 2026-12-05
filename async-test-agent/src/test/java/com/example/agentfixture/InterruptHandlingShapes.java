@@ -461,6 +461,97 @@ public class InterruptHandlingShapes {
         return done;
     }
 
+    /**
+     * Handled: a retry inside the handler, with the flag restored in an outer {@code finally},
+     * as RDF4J's {@code SailSourceBranch} does (#1843). Every path through the inner catch passes
+     * the {@code finally} after the outer handler set the flag.
+     */
+    public void retryInsideTheHandlerRestoresInFinally() {
+        CountDownLatch done = new CountDownLatch(0);
+        boolean interrupted = false;
+        while (true) {
+            try {
+                try {
+                    done.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    try {
+                        done.await();
+                        break;
+                    } catch (InterruptedException again) {
+                        if (done.getCount() > 0) {
+                            throw new IllegalStateException(again);
+                        }
+                        break;
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        calls++;
+    }
+
+    /**
+     * Swallowed: the same retry, but the outer handler never sets the flag, so the
+     * {@code finally} restores nothing (#1843).
+     */
+    public void retryInsideTheHandlerWithoutTheFlag() {
+        CountDownLatch done = new CountDownLatch(0);
+        boolean interrupted = false;
+        while (true) {
+            try {
+                try {
+                    done.await();
+                    break;
+                } catch (InterruptedException e) {
+                    try {
+                        done.await();
+                        break;
+                    } catch (InterruptedException again) {
+                        break;
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        calls++;
+    }
+
+    /**
+     * Handled: the handler keeps the exception and retries; the code after it restores the flag
+     * and throws the kept exception, as RDF4J's {@code AbstractSailConnection.rollback} does
+     * (#1843).
+     *
+     * @throws InterruptedException when interrupted
+     */
+    public void retryInsideTheHandlerKeepsTheException() throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(0);
+        InterruptedException kept = null;
+        try {
+            done.await();
+        } catch (InterruptedException e) {
+            kept = e;
+            try {
+                done.await();
+            } catch (InterruptedException again) {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+        }
+        if (kept != null) {
+            Thread.currentThread().interrupt();
+            throw kept;
+        }
+        calls++;
+    }
+
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */
     public static class Worker implements Runnable {
 

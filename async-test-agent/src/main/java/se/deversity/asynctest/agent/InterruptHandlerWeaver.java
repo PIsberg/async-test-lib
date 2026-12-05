@@ -55,7 +55,9 @@ import java.util.function.Consumer;
  *       {@code *Interruptibly} family, restores it and ends that path. The walk goes on through
  *       the method's ordinary code: Guava's {@code Uninterruptibles} notes the interrupt in a
  *       local, goes on waiting, and restores the flag in a {@code finally} guarded by that local,
- *       which the walk follows by tracking the locals a constant made non-zero (#996);</li>
+ *       which the walk follows by tracking the locals a constant made non-zero (#996). A walk
+ *       starts with what every path into its handler has set, so a retry's own handler, nested in
+ *       one that set the flag, knows the flag is set (#1843);</li>
  *   <li>a handler with a path to a return that passes no such call swallows the interrupt:
  *       the caller never learns of it. A {@code run()} that returns is the one exception, a
  *       thread's own loop exiting on interrupt being its interruption policy.</li>
@@ -572,7 +574,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private boolean swallows(int handler) {
             Set<Visit> seen = new HashSet<>();
             Deque<Visit> work = new ArrayDeque<>();
-            work.push(new Visit(handler, 0L));
+            work.push(new Visit(handler, knownOnEveryPathTo(handler)));
             int steps = 0;
             while (!work.isEmpty()) {
                 steps++;
@@ -608,6 +610,95 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 long known = at == handler ? caughtInto(at, visit.knownTrue()) : knownAfter(at, visit.knownTrue());
                 for (int next : feasibleSuccessors(at, known)) {
                     work.push(new Visit(next, known));
+                }
+            }
+            return false;
+        }
+
+        /** The locals known set on every path into each instruction, or {@code null} until computed. */
+        private long @org.jspecify.annotations.Nullable [] knownBefore;
+
+        /**
+         * {@return the locals known set on every path from the method's start into the instruction
+         * at {@code at}}, 0 when none is known or the method was too long to work it out
+         *
+         * <p>A handler is walked from its first instruction, and what was set before it was entered
+         * still holds there. A retry inside a handler has a handler of its own, which runs only after
+         * the outer one noted the interrupt in a flag or kept the exception: RDF4J's
+         * {@code SailSourceBranch} sets {@code interrupted = true}, retries, and restores in an outer
+         * {@code finally} guarded by that flag. Walked knowing nothing, the inner handler's path
+         * through that {@code finally} could skip the restore, and was reported (#1843). A local
+         * counts only when every path sets it, so a handler that other code reaches as well learns
+         * nothing from the outer one.
+         */
+        private long knownOnEveryPathTo(int at) {
+            if (knownBefore == null) {
+                knownBefore = knownBeforeEachInstruction();
+            }
+            return knownBefore[at];
+        }
+
+        /**
+         * {@return for each instruction, the locals known set on every path into it}: a forward
+         * pass from the method's start that keeps, where paths meet, only what all of them know.
+         * Unreached instructions, and every instruction of a method whose pass runs past
+         * {@link #MAX_WALK} times its length, get 0, which is what a walk assumed before (#1843).
+         */
+        private long[] knownBeforeEachInstruction() {
+            int size = insns.size();
+            long[] known = new long[size];
+            boolean[] reached = new boolean[size];
+            Deque<Integer> work = new ArrayDeque<>();
+            reached[0] = true;
+            work.push(0);
+            long steps = 0;
+            while (!work.isEmpty()) {
+                steps++;
+                if (steps > (long) MAX_WALK * size) {
+                    return new long[size];
+                }
+                int at = work.pop();
+                Insn insn = insns.get(at);
+                long before = known[at];
+                long after = isAHandler(at) ? caughtInto(at, before) : knownAfter(at, before);
+                for (int next : feasibleSuccessors(at, after)) {
+                    meet(next, after, known, reached, work);
+                }
+                if (insn.opcode() == Opcodes.ATHROW || mayThrowIntoAHandler(insn)) {
+                    for (Block block : blocks) {
+                        Integer start = labelAt.get(block.start());
+                        Integer end = labelAt.get(block.end());
+                        Integer handler = labelAt.get(block.handler());
+                        if (start != null && end != null && handler != null && at >= start && at < end) {
+                            meet(handler, before, known, reached, work);
+                        }
+                    }
+                }
+            }
+            return known;
+        }
+
+        /** Joins {@code value} into what is known before {@code at}, queueing it when that changed. */
+        private static void meet(int at, long value, long[] known, boolean[] reached, Deque<Integer> work) {
+            if (at < 0 || at >= known.length) {
+                return;
+            }
+            if (!reached[at]) {
+                reached[at] = true;
+                known[at] = value;
+                work.push(at);
+            } else if ((known[at] & value) != known[at]) {
+                known[at] &= value;
+                work.push(at);
+            }
+        }
+
+        /** {@return whether a catch block of this method starts at {@code at}} */
+        private boolean isAHandler(int at) {
+            for (Block block : blocks) {
+                Integer handler = labelAt.get(block.handler());
+                if (handler != null && handler == at) {
+                    return true;
                 }
             }
             return false;
