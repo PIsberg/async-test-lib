@@ -165,7 +165,10 @@ import org.jspecify.annotations.Nullable;
  *       ended go first, lowest ids first, and only then the lowest ids of running ones (#1172),
  *       which loses edges and never adds one; a thread never loses its own. A long run starts
  *       thousands of workers after the common pool's threads, so by id alone the pool threads,
- *       still working, went before every ended worker.
+ *       still working, went before every ended worker. Inside a run, a worker of an earlier
+ *       round that has ended is retired at the next round's start, and stamps built from then on
+ *       leave it out (#1857): the detectors pair only accesses of one round, and virtual workers
+ *       are a new thread per body, so a shared clock otherwise grew by one entry per body.
  *   <li>A submitted task's end is found by the future its submitter was handed, among the last
  *       16 that thread submitted and has not got yet; a get on another thread, or of an older
  *       future, receives nothing. An object handed through an {@code Exchanger} is released by
@@ -247,6 +250,22 @@ public final class HappensBefore {
 
     /** Where {@link #RUNNING}'s references arrive once their thread is collected. */
     private static final ReferenceQueue<Thread> ENDED = new ReferenceQueue<>();
+
+    /**
+     * Workers of rounds that have finished, by id, ascending, whose entries no stamp built since
+     * needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
+     * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
+     * past its allocation budget on JDK 21 and 25.
+     * A detector pairs only accesses of the same round, and stamps never change once built, so a
+     * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
+     * and without this a clock passed through one shared field gained an entry per body ever run.
+     */
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_REFERENCE_TO_ARRAY",
+            justification = "copy on write: an array is never changed once published, only replaced")
+    private static volatile long[] retired = new long[0];
+
+    /** Guards changes to {@link #retired}; readers take the array as it is, without it. */
+    private static final Object RETIRING = new Object();
 
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
@@ -1072,6 +1091,52 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         me.current = me.current.join(theirs.current, me.thread);
+    }
+
+    /**
+     * Retires a worker of a round that has finished (#1857): stamps built from now on leave its
+     * entry out. Only the runner calls this, at the start of a later round of the same run, for a
+     * worker that has ended; the run's detectors never pair that worker's accesses with anything
+     * built after it. Stamps already built keep the entry.
+     *
+     * @param threads the ids of the ended workers
+     */
+    @API(status = Status.INTERNAL)
+    public static void retire(long... threads) {
+        synchronized (RETIRING) {
+            long[] next = Arrays.copyOf(retired, retired.length + threads.length);
+            System.arraycopy(threads, 0, next, retired.length, threads.length);
+            Arrays.sort(next);
+            retired = next;
+        }
+    }
+
+    /**
+     * Forgets retirements once their run has ended, so the array holds the running runs' workers.
+     *
+     * @param threads the ids passed to {@link #retire}
+     */
+    @API(status = Status.INTERNAL)
+    public static void unretire(long... threads) {
+        synchronized (RETIRING) {
+            long[] gone = threads.clone();
+            Arrays.sort(gone);
+            long[] kept = new long[retired.length];
+            int size = 0;
+            for (long thread : retired) {
+                if (Arrays.binarySearch(gone, thread) < 0) {
+                    kept[size] = thread;
+                    size++;
+                }
+            }
+            retired = Arrays.copyOf(kept, size);
+        }
+    }
+
+    /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
+    private static boolean retired(long thread, long keep) {
+        long[] ids = retired;
+        return thread != keep && ids.length > 0 && Arrays.binarySearch(ids, thread) >= 0;
     }
 
     /**
@@ -2002,7 +2067,8 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            if (theirs.length > mine.length) {
+            boolean anyRetired = retired.length > 0;
+            if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
             }
@@ -2013,6 +2079,12 @@ public final class HappensBefore {
                     at++;
                 }
                 if (at == mine.length || mine[at] != thread || countAt(at) < other.countAt(i)) {
+                    // A retired worker's entry is one a new stamp leaves out (#1857), so there is
+                    // nothing to learn from it: without this, every read of a field an earlier
+                    // round released built a fresh copy of the reader's clock.
+                    if (anyRetired && retired(thread, NO_OWNER)) {
+                        continue;
+                    }
                     return false;
                 }
             }
@@ -2025,7 +2097,7 @@ public final class HappensBefore {
          * <p>Returns this stamp itself when it already covers {@code other}, which is what keeps a
          * repeated acquire of the same clock allocation-free. Past {@link #MAX_ENTRIES} threads
          * the entries of threads that have ended are dropped first, then the lowest ids, never
-         * {@code keep}'s (#1172).
+         * {@code keep}'s (#1172). A retired worker's entry is left out whatever the size (#1857).
          *
          * @param other the clock to merge in
          * @param keep  the thread whose entry must survive the cap, {@code Long.MIN_VALUE} for none
@@ -2039,6 +2111,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
+            boolean anyRetired = retired.length > 0;
             int size = 0;
             int left = 0;
             int right = 0;
@@ -2059,6 +2132,9 @@ public final class HappensBefore {
                     count = Math.max(countAt(left), other.countAt(right));
                     left++;
                     right++;
+                }
+                if (anyRetired && retired(next, keep)) {
+                    continue; // a worker of a finished round, which no new stamp needs (#1857)
                 }
                 mergedThreads[size] = next;
                 mergedCounts[size] = count;

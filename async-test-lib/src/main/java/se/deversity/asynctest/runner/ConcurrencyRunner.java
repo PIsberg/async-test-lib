@@ -23,6 +23,7 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
+import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
@@ -315,7 +316,11 @@ public class ConcurrencyRunner {
         // This run's own workers, kept so a stuck one can be shown with its stack: the JVM's
         // list of all threads leaves out virtual threads, which are the default (#1840).
         Set<Thread> liveWorkers = ConcurrentHashMap.newKeySet();
-        ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads, liveWorkers);
+        // Every worker made, until it has ended and a later round retires it from the clocks
+        // (#1857), and the ids retired, which the run forgets again when it ends.
+        Set<Thread> madeWorkers = ConcurrentHashMap.newKeySet();
+        List<Long> retiredWorkers = new ArrayList<>();
+        ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads, liveWorkers, madeWorkers);
 
         // setAccessible once per test, not once per invocation round
         Method testMethod = invocationContext.getExecutable();
@@ -463,6 +468,8 @@ public class ConcurrencyRunner {
                 }
 
                 markRoundStart(phase2Context, pinningStream);
+                // After the flush above, which may still stamp the last round's events.
+                retireEndedWorkers(madeWorkers, retiredWorkers);
                 // Before the workers exist, so every one of them sees this round's rendezvous.
                 phase2Context.openRendezvousForRound(actualThreads, remainingMs);
                 AsyncTestListenerRegistry.fireInvocationStarted(i, actualThreads);
@@ -570,6 +577,8 @@ public class ConcurrencyRunner {
             RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
             throw thrown;
         } finally {
+            // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
+            HappensBefore.unretire(retiredWorkers.stream().mapToLong(Long::longValue).toArray());
             BodyThreadFailures.uninstall();
             overlap.exit();
             shutDownWorkers(executor);
@@ -773,12 +782,34 @@ public class ConcurrencyRunner {
      * submission, so one that is never used holds nothing.
      */
     private static ExecutorService newWorkerExecutor(boolean virtualWorkers, int actualThreads,
-                                                     Set<Thread> liveWorkers) {
+                                                     Set<Thread> liveWorkers, Set<Thread> madeWorkers) {
         return virtualWorkers
             ? Executors.newThreadPerTaskExecutor(
-                namedWorkerFactory(Thread.ofVirtual().factory(), liveWorkers))
+                namedWorkerFactory(Thread.ofVirtual().factory(), liveWorkers, madeWorkers))
             : Executors.newFixedThreadPool(actualThreads,
-                namedWorkerFactory(Executors.defaultThreadFactory(), liveWorkers));
+                namedWorkerFactory(Executors.defaultThreadFactory(), liveWorkers, madeWorkers));
+    }
+
+    /**
+     * Retires from the happens-before clocks every worker of an earlier round that has ended
+     * (#1857). Virtual workers are a new thread per body, so a clock passed through one shared
+     * field otherwise gained an entry per body ever run, and a long run with many objects ran out
+     * of memory. The detectors pair only accesses of one round, so no stamp built from here on
+     * needs those entries. A platform worker serves every round and is never retired.
+     */
+    private static void retireEndedWorkers(Set<Thread> madeWorkers, List<Long> retiredWorkers) {
+        int before = retiredWorkers.size();
+        madeWorkers.removeIf(worker -> {
+            if (worker.isAlive()) {
+                return false;
+            }
+            retiredWorkers.add(worker.threadId());
+            return true;
+        });
+        if (retiredWorkers.size() > before) {
+            HappensBefore.retire(retiredWorkers.subList(before, retiredWorkers.size()).stream()
+                    .mapToLong(Long::longValue).toArray());
+        }
     }
 
     /**
@@ -1816,7 +1847,7 @@ public class ConcurrencyRunner {
      * daemon worker that outlives the JVM is by definition one that was never going to finish.
      */
     private static java.util.concurrent.ThreadFactory namedWorkerFactory(
-            java.util.concurrent.ThreadFactory base, Set<Thread> liveWorkers) {
+            java.util.concurrent.ThreadFactory base, Set<Thread> liveWorkers, Set<Thread> madeWorkers) {
         return runnable -> {
             Thread thread = base.newThread(() -> {
                 try {
@@ -1828,6 +1859,7 @@ public class ConcurrencyRunner {
             thread.setName(WORKER_THREAD_PREFIX + WORKER_SEQUENCE.getAndIncrement());
             thread.setDaemon(true);
             liveWorkers.add(thread);
+            madeWorkers.add(thread);
             return thread;
         };
     }
