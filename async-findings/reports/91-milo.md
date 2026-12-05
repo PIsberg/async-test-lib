@@ -86,7 +86,16 @@ Issue and PR searches on `eclipse-milo/milo` for publish requests and secure cha
 
 ## async-test-lib
 
-The reconnect findings come from the plain repros. A cut connection is not something a detector looks for.
+The reconnect findings come from the plain repros. `ReconnectTest` then ran both under `@AsyncTest(detectAll = true)`, to see whether any detector names them:
+
+| `ReconnectTest` method | Default agent options | `fields=true;collections=true` |
+|---|---|---|
+| `eventAfterAReconnectArrivesWithinFiveSeconds` | fails by its own assertion, 22,094 ms | fails by its own assertion, 19,266 ms |
+| `repeatedCutsUnderLoadLoseNothing` | passes: this run lost nothing (42,000 of 42,000) | out of its 200 s budget before the assertion |
+
+No report in either run names the publish queue or the repair path. What was reported: the per-event node fields below, and under `fields=true` an AtomicNonAtomicUpdateDetector prompt on an unnamed atomic (not traced) and LivelockDetector on the timeout. Neither finding is detected, so support was requested in [#1948](https://github.com/PIsberg/async-test-lib/issues/1948) (delay) and [#1949](https://github.com/PIsberg/async-test-lib/issues/1949) (loss).
+
+The other three test classes, run without `ReconnectTest`:
 
 | Run | Result | `EventFireTest` time |
 |---|---|---|
@@ -109,7 +118,7 @@ J="$JAVA_HOME/bin/java"; CP="target/classes;$(cat target/cp.txt)"
 "$J" -cp "$CP" com.example.Stall -Dtrials=6        # -D options go before the class name
 "$J" -cp "$CP" com.example.Events -Devents=6000 -Dcut=1500
 mvn -B test -Dprobe.agent=     # agent off
-mvn -B test                    # agent, default options
+mvn -B test                    # agent, default options; ReconnectTest fails on 1.1.8 and takes about 3 minutes
 ```
 
 The patch needs the `sdk-server` 1.1.8 sources jar extracted into a directory: run `python -I patch/drop_old_channel.py <dir>`, compile `SessionManager.java` and `PublishQueue.java` from it against `target/cp.txt`, and put the output first on the class path. For 1.2.0-RC4, copy the probe, run `python -I patch/milo12.py <copy>/src/main/java/com/example/Opc.java` and build with `-Dmilo.version=1.2.0-RC4`.
