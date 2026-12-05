@@ -112,7 +112,7 @@ you are editing here.
     <elements in="se.deversity.asynctest.report" rules=".claude/rules/async-test-public-api.md">Formatter, JUnitXmlReportListener, JsonFormatter, JsonReportListener, MarkdownFormatter, SarifFormatter, Violation</elements>
     <elements in="se.deversity.asynctest.runner" rules=".claude/rules/async-test-runtime-core.md">AgentAutoAttach, ConcurrencyRunner, LicenseGuard, LicenseValidationCache</elements>
     <elements in="se.deversity.asynctest.spi" rules=".claude/rules/async-test-public-api.md">Detector, DetectorFactory, DetectorRegistry</elements>
-    <element path="se.deversity.asynctest.telemetry.TelemetryBridge" rules=".claude/rules/async-test-instrumentation.md"/>
+    <elements in="se.deversity.asynctest.telemetry" rules=".claude/rules/async-test-instrumentation.md">ClassInitHooks, TelemetryBridge</elements>
   </scoped_rules>
 
 <rule>When you work on any element listed in <scoped_rules>, open its referenced rule file and apply the guardrails there. The rule files are the authoritative source for those elements.</rule>

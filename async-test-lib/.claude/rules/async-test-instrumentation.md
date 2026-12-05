@@ -34,6 +34,12 @@ paths: ["**/benchmark/**", "**/telemetry/**", "**/agent/**", "**/analysis/**"]
 - **Rule**: Strictly limit or prevent object allocations.
 - **Applies to**: `se.deversity.asynctest.benchmark.BenchmarkRecorder.recordInvocationEnd(long)`, `se.deversity.asynctest.benchmark.BenchmarkRecorder.recordInvocationStart()`
 
+## Contract-Frozen Signature
+
+### se.deversity.asynctest.telemetry.ClassInitHooks
+- **Constraint**: You may change internal logic, but MUST NOT modify the method name, parameters, return type, or checked exceptions.
+- **Reason**: Called from bytecode the agent rewrites: FieldAccessWeaver inserts calls of entered() and exited(), both ()V, at the start of a woven <clinit> and before each of its returns, matched by name at weave time, and AsyncTestAgent requires this class by name before it weaves a class loader's classes. Runs inside other classes' static initializers, so it must touch nothing but the JDK, must not throw, and must cost one volatile read on every field access while no thread is in one.
+
 ## Strict Classpath Integrity
 
 ### se.deversity.asynctest.benchmark.BenchmarkComparator.readStore(java.io.File)

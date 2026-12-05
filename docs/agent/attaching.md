@@ -294,6 +294,16 @@ inside the telemetry sink would recurse. Static initialisers are skipped too, be
 from `<clinit>` can force the telemetry classes to initialise inside another class's
 initialisation, and circular class initialisation deadlocks rather than failing.
 
+The methods a static initialiser calls are woven as usual, but what they record while the
+initialiser runs is dropped (#1616). The JVM runs a static initialiser once, on one thread, and
+makes every other thread that uses the class wait until it has finished, so its writes are not a
+race. Lucene's `StringField` sets up two `FieldType` objects this way, by calling their setters,
+and those writes used to be reported. To know when a thread is inside, the agent adds two calls to
+each static initialiser: `ClassInitHooks.entered()` at the start and `exited()` before each
+return. `ClassInitHooks` uses only the JDK, so these calls cannot cause the deadlock above.
+A static initialiser that writes into an object other threads already share, without going
+through the class, is no longer reported either.
+
 **`arrays=true`: array elements.** Without it no array instruction is woven, so a lost update on a
 plain array element (`counter[0]++` on a shared `int[]`, a `long[]` histogram bucket) draws nothing,
 while the same update on a field is reported. With it, every element load and store in an
