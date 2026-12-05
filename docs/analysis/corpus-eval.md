@@ -2582,14 +2582,17 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Commons Configuration 2.15.1 | `getList` throws `ConcurrentModificationException` | #1877 | `CommonsConfigurationLibraryDefectTest` | the body throws | add and read as one locked step |
 | Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws or loses later increments | #1880 | `PrometheusClientLibraryDefectTest` | the body throws, or the after-run increment is missing | calls serialized |
 | Quartz 2.5.2 | `deleteJob` throws when its trigger completes during the call | #1882 | `QuartzLibraryDefectTest` | the body throws | jobs scheduled an hour ahead |
-| Dropwizard Metrics 4.2.40 | `ExponentiallyDecayingReservoir` outgrows its bound while filling | #1875 | `DropwizardMetricsLibraryDefectTest` | invariant after a rendezvous, a fresh reservoir per round | updates under a lock |
-| Dropwizard Metrics 4.2.40 | `counter` racing `remove` throws a false type error | #1883 | same | the body throws | calls serialized |
+| Dropwizard Metrics 4.2.40 | `counter` racing `remove` throws a false type error | #1883 | `DropwizardMetricsLibraryDefectTest` | the body throws | calls serialized |
 
-Three of the nine are named by a detector, all of them lost interrupts. The other six are caught by
-an assertion the test author wrote, with async-test-lib supplying the contention and the rendezvous;
-#1937 tracks that split across every finding. Two settings mattered when writing them:
-`AsyncTestConfig.builder()` starts from deadlock detection alone, as `AsyncTestRunner` documents, so
-the tests set `detectAll(true)`; and the
-reservoir overshoots only while it fills, so one long-lived reservoir showed nothing in 1800 updates.
-Local check: 5 runs of the default-test lane, all green; the registry race missed once with one call
-per body and now makes ten.
+Three of the eight are named by a detector, all of them lost interrupts. The other five are caught
+by an assertion the test author wrote, with async-test-lib supplying the contention and the
+rendezvous; #1937 tracks that split across every finding. `AsyncTestConfig.builder()` starts from
+deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.
+
+Two results from writing them. Dropwizard's reservoir overshoot (#1875) is not
+pinned: it reproduced in none of 300 fresh reservoirs on the 4-core CI runner, nor of 1000 locally
+pinned to 4 cores, nor under `controlledSchedule(true)`, nor on cold code, while the probe's 4 of 4
+ran on 16 cores. Why is not established. It waits for the isolated builds. And at one call per body
+the registry race missed once in 5 local runs and Prometheus once in 3 runs pinned to 4 cores, so
+each of those bodies now makes ten calls. Local check: the full module on JDK 27; the new classes 3
+times pinned to 4 cores, Prometheus 5 more times after the change.

@@ -112,7 +112,7 @@ in that language.
 | `org.apache.commons:commons-configuration2` | `commons-configuration2.version` | Apache-2.0. `CommonsConfigurationLibraryDefectTest` only (#1877). `getList` throws `ConcurrentModificationException` under the `ReadWriteSynchronizer`. |
 | `io.prometheus:prometheus-metrics-core` | `prometheus-metrics.version` | Apache-2.0. `PrometheusClientLibraryDefectTest` only (#1880). `inc()` racing `clear()` throws or loses later increments. |
 | `org.quartz-scheduler:quartz` | `quartz.version` | Apache-2.0. `QuartzLibraryDefectTest` only (#1882). `deleteJob` throws when its one-shot trigger completes during the call. |
-| `io.dropwizard.metrics:metrics-core` | `dropwizard-metrics.version` | Apache-2.0. `DropwizardMetricsLibraryDefectTest` only (#1875, #1883). The decaying reservoir outgrows its bound; `counter` racing `remove` throws a false type error. |
+| `io.dropwizard.metrics:metrics-core` | `dropwizard-metrics.version` | Apache-2.0. `DropwizardMetricsLibraryDefectTest` only (#1883). `counter` racing `remove` throws a false type error. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |

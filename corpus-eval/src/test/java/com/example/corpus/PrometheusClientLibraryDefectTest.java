@@ -24,13 +24,16 @@ class PrometheusClientLibraryDefectTest {
         Counter counter = Counter.builder().name("corpus_clear_total").build();
         Object lock = new Object();
         AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
-            boolean clear = ThreadLocalRandom.current().nextInt(8) == 0;
-            if (locked) {
-                synchronized (lock) {
+            // ten calls a body: one per body missed the race in 1 of 3 runs pinned to 4 cores
+            for (int i = 0; i < 10; i++) {
+                boolean clear = ThreadLocalRandom.current().nextInt(8) == 0;
+                if (locked) {
+                    synchronized (lock) {
+                        step(counter, clear);
+                    }
+                } else {
                     step(counter, clear);
                 }
-            } else {
-                step(counter, clear);
             }
         });
         double before = counter.collect().getDataPoints().get(0).getValue();

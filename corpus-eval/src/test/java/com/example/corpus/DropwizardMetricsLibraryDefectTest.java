@@ -1,16 +1,10 @@
 package com.example.corpus;
 
-import com.codahale.metrics.ExponentiallyDecayingReservoir;
-import com.codahale.metrics.Histogram;
 import com.codahale.metrics.MetricRegistry;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -18,56 +12,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Two Dropwizard Metrics 4.2.40 defects, each found by the probe's invariant under
- * {@code @AsyncTest} and each with a twin that serializes the calls:
+ * Dropwizard Metrics 4.2.40: {@code MetricRegistry.counter(name)} racing {@code remove(name)}
+ * throws a false "already used for a different type of metric" (async-findings report 22,
+ * #1883). Found by the invariant: get-or-create never throws when one type is
+ * used. The twin serializes the calls.
  *
- * <ul>
- *   <li>{@code ExponentiallyDecayingReservoir} holds more samples than its bound
- *       (async-findings report 08, #1875);</li>
- *   <li>{@code MetricRegistry.counter(name)} racing {@code remove(name)} throws a false
- *       "already used for a different type of metric" (report 22, #1883).</li>
- * </ul>
+ * <p>The same library's reservoir overshoot (report 08, #1875) is not pinned
+ * here. It reproduced in none of 300 fresh reservoirs on the 4-core CI runner, nor of 1000 locally
+ * pinned to 4 cores, with or without the controlled schedule or cold code; the probe's 4 of 4 ran on
+ * 16 cores. Why it needs them is not established.
  */
 class DropwizardMetricsLibraryDefectTest {
-
-    private static final int BOUND = 4;
-
-    /**
-     * The overshoot happens while the reservoir is still filling (report 08), so every round
-     * gets a fresh one: the six workers of a round draw consecutive body numbers and share it.
-     */
-    private static void reservoir(boolean locked) throws Throwable {
-        Map<Integer, Histogram> perRound = new ConcurrentHashMap<>();
-        AtomicInteger bodies = new AtomicInteger();
-        AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
-            int body = bodies.getAndIncrement();
-            Histogram histogram = perRound.computeIfAbsent(body / 6,
-                    r -> new Histogram(new ExponentiallyDecayingReservoir(BOUND, 0.015)));
-            for (int i = 0; i < 2; i++) {
-                if (locked) {
-                    synchronized (histogram) {
-                        histogram.update(body);
-                    }
-                } else {
-                    histogram.update(body);
-                }
-            }
-            AsyncTestContext.rendezvous(); // every worker of the round has updated
-            int size = histogram.getSnapshot().size();
-            assertTrue(size <= BOUND, "reservoir holds " + size + " samples, bound is " + BOUND);
-        });
-    }
-
-    @Test
-    void reservoirOutgrowsItsBound() {
-        Throwable thrown = assertThrows(Throwable.class, () -> reservoir(false));
-        assertTrue(causeChain(thrown).contains("bound is " + BOUND), causeChain(thrown));
-    }
-
-    @Test
-    void serializedUpdatesStayWithinTheBound() throws Throwable {
-        reservoir(true);
-    }
 
     private static void registry(boolean locked) throws Throwable {
         MetricRegistry registry = new MetricRegistry();
