@@ -10,3 +10,4 @@ probes/paimon/isolated/run.sh text eol=lf
 probes/hudi/run-wsl.sh text eol=lf
 probes/hudi/run-test-wsl.sh text eol=lf
 probes/hudi/patch/run.sh text eol=lf
+probes/rdf4j/reopen.sh text eol=lf
