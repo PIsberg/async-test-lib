@@ -141,6 +141,64 @@ class PendingFutureAgentFeedTest {
         assertTrue(found.isEmpty(), "" + found);
     }
 
+    /** Gives every body its own key, so no store replaces another. */
+    private static final java.util.concurrent.atomic.AtomicLong KEYS = new java.util.concurrent.atomic.AtomicLong();
+
+    @Test
+    void aPendingFutureLeftInAMapIsReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.mapPut(pending, KEYS.incrementAndGet(), future)),
+                "a request whose reply never came: its future is still in the map, pending (#1803)");
+    }
+
+    @Test
+    void aPendingFutureLeftInAMapByPutIfAbsentIsReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        assertCounts(6, findingsWhen(future ->
+                        AgentCollectionHooks.mapPutIfAbsent(pending, KEYS.incrementAndGet(), future)),
+                "the winner of putIfAbsent went into the map and was never completed (#1803)");
+    }
+
+    @Test
+    void aPendingFutureLeftInAMapByComputeIfAbsentIsReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        assertCounts(6, findingsWhen(future ->
+                        AgentCollectionHooks.mapComputeIfAbsent(pending, KEYS.incrementAndGet(), key -> future)),
+                "computeIfAbsent stored the future and nothing completed it (#1803)");
+    }
+
+    @Test
+    void aStoredFutureTakenBackOutIsNotReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        List<Violation> found = findingsWhen(future -> {
+            long key = KEYS.incrementAndGet();
+            AgentCollectionHooks.mapPut(pending, key, future);
+            AgentCollectionHooks.mapRemove(pending, key);
+        });
+        assertTrue(found.isEmpty(), "a cancelled request: nobody can reach its future any more (#1803): " + found);
+    }
+
+    @Test
+    void aStoredFutureReplacedInTheMapIsNotReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        List<Violation> found = findingsWhen(future -> {
+            long key = KEYS.incrementAndGet();
+            AgentCollectionHooks.mapPut(pending, key, future);
+            AgentCollectionHooks.mapPut(pending, key, "answered");
+        });
+        assertTrue(found.isEmpty(), "the map holds something else under that key now (#1803): " + found);
+    }
+
+    @Test
+    void aStoredFutureThatIsCompletedIsNotReported() throws Throwable {
+        Map<Object, Object> pending = new ConcurrentHashMap<>();
+        List<Violation> found = findingsWhen(future -> {
+            AgentCollectionHooks.mapPut(pending, KEYS.incrementAndGet(), future);
+            future.complete("pong");
+        });
+        assertTrue(found.isEmpty(), "the reply came: " + found);
+    }
+
     @Test
     void aPendingFutureWithAStepChainedToItIsReported() throws Throwable {
         assertCounts(6, findingsWhen(future -> future.thenApply(value -> value)),
