@@ -28,7 +28,7 @@ public final class Accounts {
     }
 
     static byte[] row(int n) {
-        return String.format("account-%06d", n).getBytes();
+        return String.format("row-%06d", n).getBytes();
     }
 
     static byte[] value(long balance) {
@@ -59,7 +59,7 @@ public final class Accounts {
     }
 
     static void transfer(Index ix, Transaction txn) throws IOException {
-        var r = ThreadLocalRandom.current();
+        var r = new java.util.SplittableRandom();
         int from = r.nextInt(ACCOUNTS), to = (from + 1 + r.nextInt(ACCOUNTS - 1)) % ACCOUNTS;
         long a = balance(ix.load(txn, row(from)));
         long b = balance(ix.load(txn, row(to)));
