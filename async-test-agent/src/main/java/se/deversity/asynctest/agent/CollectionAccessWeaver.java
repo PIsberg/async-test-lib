@@ -13,6 +13,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.BitSet;
 import java.util.Deque;
+import java.util.ArrayDeque;
 import java.time.Duration;
 import java.util.Formatter;
 import java.util.Locale;
@@ -117,6 +118,7 @@ import net.bytebuddy.jar.asm.Attribute;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.ConstantDynamic;
 import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Label;
 import net.bytebuddy.jar.asm.MethodVisitor;
@@ -2589,6 +2591,128 @@ final class CollectionAccessWeaver {
         }
     }
 
+    /** A static initializer as a caller key: its name plus its descriptor. */
+    private static final String TYPE_INITIALIZER = "<clinit>()V";
+
+    /**
+     * {@return the private methods, as name plus descriptor, that only the class's static
+     * initializer reaches, directly or through other such methods} (#1616)
+     *
+     * <p>They run inside the initializer, under the class's initialization lock, before another
+     * thread can see what they built, as the initializer's own code does. A method is left out
+     * when anything else in the class calls it, when the class hands it out as a method handle
+     * (a method reference, for one), or when the class is in a nest: since Java 11 a nested class
+     * calls its host's private methods directly, from code this analysis never reads. Leaving one
+     * out weaves it as before, so the answer errs toward recording.
+     *
+     * @param bytes the class file
+     */
+    static Set<String> initializerOnlyHelpers(byte[] bytes) {
+        ClassReader reader = new ClassReader(bytes);
+        String self = reader.getClassName();
+        Set<String> privateMethods = new HashSet<>();
+        Map<String, Set<String>> callers = new HashMap<>();
+        Set<String> handedOut = new HashSet<>();
+        boolean[] inANest = {false};
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public void visitNestHost(String nestHost) {
+                inANest[0] = true;
+            }
+
+            @Override
+            public void visitNestMember(String nestMember) {
+                inANest[0] = true;
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                String caller = name + descriptor;
+                if ((access & Opcodes.ACC_PRIVATE) != 0) {
+                    privateMethods.add(caller);
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String callee,
+                                                String calleeDescriptor, boolean isInterface) {
+                        if (self.equals(owner)) {
+                            callers.computeIfAbsent(callee + calleeDescriptor, k -> new HashSet<>())
+                                    .add(caller);
+                        }
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String dynamicName, String dynamicDescriptor,
+                                                       Handle bootstrap, Object... arguments) {
+                        handOut(bootstrap);
+                        for (Object argument : arguments) {
+                            handOut(argument);
+                        }
+                    }
+
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        handOut(value);
+                    }
+                };
+            }
+
+            /** Marks a method of this class that a handle names, and anything a dynamic constant names. */
+            private void handOut(Object constant) {
+                if (constant instanceof Handle handle) {
+                    if (self.equals(handle.getOwner())) {
+                        handedOut.add(handle.getName() + handle.getDesc());
+                    }
+                } else if (constant instanceof ConstantDynamic dynamic) {
+                    handOut(dynamic.getBootstrapMethod());
+                    for (int i = 0; i < dynamic.getBootstrapMethodArgumentCount(); i++) {
+                        handOut(dynamic.getBootstrapMethodArgument(i));
+                    }
+                }
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        if (inANest[0]) {
+            return Set.of();
+        }
+        // The largest set whose every caller is the initializer or a member: a method that calls
+        // itself, or two that call each other, stay in, which removing one at a time would lose.
+        Set<String> spared = new HashSet<>();
+        for (String method : privateMethods) {
+            if (!TYPE_INITIALIZER.equals(method) && !handedOut.contains(method)
+                    && callers.containsKey(method)) {
+                spared.add(method);
+            }
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = spared.removeIf(method -> {
+                for (String caller : callers.getOrDefault(method, Set.of())) {
+                    if (!TYPE_INITIALIZER.equals(caller) && !spared.contains(caller)) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
+        // Of those, only what the initializer actually reaches: two private methods calling only
+        // each other are dead code, not initializer code.
+        Set<String> reached = new HashSet<>();
+        Deque<String> work = new ArrayDeque<>();
+        work.push(TYPE_INITIALIZER);
+        while (!work.isEmpty()) {
+            String caller = work.pop();
+            for (String method : spared) {
+                if (!reached.contains(method)
+                        && callers.getOrDefault(method, Set.of()).contains(caller)) {
+                    reached.add(method);
+                    work.push(method);
+                }
+            }
+        }
+        return Set.copyOf(reached);
+    }
+
     /** Applies one table of {@link Target}s to every method of a woven class. */
     private record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer,
                                        @org.jspecify.annotations.Nullable ClassFileLocator supertypes)
@@ -2613,6 +2737,25 @@ final class CollectionAccessWeaver {
             return false;
         }
 
+        /** {@return whether the class declares a private method, the only kind {@link #initializerOnlyHelpers} can spare} */
+        private static boolean declaresAPrivateMethod(MethodList<?> methods) {
+            for (MethodDescription method : methods) {
+                if (method.isPrivate()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** {@return the helpers {@link #initializerOnlyHelpers} spares, or none when the analysis fails, which weaves them all} */
+        private static Set<String> sparedHelpers(byte[] bytes) {
+            try {
+                return initializerOnlyHelpers(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Set.of();
+            }
+        }
+
         /** {@return the poll verdicts of {@link QueuePollAnalysis}, or none when the analysis fails, which weaves every poll as checked} */
         private static Map<String, List<Boolean>> uncheckedPolls(byte[] bytes) {
             try {
@@ -2625,7 +2768,8 @@ final class CollectionAccessWeaver {
         /** {@return a visitor substituting each method of the class as it arrives} */
         private ClassVisitor streaming(TypeDescription instrumentedType, ClassVisitor classVisitor,
                                        TypePool typePool, Map<String, Boolean> assignable,
-                                       Map<String, List<Boolean>> pollVerdicts) {
+                                       Map<String, List<Boolean>> pollVerdicts,
+                                       Set<String> initializerHelpers) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
@@ -2635,10 +2779,12 @@ final class CollectionAccessWeaver {
                     // The collection table leaves a type initializer alone, as
                     // FieldAccessWeaver does: it runs once, under the class's initialization
                     // lock, before another thread can read what it built, so a table it
-                    // fills cannot race with the reads that follow. Calls in a method the
-                    // initializer calls are still substituted.
+                    // fills cannot race with the reads that follow. A private method only the
+                    // initializer reaches runs inside it the same way, so it is spared too
+                    // (FreeMarker's putBI, #1616); any other method it calls is substituted.
                     if (delegate == null
-                            || sparesTypeInitializer && "<clinit>".equals(name)) {
+                            || sparesTypeInitializer && ("<clinit>".equals(name)
+                                    || initializerHelpers.contains(name + descriptor))) {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
@@ -2704,8 +2850,11 @@ final class CollectionAccessWeaver {
                 }
             }
             if (loopHook == null) {
-                if (!judgesPolls()) {
-                    return streaming(instrumentedType, classVisitor, typePool, assignable, Map.of());
+                boolean judgesPolls = judgesPolls();
+                boolean sparesHelpers = sparesTypeInitializer && declaresAPrivateMethod(methods);
+                if (!judgesPolls && !sparesHelpers) {
+                    return streaming(instrumentedType, classVisitor, typePool, assignable, Map.of(),
+                            Set.of());
                 }
                 // A poll's verdict needs the whole method, so the class is buffered as handed to
                 // this wrapper, analysed, then replayed through the substitution (#1278), as
@@ -2717,7 +2866,8 @@ final class CollectionAccessWeaver {
                         super.visitEnd();
                         byte[] bytes = buffer.toByteArray();
                         new ClassReader(bytes).accept(streaming(instrumentedType, classVisitor, typePool,
-                                assignable, uncheckedPolls(bytes)), readerFlags);
+                                assignable, judgesPolls ? uncheckedPolls(bytes) : Map.of(),
+                                sparesHelpers ? sparedHelpers(bytes) : Set.of()), readerFlags);
                     }
                 };
             }
