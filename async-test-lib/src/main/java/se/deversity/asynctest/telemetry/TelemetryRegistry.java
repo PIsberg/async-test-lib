@@ -295,6 +295,11 @@ public final class TelemetryRegistry {
                                      String qualifiedName, boolean isWrite, boolean volatileField,
                                      int constantTag, boolean afterVolatileRead, int ownMonitor,
                                      int methodMonitor, int storedIdentity) {
+        // What a static initializer writes, it publishes through the class's own initialization
+        // lock, which the library cannot see; recorded, it read as a race (#1616).
+        if (ClassInitHooks.inside()) {
+            return;
+        }
         long locks = HeldLocks.lockFingerprint(isWrite);
         HappensBefore.Stamp stamp = HappensBefore.current();
         long round = HappensBefore.round();

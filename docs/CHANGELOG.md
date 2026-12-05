@@ -51,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Setters called from a static initializer are no longer reported as races with `fields=true`
+  (#1616).** Lucene's `StringField` sets up two `FieldType` objects in its static initializer by
+  calling `setOmitNorms` and `freeze`. The JVM makes every other thread wait until that
+  initializer has finished, so those writes are safe, but `AtomicityValidator` reported
+  `FieldType.omitNorms` and `FieldType.frozen` in 2 of 3 runs of the Lucene probe. The agent now
+  calls new `ClassInitHooks.entered()` and `exited()` at the start and end of each woven static
+  initializer, and field accesses made in between are not recorded. An agent paired with an older
+  library that lacks `ClassInitHooks` leaves classes unwoven and says so, instead of failing
+  inside a static initializer.
 - **An `AtomicityValidator` finding no longer claims "no lock" when the agent could not see locks
   (#1866).** Lock calls such as `ReentrantLock.lock()` are woven only with `collections=true`. With
   `fields=true` alone, or the default options, a setter called only under a `ReentrantLock` was

@@ -78,6 +78,13 @@ import java.util.Set;
  *       initialisation deadlocks rather than failing.</li>
  * </ul>
  *
+ * <p>With field instructions woven, a {@code <clinit>} still gets two calls: one to
+ * {@code ClassInitHooks.entered()} at its start and one to {@code exited()} before each return
+ * (#1616). Methods it calls are woven like any other, and the library drops what they record
+ * while the thread is inside, since the JVM publishes a static initializer's writes itself.
+ * {@code ClassInitHooks} touches nothing but the JDK, so calling it cannot start the circular
+ * initialisation above.
+ *
  * @since 1.9.2
  */
 final class FieldAccessWeaver {
@@ -85,6 +92,9 @@ final class FieldAccessWeaver {
     /** Internal name of the telemetry sink the woven call targets. */
     private static final String REGISTRY =
             "se/deversity/asynctest/telemetry/TelemetryRegistry";
+
+    /** Internal name of the hooks bracketing a static initializer (#1616). */
+    private static final String CLASS_INIT_HOOKS = "se/deversity/asynctest/telemetry/ClassInitHooks";
 
     /** Internal name of the library's monitor hooks, for the monitor-field feed (#793). */
     private static final String MONITOR_HOOKS = "se/deversity/asynctest/AgentMonitorHooks";
@@ -608,12 +618,41 @@ final class FieldAccessWeaver {
                     // woven without its monitor (#1416).
                     boolean monitorLoadsFromThis = synchronizedMethod
                             && !(!staticMethod && overwriteThis.contains(name + descriptor));
+                    if (typeInitializer && weaveFieldInstructions) {
+                        delegate = new ClassInitBracket(delegate);
+                    }
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
                             internalName, classConstantsUsable, verdicts, classHasLock);
                 }
             };
+        }
+    }
+
+    /**
+     * Calls {@code ClassInitHooks.entered()} at the start of a static initializer and
+     * {@code exited()} before each of its returns (#1616). Both take and leave nothing on the
+     * stack, so no frame changes.
+     */
+    private static final class ClassInitBracket extends MethodVisitor {
+
+        ClassInitBracket(MethodVisitor delegate) {
+            super(Opcodes.ASM9, delegate);
+        }
+
+        @Override
+        public void visitCode() {
+            super.visitCode();
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, CLASS_INIT_HOOKS, "entered", "()V", false);
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode == Opcodes.RETURN) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, CLASS_INIT_HOOKS, "exited", "()V", false);
+            }
+            super.visitInsn(opcode);
         }
     }
 
