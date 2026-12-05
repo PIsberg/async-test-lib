@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fields=true` on virtual workers no longer runs out of memory on long runs (#1857).** Virtual
+  workers, the default, start a new thread for every body. The library tracks which thread saw which
+  write with one entry per thread, so a volatile field every body touched gained an entry per body
+  ever run. 8 threads and 200 rounds with 40,000 kept objects used 1,611 MB, against 110 MB on platform
+  threads, and a TinkerPop test ran out of memory. The runner now retires each ended worker of a
+  finished round at the next round's start. The detectors only compare accesses within one round, so
+  nothing they compare is lost. The same run now uses 124 MB, and the TinkerPop test finishes in 26 s.
 - **A future left pending in a map is reported, even if nothing waits for it (#1803).** With the agent
   and `collections=true`, code like `pending.put(id, new CompletableFuture<>())` whose reply never comes
   went unreported unless the test waited for that future. Anyone who looks it up later waits forever.
