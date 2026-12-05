@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`AtomicityValidator` no longer keeps analysing long after a large `fields=true` run ends (#1865).**
+  To excuse a field read without a lock, the checker looks for a later read under the write lock by
+  the same thread in the same round. It searched the rest of the field's history once for every such
+  read, so the time grew with reads times history: on Cojen Tupl the analysis ran about 420 s past a
+  240 s `timeoutMs`. It now finds every confirmation in one backward pass. Which fields are excused
+  is unchanged.
 - **`fields=true` on virtual workers no longer runs out of memory on long runs (#1857).** Virtual
   workers, the default, start a new thread for every body. The library tracks which thread saw which
   write with one entry per thread, so a volatile field every body touched gained an entry per body

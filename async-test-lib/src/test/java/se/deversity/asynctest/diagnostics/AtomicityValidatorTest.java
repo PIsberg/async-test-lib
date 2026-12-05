@@ -417,6 +417,42 @@ public class AtomicityValidatorTest {
         }
     }
 
+    /**
+     * Two threads each read the field with no lock and then write it under a lock, {@code reads}
+     * times; with {@code confirm}, each ends with one read under that lock (#1865). The writes keep
+     * the reads apart, so none is folded into a run of repeated reads.
+     */
+    private static AtomicityValidator.AtomicityReport manyHints(int reads, boolean confirm) {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        for (long thread : new long[] {101L, 202L}) {
+            for (int i = 0; i < reads; i++) {
+                thresholdAccess(validator, false, thread, 0L);
+                thresholdAccess(validator, true, thread, 4242L);
+            }
+            if (confirm) {
+                thresholdAccess(validator, false, thread, 4242L);
+            }
+        }
+        return assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), validator::analyzeAtomicity,
+                "every unlocked read used to scan the rest of the history for a confirming read, "
+                        + "so the analysis took time in reads times history: 420 s after a run's "
+                        + "budget on Cojen Tupl (#1865)");
+    }
+
+    @Test
+    void manyUnconfirmedHintsAreJudgedQuickly() {
+        assertFalse(manyHints(40_000, false).unsafeFieldAccesses.isEmpty(),
+                "no read was ever re-read under the write lock, so the hints decided alone");
+    }
+
+    @Test
+    void manyHintsConfirmedAtTheEndAreStillExcused() {
+        AtomicityValidator.AtomicityReport report = manyHints(40_000, true);
+        assertTrue(report.unsafeFieldAccesses.isEmpty(),
+                "each thread re-read the field under the write lock after its hints: " + report.unsafeFieldAccesses);
+    }
+
     @Test
     void confirmedHintWithADifferentWriteLockEachRoundIsExcused() {
         AtomicityValidator validator = new AtomicityValidator();

@@ -2327,14 +2327,33 @@ public class AtomicityValidator implements RoundScoped {
         if (!locks.isVolatileField() && storesAReference(history, instance)) {
             return false;
         }
+        // One pass from the end, remembering which thread and round has a confirming read still
+        // to come. Asking that of the rest of the history for each hint took reads times history:
+        // 420 s past a run's budget on Cojen Tupl (#1865). A hint and its confirmation share a
+        // round, so they are judged against the same write locks.
+        boolean[] uncovered = new boolean[history.size()];
         for (int at : uncoveredReads) {
-            int[] writeLocks = perRound == null ? runWide : perRound.get(history.get(at).epoch);
-            if (writeLocks != null
-                    && confirmedLater(history, at, instance, writeLocks, constructionExcused)) {
+            uncovered[at] = true;
+        }
+        Set<ThreadRound> confirmedAfter = new HashSet<>();
+        for (int i = history.size() - 1; i >= 0; i--) {
+            FieldAccessRecord access = history.get(i);
+            ThreadRound key = new ThreadRound(access.threadId, access.epoch);
+            if (uncovered[i] && confirmedAfter.contains(key)) {
                 return true;
+            }
+            int[] writeLocks = perRound == null ? runWide : perRound.get(access.epoch);
+            if (access.instanceKey == instance && !access.write
+                    && !(access.exclusivePhase && constructionExcused)
+                    && writeLocks != null && heldOneOf(access, writeLocks)) {
+                confirmedAfter.add(key);
             }
         }
         return false;
+    }
+
+    /** A thread in one round, the scope a hint read is confirmed within (#1865). */
+    private record ThreadRound(long thread, long round) {
     }
 
     /**
@@ -2428,24 +2447,6 @@ public class AtomicityValidator implements RoundScoped {
             perRound.put(access.epoch, common);
         }
         return perRound;
-    }
-
-    /** {@return whether a later read on the same thread and round held one of the write locks} */
-    private static boolean confirmedLater(List<FieldAccessRecord> history, int at, long instance,
-                                          int[] writeLocks, boolean constructionExcused) {
-        FieldAccessRecord hint = history.get(at);
-        for (int i = at + 1; i < history.size(); i++) {
-            FieldAccessRecord later = history.get(i);
-            if (later.instanceKey != instance || later.write
-                    || (later.exclusivePhase && constructionExcused)
-                    || later.threadId != hint.threadId || later.epoch != hint.epoch) {
-                continue;
-            }
-            if (heldOneOf(later, writeLocks)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
