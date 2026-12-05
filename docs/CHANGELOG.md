@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A future left pending in a map is reported, even if nothing waits for it (#1803).** With the agent
+  and `collections=true`, code like `pending.put(id, new CompletableFuture<>())` whose reply never comes
+  went unreported unless the test waited for that future. Anyone who looks it up later waits forever.
+  Now a future the agent saw being built counts when a `put`, `putIfAbsent` or `computeIfAbsent`
+  stored it in a JDK map, and that map still holds it, pending, when the run ends. A future taken back
+  out of the map, replaced, completed, or kept in a field (a request's reply future) stays silent.
 - **Reading a large atomic array under `fields=true` is fast again (#1848).** With the agent's
   `fields=true`, reading every element of an `AtomicReferenceArray`, `AtomicIntegerArray` or
   `AtomicLongArray` took time that grew with the square of its length: 80,000 elements took 77
