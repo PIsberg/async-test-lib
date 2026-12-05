@@ -92,15 +92,21 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * it has ever acquired one, and how many releases it made while holding none after that.
      */
     static final class ThreadPermits {
+        /** The thread these permits belong to, so a timed-out round can ask whether it still runs (#1841). */
+        final Thread owner;
         final AtomicLong held = new AtomicLong();
         volatile boolean acquiredBefore;
         final AtomicLong returnedTwice = new AtomicLong();
+
+        ThreadPermits(Thread owner) {
+            this.owner = owner;
+        }
     }
 
     private static ThreadPermits permitsOf(SemaphoreState state) {
         Long thread = Thread.currentThread().threadId();
         ThreadPermits permits = state.byThread.get(thread);
-        return permits != null ? permits : state.byThread.computeIfAbsent(thread, k -> new ThreadPermits());
+        return permits != null ? permits : state.byThread.computeIfAbsent(thread, k -> new ThreadPermits(Thread.currentThread()));
     }
 
     /** {@return the releases threads made with none of their own permits left to return} */
@@ -315,6 +321,40 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         stateFor(semaphore, name, "semaphore").helperReleaseCount.addAndGet(permits);
     }
 
+    /** Set by the runner when a round timed out: permits a still-running thread holds are then not leaks. */
+    private volatile boolean roundTimedOut;
+
+    /**
+     * Tells the detector the runner timed the current round out. Called by the runner, not by test
+     * bodies.
+     *
+     * <p>A thread stopped inside {@code try { ... } finally { release(); }} never reached its
+     * {@code finally}, so the permit it holds is not a leak: the code was stopped, and nothing says
+     * it would not have returned the permit. Until this, such permits were reported as leaked at
+     * VERDICT, the highest trust tier (#1841). After a timeout, {@link #analyze()} leaves out the
+     * permits held by threads that are still alive. A thread that ended holding a permit still
+     * leaked it.
+     *
+     * @since 1.16.0
+     */
+    public void markRoundTimedOut() {
+        roundTimedOut = true;
+    }
+
+    /** {@return the permits held by threads still alive, or 0 when the round did not time out} */
+    private long heldByRunningThreads(SemaphoreState state) {
+        if (!roundTimedOut) {
+            return 0;
+        }
+        long held = 0;
+        for (ThreadPermits permits : state.byThread.values()) {
+            if (permits.owner.isAlive()) {
+                held += Math.max(0, permits.held.get());
+            }
+        }
+        return held;
+    }
+
     /**
      * Analyze semaphore usage for issues.
      * 
@@ -335,13 +375,21 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
             long helperNet = state.helperReleaseCount.get() - state.helperAcquireCount.get();
             long returnedByHelpers = Math.max(0, helperNet);
             long takenByHelpers = Math.max(0, -helperNet);
+            long stillHeld = heldByRunningThreads(state);
 
-            // Check for permit leaks (more acquires than releases)
-            if (acquires > releases + returnedByHelpers) {
+            // Check for permit leaks (more acquires than releases). Permits a thread was still
+            // holding when the round timed out, and still holds, are not counted (#1841).
+            if (acquires > releases + returnedByHelpers + stillHeld) {
                 report.permitLeaks.add(String.format(
                     "%s: acquired %d times but released only %d times (%d permits potentially leaked)",
                     state.name, acquires, releases + returnedByHelpers,
-                    acquires - releases - returnedByHelpers));
+                    acquires - releases - returnedByHelpers - stillHeld));
+            }
+            if (stillHeld > 0) {
+                report.threadActivity.add(String.format(
+                    "%s: %d permit%s still held by threads that were running when the round timed out, "
+                        + "not counted as leaked",
+                    state.name, stillHeld, stillHeld == 1 ? "" : "s"));
             }
 
             // Check for over-release. A registered capacity is the caller's own statement, so the
@@ -371,7 +419,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
             }
 
             // Check for unreleased permits at completion
-            if (initialPermits >= 0 && available != initialPermits) {
+            if (initialPermits >= 0 && available + stillHeld != initialPermits) {
                 report.unreleasedPermits.add(String.format(
                     "%s: expected %d available permits but found %d",
                     state.name, initialPermits, available));

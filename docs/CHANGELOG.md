@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Permits held by a stuck worker are no longer reported as leaked when a run times out (#1841).**
+  A worker that takes a permit and then hangs inside `try { ... } finally { release(); }` never
+  reaches its `finally`. When the run timed out, `SemaphoreMisuseDetector` reported those
+  permits as "potentially leaked" at VERDICT, the highest trust level. Found on RDF4J, whose
+  threads hung while holding reader slots. The runner now tells the detector when a round timed
+  out, and the detector leaves out permits held by threads that are still running. A thread that
+  ended while holding a permit is still reported.
 - **A retry inside an interrupt handler is no longer reported as swallowing the interrupt (#1843).**
   RDF4J's `SailSourceBranch` catches `InterruptedException`, sets `interrupted = true`, and
   tries again inside the catch. The retry has its own catch, and an outer `finally` restores the

@@ -650,4 +650,90 @@ public class SemaphoreMisuseDetectorTest {
             default -> detector.recordHelperRelease(pool, "pool", permits);
         }
     }
+
+    // ---- A round that timed out (#1841) ----
+
+    /** Starts a thread that takes one permit and then waits for {@code release} without returning it. */
+    private static Thread holdOne(SemaphoreMisuseDetector detector, Semaphore semaphore,
+                                  java.util.concurrent.CountDownLatch taken,
+                                  java.util.concurrent.CountDownLatch release) {
+        Thread holder = new Thread(() -> {
+            try {
+                semaphore.acquire();
+                detector.recordAcquire(semaphore, "permits");
+                taken.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        holder.start();
+        return holder;
+    }
+
+    @Test
+    void permitsStillHeldByRunningThreadsWhenTheRoundTimedOutAreNotLeaks() throws Exception {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore semaphore = new Semaphore(2);
+        detector.registerSemaphore(semaphore, "permits", 2);
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread first = holdOne(detector, semaphore, taken, release);
+        Thread second = holdOne(detector, semaphore, taken, release);
+        try {
+            taken.await();
+            detector.markRoundTimedOut();
+
+            SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+            assertFalse(report.hasIssues(), "both threads are still inside their try, holding a permit "
+                    + "they would release in finally; the round was stopped, so nothing has leaked "
+                    + "yet (#1841): " + report);
+        } finally {
+            release.countDown();
+            first.join();
+            second.join();
+        }
+    }
+
+    @Test
+    void withoutATimeoutPermitsStillHeldAreReported() throws Exception {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore semaphore = new Semaphore(2);
+        detector.registerSemaphore(semaphore, "permits", 2);
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = holdOne(detector, semaphore, taken, release);
+        try {
+            taken.await();
+
+            SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+            assertFalse(report.permitLeaks.isEmpty(), "a round that did not time out is judged as before: "
+                    + report);
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
+    void aThreadThatEndedWithoutReleasingStillLeaksAfterATimeout() throws Exception {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore semaphore = new Semaphore(2);
+        detector.registerSemaphore(semaphore, "permits", 2);
+        Thread leaker = new Thread(() -> {
+            semaphore.acquireUninterruptibly();
+            detector.recordAcquire(semaphore, "permits");
+        });
+        leaker.start();
+        leaker.join();
+        detector.markRoundTimedOut();
+
+        SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+        assertFalse(report.permitLeaks.isEmpty(), "the thread ended holding its permit, so it leaked "
+                + "it, timeout or not: " + report);
+        assertFalse(report.unreleasedPermits.isEmpty(), "and the semaphore is one permit short: " + report);
+    }
 }
