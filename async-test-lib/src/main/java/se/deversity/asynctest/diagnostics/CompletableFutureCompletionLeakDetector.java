@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
+import java.lang.ref.WeakReference;
 import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 
@@ -27,11 +28,13 @@ import java.util.concurrent.TimeUnit;
  * <p>A future the test registers by name is reported whenever it stays pending. A future the agent saw
  * being built is reported only when something waits for it: a woven {@code get} met it
  * pending, a thread waits in it at the end, or a step is chained to it, or the method that built it
- * returned it to its caller (#1741). One that nothing waits for and that was never handed out cannot
+ * returned it to its caller (#1741), or a woven store left it in a JDK map that still holds it when the
+ * run ends (#1803). One that nothing waits for and that was never handed out cannot
  * leave anyone stuck. Code that builds a future before {@code putIfAbsent} and drops it when it loses
  * leaves many of those (#1735), and a loser stays silent even when a helper built and returned it. A
  * getter returning a future another method built does not count: a request's reply future is pending
- * until the reply comes.
+ * until the reply comes. Nor does a future kept in a field, for the same reason, or one taken back
+ * out of its map.
  *
  * <p><strong>Usage:</strong>
  * <pre>{@code
@@ -89,8 +92,32 @@ public class CompletableFutureCompletionLeakDetector {
         /** Whether the method that built it returned it, and no {@code putIfAbsent} dropped it since. */
         volatile boolean returned;
 
+        /** The map and key a woven store last put it under, or {@code null} if none did (#1803). */
+        volatile @Nullable StoredAt storedAt;
+
         FutureState(CompletableFuture<?> future, @Nullable String name, UnnamedLabels labels) {
             this.name = name != null ? name : labels.of(future, "future");
+        }
+    }
+
+    /**
+     * Where a woven store put a future: the map, weakly, and the key. A map the run let go of can no
+     * longer hand the future to anyone.
+     */
+    private record StoredAt(WeakReference<Map<?, ?>> map, Object key) {
+
+        /** {@return whether the map still holds {@code future} under the key} */
+        @SuppressWarnings("ReferenceEquality") // the same future, not an equal one
+        boolean stillHolds(CompletableFuture<?> future) {
+            Map<?, ?> holder = map.get();
+            if (holder == null) {
+                return false;
+            }
+            try {
+                return holder.get(key) == future; // NOPMD CompareObjectsWithEquals - the same future, not an equal one
+            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a map that refuses the read holds nothing we can tell
+                return false;
+            }
         }
     }
 
@@ -167,6 +194,27 @@ public class CompletableFutureCompletionLeakDetector {
     }
 
     /**
+     * Records that a woven store put this future into {@code map} under {@code key} (#1803). If the
+     * map still holds it there, pending, when the run ends, it counts as a leak even with nothing
+     * waiting for it: a request whose reply never came, which anyone who later asks for it waits on
+     * forever. One taken back out, or replaced, says nothing. A future never registered is ignored.
+     *
+     * @param future the future stored
+     * @param map    the map it went into, which must be a JDK map, since the check reads it again
+     * @param key    the key it went in under
+     * @since 1.16.0
+     */
+    public void recordObservedFutureStored(CompletableFuture<?> future, Map<?, ?> map, Object key) {
+        if (!enabled || future == null) {
+            return;
+        }
+        FutureState state = futures.get(new IdentityKey(future));
+        if (state != null) {
+            state.storedAt = new StoredAt(new WeakReference<>(map), key);
+        }
+    }
+
+    /**
      * Records that this future was offered to {@code putIfAbsent} and lost (#1741): the map kept
      * another one, so a return from the method that built it no longer makes it count.
      *
@@ -206,8 +254,12 @@ public class CompletableFutureCompletionLeakDetector {
      */
     private static boolean isLeak(IdentityKey key, FutureState state) {
         CompletableFuture<?> future = (CompletableFuture<?>) key.referent();
-        return !state.completed && !future.isDone()
-                && (state.wanted || state.returned || future.getNumberOfDependents() > 0);
+        if (state.completed || future.isDone()) {
+            return false;
+        }
+        StoredAt storedAt = state.storedAt;
+        return state.wanted || state.returned || future.getNumberOfDependents() > 0
+                || storedAt != null && storedAt.stillHolds(future);
     }
 
     /**

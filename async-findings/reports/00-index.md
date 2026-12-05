@@ -552,3 +552,35 @@ New library: SOFAJRaft RheaKV 1.4.1, three nodes in one JVM. **Critical, no upst
 ## Iteration 80 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Ignite 3.1.0, one embedded node. **Critical, known upstream (IGNITE-24233, open since 2025-01)**: a read-write transaction that outlives its timeout is rolled back, and `commit`, `commitAsync`, `runInTransaction` and `runInTransactionAsync` report success, embedded and thin client, also at the default 30 s timeout. A contended counter loses committed increments with no sleep anywhere. Cause confirmed by a patch. Serializability checks otherwise held. No new async-test-lib defect. See [80](80-ignite3.md).
+
+## Iteration 81 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache RocketMQ 5.5.1, one name server and broker. **Critical, no upstream report found**: compacting a topic while it is being written loses the newest acknowledged values of its keys, silently and for good (798 to 1,600 of 3,200 keys in 4 of 7 runs at a 1 s compaction interval, two of them under `@AsyncTest`). `CompactionLog.replaceFiles` empties the live file list without the put lock and a writer starts a new file over the compacted head. Cause confirmed by patches. Delivery, delay, transaction, pop and recall checks held. No new async-test-lib defect. See [81](81-rocketmq.md).
+
+## Iteration 82 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Paimon 2.1.1, filesystem catalog. **Critical**: a batch `commit()` that throws "File deletion conflicts detected" has already published its rows, so running the job again doubles them (a table that should sum to 800 read 960 to 2,580 over 15 runs; 70 for 60 single threaded with default options). Cause confirmed by patch. Upstream reported the same two-snapshot shape for one Spark path the same day (apache/paimon#11693); the separate-jobs case and the doubled rows were not found. New async-test-lib defect [#1833](https://github.com/PIsberg/async-test-lib/issues/1833) (P1): the agent breaks classes loaded by a loader that cannot see the library, even with no options. See [82](82-paimon.md)
+
+## Iteration 83 (2026-12-04, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Hudi 1.2.1, Java write client. **Critical**: with several writers, each in its own partition, `commit()` throws after the data is committed (two writers racing on the same pending clean), so rerunning an `insert` duplicates its rows (602 rows for 328 keys under `@AsyncTest`; 268 to 276 for 244 in plain runs with default options). Cause confirmed by patch. Upstream closed this race as fixed (apache/hudi#16187); it still reproduces. No new async-test-lib defect. See [83](83-hudi.md)
+
+## Iteration 84 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse RDF4J 6.1.0 (memory, native and LMDB stores). **Critical**: an `LmdbStore` written with the default configuration cannot be opened again (6.0.0 to 6.2.0-M1); on Windows an `LmdbStore` commit can hang forever with nothing running concurrently (two causes, both confirmed by patch); `MemoryStore` lets two `SERIALIZABLE` transactions claim the same name and `NativeStore` snapshot readers see the old and the new value at once; the unreleased 6.2.0 loses `SERIALIZABLE` increments on `NativeStore` and `LmdbStore`. New async-test-lib issues [#1840](https://github.com/PIsberg/async-test-lib/issues/1840) (P2, no worker stack in a virtual-thread timeout), [#1841](https://github.com/PIsberg/async-test-lib/issues/1841), [#1842](https://github.com/PIsberg/async-test-lib/issues/1842) and [#1843](https://github.com/PIsberg/async-test-lib/issues/1843) (P3). See [84](84-rdf4j.md)
+
+## Iteration 85 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: JanusGraph 1.2.0 (BerkeleyJE and in-memory backends). **High**: one interrupted thread, or a Gremlin executor evaluation timeout, leaves an embedded BerkeleyJE graph refusing every transaction until the JVM restarts (known upstream, JanusGraph#2120, still open); a multi-threaded transaction with automatic schema creation throws `SchemaViolationException` in most threads on first use of a name and can commit vertices from calls that threw (cause confirmed by patch). Uniqueness constraints with `LOCK` held in every test. No new async-test-lib defect; `InterruptMonitor` correctly found a swallowed interrupt in JanusGraph. Apache Jackrabbit Oak 2.8.0 was tried first; its lock and identical-write races are documented behaviour. See [85](85-janusgraph.md)
+
+## Iteration 86 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Netflix Hollow 7.17.0. **High**: `HollowSparseIntegerSet` following delta updates drops the value of every modified record, so a set of 1,000 ids that never leave the data was empty after 60 deltas (cause confirmed by patch; known upstream, Netflix/hollow#873, open). Producers, indexes under resharding, failed cycles and the new version holds held. New async-test-lib issue [#1848](https://github.com/PIsberg/async-test-lib/issues/1848) (P2): with `fields=true`, scanning an atomic array is quadratic (80,000 elements: 77 s against 1 ms). See [86](86-hollow.md)
+
+## Iteration 87 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Qpid Broker-J 10.1.1 with qpid-jms 2.11.0. **High**: a transacted `commit()` returns although the broker rejected messages in the transaction, which are then lost: under async-test-lib 400 committed transfers delivered 400 debits and 50 credits (cause confirmed by patch; one of the four triggers is QPIDJMS-349, open since 2017). Conservation under rollbacks, dropped connections and restarts held. No new async-test-lib issue. See [87](87-qpid-broker.md)
+
+## Iteration 88 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache TinkerPop 3.8.3 `TinkerTransactionGraph`. **High**: `addEdge` to a vertex another transaction removed commits an edge without it, closing such a graph empties the file it saved before, and concurrent commits of different vertices drop one from the index or half-commit a transaction. Library: with `fields=true` memory grows quadratically on virtual workers (#1857), and a field `isDeleted` is reported as `deleted` (#1858). See [88](88-tinkergraph.md).

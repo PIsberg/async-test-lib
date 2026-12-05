@@ -666,7 +666,13 @@ final class IdentityHashKeyScanner {
                      Opcodes.SALOAD, Opcodes.LALOAD, Opcodes.DALOAD -> {
                     pop();
                     Val array = pop();
-                    push(array.copy(opcode == Opcodes.LALOAD || opcode == Opcodes.DALOAD));
+                    Val element = array.copy(opcode == Opcodes.LALOAD || opcode == Opcodes.DALOAD);
+                    // The element has the element type, not the array's: a String read out of a
+                    // String[] renders its text, never an identity hash (#1848).
+                    // An array's internal name is its descriptor; dropping one '[' gives the element's.
+                    boolean typedArray = opcode == Opcodes.AALOAD && array.type != null && array.type.startsWith("[");
+                    element.typed(typedArray ? Val.typeOf(Type.getType(array.type.substring(1))) : null);
+                    push(element);
                 }
                 case Opcodes.IASTORE, Opcodes.LASTORE, Opcodes.FASTORE, Opcodes.DASTORE, Opcodes.AASTORE,
                      Opcodes.BASTORE, Opcodes.CASTORE, Opcodes.SASTORE -> {

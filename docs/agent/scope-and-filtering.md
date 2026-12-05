@@ -25,6 +25,13 @@ Additionally ignored:
   executor in, so it is woven like any other class (#1107).
 - **Bootstrap-class-loader types** — every type loaded by the bootstrap loader (a
   class-loader-scoped check applied at the install site).
+- **Types whose class loader cannot find the library** (#1833). Woven code calls
+  `TelemetryRegistry`, and with `collections=true` also `AgentConstructionHooks`. Some loaders
+  hide the application class path on purpose: plugin hosts, and code generators such as Apache
+  Paimon's `ComponentClassLoader`. A class from such a loader would fail with
+  `NoClassDefFoundError` the first time it ran, so the agent leaves it unwoven. Its field and
+  collection accesses are not recorded. The first such loader is named once on `System.err`
+  (`Left the classes of class loader ... unwoven`), and `debug=true` names every one.
 
 ### How `includes` / `excludes` interact with the built-ins
 - **`excludes` is additive.** Each exclude prefix is OR-ed onto the built-in ignore matcher.

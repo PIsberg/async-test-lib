@@ -476,7 +476,15 @@ tomcat-jdbc's `FairBlockingQueue.poll` keeps the exception, cleans up under its 
 restores the flag or throws it inside `if (null != interruptedException)`, and the walk now
 follows only that branch. A handler that keeps the exception and only logs it is still named. A call
 that leads straight to a throw or a restore is not followed into an outer `catch`, so wrapping and
-rethrowing inside one stays silent unless that `catch` takes the wrapper's own type (#1761). A handler entered only on a thread that is not one of the run's
+rethrowing inside one stays silent unless that `catch` takes the wrapper's own type (#1761). A call
+that takes the exception and is named to throw it, such as `throwException(e)`, `sneakyThrow(e)` or
+`rethrow(e)`, counts as a throw, so a handler that hands the interrupt to such a helper is not named
+(#1821). A name with `If` in it, like Guava's `throwIfUnchecked`, does not count, since it returns for
+an `InterruptedException`, and neither does `Throwable` in a name, so `logThrowable(e)` still is.
+A handler's walk starts with what every path into it has already set. A retry inside a handler has
+its own handler, which runs only after the outer one set the flag, so RDF4J's `SailSourceBranch`,
+which sets `interrupted = true`, retries, and restores in an outer `finally`, is not named
+(#1843). A handler entered only on a thread that is not one of the run's
 workers, such as Netty's `HashedWheelTimer` worker or OkHttp's task coordinator, is graded a prompt
 rather than a fact: on a thread a library started for itself an interrupt is often that thread's
 stop command (#1612). A location a worker entered stays a fact. A `run()` that returns on interrupt is a thread's own

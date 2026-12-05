@@ -14,13 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
 - **A spec may accept more than one answer (#1737).** Override `SequentialSpec.accepts`, for example for
   a cache that may return old values for a while.
-- **Three more detectors say where in the code the problem started (#1727).**
+- **Five more detectors say where in the code the problem started (#1727).**
   - `ExecutorShutdownDetector` names the line that created the executor.
   - `ThreadPoolMonitor` names the line of the first task a pool refused.
   - `BlockingQueueDetector` names the line of the first `offer` that dropped an element.
+  - `MissedSignalDetector` names the first `wait` that started after a lost `notify`.
+  - `ConditionVariableDetector` does the same for a lost `signal` and the `await` after it.
 
-  Each reads the call stack at most once per executor, pool or queue. A refused task's place comes
-  from the exception the pool throws, so it reads no extra stack.
+  Each reads the call stack at most once per executor, pool, queue or monitor. A refused task's place
+  comes from the exception the pool throws, so it reads no extra stack.
 - **Three more detectors say where in the code the object was used (#1727).** `StringBuilderDetector`,
   `SimpleDateFormatDetector` and, for what the agent sees, `AtomicNonAtomicUpdateDetector` now print the
   `accessed at:` line described in the next entry, under the same limits.
@@ -40,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DetectorLifecycleBenchmark` on JDK 25: building the detectors with all of them off went from
   13,967 to 150 µs. One case is no longer reported: a deadlock that forms during a run only between
   threads that existed before it. The run's own workers, and every thread the test starts, are newer.
+- **The agent docs now warn that the agent can hide a race your own test checks catch (#1842).** On
+  Eclipse RDF4J, a race that a test's assertions caught 52 times in 100 rounds without the agent was
+  caught 2 or 3 times with `fields=true` on RDF4J's classes. Weaving every field access shifts the
+  timing. [Agent limitations](agent/limitations.md) has the measurements and the advice: for a test
+  that checks results, also run it once without the agent, or keep `includes=` to your own code.
 - **The console shows repeated report lines once (#1722).** Lines that differ only in numbers, such as a
   thread or object number, are shown as the first one and `... and 9 more like it, different only in
   numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
@@ -53,6 +60,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fields=true` on virtual workers no longer runs out of memory on long runs (#1857).** Virtual
+  workers, the default, start a new thread for every body. The library tracks which thread saw which
+  write with one entry per thread, so a volatile field every body touched gained an entry per body
+  ever run. 8 threads and 200 rounds with 40,000 kept objects used 1,611 MB, against 110 MB on platform
+  threads, and a TinkerPop test ran out of memory. The runner now retires each ended worker of a
+  finished round at the next round's start. The detectors only compare accesses within one round, so
+  nothing they compare is lost. The same run now uses 124 MB, and the TinkerPop test finishes in 26 s.
+- **A future left pending in a map is reported, even if nothing waits for it (#1803).** With the agent
+  and `collections=true`, code like `pending.put(id, new CompletableFuture<>())` whose reply never comes
+  went unreported unless the test waited for that future. Anyone who looks it up later waits forever.
+  Now a future the agent saw being built counts when a `put`, `putIfAbsent` or `computeIfAbsent`
+  stored it in a JDK map, and that map still holds it, pending, when the run ends. A future taken back
+  out of the map, replaced, completed, or kept in a field (a request's reply future) stays silent.
+- **Reading a large atomic array under `fields=true` is fast again (#1848).** With the agent's
+  `fields=true`, reading every element of an `AtomicReferenceArray`, `AtomicIntegerArray` or
+  `AtomicLongArray` took time that grew with the square of its length: 80,000 elements took 77
+  seconds, on every scan, even outside an `@AsyncTest`. A Netflix Hollow index of 524,288
+  buckets built in `@BeforeAll` never finished. The agent kept each element's record in a list it
+  searched from the start on every read. It now looks elements up by index, so the same scan
+  takes milliseconds.
+- **Permits held by a stuck worker are no longer reported as leaked when a run times out (#1841).**
+  A worker that takes a permit and then hangs inside `try { ... } finally { release(); }` never
+  reaches its `finally`. When the run timed out, `SemaphoreMisuseDetector` reported those
+  permits as "potentially leaked" at VERDICT, the highest trust level. Found on RDF4J, whose
+  threads hung while holding reader slots. The runner now tells the detector when a round timed
+  out, and the detector leaves out permits held by threads that are still running. A thread that
+  ended while holding a permit is still reported.
+- **A retry inside an interrupt handler is no longer reported as swallowing the interrupt (#1843).**
+  RDF4J's `SailSourceBranch` catches `InterruptedException`, sets `interrupted = true`, and
+  tries again inside the catch. The retry has its own catch, and an outer `finally` restores the
+  interrupt when the flag is set. `InterruptMonitor` and `InterruptSwallowingDetector` reported
+  the inner catch as a FACT, because the agent judged it as if the flag might not be set. The
+  inner catch only runs after the outer one set it. The agent now starts each catch's check with
+  what every path into it has already set.
+- **A worker stuck past a timeout is now shown with its stack on virtual threads too (#1840).**
+  When a worker ignores the interrupt after a timeout, the runner logs
+  `runner.quiesce.stuck-worker` with the worker's stack. It found the workers in the JVM's list
+  of all threads, which leaves out virtual threads. Virtual workers are the default, so the line
+  never appeared, and the timeout's thread dump showed only carrier threads. Nothing in the output
+  named the line of code where the run hung. The runner now keeps its own list of the workers it
+  starts, and asks each one for its stack. A stack whose first 12 lines are all JDK code now goes
+  on to the first line of your own code.
+
+  On JDK 21 the runner also did not wait for stuck virtual workers at all. That JDK's
+  virtual-thread executor stops counting a worker once its task is cancelled, even while the
+  thread keeps running. So the runner moved on at once and read results a stuck worker was still
+  writing. The runner now also waits for the threads on its own list, within the same grace
+  (`-Dasync-test.quiesce.grace.ms`, default 2000).
+- **A table a static initializer fills through a private helper is no longer reported (#1616).**
+  FreeMarker fills a plain `HashMap` in its static initializer by calling a private helper,
+  `putBI`. With `collections=true`, `SharedCollectionDetector` reported it as "written by 1
+  thread, read by 6 threads". The JVM runs a static initializer once, before any other thread can
+  use the class, so this is safe. The agent already left the initializer itself alone. Now it also
+  leaves alone a private helper that only the initializer calls. A helper that anything else can
+  call is still checked.
+- **The agent no longer breaks classes from a class loader that cannot see the library (#1833).**
+  Plugin hosts and code generators often load classes through a loader that hides the
+  application class path, such as Apache Paimon's `ComponentClassLoader`. The agent wove those
+  classes anyway, so they failed with `NoClassDefFoundError: .../TelemetryRegistry` or
+  `.../AgentConstructionHooks`. That happened even with no agent options, and it looked like a bug
+  in the program under test. Now the agent checks each class loader once and leaves the classes of
+  one that cannot find the library unwoven. Their accesses are not recorded, and the agent says so
+  once on `System.err`. The old workaround, `excludes=` for the isolated package, is no longer
+  needed.
+- **A `catch` that passes the interrupt to a helper that throws it is no longer reported (#1821).**
+  SOFAJRaft catches `InterruptedException` and calls `ThrowUtil.throwException(e)`, which always throws
+  `e` again. `InterruptMonitor` and `InterruptSwallowingDetector` reported it as a swallowed interrupt,
+  because the agent looked only at the method with the `catch` and did not know the helper never
+  returns. Now a call that takes the exception and is named to throw it (`throwException`,
+  `sneakyThrow`, `rethrow`) counts as a throw. `throwIfUnchecked(e)` and `logThrowable(e)` still
+  count as swallowing, because they return.
 - **A list changed in place under a lock, then taken out of its field, no longer reads as raced
   (#1814).** Netty's promise adds each listener to a list that sits in one of its fields, under the
   promise's lock. To notify, it takes the list out of the field under the same lock, leaving `null`,

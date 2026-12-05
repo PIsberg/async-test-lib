@@ -328,6 +328,61 @@ public class InterruptHandlingShapes {
         }
     }
 
+    /**
+     * Handled: hands the exception to a helper that always throws it, a sneaky throw such as
+     * SOFAJRaft's {@code ThrowUtil.throwException} (#1821).
+     */
+    public void rethrowThroughASneakyHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            throwException(e);
+        }
+        calls++;
+    }
+
+    /**
+     * Swallowed: Guava's {@code throwIfUnchecked} returns for a checked exception, so the
+     * interrupt is lost and the method goes on (#1821).
+     */
+    public void swallowThroughAConditionalThrowHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            throwIfUnchecked(e);
+        }
+        calls++;
+    }
+
+    /** Swallowed: a helper whose name mentions a Throwable but only logs it (#1821). */
+    public void swallowThroughALogThrowableHelper() {
+        try {
+            Thread.sleep(0);
+        } catch (InterruptedException e) {
+            logThrowable(e);
+        }
+        calls++;
+    }
+
+    private static void throwException(Throwable t) {
+        InterruptHandlingShapes.<RuntimeException>raise(t);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void raise(Throwable t) throws E {
+        throw (E) t;
+    }
+
+    private static void throwIfUnchecked(Throwable t) {
+        if (t instanceof RuntimeException unchecked) {
+            throw unchecked;
+        }
+    }
+
+    private static void logThrowable(Throwable t) {
+        LOG.fine("failed: " + t);
+    }
+
     /** Swallowed: only logs, inside an outer catch (#1761). */
     public void logOnlyInsideAnUnrelatedCatch() {
         try {
@@ -404,6 +459,97 @@ public class InterruptHandlingShapes {
             LOG.fine("interrupted: " + interrupted);
         }
         return done;
+    }
+
+    /**
+     * Handled: a retry inside the handler, with the flag restored in an outer {@code finally},
+     * as RDF4J's {@code SailSourceBranch} does (#1843). Every path through the inner catch passes
+     * the {@code finally} after the outer handler set the flag.
+     */
+    public void retryInsideTheHandlerRestoresInFinally() {
+        CountDownLatch done = new CountDownLatch(0);
+        boolean interrupted = false;
+        while (true) {
+            try {
+                try {
+                    done.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    try {
+                        done.await();
+                        break;
+                    } catch (InterruptedException again) {
+                        if (done.getCount() > 0) {
+                            throw new IllegalStateException(again);
+                        }
+                        break;
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        calls++;
+    }
+
+    /**
+     * Swallowed: the same retry, but the outer handler never sets the flag, so the
+     * {@code finally} restores nothing (#1843).
+     */
+    public void retryInsideTheHandlerWithoutTheFlag() {
+        CountDownLatch done = new CountDownLatch(0);
+        boolean interrupted = false;
+        while (true) {
+            try {
+                try {
+                    done.await();
+                    break;
+                } catch (InterruptedException e) {
+                    try {
+                        done.await();
+                        break;
+                    } catch (InterruptedException again) {
+                        break;
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        calls++;
+    }
+
+    /**
+     * Handled: the handler keeps the exception and retries; the code after it restores the flag
+     * and throws the kept exception, as RDF4J's {@code AbstractSailConnection.rollback} does
+     * (#1843).
+     *
+     * @throws InterruptedException when interrupted
+     */
+    public void retryInsideTheHandlerKeepsTheException() throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(0);
+        InterruptedException kept = null;
+        try {
+            done.await();
+        } catch (InterruptedException e) {
+            kept = e;
+            try {
+                done.await();
+            } catch (InterruptedException again) {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+        }
+        if (kept != null) {
+            Thread.currentThread().interrupt();
+            throw kept;
+        }
+        calls++;
     }
 
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */

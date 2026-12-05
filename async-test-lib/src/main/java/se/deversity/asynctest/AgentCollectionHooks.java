@@ -633,7 +633,9 @@ public final class AgentCollectionHooks {
         try {
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
-            if (!stored) {
+            if (stored) {
+                storedFuture(receiver, key, value);
+            } else {
                 droppedFuture(present, value);
             }
             return received(receiver, present);
@@ -1596,6 +1598,7 @@ public final class AgentCollectionHooks {
         try {
             Object previous = receiver.put(key, value);
             stored = true;
+            storedFuture(receiver, key, value);
             return previous;
         } finally {
             if (!stored) {
@@ -1673,6 +1676,22 @@ public final class AgentCollectionHooks {
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
         return received(receiver, receiver.remove(key));
+    }
+
+    /**
+     * Tells the run that a future went into a JDK map under {@code key} (#1803), so a future still
+     * there, pending, at the end of the run is reported. Only a JDK map: the run reads it again then,
+     * and another map's {@code get} is code the run would execute after its last round.
+     */
+    private static void storedFuture(Map<Object, Object> receiver, Object key, @Nullable Object value) {
+        if (!(value instanceof CompletableFuture<?> future) || receiver.getClass().getClassLoader() != null) {
+            return;
+        }
+        se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureStored(future, receiver, key);
+        }
     }
 
     /**
@@ -2034,7 +2053,9 @@ public final class AgentCollectionHooks {
                     return stored;
                 };
             }
-            return received(receiver, receiver.computeIfAbsent(key, publishing));
+            Object current = receiver.computeIfAbsent(key, publishing);
+            storedFuture(receiver, key, current);
+            return received(receiver, current);
         } finally {
             HeldLocks.released(token);
         }

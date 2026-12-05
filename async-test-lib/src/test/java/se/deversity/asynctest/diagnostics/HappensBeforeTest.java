@@ -785,4 +785,83 @@ class HappensBeforeTest {
         assertTrue(covering > 1_000 && covering < 19_000,
                 "premise: both answers are well represented, was " + covering + " of 20000 covering");
     }
+
+    @Test
+    @DisplayName("an array element's release reaches a read of that element and of no other (#1848)")
+    void anElementClockIsPerElement() throws InterruptedException {
+        Object array = new Object();
+        Recorded writer = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(array, "5"));
+        Recorded sameElement = onNewThread(() -> HappensBefore.acquireVolatile(array, "5"), false, () -> { });
+        Recorded otherElement = onNewThread(() -> HappensBefore.acquireVolatile(array, "6"), false, () -> { });
+
+        assertTrue(ordered(writer, sameElement), "the read of element 5 sees the write to element 5");
+        assertFalse(ordered(writer, otherElement), "element 6 was never written, so its read sees nothing");
+    }
+
+    @Test
+    @DisplayName("recording every element of a large array takes time in proportion to its size (#1848)")
+    void aLargeArrayIsRecordedInLinearTime() {
+        Object array = new Object();
+        int elements = 100_000;
+        // Kept as a list, each element's clock was found by walking every element before it:
+        // 80,000 elements took 77 s. In proportion to the size, this is milliseconds.
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+            for (int i = 0; i < elements; i++) {
+                String element = Integer.toString(i);
+                HappensBefore.releaseVolatile(array, element);
+                HappensBefore.acquireVolatile(array, element);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a field every round's fresh workers pass along remembers one round's workers, not every body (#1857)")
+    void aSharedClockForgetsTheWorkersOfFinishedRounds() throws Throwable {
+        Object hub = new Object();
+        int threads = 8;
+        int rounds = 60;
+        se.deversity.asynctest.AsyncTestRunner.run(se.deversity.asynctest.AsyncTestConfig.builder()
+                .threads(threads).invocations(rounds).useVirtualThreads(true)
+                .includes(new se.deversity.asynctest.DetectorType[] {
+                        se.deversity.asynctest.DetectorType.RACE_CONDITIONS})
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            HappensBefore.acquireVolatile(hub, "Hub.value");
+            HappensBefore.releaseVolatile(hub, "Hub.value");
+        });
+        java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+        Thread reader = new Thread(() -> {
+            HappensBefore.acquireVolatile(hub, "Hub.value");
+            size.set(HappensBefore.current().size());
+        });
+        reader.start();
+        reader.join();
+        // Every body runs on a fresh virtual thread, so the field's clock used to gain an entry
+        // per body ever run: 480 here, and an OutOfMemoryError on a long run with many objects.
+        assertTrue(size.get() <= 4 * threads, "the reader's clock knows " + size.get()
+                + " threads; one round has " + threads + " workers");
+    }
+
+    @Test
+    @DisplayName("a merge that learns something new leaves a retired worker's entry out and keeps the rest (#1857)")
+    void aMergeLeavesRetiredWorkersOut() throws InterruptedException {
+        Object hub = new Object();
+        AtomicReference<Thread> first = new AtomicReference<>();
+        Recorded firstWrite = onNewThread(() -> first.set(Thread.currentThread()), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        Recorded secondWrite = onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        long retired = first.get().threadId();
+        HappensBefore.retire(retired);
+        try {
+            java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+            Recorded read = onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                    () -> size.set(HappensBefore.current().size()));
+
+            assertTrue(ordered(secondWrite, read), "the running round's edges are all kept");
+            assertEquals(2, size.get(), "the reader and the second writer; the retired first writer is left out");
+            assertTrue(ordered(firstWrite, secondWrite), "a stamp built before the retirement keeps its entries");
+        } finally {
+            HappensBefore.unretire(retired);
+        }
+    }
 }

@@ -21,6 +21,22 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   requires the directly-mutated field to produce nothing (with a control in the same run proving
   the pipeline was live while that held), and `FieldWeavingEndToEndTest` attaches with it and
   requires the opposite.
+- **The agent changes timing, and can hide a race your test's own checks would catch.** Every woven
+  field access runs a little extra code. That shifts when threads reach the risky lines, so a race
+  that a test's own assertions catch without the agent can stop showing up with it. No detector
+  reports such a race, because the bug is in what the library does, not in how it uses threads.
+  Measured on Eclipse RDF4J 6.1.0 (#1842) with 8 threads. Each number is one run:
+
+  | Agent setup | `MemoryStore` names with two owners (of 100) | `NativeStore` reads that saw two values (of 14,000) |
+  |---|---|---|
+  | off | 52, 53, 57 | 20, 24, 30 |
+  | `includes=` your own code only | 46, 52 | 12, 15 |
+  | `fields=true` off, library woven | 30, 32 | 3, 7 |
+  | `fields=true` on the library (default for this probe) | 2, 3 | 0, 0 |
+
+  Most of the effect comes from `fields=true` on the library's own classes. So when a test checks
+  results (a count, an owner, a value), also run it once **without the agent**, or keep `includes=`
+  to your own packages. #1708 proposes doing that rerun for you.
 - **JDK and framework classes are never instrumented.** Anything under `java.`/`jdk.`/`sun.`/
   `com.sun.`, Byte Buddy, this library, synthetic types other than Kotlin multifile facade parts
   (#1107), and bootstrap-loaded types are excluded by design.

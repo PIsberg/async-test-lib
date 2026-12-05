@@ -43,6 +43,40 @@ class AgentJarPremainIT {
     }
 
     /**
+     * A class whose loader cannot see the library must still run: woven, it would call
+     * {@code TelemetryRegistry} or a hook class and fail with {@code NoClassDefFoundError}, which
+     * reads as a bug in the program under test (#1833). With no options too, the default path.
+     */
+    @Test
+    void aClassWhoseLoaderCannotSeeTheLibraryRunsWithNoOptions() throws Exception {
+        assertIsolatedClassRuns("");
+    }
+
+    @Test
+    void aClassWhoseLoaderCannotSeeTheLibraryRunsWithFieldWeaving() throws Exception {
+        assertIsolatedClassRuns("fields=true");
+    }
+
+    @Test
+    void aClassWhoseLoaderCannotSeeTheLibraryRunsWithCollectionWeaving() throws Exception {
+        assertIsolatedClassRuns("collections=true");
+    }
+
+    @Test
+    void aClassWhoseLoaderCannotSeeTheLibraryRunsWithArrayWeaving() throws Exception {
+        assertIsolatedClassRuns("arrays=true");
+    }
+
+    private static void assertIsolatedClassRuns(String options) throws Exception {
+        String agent = "-javaagent:" + packagedAgentJar() + (options.isEmpty() ? "" : "=" + options);
+        String output = assertChildJvmCompletes(List.of(agent), IsolatedLoaderChildMain.class.getName(),
+                IsolatedLoaderChildMain.MARKER + "5");
+        assertTrue(output.contains("Left the classes of class loader java.net.URLClassLoader unwoven"),
+                "the user is told which loader was left unwoven, or a missing finding has no "
+                        + "explanation:\n" + output);
+    }
+
+    /**
      * The second documented attach mode. Surefire's {@code SelfAttachTest} covers the
      * logic pre-shade; this scenario re-runs it against the packaged jar, where
      * {@code selfAttach()} must reach the relocated {@code byte-buddy-agent} bundled
@@ -62,7 +96,7 @@ class AgentJarPremainIT {
         return agentJar;
     }
 
-    private static void assertChildJvmCompletes(List<String> jvmFlags, String mainClass, String marker)
+    private static String assertChildJvmCompletes(List<String> jvmFlags, String mainClass, String marker)
             throws Exception {
         // Failsafe substitutes the packaged (shaded) jar for target/classes on this
         // classpath, so the child JVM runs the artifact consumers actually get — the
@@ -82,6 +116,7 @@ class AgentJarPremainIT {
                 "child JVM failed (" + mainClass + ") with the packaged agent jar:\n" + output);
         assertTrue(output.contains(marker),
                 "child JVM exited 0 but never printed its marker:\n" + output);
+        return output;
     }
 
     /**

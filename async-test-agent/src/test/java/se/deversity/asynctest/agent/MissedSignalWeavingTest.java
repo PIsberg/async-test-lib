@@ -61,6 +61,14 @@ class MissedSignalWeavingTest {
                             + "this needs MONITOR_ENTRIES to substitute Object.wait(long) and "
                             + "notifyAll, and AgentMonitorHooks to record both while the monitor "
                             + "is held. Findings were: " + findings.violations());
+            assertTrue(findings.violations().stream()
+                            .filter(v -> v.detector().contains("MissedSignal"))
+                            .flatMap(v -> v.sites().stream())
+                            .anyMatch(s -> s.className().endsWith("IfWaitHandOffBean")
+                                    && "signalThenAwait".equals(s.methodName())),
+                    "the lost signal must name the wait that missed it, in IfWaitHandOffBean, "
+                            + "not the hook the woven wait went through (#1727). Findings were: "
+                            + findings.violations());
         } finally {
             findings.close();
         }

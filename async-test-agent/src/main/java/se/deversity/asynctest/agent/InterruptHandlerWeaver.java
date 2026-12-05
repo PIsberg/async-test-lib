@@ -14,6 +14,7 @@ import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Label;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.jar.asm.TypePath;
 import net.bytebuddy.pool.TypePool;
 
@@ -47,12 +48,16 @@ import java.util.function.Consumer;
  * <ul>
  *   <li>a path that reaches an {@code ATHROW} hands the exception, or a wrapper of it, on, unless an
  *       outer catch of the same method takes the wrapper (#1761);</li>
+ *   <li>a call that takes an exception and whose name says it throws ({@code throwException},
+ *       {@code sneakyThrow}, {@code rethrow}) hands it on too, and ends that path (#1821);</li>
  *   <li>a call to a method named {@code interrupt}, or to a helper whose name mentions an
  *       interrupt other than {@code interrupted}, {@code isInterrupted} and the
  *       {@code *Interruptibly} family, restores it and ends that path. The walk goes on through
  *       the method's ordinary code: Guava's {@code Uninterruptibles} notes the interrupt in a
  *       local, goes on waiting, and restores the flag in a {@code finally} guarded by that local,
- *       which the walk follows by tracking the locals a constant made non-zero (#996);</li>
+ *       which the walk follows by tracking the locals a constant made non-zero (#996). A walk
+ *       starts with what every path into its handler has set, so a retry's own handler, nested in
+ *       one that set the flag, knows the flag is set (#1843);</li>
  *   <li>a handler with a path to a return that passes no such call swallows the interrupt:
  *       the caller never learns of it. A {@code run()} that returns is the one exception, a
  *       thread's own loop exiting on interrupt being its interruption policy.</li>
@@ -194,8 +199,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
         /**
          * One instruction, as much of it as the walk needs: {@code operand} is the local of a
-         * variable instruction or an {@code IINC}, or the value of a {@code BIPUSH}/{@code SIPUSH},
-         * and -1 otherwise.
+         * variable instruction or an {@code IINC}, the value of a {@code BIPUSH}/{@code SIPUSH},
+         * 1 for a call that takes an exception (#1821), and -1 otherwise.
          */
         private record Insn(int opcode, Label[] targets, String owner, String name, int operand) {
             static final Label[] NONE = new Label[0];
@@ -376,7 +381,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
-            instruction(opcode, Insn.NONE, owner, name);
+            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
             action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
         }
 
@@ -569,7 +574,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private boolean swallows(int handler) {
             Set<Visit> seen = new HashSet<>();
             Deque<Visit> work = new ArrayDeque<>();
-            work.push(new Visit(handler, 0L));
+            work.push(new Visit(handler, knownOnEveryPathTo(handler)));
             int steps = 0;
             while (!work.isEmpty()) {
                 steps++;
@@ -584,6 +589,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
                 if (restoresTheFlag(insn)) {
+                    continue;
+                }
+                if (throwsItsArgument(insn)) {
                     continue;
                 }
                 if (opcode == Opcodes.ATHROW) {
@@ -602,6 +610,95 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 long known = at == handler ? caughtInto(at, visit.knownTrue()) : knownAfter(at, visit.knownTrue());
                 for (int next : feasibleSuccessors(at, known)) {
                     work.push(new Visit(next, known));
+                }
+            }
+            return false;
+        }
+
+        /** The locals known set on every path into each instruction, or {@code null} until computed. */
+        private long @org.jspecify.annotations.Nullable [] knownBefore;
+
+        /**
+         * {@return the locals known set on every path from the method's start into the instruction
+         * at {@code at}}, 0 when none is known or the method was too long to work it out
+         *
+         * <p>A handler is walked from its first instruction, and what was set before it was entered
+         * still holds there. A retry inside a handler has a handler of its own, which runs only after
+         * the outer one noted the interrupt in a flag or kept the exception: RDF4J's
+         * {@code SailSourceBranch} sets {@code interrupted = true}, retries, and restores in an outer
+         * {@code finally} guarded by that flag. Walked knowing nothing, the inner handler's path
+         * through that {@code finally} could skip the restore, and was reported (#1843). A local
+         * counts only when every path sets it, so a handler that other code reaches as well learns
+         * nothing from the outer one.
+         */
+        private long knownOnEveryPathTo(int at) {
+            if (knownBefore == null) {
+                knownBefore = knownBeforeEachInstruction();
+            }
+            return knownBefore[at];
+        }
+
+        /**
+         * {@return for each instruction, the locals known set on every path into it}: a forward
+         * pass from the method's start that keeps, where paths meet, only what all of them know.
+         * Unreached instructions, and every instruction of a method whose pass runs past
+         * {@link #MAX_WALK} times its length, get 0, which is what a walk assumed before (#1843).
+         */
+        private long[] knownBeforeEachInstruction() {
+            int size = insns.size();
+            long[] known = new long[size];
+            boolean[] reached = new boolean[size];
+            Deque<Integer> work = new ArrayDeque<>();
+            reached[0] = true;
+            work.push(0);
+            long steps = 0;
+            while (!work.isEmpty()) {
+                steps++;
+                if (steps > (long) MAX_WALK * size) {
+                    return new long[size];
+                }
+                int at = work.pop();
+                Insn insn = insns.get(at);
+                long before = known[at];
+                long after = isAHandler(at) ? caughtInto(at, before) : knownAfter(at, before);
+                for (int next : feasibleSuccessors(at, after)) {
+                    meet(next, after, known, reached, work);
+                }
+                if (insn.opcode() == Opcodes.ATHROW || mayThrowIntoAHandler(insn)) {
+                    for (Block block : blocks) {
+                        Integer start = labelAt.get(block.start());
+                        Integer end = labelAt.get(block.end());
+                        Integer handler = labelAt.get(block.handler());
+                        if (start != null && end != null && handler != null && at >= start && at < end) {
+                            meet(handler, before, known, reached, work);
+                        }
+                    }
+                }
+            }
+            return known;
+        }
+
+        /** Joins {@code value} into what is known before {@code at}, queueing it when that changed. */
+        private static void meet(int at, long value, long[] known, boolean[] reached, Deque<Integer> work) {
+            if (at < 0 || at >= known.length) {
+                return;
+            }
+            if (!reached[at]) {
+                reached[at] = true;
+                known[at] = value;
+                work.push(at);
+            } else if ((known[at] & value) != known[at]) {
+                known[at] &= value;
+                work.push(at);
+            }
+        }
+
+        /** {@return whether a catch block of this method starts at {@code at}} */
+        private boolean isAHandler(int at) {
+            for (Block block : blocks) {
+                Integer handler = labelAt.get(block.handler());
+                if (handler != null && handler == at) {
+                    return true;
                 }
             }
             return false;
@@ -713,6 +810,25 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         }
 
         /**
+         * {@return whether {@code insn} is a call that throws the exception it is given}: a call that
+         * takes an exception and whose name says it throws, such as {@code throwException},
+         * {@code sneakyThrow} or {@code rethrow}. SOFAJRaft's {@code ThrowUtil.throwException} never
+         * returns, so the code after it is not a path the handler can take (#1821). A name with
+         * {@code If} in it throws only sometimes (Guava's {@code throwIfUnchecked} returns for an
+         * {@code InterruptedException}), and {@code Throwable} in a name does not count as
+         * {@code throw}, so {@code logThrowable(e)} still swallows. Like {@link #restoresTheFlag},
+         * the name is taken at its word, which errs toward not reporting.
+         */
+        private static boolean throwsItsArgument(Insn insn) {
+            if (insn.opcode() < Opcodes.INVOKEVIRTUAL || insn.opcode() > Opcodes.INVOKEINTERFACE
+                    || insn.operand() != 1) {
+                return false;
+            }
+            String name = insn.name().replace("Throwable", "");
+            return name.contains("hrow") && !name.contains("If"); // throw or Throw, with no case mapping
+        }
+
+        /**
          * {@return whether {@code insn} can throw, for the walk, into an enclosing handler}: a call,
          * other than {@code Thread.currentThread()}. A load, a store or a constant cannot, and an
          * edge from each of them let a handler that restores the flag reach an outer catch of
@@ -740,7 +856,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             for (int i = at + 1; i < insns.size(); i++) {
                 Insn insn = insns.get(i);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || restoresTheFlag(insn)) {
+                if (opcode == Opcodes.ATHROW || restoresTheFlag(insn) || throwsItsArgument(insn)) {
                     return true;
                 }
                 if (insn.targets().length > 0 || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
@@ -782,6 +898,18 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
                 return false;
             }
+        }
+
+        /** {@return whether a call with {@code descriptor} takes a {@code Throwable}, {@code Exception} or {@code InterruptedException}} */
+        private static boolean takesAnException(String descriptor) {
+            for (Type argument : Type.getArgumentTypes(descriptor)) {
+                String name = argument.getInternalName();
+                if ("java/lang/Throwable".equals(name) || "java/lang/Exception".equals(name)
+                        || "java/lang/InterruptedException".equals(name)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** {@return the indexes control can pass to after the instruction at {@code at}} */
