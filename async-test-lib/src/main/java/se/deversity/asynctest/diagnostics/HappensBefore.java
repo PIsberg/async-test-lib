@@ -8,7 +8,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -253,12 +252,20 @@ public final class HappensBefore {
     private static final ReferenceQueue<Thread> ENDED = new ReferenceQueue<>();
 
     /**
-     * Workers of rounds that have finished, by id, whose entries no stamp built since needs (#1857).
+     * Workers of rounds that have finished, by id, ascending, whose entries no stamp built since
+     * needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
+     * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
+     * past its allocation budget on JDK 21 and 25.
      * A detector pairs only accesses of the same round, and stamps never change once built, so a
      * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
      * and without this a clock passed through one shared field gained an entry per body ever run.
      */
-    private static final Set<Long> RETIRED = ConcurrentHashMap.newKeySet();
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_REFERENCE_TO_ARRAY",
+            justification = "copy on write: an array is never changed once published, only replaced")
+    private static volatile long[] retired = new long[0];
+
+    /** Guards changes to {@link #retired}; readers take the array as it is, without it. */
+    private static final Object RETIRING = new Object();
 
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
@@ -1092,26 +1099,44 @@ public final class HappensBefore {
      * worker that has ended; the run's detectors never pair that worker's accesses with anything
      * built after it. Stamps already built keep the entry.
      *
-     * @param thread the id of the ended worker
+     * @param threads the ids of the ended workers
      */
     @API(status = Status.INTERNAL)
-    public static void retire(long thread) {
-        RETIRED.add(thread);
+    public static void retire(long... threads) {
+        synchronized (RETIRING) {
+            long[] next = Arrays.copyOf(retired, retired.length + threads.length);
+            System.arraycopy(threads, 0, next, retired.length, threads.length);
+            Arrays.sort(next);
+            retired = next;
+        }
     }
 
     /**
-     * Forgets a retirement once its run has ended, so the set holds one run's workers at most.
+     * Forgets retirements once their run has ended, so the array holds the running runs' workers.
      *
-     * @param thread the id passed to {@link #retire}
+     * @param threads the ids passed to {@link #retire}
      */
     @API(status = Status.INTERNAL)
-    public static void unretire(long thread) {
-        RETIRED.remove(thread);
+    public static void unretire(long... threads) {
+        synchronized (RETIRING) {
+            long[] gone = threads.clone();
+            Arrays.sort(gone);
+            long[] kept = new long[retired.length];
+            int size = 0;
+            for (long thread : retired) {
+                if (Arrays.binarySearch(gone, thread) < 0) {
+                    kept[size] = thread;
+                    size++;
+                }
+            }
+            retired = Arrays.copyOf(kept, size);
+        }
     }
 
     /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
     private static boolean retired(long thread, long keep) {
-        return thread != keep && RETIRED.contains(thread);
+        long[] ids = retired;
+        return thread != keep && ids.length > 0 && Arrays.binarySearch(ids, thread) >= 0;
     }
 
     /**
@@ -2042,7 +2067,7 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            boolean anyRetired = !RETIRED.isEmpty();
+            boolean anyRetired = retired.length > 0;
             if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
@@ -2086,7 +2111,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
-            boolean anyRetired = !RETIRED.isEmpty();
+            boolean anyRetired = retired.length > 0;
             int size = 0;
             int left = 0;
             int right = 0;

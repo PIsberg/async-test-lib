@@ -578,7 +578,7 @@ public class ConcurrencyRunner {
             throw thrown;
         } finally {
             // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
-            retiredWorkers.forEach(HappensBefore::unretire);
+            HappensBefore.unretire(retiredWorkers.stream().mapToLong(Long::longValue).toArray());
             BodyThreadFailures.uninstall();
             overlap.exit();
             shutDownWorkers(executor);
@@ -798,14 +798,18 @@ public class ConcurrencyRunner {
      * needs those entries. A platform worker serves every round and is never retired.
      */
     private static void retireEndedWorkers(Set<Thread> madeWorkers, List<Long> retiredWorkers) {
+        int before = retiredWorkers.size();
         madeWorkers.removeIf(worker -> {
             if (worker.isAlive()) {
                 return false;
             }
-            HappensBefore.retire(worker.threadId());
             retiredWorkers.add(worker.threadId());
             return true;
         });
+        if (retiredWorkers.size() > before) {
+            HappensBefore.retire(retiredWorkers.subList(before, retiredWorkers.size()).stream()
+                    .mapToLong(Long::longValue).toArray());
+        }
     }
 
     /**
