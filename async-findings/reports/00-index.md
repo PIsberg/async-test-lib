@@ -600,3 +600,7 @@ New library: Eclipse Milo 1.1.8, an OPC UA server and client. High: after a conn
 ## Iteration 92 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: HiveMQ MQTT Client 1.4.2. High: after a reconnect to a broker with a smaller Receive Maximum the client publishes one window and then nothing, state `CONNECTED`, futures never complete (confirmed by patch). High: after one cut, a manual-ack QoS 1 subscriber that is behind disconnects itself about once a second and stops making progress, 12 of 40 messages in 230 s (confirmed by patch). async-test-lib names neither: [#1950](https://github.com/PIsberg/async-test-lib/issues/1950) [P3], [#1951](https://github.com/PIsberg/async-test-lib/issues/1951) [P4]. See [92](92-hivemq-client.md).
+
+## Iteration 93 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: RSocket-Java 1.1.5. High: after a half-open connection drop the server ignores the client's RESUME until its keepalive timeout, 99 s with default settings, and then ends the session if more than the 100,000 byte cache was produced meanwhile (confirmed by patch). Two-sided cuts resumed exactly in every run. **async-test-lib [#1952](https://github.com/PIsberg/async-test-lib/issues/1952) [P2]**: fields owned by a work-in-progress drain loop are reported as raced; detection support for the finding is [#1953](https://github.com/PIsberg/async-test-lib/issues/1953) [P4]. See [93](93-rsocket.md).
