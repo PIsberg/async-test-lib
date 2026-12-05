@@ -596,3 +596,7 @@ New library: QuickFIX/J 3.0.2, a FIX engine. Reconnects under load lost nothing.
 ## Iteration 91 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Eclipse Milo 1.1.8, an OPC UA server and client. High: after a connection cut of 300 ms the next event or data change of a quiet subscription arrives after about 20 s, because the server keeps the dead channel's Publish requests in front of the new ones (confirmed by patch; 1.2.0-RC4 too). Medium: a second cut while the client is repairing the gap loses events for good, with the client told. See [91](91-milo.md)
+
+## Iteration 92 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: HiveMQ MQTT Client 1.4.2. High: after a reconnect to a broker with a smaller Receive Maximum the client publishes one window and then nothing, state `CONNECTED`, futures never complete (confirmed by patch). High: after one cut, a manual-ack QoS 1 subscriber that is behind disconnects itself about once a second and stops making progress, 12 of 40 messages in 230 s (confirmed by patch). async-test-lib names neither: [#1950](https://github.com/PIsberg/async-test-lib/issues/1950) [P3], [#1951](https://github.com/PIsberg/async-test-lib/issues/1951) [P4]. See [92](92-hivemq-client.md).
