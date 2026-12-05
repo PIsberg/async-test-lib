@@ -592,3 +592,7 @@ New library: Cojen Tupl 1.9.1, an embedded transactional database. **Critical**:
 ## Iteration 90 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: QuickFIX/J 3.0.2, a FIX engine. Reconnects under load lost nothing. **QuickFIX/J defect, high**: a session reset (`ResetOnDisconnect`, `reset()`) running while the application sends damages the message store, so a resend delivers another message under the number and the order is never delivered (patched). **async-test-lib [#1871](https://github.com/PIsberg/async-test-lib/issues/1871) [P1]**: default agent options report a setter on a per-thread object as shared. See [90](90-quickfixj.md).
+
+## Iteration 91 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse Milo 1.1.8, an OPC UA server and client. High: after a connection cut of 300 ms the next event or data change of a quiet subscription arrives after about 20 s, because the server keeps the dead channel's Publish requests in front of the new ones (confirmed by patch; 1.2.0-RC4 too). Medium: a second cut while the client is repairing the gap loses events for good, with the client told. See [91](91-milo.md)
