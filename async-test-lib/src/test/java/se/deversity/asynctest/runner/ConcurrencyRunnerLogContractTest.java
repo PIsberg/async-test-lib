@@ -487,6 +487,7 @@ class ConcurrencyRunnerLogContractTest {
             System.setProperty("async-test.quiesce.grace.ms", "100");
             System.setProperty("async-test.timeout.multiplier", "1");
             STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
+            STUCK_ENTERED.set(0);
             try {
                 EngineTestKit.engine("junit-jupiter")
                     .selectors(selectClass(dummy))
@@ -498,12 +499,49 @@ class ConcurrencyRunnerLogContractTest {
                 restoreProperty("async-test.quiesce.grace.ms", previousGrace);
                 restoreProperty("async-test.timeout.multiplier", previousMultiplier);
             }
+            assertTrue(STUCK_ENTERED.get() > 0, dummy.getSimpleName() + ": no worker reached the "
+                + "stuck code before the timeout, so the run tested nothing; got " + events());
             String stuck = eventStartingWith("runner.quiesce.stuck-worker");
             assertTrue(stuck.contains("thread=async-test-worker-"), "names the worker: " + stuck);
             assertTrue(stuck.contains("ignoresInterruptsUntilReleased"),
                 dummy.getSimpleName() + ": the stack must reach the body's own frame, which is what "
                     + "a user needs to see where the run hung (#1840): " + stuck);
         }
+    }
+
+    @Test
+    @DisplayName("a stuck worker's stack reaches the first frame outside the JDK, however deep the JDK frames go")
+    void aStuckStackReachesTheFirstFrameOutsideTheJdk() {
+        List<StackTraceElement> stack = new java.util.ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            stack.add(new StackTraceElement("java.util.concurrent.ForkJoinPool", "signalWork", "ForkJoinPool.java", i));
+        }
+        stack.add(new StackTraceElement("com.example.Store", "beginTransaction", "Store.java", 42));
+        for (int i = 0; i < 20; i++) {
+            stack.add(new StackTraceElement("org.junit.Runner", "run", "Runner.java", i));
+        }
+        String frames = ConcurrencyRunner.stuckFrames(stack.toArray(StackTraceElement[]::new));
+
+        assertTrue(frames.contains("com.example.Store.beginTransaction"),
+            "a virtual worker waking another thread sits under 12 JDK frames, and the body's frame is "
+                + "the one that says where the run hung (#1840): " + frames);
+        assertEquals(16 + 3, frames.split("\n").length - 1,
+            "past the 12-frame cut, the stack stops a few frames after the body's own: " + frames);
+    }
+
+    @Test
+    @DisplayName("a short stack is printed whole, and a long one in user code is cut at 12 frames")
+    void aStuckStackIsCutAtTwelveFramesOnceItIsInUserCode() {
+        StackTraceElement[] shortStack = {
+            new StackTraceElement("java.lang.Thread", "sleep", "Thread.java", 1),
+            new StackTraceElement("com.example.Body", "run", "Body.java", 2)};
+        assertEquals(2, ConcurrencyRunner.stuckFrames(shortStack).split("\n").length - 1);
+
+        StackTraceElement[] userStack = new StackTraceElement[30];
+        for (int i = 0; i < userStack.length; i++) {
+            userStack[i] = new StackTraceElement("com.example.Deep", "recurse", "Deep.java", i);
+        }
+        assertEquals(12, ConcurrencyRunner.stuckFrames(userStack).split("\n").length - 1);
     }
 
     private static void restoreProperty(String key, String previous) {
@@ -518,8 +556,12 @@ class ConcurrencyRunnerLogContractTest {
     private static final java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>
         STUCK_RELEASE = new java.util.concurrent.atomic.AtomicReference<>(new java.util.concurrent.CountDownLatch(0));
 
+    /** How many workers reached {@link #ignoresInterruptsUntilReleased}. */
+    private static final AtomicInteger STUCK_ENTERED = new AtomicInteger();
+
     /** Blocks in code that ignores interrupts, so the worker outlives the runner's quiesce grace. */
     static void ignoresInterruptsUntilReleased() {
+        STUCK_ENTERED.incrementAndGet();
         java.util.concurrent.CountDownLatch release = STUCK_RELEASE.get();
         long cap = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (System.nanoTime() < cap) {
@@ -533,9 +575,12 @@ class ConcurrencyRunnerLogContractTest {
         }
     }
 
-    /** A body stuck past its timeout on the default virtual workers. */
+    /**
+     * A body stuck past its timeout on the default virtual workers. The timeout leaves room for the
+     * workers to start: one interrupted before it reaches the body ends at once and is never stuck.
+     */
     static class StuckVirtualDummy {
-        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 300)
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000)
         void stuck() {
             ignoresInterruptsUntilReleased();
         }
@@ -543,7 +588,7 @@ class ConcurrencyRunnerLogContractTest {
 
     /** The same body on platform workers. */
     static class StuckPlatformDummy {
-        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 300,
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000,
             useVirtualThreads = false)
         void stuck() {
             ignoresInterruptsUntilReleased();

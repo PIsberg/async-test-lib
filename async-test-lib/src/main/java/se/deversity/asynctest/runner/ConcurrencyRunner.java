@@ -1691,8 +1691,14 @@ public class ConcurrencyRunner {
                                        Set<Thread> liveWorkers) {
         executor.shutdownNow();
         long graceMs = resolveQuiesceGraceMillis();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs);
         try {
-            if (!executor.awaitTermination(graceMs, TimeUnit.MILLISECONDS)) {
+            // The executor's answer alone is not enough on JDK 21: its virtual-thread executor
+            // stops counting a worker once the round cancels the worker's task, while the thread
+            // runs on, so awaitTermination returned at once and analysis read detector state a
+            // stuck worker was still writing (#1840). The run's own list waits for the threads.
+            if (!executor.awaitTermination(graceMs, TimeUnit.MILLISECONDS)
+                    || !allEnded(liveWorkers, deadline)) {
                 log.warn("runner.quiesce.incomplete test={} graceMs={} "
                         + "hint=\"a worker is still running (likely uninterruptible user "
                         + "code); detector reports below may be missing its last accesses; "
@@ -1703,6 +1709,20 @@ public class ConcurrencyRunner {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** {@return whether every thread in {@code workers} ended before {@code deadline}, a nanoTime} */
+    private static boolean allEnded(Set<Thread> workers, long deadline) throws InterruptedException {
+        for (Thread worker : workers) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining > 0) {
+                worker.join(java.time.Duration.ofNanos(remaining));
+            }
+            if (worker.isAlive()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1737,14 +1757,41 @@ public class ConcurrencyRunner {
             if (!thread.isAlive()) {
                 continue;
             }
-            StackTraceElement[] stack = thread.getStackTrace();
-            StringBuilder frames = new StringBuilder();
-            for (int i = 0; i < Math.min(stack.length, 12); i++) {
-                frames.append("\n    at ").append(stack[i]);
-            }
             log.warn("runner.quiesce.stuck-worker thread={} state={}{}",
-                thread.getName(), thread.getState(), frames);
+                thread.getName(), thread.getState(), stuckFrames(thread.getStackTrace()));
         }
+    }
+
+    /**
+     * {@return the top of a stuck worker's stack, one {@code at} line per frame}
+     *
+     * <p>Twelve frames, or more when the first twelve are all the JDK's: then up to the first frame
+     * outside it and three after. A virtual worker waking another thread sits under a dozen
+     * {@code ForkJoinPool} and {@code VirtualThread} frames, and the frame that says where the run
+     * hung is the body's, below them (#1840).
+     */
+    static String stuckFrames(StackTraceElement[] stack) {
+        int end = Math.min(stack.length, STUCK_FRAMES);
+        for (int i = 0; i < stack.length; i++) {
+            if (!isJdkFrame(stack[i])) {
+                end = Math.max(end, Math.min(stack.length, i + 4));
+                break;
+            }
+        }
+        StringBuilder frames = new StringBuilder();
+        for (int i = 0; i < end; i++) {
+            frames.append("\n    at ").append(stack[i]);
+        }
+        return frames.toString();
+    }
+
+    /** How many frames of a stuck worker's stack are logged when its own code is among them. */
+    private static final int STUCK_FRAMES = 12;
+
+    private static boolean isJdkFrame(StackTraceElement frame) {
+        String type = frame.getClassName();
+        return type.startsWith("java.") || type.startsWith("javax.") || type.startsWith("jdk.")
+            || type.startsWith("sun.") || type.startsWith("com.sun.");
     }
 
     /**
