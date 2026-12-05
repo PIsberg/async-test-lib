@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The agent docs now warn that the agent can hide a race your own test checks catch (#1842).** On
+  Eclipse RDF4J, a race that a test's assertions caught 52 times in 100 rounds without the agent was
+  caught 2 or 3 times with `fields=true` on RDF4J's classes. Weaving every field access shifts the
+  timing. [Agent limitations](agent/limitations.md) has the measurements and the advice: for a test
+  that checks results, also run it once without the agent, or keep `includes=` to your own code.
 - **The console shows repeated report lines once (#1722).** Lines that differ only in numbers, such as a
   thread or object number, are shown as the first one and `... and 9 more like it, different only in
   numbers`. Lines that name different places in the code stay apart. `-Dasync-test.report.full=true`
