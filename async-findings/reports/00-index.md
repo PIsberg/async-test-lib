@@ -576,3 +576,7 @@ New library: JanusGraph 1.2.0 (BerkeleyJE and in-memory backends). **High**: one
 ## Iteration 86 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Netflix Hollow 7.17.0. **High**: `HollowSparseIntegerSet` following delta updates drops the value of every modified record, so a set of 1,000 ids that never leave the data was empty after 60 deltas (cause confirmed by patch; known upstream, Netflix/hollow#873, open). Producers, indexes under resharding, failed cycles and the new version holds held. New async-test-lib issue [#1848](https://github.com/PIsberg/async-test-lib/issues/1848) (P2): with `fields=true`, scanning an atomic array is quadratic (80,000 elements: 77 s against 1 ms). See [86](86-hollow.md)
+
+## Iteration 87 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Qpid Broker-J 10.1.1 with qpid-jms 2.11.0. **High**: a transacted `commit()` returns although the broker rejected messages in the transaction, which are then lost: under async-test-lib 400 committed transfers delivered 400 debits and 50 credits (cause confirmed by patch; one of the four triggers is QPIDJMS-349, open since 2017). Conservation under rollbacks, dropped connections and restarts held. No new async-test-lib issue. See [87](87-qpid-broker.md)
