@@ -71,6 +71,28 @@ Meanwhile the stored 1.7.0 `AsyncTestBenchmark` result moves 2.8 ms between no d
 the difference, the end-to-end benchmark did not surface a cost this large, and that is the case
 for keeping both benchmarks rather than either alone.
 
+### Numbers today (2026-12-04)
+
+The numbers above are from the 1.7.0 era and are kept for the history. They no longer describe the
+library. Measured on 2026-12-04, JDK 25.0.5, Windows 11, 16 CPUs, the same benchmark settings, in
+µs per operation:
+
+| Benchmark | 1.15.0 era (before #1682) | after #1682 |
+|---|---|---|
+| `contextConstruction_noDetectors` | 13,967 ± 1,558 | 150 ± 42 |
+| `contextConstruction_allDetectors` | 29,204 ± 2,860 | 14,168 ± 1,123 |
+| `analyzeSweep_allDetectors` | 14,210 ± 1,314 | 12,986 ± 908 |
+
+Almost all of this is thread dumps. A thread dump here means the JVM writes every thread's state
+to a temp file and the library reads it back: about 3 ms with 20 threads, 6 ms with 200, and more
+inside JMH. It is the only way to see a deadlock between virtual threads.
+
+- Before #1682, `DeadlockDetector` took one dump before every run, even with every other detector
+  off. That was the whole 14 ms floor. It now notes a thread id instead and takes no dump there.
+- With all detectors on, `StaticInitDeadlockDetector` still takes one dump when it is built, and
+  the sweep takes two (one per detector). A sampling profile of the warmed loop put 70% of
+  construction and 76% of the sweep in that dump. Issue #1830 tracks it.
+
 ## Reading a comparison
 
 Compare like for like: same machine, same JDK, back to back. `results/<version>/env.txt` records

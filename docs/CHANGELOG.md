@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Each `@AsyncTest` method starts about 14 ms faster on JDK 25 (#1682).** Before each run, the
+  deadlock detector wrote the JVM's whole thread dump to a temp file and read it back, to note
+  deadlocks left over from earlier tests. It did this even with every other detector off. Now it
+  notes the next thread id instead: thread ids only go up, so a deadlock counts as new only when one
+  of its threads started after the run began. On JDK 21 to 24 the end-of-run dump is skipped too,
+  because those JDKs' dumps cannot show a deadlock between virtual threads. Measured with
+  `DetectorLifecycleBenchmark` on JDK 25: building the detectors with all of them off went from
+  13,967 to 150 µs. One case is no longer reported: a deadlock that forms during a run only between
+  threads that existed before it. The run's own workers, and every thread the test starts, are newer.
 - **The agent docs now warn that the agent can hide a race your own test checks catch (#1842).** On
   Eclipse RDF4J, a race that a test's assertions caught 52 times in 100 rounds without the agent was
   caught 2 or 3 times with `fields=true` on RDF4J's classes. Weaving every field access shifts the

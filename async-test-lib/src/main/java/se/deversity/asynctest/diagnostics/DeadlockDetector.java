@@ -70,15 +70,17 @@ public class DeadlockDetector {
     private final Set<Long> preexistingDeadlockedThreads;
 
     /**
-     * Cycles among virtual threads that were already deadlocked when this detector was created,
-     * keyed on their member names, or empty when the virtual scan is off or the JVM cannot answer.
+     * The id the first thread started after the scan was enabled gets at the least: a virtual-thread
+     * cycle is new only when one of its members has an id this high (#1682).
      *
      * <p>The same exclusion the platform baseline above makes, for the same reason: in a JVM that
      * reuses forks, a deadlock leaked by an earlier test never resolves, and reporting it against
-     * every later test would bury the one that caused it. Captured once, when the registry enables
-     * the scan.
+     * every later test would bury the one that caused it. It no longer costs a thread dump per
+     * run: thread ids only grow, so a cycle that was there before has only older members. A cycle
+     * that forms during the run among threads that all predate it is not reported either; the
+     * run's workers, and every thread its body starts, are newer.
      */
-    private Set<Set<String>> preexistingVirtualCycles = Set.of();
+    private volatile long firstNewThreadId = Long.MAX_VALUE;
 
     /**
      * Whether {@link #analyze()} should read the JVM's thread dump for virtual-thread cycles.
@@ -143,45 +145,37 @@ public class DeadlockDetector {
      * Turns on the virtual-thread scan and captures what was already deadlocked.
      *
      * <p>Called by {@code DetectorRegistry} when deadlock detection and virtual threads are both
-     * on, which is the default pair. Costs one thread dump here and one in {@link #analyze()};
-     * set {@code -Dasync-test.deadlock.virtual-scan=false} to keep the old behaviour, in which a
+     * on, which is the default pair. Costs one thread dump in {@link #analyze()}, and none at all
+     * on a JDK whose dump names no monitors (21 to 24), where it could find nothing (#1682); set
+     * {@code -Dasync-test.deadlock.virtual-scan=false} to keep the old behaviour, in which a
      * deadlock between the runner's own workers is not reported at all.
      */
     public void enableVirtualThreadScan() {
         if (!Boolean.parseBoolean(System.getProperty(VIRTUAL_SCAN_PROPERTY, "true"))) {
             return;
         }
-        virtualScanEnabled = true;
-        preexistingVirtualCycles = cycleKeys(VirtualThreadLockGraph.scan());
-    }
-
-    /** {@return each cycle reduced to its {@link #memberKey}} */
-    static Set<Set<String>> cycleKeys(Optional<List<VirtualThreadLockGraph.Cycle>> scan) {
-        Set<Set<String>> keys = new HashSet<>();
-        scan.ifPresent(cycles -> {
-            for (VirtualThreadLockGraph.Cycle cycle : cycles) {
-                keys.add(memberKey(cycle));
-            }
-        });
-        return keys;
+        firstNewThreadId = Thread.ofVirtual().unstarted(() -> { }).threadId();
+        virtualScanEnabled = VirtualThreadLockGraph.canSeeMonitors();
     }
 
     /**
-     * {@return the cycle's members, each as its name and thread id}
+     * {@return whether a member of {@code cycle} was started after the scan was enabled}
      *
-     * <p>Names alone collided: every unnamed virtual thread is named "", so one leaked deadlock
-     * between two of them hid every later one between two others, and two tests reusing thread
-     * names hid each other's (#1503). The id tells them apart, and the name keeps a dump that
-     * gives no id where it was.
+     * <p>A cycle whose members all predate the detector was leaked by an earlier test, or formed
+     * among threads the run did not start. Ids, not names: every unnamed virtual thread is named
+     * "", so names made one leaked cycle hide every later one (#1503). A member the dump gives no
+     * id counts as old.
+     *
+     * @param cycle            a cycle the dump closed
+     * @param firstNewThreadId the lowest id a thread started after the scan was enabled can have
      */
-    static Set<String> memberKey(VirtualThreadLockGraph.Cycle cycle) {
-        Set<String> members = new HashSet<>();
-        List<String> names = cycle.threadNames();
-        List<String> ids = cycle.threadIds();
-        for (int i = 0; i < names.size(); i++) {
-            members.add(names.get(i) + "#" + (i < ids.size() ? ids.get(i) : ""));
+    static boolean formedAfter(VirtualThreadLockGraph.Cycle cycle, long firstNewThreadId) {
+        for (long id : idsOf(cycle.threadIds())) {
+            if (id >= firstNewThreadId) {
+                return true;
+            }
         }
-        return Set.copyOf(members);
+        return false;
     }
     /**
      * Creates a DeadlockDetector.
@@ -509,8 +503,7 @@ public class DeadlockDetector {
         }
         List<VirtualThreadLockGraph.Cycle> reportable = new ArrayList<>();
         for (VirtualThreadLockGraph.Cycle cycle : scan.get()) {
-            if (!preexistingVirtualCycles.contains(memberKey(cycle))
-                    && belongsToThisRun(idsOf(cycle.threadIds()))) {
+            if (formedAfter(cycle, firstNewThreadId) && belongsToThisRun(idsOf(cycle.threadIds()))) {
                 reportable.add(cycle);
             }
         }

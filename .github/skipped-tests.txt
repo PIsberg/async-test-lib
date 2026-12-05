@@ -33,6 +33,11 @@ se.deversity.asynctest.AgentProcessHooksTest#durationWaitForIsReported tests/jdk
 # on 21 it writes no parkBlocker, so a ReentrantLock deadlock between virtual threads is not visible.
 se.deversity.asynctest.DeadlockAttributionTest#aLockDeadlockBetweenVirtualWorkersIsReported tests/jdk21/*,gradle/jdk21/* # parkBlocker.owner is JDK 25+
 
+# JDK 21's JSON thread dump names no monitors at all, so a monitor deadlock between virtual threads
+# is not visible there and these two assume a JDK that shows one (#1682).
+se.deversity.asynctest.diagnostics.DeadlockDetectorTest#aVirtualThreadDeadlockFormedDuringTheRunIsReported tests/jdk21/*,gradle/jdk21/* # JDK 21's thread dump names no monitors
+se.deversity.asynctest.diagnostics.DeadlockDetectorTest#aVirtualThreadDeadlockLeakedBeforeTheRunIsNotReported tests/jdk21/*,gradle/jdk21/* # JDK 21's thread dump names no monitors
+
 # The real-licence tests need the ATL_E2E_* secrets. license-e2e.yml runs them with
 # ATL_E2E_REQUIRED=true, and is checked here with no entry, so a skip there fails.
 se.deversity.asynctest.runner.RealKeygenLicenseE2eTest#theRealKeyValidatesAgainstTheLiveProvider tests/*,gradle/* # needs ATL_E2E_* secrets; license-e2e.yml runs it

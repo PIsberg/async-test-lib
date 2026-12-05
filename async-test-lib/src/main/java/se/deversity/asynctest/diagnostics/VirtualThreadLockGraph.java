@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Finds monitor deadlocks that {@code ThreadMXBean.findDeadlockedThreads()} cannot see, by
@@ -542,6 +543,19 @@ final class VirtualThreadLockGraph {
         return out.toString();
     }
 
+    /** How many thread dumps this JVM has asked for, each one a file written and read back. */
+    private static final AtomicLong DUMPS = new AtomicLong();
+
+    /**
+     * {@return how many thread dumps this JVM has asked for}
+     *
+     * <p>A dump costs milliseconds per {@code @AsyncTest} method, more with many threads, so the
+     * tests pin where one is taken (#1682).
+     */
+    static long dumpsTaken() {
+        return DUMPS.get();
+    }
+
     /**
      * {@return the JVM's thread dump as JSON, or null when it cannot be taken}
      *
@@ -552,6 +566,7 @@ final class VirtualThreadLockGraph {
      * is a reason to fail somebody's test.
      */
     private static @Nullable String dumpJson() {
+        DUMPS.incrementAndGet();
         Path file = null;
         try {
             file = Files.createTempFile("asynctest-threaddump", ".json");
