@@ -161,6 +161,24 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a retry inside a handler is judged with what the handler already set (#1843)")
+    void aRetryInsideAHandlerKeepsWhatTheHandlerSet() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        assertEquals("", entered(sample, "retryInsideTheHandlerRestoresInFinally"),
+                "the inner catch runs only after the outer one set the flag, so the finally restores "
+                        + "on every path: RDF4J's SailSourceBranch");
+        assertEquals("", entered(sample, "retryInsideTheHandlerKeepsTheException"),
+                "the inner catch restores and throws, and the code after the outer one restores and "
+                        + "throws what it kept: RDF4J's AbstractSailConnection.rollback");
+        String swallowed = entered(sample, "retryInsideTheHandlerWithoutTheFlag");
+        assertTrue(swallowed.startsWith(InterruptHandlingShapes.class.getName()
+                        + ".retryInsideTheHandlerWithoutTheFlag:"),
+                "without the flag the finally restores nothing, so the retry still loses the "
+                        + "interrupt; got " + swallowed);
+    }
+
+    @Test
     @DisplayName("a handler that hands the exception to a helper named to throw it is not named (#1821)")
     void aSneakyThrowHelperHandsTheInterruptOn() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
