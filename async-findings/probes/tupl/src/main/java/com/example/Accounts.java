@@ -27,8 +27,8 @@ public final class Accounts {
         return config;
     }
 
-    static byte[] key(int account) {
-        return String.format("account-%06d", account).getBytes();
+    static byte[] row(int n) {
+        return String.format("account-%06d", n).getBytes();
     }
 
     static byte[] value(long balance) {
@@ -55,17 +55,17 @@ public final class Accounts {
 
     static void create(Database db) throws IOException {
         Index ix = db.openIndex("accounts");
-        for (int i = 0; i < ACCOUNTS; i++) ix.store(null, key(i), value(START));
+        for (int i = 0; i < ACCOUNTS; i++) ix.store(null, row(i), value(START));
     }
 
     static void transfer(Index ix, Transaction txn) throws IOException {
         var r = ThreadLocalRandom.current();
         int from = r.nextInt(ACCOUNTS), to = (from + 1 + r.nextInt(ACCOUNTS - 1)) % ACCOUNTS;
-        long a = balance(ix.load(txn, key(from)));
-        long b = balance(ix.load(txn, key(to)));
-        ix.store(txn, key(from), value(a - 1));
-        ix.store(txn, key(to), value(b + 1));
-        byte[] filler = (new String(key(from)) + "-filler-" + r.nextInt(8)).getBytes();
+        long a = balance(ix.load(txn, row(from)));
+        long b = balance(ix.load(txn, row(to)));
+        ix.store(txn, row(from), value(a - 1));
+        ix.store(txn, row(to), value(b + 1));
+        byte[] filler = (new String(row(from)) + "-filler-" + r.nextInt(8)).getBytes();
         ix.store(txn, filler, r.nextBoolean() ? null : value(0));
     }
 
