@@ -1,5 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -451,6 +453,34 @@ public class AtomicityValidatorTest {
         AtomicityValidator.AtomicityReport report = manyHints(40_000, true);
         assertTrue(report.unsafeFieldAccesses.isEmpty(),
                 "each thread re-read the field under the write lock after its hints: " + report.unsafeFieldAccesses);
+    }
+
+    /**
+     * Two threads each write the field once, as the agent reports them when no lock call it wove
+     * was taken around the write, and return what the report says about the stores (#1866).
+     */
+    private static Set<String> blindWrites(AtomicityValidator validator) {
+        validator.markInvocationStart();
+        thresholdAccess(validator, true, 101L, 0L);
+        thresholdAccess(validator, true, 202L, 0L);
+        return validator.analyzeAtomicity().unorderedWrites;
+    }
+
+    @Test
+    void writesSeenWithoutLockWeavingSayTheLocksWereNotSeen() {
+        Set<String> findings = blindWrites(new AtomicityValidator(() -> true));
+        assertFalse(findings.isEmpty(), "two unordered writes are still reported");
+        assertTrue(findings.stream().allMatch(f -> f.contains("collections=true")),
+                "without collections=true the agent never sees a ReentrantLock taken, so the finding "
+                        + "must say so instead of claiming there was no lock: " + findings);
+    }
+
+    @Test
+    void writesSeenWithLockWeavingClaimNoLockPlainly() {
+        Set<String> findings = blindWrites(new AtomicityValidator(() -> false));
+        assertFalse(findings.isEmpty(), "two unordered writes are reported");
+        assertTrue(findings.stream().noneMatch(f -> f.contains("collections=true")),
+                "with lock calls woven, no lock means no lock: " + findings);
     }
 
     @Test

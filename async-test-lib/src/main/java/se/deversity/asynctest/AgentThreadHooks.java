@@ -146,6 +146,20 @@ public final class AgentThreadHooks {
     }
 
     /**
+     * {@return whether the agent is attached but weaves no lock calls in this JVM}
+     *
+     * <p>Lock calls, such as {@code ReentrantLock.lock()}, are woven by the same
+     * {@code collections=true} transformer as the thread calls, so this is the agent running
+     * without that option. A field access it records then never shows a lock of that kind as
+     * held, and a finding that says "no lock" means only that none was seen (#1866).
+     *
+     * @since 1.16.0
+     */
+    public static boolean lockCallsUnseen() {
+        return TelemetryRegistry.isRunning() && !threadWeavingInstalled;
+    }
+
+    /**
      * Weaves {@link Thread#start()}.
      *
      * <p>Besides the edge, the start tells the telemetry bridge that the child works for this

@@ -60,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An `AtomicityValidator` finding no longer claims "no lock" when the agent could not see locks
+  (#1866).** Lock calls such as `ReentrantLock.lock()` are woven only with `collections=true`. With
+  `fields=true` alone, or the default options, a setter called only under a `ReentrantLock` was
+  reported as "written by 8 threads with no lock". The finding is still reported, since the agent
+  cannot tell, but it now ends with a note that the agent ran without `collections=true` and did
+  not see such locks. New `AgentThreadHooks.lockCallsUnseen()` says when that is the case.
 - **`AtomicityValidator` no longer keeps analysing long after a large `fields=true` run ends (#1865).**
   To excuse a field read without a lock, the checker looks for a later read under the write lock by
   the same thread in the same round. It searched the rest of the field's history once for every such
