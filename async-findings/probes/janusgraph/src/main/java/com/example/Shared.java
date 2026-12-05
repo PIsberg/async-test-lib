@@ -61,7 +61,7 @@ public final class Shared {
                 v.addEdge("knows", tx.traversal().V().has("name", "h" + r).next());
             }, (tx, r) -> {
                 long edges = tx.traversal().V().has("name", "h" + r).inE("knows").count().next();
-                int found = 0;
+                long found = 0;
                 for (int t = 0; t < THREADS; t++) found += tx.traversal().V().has("name", "h" + r + "-" + t).count().next();
                 return edges == THREADS && found == THREADS ? null : "edges=" + edges + " byName=" + found;
             });
