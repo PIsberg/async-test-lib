@@ -2,7 +2,9 @@ package com.example.agentfixture;
 
 /**
  * {@link ClinitConfiguredType}'s twin, set up during the run instead, by every worker with no lock:
- * the same calls outside a static initializer, which must still be reported (#1616).
+ * the same setters outside a static initializer, which must still be reported (#1616). It has no
+ * frozen check, so every worker writes on every call: with one, the first freeze stopped every
+ * other worker's write, and whether one writer raced depended on timing.
  */
 public final class RunConfiguredType {
 
@@ -12,18 +14,11 @@ public final class RunConfiguredType {
     private boolean frozen;
 
     public void setOmitNorms(boolean value) {
-        checkIfFrozen();
         omitNorms = value;
     }
 
     public void freeze() {
         frozen = true;
-    }
-
-    private void checkIfFrozen() {
-        if (frozen) {
-            throw new IllegalStateException("this FieldType is already frozen and cannot be changed");
-        }
     }
 
     public boolean omitNorms() {

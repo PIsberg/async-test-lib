@@ -55,11 +55,7 @@ class ClassInitializerCalleeWeavingTest {
 
     @AsyncTest(threads = 6, invocations = 20, detectAll = true)
     void setUpAndReadTheTwinDuringTheRun() {
-        try {
-            RunConfiguredType.SHARED.setOmitNorms(true);
-        } catch (IllegalStateException alreadyFrozen) {
-            // another worker froze it first; the race is the point
-        }
+        RunConfiguredType.SHARED.setOmitNorms(true);
         RunConfiguredType.SHARED.freeze();
         RunConfiguredType.SHARED.omitNorms();
     }
