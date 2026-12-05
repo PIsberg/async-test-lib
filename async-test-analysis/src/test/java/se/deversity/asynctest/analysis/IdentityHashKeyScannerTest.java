@@ -313,6 +313,8 @@ class IdentityHashKeyScannerTest {
         private final Map<Long, String> byThreadId = new HashMap<>();
         private final List<Integer> order = new ArrayList<>();
         private final Set<Integer> seen = new HashSet<>();
+        private final Map<String, String> byName = new HashMap<>();
+        private static final String[] KINDS = {"int", "long"};
 
         private static String label(Object o) {
             return "pool@" + System.identityHashCode(o);
@@ -337,6 +339,8 @@ class IdentityHashKeyScannerTest {
             log.println(h);
             h = s.length();
             seen.add(h);
+            // An element of a String[] is a String, whose text is its content (#1848).
+            byName.put(KINDS[h % 2] + '[' + h + ']', s);
         }
     }
 
