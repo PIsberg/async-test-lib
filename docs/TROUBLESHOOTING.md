@@ -72,6 +72,10 @@ worker's last accesses.
 * If the code just unwinds slowly, raise `-Dasync-test.quiesce.grace.ms`.
 * If it never unwinds, the stack in the WARN is where it is stuck.
 
+This works on virtual workers, the default, too (#1840). The thread dump a timeout prints leaves
+virtual threads out (it shows only the carrier threads they run on), so with virtual workers the
+`runner.quiesce.stuck-worker` line is where to find the body's own frames.
+
 Such a worker's results cannot leak into later tests. Every run gets its own worker threads, so no thread serves
 two runs, and a worker's context is per thread: when it finally unwinds, its detector writes go to
 its own finished run and its `uninstall()` clears only its own thread (#1145,
