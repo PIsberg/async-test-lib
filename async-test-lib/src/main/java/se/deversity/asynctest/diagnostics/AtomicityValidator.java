@@ -13,7 +13,9 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BooleanSupplier;
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.AgentThreadHooks;
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
 
@@ -1705,21 +1707,50 @@ public class AtomicityValidator implements RoundScoped {
         return DetectorFailurePolicy.checkedReport(this, report);
     }
 
+    /**
+     * Whether the agent is attached but did not weave lock calls, so a lock taken around an
+     * access went unseen. Only {@code collections=true} weaves them (#1866).
+     */
+    private final BooleanSupplier lockCallsUnseen;
+
+    /**
+     * Added to a finding the agent fed while it wove no lock calls: a {@code ReentrantLock} or a
+     * {@code synchronized} block on another object around the access was then invisible, so "no
+     * lock" means only "no lock seen" (#1866).
+     */
+    static final String LOCK_CALLS_NOT_WOVEN_NOTE =
+            " (the agent ran without collections=true, so it did not see a ReentrantLock or other"
+                    + " java.util.concurrent lock being taken; if one guards these accesses, this is"
+                    + " not a race. Attach with collections=true to check)";
+
+    /** Creates a validator that asks the agent whether it saw lock calls. */
+    public AtomicityValidator() {
+        this(AgentThreadHooks::lockCallsUnseen);
+    }
+
+    /** For tests: a validator told whether the agent left lock calls unseen. */
+    AtomicityValidator(BooleanSupplier lockCallsUnseen) {
+        this.lockCallsUnseen = lockCallsUnseen;
+    }
+
     /** What one round's accesses add up to, before any rule judges them. */
-    private record RoundShape(Set<Long> threads, boolean hasRead, boolean hasWrite, boolean anyOwnerKnown) {
+    private record RoundShape(Set<Long> threads, boolean hasRead, boolean hasWrite, boolean anyOwnerKnown,
+                              boolean anyLocksModelled) {
 
         static RoundShape of(List<FieldAccessRecord> round) {
             Set<Long> threads = new HashSet<>();
             boolean hasRead = false;
             boolean hasWrite = false;
             boolean anyOwnerKnown = false;
+            boolean anyLocksModelled = false;
             for (FieldAccessRecord access : round) {
                 threads.add(access.threadId);
                 hasRead |= !access.write;
                 hasWrite |= access.write;
                 anyOwnerKnown |= access.ownerKnown;
+                anyLocksModelled |= access.fingerprint != UNMODELLED;
             }
-            return new RoundShape(threads, hasRead, hasWrite, anyOwnerKnown);
+            return new RoundShape(threads, hasRead, hasWrite, anyOwnerKnown, anyLocksModelled);
         }
 
         boolean manyThreads() {
@@ -1996,6 +2027,10 @@ public class AtomicityValidator implements RoundScoped {
                                  boolean unguardedConstantFlag) {
             // Only claim to have looked at locks when an owner was actually supplied.
             String note = shape.anyOwnerKnown() ? SelfGuard.REPORT_NOTE : "";
+            // Lock fingerprints come from the agent; without its lock hooks they are always empty.
+            if (shape.anyLocksModelled() && lockCallsUnseen.getAsBoolean()) {
+                note += LOCK_CALLS_NOT_WOVEN_NOTE;
+            }
 
             if (unguardedConstantFlag && aReaderThatNeverWrote(round)
                     && !HappensBefore.everyConflictOrdered(round, true)) {
