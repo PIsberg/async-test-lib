@@ -358,7 +358,13 @@ against `EnumMap` carries a descriptor the `Map.put` row does not match.
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
 reads what it builds until it has returned, so a table it fills cannot race with the reads that
-follow. A method the initializer calls is still woven.
+follow.
+
+The same goes for a private helper that only the static initializer calls, directly or through
+other such helpers, like FreeMarker's `putBI` (#1616). The agent reads the class first to find
+them. A helper stays woven when anything else in the class calls it, when the class passes it on
+as a method reference, or when the class has nested classes (since Java 11 they can call it too,
+from code the agent does not read). Any other method the initializer calls is still woven.
 
 On a `ConcurrentHashMap` a woven `compute`, `computeIfPresent`, `computeIfAbsent` or `merge` holds
 a per-key stand-in for the lock the map takes inside the JDK, so a value mutated inside the function

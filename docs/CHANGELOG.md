@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A table a static initializer fills through a private helper is no longer reported (#1616).**
+  FreeMarker fills a plain `HashMap` in its static initializer by calling a private helper,
+  `putBI`. With `collections=true`, `SharedCollectionDetector` reported it as "written by 1
+  thread, read by 6 threads". The JVM runs a static initializer once, before any other thread can
+  use the class, so this is safe. The agent already left the initializer itself alone. Now it also
+  leaves alone a private helper that only the initializer calls. A helper that anything else can
+  call is still checked.
 - **The agent no longer breaks classes from a class loader that cannot see the library (#1833).**
   Plugin hosts and code generators often load classes through a loader that hides the
   application class path, such as Apache Paimon's `ComponentClassLoader`. The agent wove those
