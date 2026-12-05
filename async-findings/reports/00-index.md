@@ -580,3 +580,7 @@ New library: Netflix Hollow 7.17.0. **High**: `HollowSparseIntegerSet` following
 ## Iteration 87 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Qpid Broker-J 10.1.1 with qpid-jms 2.11.0. **High**: a transacted `commit()` returns although the broker rejected messages in the transaction, which are then lost: under async-test-lib 400 committed transfers delivered 400 debits and 50 credits (cause confirmed by patch; one of the four triggers is QPIDJMS-349, open since 2017). Conservation under rollbacks, dropped connections and restarts held. No new async-test-lib issue. See [87](87-qpid-broker.md)
+
+## Iteration 88 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache TinkerPop 3.8.3 `TinkerTransactionGraph`. **High**: `addEdge` to a vertex another transaction removed commits an edge without it, closing such a graph empties the file it saved before, and concurrent commits of different vertices drop one from the index or half-commit a transaction. Library: with `fields=true` memory grows quadratically on virtual workers (#1857), and a field `isDeleted` is reported as `deleted` (#1858). See [88](88-tinkergraph.md).
