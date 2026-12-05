@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Reading a large atomic array under `fields=true` is fast again (#1848).** With the agent's
+  `fields=true`, reading every element of an `AtomicReferenceArray`, `AtomicIntegerArray` or
+  `AtomicLongArray` took time that grew with the square of its length: 80,000 elements took 77
+  seconds, on every scan, even outside an `@AsyncTest`. A Netflix Hollow index of 524,288
+  buckets built in `@BeforeAll` never finished. The agent kept each element's record in a list it
+  searched from the start on every read. It now looks elements up by index, so the same scan
+  takes milliseconds.
 - **Permits held by a stuck worker are no longer reported as leaked when a run times out (#1841).**
   A worker that takes a permit and then hangs inside `try { ... } finally { release(); }` never
   reaches its `finally`. When the run timed out, `SemaphoreMisuseDetector` reported those

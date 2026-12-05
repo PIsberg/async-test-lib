@@ -785,4 +785,32 @@ class HappensBeforeTest {
         assertTrue(covering > 1_000 && covering < 19_000,
                 "premise: both answers are well represented, was " + covering + " of 20000 covering");
     }
+
+    @Test
+    @DisplayName("an array element's release reaches a read of that element and of no other (#1848)")
+    void anElementClockIsPerElement() throws InterruptedException {
+        Object array = new Object();
+        Recorded writer = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(array, "5"));
+        Recorded sameElement = onNewThread(() -> HappensBefore.acquireVolatile(array, "5"), false, () -> { });
+        Recorded otherElement = onNewThread(() -> HappensBefore.acquireVolatile(array, "6"), false, () -> { });
+
+        assertTrue(ordered(writer, sameElement), "the read of element 5 sees the write to element 5");
+        assertFalse(ordered(writer, otherElement), "element 6 was never written, so its read sees nothing");
+    }
+
+    @Test
+    @DisplayName("recording every element of a large array takes time in proportion to its size (#1848)")
+    void aLargeArrayIsRecordedInLinearTime() {
+        Object array = new Object();
+        int elements = 100_000;
+        // Kept as a list, each element's clock was found by walking every element before it:
+        // 80,000 elements took 77 s. In proportion to the size, this is milliseconds.
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+            for (int i = 0; i < elements; i++) {
+                String element = Integer.toString(i);
+                HappensBefore.releaseVolatile(array, element);
+                HappensBefore.acquireVolatile(array, element);
+            }
+        });
+    }
 }

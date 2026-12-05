@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -1130,7 +1131,7 @@ public final class HappensBefore {
             return false;
         }
         if (container instanceof java.util.concurrent.BlockingQueue
-                || container instanceof java.util.concurrent.ConcurrentMap
+                || container instanceof ConcurrentMap
                 || container instanceof java.util.Hashtable
                 || container instanceof java.util.Vector) {
             return true;
@@ -1290,8 +1291,41 @@ public final class HappensBefore {
             this.key = key;
         }
 
+        @SuppressWarnings("rawtypes")
+        private static final AtomicReferenceFieldUpdater<SyncClock, ConcurrentMap> ELEMENTS =
+                AtomicReferenceFieldUpdater.newUpdater(SyncClock.class, ConcurrentMap.class, "elements");
+
+        /**
+         * An array's element clocks, by index; {@code null} until the first. Kept apart from
+         * {@link #fields}, which is walked on every lookup: an array of N elements made N entries,
+         * so reading each element once took time in N squared, 77 s for 80,000 (#1848).
+         */
+        @SuppressWarnings("rawtypes")
+        private volatile @Nullable ConcurrentMap elements;
+
+        /**
+         * {@return whether {@code field} names an array element} An element's clock is kept under its
+         * index ({@code ReferenceSlots.element}), and no field name starts with a digit or a minus.
+         */
+        private static boolean isElement(String field) {
+            if (field.isEmpty()) {
+                return false;
+            }
+            char first = field.charAt(0);
+            return first >= '0' && first <= '9' || first == '-';
+        }
+
+        @SuppressWarnings("unchecked")
+        private @Nullable ConcurrentMap<String, FieldClock> elements() {
+            return elements;
+        }
+
         /** {@return the clock of {@code field}, or {@code null} while nobody has used it} */
         @Nullable FieldClock find(String field) {
+            if (isElement(field)) {
+                ConcurrentMap<String, FieldClock> byIndex = elements();
+                return byIndex == null ? null : byIndex.get(field);
+            }
             return find(fields, field);
         }
 
@@ -1311,6 +1345,9 @@ public final class HappensBefore {
          * serialize them.
          */
         FieldClock field(String field) {
+            if (isElement(field)) {
+                return element(field);
+            }
             for (;;) {
                 FieldClock seen = fields;
                 FieldClock found = find(seen, field);
@@ -1322,6 +1359,22 @@ public final class HappensBefore {
                     return created;
                 }
             }
+        }
+
+        /** {@return the clock of the element at {@code index}, created on first use} */
+        private FieldClock element(String index) {
+            ConcurrentMap<String, FieldClock> byIndex = elements();
+            while (byIndex == null) {
+                ConcurrentMap<String, FieldClock> fresh = new ConcurrentHashMap<>();
+                byIndex = ELEMENTS.compareAndSet(this, null, fresh) ? fresh : elements();
+            }
+            FieldClock found = byIndex.get(index);
+            if (found != null) {
+                return found;
+            }
+            FieldClock created = new FieldClock(this, index, null);
+            FieldClock raced = byIndex.putIfAbsent(index, created);
+            return raced != null ? raced : created;
         }
     }
 
