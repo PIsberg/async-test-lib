@@ -1499,6 +1499,9 @@ public final class AsyncTestContext {
         if (cyclicBarrierDetector != null) {
             cyclicBarrierDetector.markRoundTimedOut();
         }
+        if (semaphoreMisuseDetector != null) {
+            semaphoreMisuseDetector.markRoundTimedOut();
+        }
     }
 
     /**

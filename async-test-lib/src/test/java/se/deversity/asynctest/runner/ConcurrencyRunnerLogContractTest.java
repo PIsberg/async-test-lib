@@ -559,6 +559,56 @@ class ConcurrencyRunnerLogContractTest {
     /** How many workers reached {@link #ignoresInterruptsUntilReleased}. */
     private static final AtomicInteger STUCK_ENTERED = new AtomicInteger();
 
+    @Test
+    @DisplayName("a permit a stuck worker still holds when its round times out is not reported as leaked (#1841)")
+    void aPermitHeldByAStuckWorkerIsNotALeak() {
+        String previousGrace = System.getProperty("async-test.quiesce.grace.ms");
+        String previousMultiplier = System.getProperty("async-test.timeout.multiplier");
+        System.setProperty("async-test.quiesce.grace.ms", "100");
+        System.setProperty("async-test.timeout.multiplier", "1");
+        STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
+        STUCK_ENTERED.set(0);
+        List<Throwable> failures = new java.util.ArrayList<>();
+        try {
+            EngineTestKit.engine("junit-jupiter")
+                .selectors(selectClass(StuckHoldingAPermitDummy.class))
+                .execute()
+                .testEvents()
+                .failed()
+                .stream()
+                .forEach(event -> event.getPayload(org.junit.platform.engine.TestExecutionResult.class)
+                    .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable)
+                    .ifPresent(failures::add));
+        } finally {
+            STUCK_RELEASE.get().countDown();
+            restoreProperty("async-test.quiesce.grace.ms", previousGrace);
+            restoreProperty("async-test.timeout.multiplier", previousMultiplier);
+        }
+        assertEquals(1, failures.size(), "the run times out: " + failures);
+        assertTrue(STUCK_ENTERED.get() > 0, "a worker reached the stuck code while holding its permit");
+        String message = failures.get(0).getMessage();
+        assertTrue(!message.contains("SemaphoreMisuseDetector"),
+            "both workers were stopped inside try, before the finally that releases, so the "
+                + "permits they hold are not leaked: " + message);
+    }
+
+    private static final java.util.concurrent.Semaphore PERMITS = new java.util.concurrent.Semaphore(2);
+
+    /** Holds a permit while stuck, and would release it in finally: RDF4J's reader slots (#1841). */
+    static class StuckHoldingAPermitDummy {
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000, includes = DetectorType.SEMAPHORE)
+        void holdsAPermit() throws InterruptedException {
+            PERMITS.acquire();
+            AsyncTestContext.semaphoreMisuseDetector().recordAcquire(PERMITS, "permits");
+            try {
+                ignoresInterruptsUntilReleased();
+            } finally {
+                PERMITS.release();
+                AsyncTestContext.semaphoreMisuseDetector().recordRelease(PERMITS, "permits");
+            }
+        }
+    }
+
     /** Blocks in code that ignores interrupts, so the worker outlives the runner's quiesce grace. */
     static void ignoresInterruptsUntilReleased() {
         STUCK_ENTERED.incrementAndGet();
