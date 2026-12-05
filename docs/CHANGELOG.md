@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **One regression test per light async-findings defect (#1874..#1883).** Nine confirmed third-party
+  defects (HdrHistogram, Eclipse Collections, Netty `HashedWheelTimer`, Commons JCS, Commons
+  Configuration, Prometheus client_java, Quartz, and two in Dropwizard Metrics) now run in `corpus-eval`
+  on every PR. Each fails under `@AsyncTest` the way its report describes, beside a twin that stays green.
+  Every public finding has a GitHub issue with label `async-finding`.
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.

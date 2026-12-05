@@ -2564,3 +2564,32 @@ instance is still written in the test body, so this is "the agent sees a library
 its `release()` in the body, because Guava has no release helper, and the `SLEEP_IN_LOCK` pair
 composes two libraries that know nothing of each other, which is how that bug is usually written
 but means neither library alone carries the finding.
+
+### async-findings pinned, one test each
+
+Every public async-findings defect has a GitHub issue with label `async-finding`. The light
+in-process ones get a `*LibraryDefectTest` here; the rest wait for isolated regression builds
+(their issues say why). Each test runs the buggy library under `AsyncTestRunner` with every
+detector on, and its twin must stay green, so a run that never raced cannot pass. Versions are the
+latest on Maven Central (read 2026-12-05), which are also the versions the reports used.
+
+| Library | Defect | Issue | Test | What catches it | Twin |
+|---|---|---|---|---|---|
+| HdrHistogram 2.2.2 | `WriterReaderPhaser.flipPhase` drops the interrupt | #1874 | `InterruptSwallowingLibraryDefectTest` | InterruptMonitor (FACT) names the method | JDK code doing the same jobs: no interrupt finding |
+| Eclipse Collections 13.0.0 | `ConcurrentHashMap` resize drops the interrupt | #1878 | same | InterruptMonitor (FACT) names `waitForAllResizers` | same |
+| Netty 4.2.21 | `HashedWheelTimer.start` drops the interrupt | #1881 | same | InterruptMonitor (FACT) names the method | same |
+| Commons JCS 3.2.1 | `putSafe` lets two callers win one key | #1876 | `CommonsJcsLibraryDefectTest` | invariant after a rendezvous; no detector (#1615) | a lock around `putSafe` |
+| Commons Configuration 2.15.1 | `getList` throws `ConcurrentModificationException` | #1877 | `CommonsConfigurationLibraryDefectTest` | the body throws | add and read as one locked step |
+| Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws or loses later increments | #1880 | `PrometheusClientLibraryDefectTest` | the body throws, or the after-run increment is missing | calls serialized |
+| Quartz 2.5.2 | `deleteJob` throws when its trigger completes during the call | #1882 | `QuartzLibraryDefectTest` | the body throws | jobs scheduled an hour ahead |
+| Dropwizard Metrics 4.2.40 | `ExponentiallyDecayingReservoir` outgrows its bound while filling | #1875 | `DropwizardMetricsLibraryDefectTest` | invariant after a rendezvous, a fresh reservoir per round | updates under a lock |
+| Dropwizard Metrics 4.2.40 | `counter` racing `remove` throws a false type error | #1883 | same | the body throws | calls serialized |
+
+Three of the nine are named by a detector, all of them lost interrupts. The other six are caught by
+an assertion the test author wrote, with async-test-lib supplying the contention and the rendezvous;
+#1937 tracks that split across every finding. Two settings mattered when writing them:
+`AsyncTestConfig.builder()` starts from deadlock detection alone, as `AsyncTestRunner` documents, so
+the tests set `detectAll(true)`; and the
+reservoir overshoots only while it fills, so one long-lived reservoir showed nothing in 1800 updates.
+Local check: 5 runs of the default-test lane, all green; the registry race missed once with one call
+per body and now makes ten.

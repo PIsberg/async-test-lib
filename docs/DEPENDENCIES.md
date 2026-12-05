@@ -106,6 +106,13 @@ in that language.
 | `com.h2database:h2` | `h2.version` | MPL-2.0 or EPL-1.0. The same test only: the in-memory database MyBatis reads. |
 | `com.nimbusds:nimbus-jose-jwt` | `nimbus-jose-jwt.version` | Apache-2.0. The same test only: its caching key source can answer from a fetch that began before the lookup did. |
 | `com.jayway.jsonpath:json-path` | `json-path.version` | Apache-2.0. `CacheLimitLibraryDefectTest` only (#1719). Its default path cache grows past its limit under concurrent reads, a confirmed defect. |
+| `org.hdrhistogram:HdrHistogram` | `hdrhistogram.version` | CC0-1.0 or BSD-2-Clause. `InterruptSwallowingLibraryDefectTest` only (#1874). `WriterReaderPhaser.flipPhase` drops the caller's interrupt. |
+| `org.eclipse.collections:eclipse-collections` | `eclipse-collections.version` | EPL-1.0 or EDL-1.0. The same test only (#1878). Its `ConcurrentHashMap` resize swallows the caller's interrupt. |
+| `org.apache.commons:commons-jcs3-core` | `commons-jcs3.version` | Apache-2.0. `CommonsJcsLibraryDefectTest` only (#1876). `putSafe` lets two callers win one key. |
+| `org.apache.commons:commons-configuration2` | `commons-configuration2.version` | Apache-2.0. `CommonsConfigurationLibraryDefectTest` only (#1877). `getList` throws `ConcurrentModificationException` under the `ReadWriteSynchronizer`. |
+| `io.prometheus:prometheus-metrics-core` | `prometheus-metrics.version` | Apache-2.0. `PrometheusClientLibraryDefectTest` only (#1880). `inc()` racing `clear()` throws or loses later increments. |
+| `org.quartz-scheduler:quartz` | `quartz.version` | Apache-2.0. `QuartzLibraryDefectTest` only (#1882). `deleteJob` throws when its one-shot trigger completes during the call. |
+| `io.dropwizard.metrics:metrics-core` | `dropwizard-metrics.version` | Apache-2.0. `DropwizardMetricsLibraryDefectTest` only (#1875, #1883). The decaying reservoir outgrows its bound; `counter` racing `remove` throws a false type error. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |
