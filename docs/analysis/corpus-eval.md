@@ -2592,7 +2592,10 @@ deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `dete
 Two results from writing them. Dropwizard's reservoir overshoot (#1875) is not
 pinned: it reproduced in none of 300 fresh reservoirs on the 4-core CI runner, nor of 1000 locally
 pinned to 4 cores, nor under `controlledSchedule(true)`, nor on cold code, while the probe's 4 of 4
-ran on 16 cores. Why is not established. It waits for the isolated builds. And at one call per body
-the registry race missed once in 5 local runs and Prometheus once in 3 runs pinned to 4 cores, so
-each of those bodies now makes ten calls. Local check: the full module on JDK 27; the new classes 3
-times pinned to 4 cores, Prometheus 5 more times after the change.
+ran on 16 cores. Why is not established. It waits for the isolated builds. Two races needed more
+than one call per body. Prometheus missed once in 3 runs pinned to 4 cores, so each body makes ten
+calls. The registry race needs a register that loses to another thread and a remove before the loser
+reads the name again: over four names it missed once in 5 local runs at one call per body, and once
+on CI (Java 26) at ten. Every call now uses one name, and it reproduced 5 of 5 pinned to 4 cores, and
+2 of 2 at a tenth of the rounds. Local check: the full module on JDK 27; the new classes 3 times
+pinned to 4 cores.
