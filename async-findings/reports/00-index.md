@@ -660,3 +660,7 @@ New library: Spring Retry 2.0.13 (archived; moved to spring-attic). Medium: `Cir
 ## Iteration 107 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Commons Exec 1.6.0. No defect: 600 watchdog-supervised child processes (including 131 with the kill racing the exit) gave exactly one callback each and left no child behind, and 500 captured outputs were byte-exact. No issue filed. See [107](107-commons-exec.md).
+
+## Iteration 108 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: ModelMapper 3.2.8. No defect: 40,000 first-use mappings from fresh mappers and about 200 million mixed mappings on shared mappers were all correct. A second `fields=true` slowdown data point (4.6 times) went onto #1973. See [108](108-modelmapper.md).
