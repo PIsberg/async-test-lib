@@ -44,6 +44,9 @@ jobs:
     # needs a newer one, otherwise 21, the oldest async-test-lib supports.
     strategy:
       fail-fast: false
+      # 19 to 25 legs resolving their dependency sets at once drew 429 Too Many Requests from Maven
+      # Central on two runs in a row (#1999, #2028); eight at a time keeps the run under that.
+      max-parallel: 8
       matrix:
         include:
           - build: tinkerpop
