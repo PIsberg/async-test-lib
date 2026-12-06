@@ -11,7 +11,7 @@ the candidate patch, a plain program that shows the same without a test framewor
 and line at the released tag, the patch and what it changed, what was not checked, and an offer to
 take the test into the project's own suite as its regression test, with the Maven coordinates. Rows 1
 to 5 lead with the plain program and show the test in their last section; from row 6 on the test is the
-reproducer and comes first. The before-and-after numbers quoted there were run on the day of reporting.
+reproducer and comes first. The before-and-after numbers quoted there were run on the day of reporting, on JDK 21.
 
 State is as last checked; `gh issue view <url> --json state` gives the current one.
 
@@ -27,6 +27,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | 8 | 2026-12-06 | Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win the same compare-and-swap (`FileReftableRefUpdate.tryLock` only reads) | high | [eclipse-jgit/jgit#332](https://github.com/eclipse-jgit/jgit/issues/332) | open | [#1908](https://github.com/PIsberg/async-test-lib/issues/1908) | [74](reports/74-jgit.md) |
 | 9 | 2026-12-06 | Coherence CE 26.10 | concurrent `invokeAll(Filter, processor)` calls lose updates on one key (`Storage.createQueryResult` reads the value before `lockEntry`) | high | [oracle/coherence#166](https://github.com/oracle/coherence/issues/166) | open | [#1994](https://github.com/PIsberg/async-test-lib/issues/1994) | [133](reports/133-coherence.md) |
 | 10 | 2026-12-06 | Eclipse RDF4J 6.2.0-M4 (pre-release) | `SERIALIZABLE` read-then-write increments on `NativeStore` and `LmdbStore` lose commits that returned; 6.1.0 keeps them (cause not established) | high | [eclipse-rdf4j/rdf4j#6568](https://github.com/eclipse-rdf4j/rdf4j/issues/6568) | open | [#1925](https://github.com/PIsberg/async-test-lib/issues/1925) | [84](reports/84-rdf4j.md) |
+| 11 | 2026-12-06 | MyBatis 3.6.0 | with `@CacheNamespace`, a session that read a row before another session's committed update puts the old row into the cache at its own commit, after the update's clear, and every later session reads it (`TransactionalCache.commit`) | high | [mybatis/mybatis-3#3960](https://github.com/mybatis/mybatis-3/issues/3960) | open | [#1888](https://github.com/PIsberg/async-test-lib/issues/1888) | [44](reports/44-mybatis-xmlsec.md) |
+| 12 | 2026-12-06 | Vibur DBCP 26.0 | a connection closed with an open transaction is lent on with it, and the next borrower's commit makes it permanent (nothing rolls back in `PoolOperations.restore`); the same shape as row 6 | high | [vibur/vibur-dbcp#16](https://github.com/vibur/vibur-dbcp/issues/16) | open | [#1898](https://github.com/PIsberg/async-test-lib/issues/1898) | [60](reports/60-openjpa-vibur.md) |
+| 13 | 2026-12-06 | Ebean 19.6.0 | a find-by-id that misses the bean cache and overlaps a commit stores the older row (`beanCachePutDirect` compares no versions), so `find` returns it and updates of it fail with `OptimisticLockException` | high | [ebean-orm/ebean#3910](https://github.com/ebean-orm/ebean/issues/3910) | open | [#1903](https://github.com/PIsberg/async-test-lib/issues/1903) | [63](reports/63-ebean-arcadedb.md) |
+| 14 | 2026-12-06 | JBeret 3.2.0.Final | concurrent `JobOperator.restart` calls on one failed execution all start, so the job completes several times (`restartFailedOrStopped` checks, then inserts) | high | [jberet/jsr352#783](https://github.com/jberet/jsr352/issues/783) | open | [#1904](https://github.com/PIsberg/async-test-lib/issues/1904) | [64](reports/64-jberet-jena.md) |
+| 15 | 2026-12-06 | DataNucleus 6.0.11 | with `Cache.evict` beside writes, the L2 cache hands out a version from one commit and a balance from an earlier one, and successful commits are lost despite `@Version` (cause not established) | high | [datanucleus/datanucleus-core#547](https://github.com/datanucleus/datanucleus-core/issues/547) | open | [#1906](https://github.com/PIsberg/async-test-lib/issues/1906) | [66](reports/66-datanucleus.md) |
 
 ## Verification on the day of reporting (2026-12-06)
 
@@ -42,6 +47,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | JGit | `ReftableCasProbeTest` fails, 183 successes for 50 commits; plain `ReftableCas` 393, 391, 396 for 200 (files 115 for 115) | passes (on an unsigned copy of the signed jar) |
 | Coherence | `InvokeAllTest`, agent off, fails with one key at 55 of 200; plain `InvokeAllLostUpdate` on the shipped config: key 878 at 50, 3 of 3 | passes, 1,000 keys at 200 |
 | RDF4J | `SerializableIncrementProbeTest`, agent off: 387 of 400 on 6.2.0-M4, 400 on 6.1.0 (with the agent it kept 400 on M4, in 161 s); plain `SerializableIncrement` 233, 297, 221 on M4, 400, 400 on 6.1.0 | no patch: cause not established |
+| MyBatis | `StaleCacheProbeTest` (new; `MyBatisCacheProbeTest` caught it 1 run in 3) fails, 36 of 100 rounds end with an old balance cached; plain `StaleCache` reads 100 in 3 new sessions while the row holds 0 | passes, 0 of 100 |
+| Vibur | `ViburProbeTest` fails, 792 of 800 borrows see another borrower's uncommitted rows; plain `HalfTransfer` 200 after close, 170 after the next borrower's commit (HikariCP 200/200) | passes, 0 |
+| Ebean | `StaleBeanCacheProbeTest` (new; `BeanCacheProbeTest` never caught it), agent off, fails, 86 of 2000 rounds stale; plain `StaleCache evicted` 7 and 3 of 2000, `clear` mode 0 | passes, 0 of 2000 |
+| JBeret | `RestartProbeTest` fails, 50 of 50 instances completed more than once, 357 of 400 restarts accepted; plain `RestartTwice together` 50 of 50 | passes, 0; 50 accepted, 350 `JobExecutionNotMostRecentException` |
+| DataNucleus | `Level2CacheProbeTest` fails twice, 4 of 740 and 6 of 737 commits lost, 1985 and 3926 mixed reads; with `-Dprobe.level2=false` 800 of 800 and 0; plain `StaleCache 8 2 versioned evicting` 33 lost, `uncached` 0 | no patch: cause not established |
 
 Patched classes were compiled from the release's sources jar on Maven Central with the probe's own
 `patch/*.py` script (Coherence: `fix/storage-stale-read.patch`) and put first on the test class path; the
@@ -52,8 +62,8 @@ JGit jar is signed, so its patched run replaced it with an unsigned copy through
 Highest severity first, from [reports/00-index.md](reports/00-index.md). Before posting, check the
 upstream tracker again for a duplicate, the latest release for a fix, and rerun the reproducer.
 
-- Vibur DBCP 26.0 (report 60, high): a connection closed after a failed transaction is lent on with the transaction open; the same shape as row 6.
-- OpenJPA 4.2.0 (report 60, high): with the query cache on, a query can return and keep a value older than the caller's own commit; the window is confirmed by `regressions/openjpa`.
+- OpenJPA 4.2.0 (report 60, high): with the query cache on, a query can return and keep a value older than the caller's own commit; the window is confirmed by `regressions/openjpa`. OpenJPA takes issues in Apache Jira only (GitHub issues are off), so it needs an ASF Jira account and was skipped in the third round.
+- Apache Cayenne (next by rank): also Jira only, skipped for the same reason.
 - Eclipse RDF4J 6.1.0 (report 84): the `LmdbStore` reopen failure and the Windows hang are fixed in the 6.2.0 milestones, so they need no report unless 6.1.x gets a patch release.
 - Cojen Tupl (report 89), defects 2 and 3: offered in [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126), file only if the maintainer wants them.
 - Known upstream, comment rather than file: Apache Ignite 3 ([IGNITE-24233](https://issues.apache.org/jira/browse/IGNITE-24233)), Spring Batch ([spring-batch#5397](https://github.com/spring-projects/spring-batch/issues/5397)).
