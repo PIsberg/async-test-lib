@@ -61,8 +61,7 @@ class ReconnectPacketIdTest {
             MqttClient pub = broker.publisher("pub-" + id);
             try {
                 sub.acknowledge = false;
-                sub.connect();
-                sub.subscribe(id);
+                sub.connectAndSubscribe(id);
                 Broker.publish(pub, id, "old"); // returns once the broker has acknowledged it
                 if (!sub.awaitPayload("old", 30_000)) {
                     throw new IllegalStateException(id + " never read the first delivery of old: " + sub.log);
@@ -85,9 +84,15 @@ class ReconnectPacketIdTest {
                             + " was not redelivered after the reconnect; the subscriber read only " + sub.log);
                 }
             } finally {
-                sub.disconnect();
-                pub.disconnect();
-                pub.close();
+                try {
+                    sub.disconnect();
+                } finally {
+                    try {
+                        pub.disconnect();
+                    } finally {
+                        pub.close();
+                    }
+                }
             }
         });
     }

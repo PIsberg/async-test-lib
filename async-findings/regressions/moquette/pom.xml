@@ -47,6 +47,15 @@
             <artifactId>moquette-broker</artifactId>
             <version>${moquette.version}</version>
             <scope>test</scope>
+            <!-- Declared as the open range [3.0,4.0) and only used when use_bugsnag is set, which
+                 it is not here: excluded so the resolved set cannot change under the pin, and no
+                 lookup reaches the Paho and Sonatype repositories moquette-parent declares. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>com.bugsnag</groupId>
+                    <artifactId>bugsnag</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.eclipse.paho</groupId>

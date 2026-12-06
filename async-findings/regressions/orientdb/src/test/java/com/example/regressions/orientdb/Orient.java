@@ -1,5 +1,6 @@
 package com.example.regressions.orientdb;
 
+import com.orientechnologies.common.concur.ONeedRetryException;
 import com.orientechnologies.orient.core.config.OGlobalConfiguration;
 import com.orientechnologies.orient.core.db.ODatabasePool;
 import com.orientechnologies.orient.core.db.ODatabaseSession;
@@ -57,11 +58,18 @@ final class Orient implements AutoCloseable {
             change.run();
             s.commit();
             return false;
-        } catch (RuntimeException e) {
+        } catch (ONeedRetryException conflict) {
+            // the documented refusal of a conflicting commit (OConcurrentModificationException
+            // and its kin); anything else is not a refusal and fails the test
             if (s.getTransaction().isActive()) {
                 s.rollback();
             }
             return true;
+        } catch (RuntimeException other) {
+            if (s.getTransaction().isActive()) {
+                s.rollback();
+            }
+            throw other;
         }
     }
 

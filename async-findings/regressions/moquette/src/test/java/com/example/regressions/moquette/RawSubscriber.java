@@ -68,8 +68,30 @@ final class RawSubscriber {
         reader.start();
     }
 
-    /** Subscribes at QoS 1 and returns once the broker has answered with SUBACK. */
-    void subscribe(String topic) throws IOException, InterruptedException {
+    /**
+     * Connects and subscribes at QoS 1, returning once the broker has answered with SUBACK. A
+     * SUBSCRIBE sent right after CONNACK can lose its connection on 0.17 (report 77, finding 3:
+     * 4 of 4000 connections), which is a different defect from the one under test, so a
+     * subscription that gets no SUBACK is tried again on a new connection, up to three times.
+     * Nothing has been published to the topic yet, so a retry changes nothing the test reads.
+     */
+    void connectAndSubscribe(String topic) throws IOException, InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            connect();
+            try {
+                subscribe(topic);
+                return;
+            } catch (IOException noSubAck) {
+                socket.close();
+                reader.join();
+                if (attempt == 3) {
+                    throw noSubAck;
+                }
+            }
+        }
+    }
+
+    private void subscribe(String topic) throws IOException, InterruptedException {
         subAck = new CountDownLatch(1);
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         DataOutputStream d = new DataOutputStream(b);
@@ -77,12 +99,21 @@ final class RawSubscriber {
         d.writeUTF(topic);
         d.writeByte(1);
         send(0x82, b.toByteArray());
-        if (!subAck.await(30, TimeUnit.SECONDS)) {
-            throw new IOException("no SUBACK for " + clientId + " in 30 s");
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!subAck.await(100, TimeUnit.MILLISECONDS)) {
+            if (!reader.isAlive()) {
+                throw new IOException("the broker closed the connection of " + clientId + " before SUBACK");
+            }
+            if (System.nanoTime() - end > 0) {
+                throw new IOException("no SUBACK for " + clientId + " in 10 s");
+            }
         }
     }
 
     void disconnect() throws IOException, InterruptedException {
+        if (socket == null) {
+            return; // never connected
+        }
         try {
             send(0xE0, new byte[0]);
         } finally {

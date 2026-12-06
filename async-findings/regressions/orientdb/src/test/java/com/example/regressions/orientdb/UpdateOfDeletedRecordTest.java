@@ -95,7 +95,8 @@ class UpdateOfDeletedRecordTest {
     @Test
     void anUpdateOfARecordAnotherTransactionDeletedCommitsAndIsDiscarded() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
-        assertTrue(causeChain(thrown).contains("a committed transaction lost its update of record"), causeChain(thrown));
+        String chain = causeChain(thrown);
+        assertTrue(chain.contains("a committed transaction lost its update of record") && chain.contains("was stored (1)"), chain);
     }
 
     @Test

@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Properties;
 
-/** One embedded Moquette broker on a free loopback port, with its default settings, and Paho publishers for it. */
+/** One embedded Moquette broker on a free loopback port, with its default settings bar telemetry, and Paho publishers for it. */
 final class Broker implements AutoCloseable {
 
     private final Server server;
@@ -34,6 +34,10 @@ final class Broker implements AutoCloseable {
         p.setProperty("port", Integer.toString(port));
         p.setProperty("allow_anonymous", "true");
         p.setProperty("data_path", dataPath.toString().replace('\\', '/') + "/");
+        // On by default in 0.17: a thread GETs whatismyip.akamai.com and POSTs the host's public IP,
+        // JVM and a persistent id to telemetry.moquette.io. A test has no business phoning home,
+        // and CI's egress policy blocks both hosts.
+        p.setProperty("telemetry_enabled", "false");
         Server server = new Server();
         server.startServer(new MemoryConfig(p));
         return new Broker(server, port);
