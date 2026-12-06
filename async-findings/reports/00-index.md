@@ -620,3 +620,7 @@ New library: Alibaba Sentinel 1.8.10. High: a call admitted before a breaker ope
 ## Iteration 97 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Wisp 2.5.0. High: a cancel promise never completes across a shutdown (patched). High: `remove()` can lose a newly scheduled job, which then runs beside a replacement (patched). Medium: cancel during schedule throws (patched). async-test-lib detects both high ones with `fields=true;collections=true` as `VERDICT` and is quiet on the patched build; no issue filed. See [97](97-wisp.md).
+
+## Iteration 98 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: MBassador 1.3.2. High: an unsubscribed listener is relinked by a second cleanup and receives every later message (patched). High: a handler that restores the interrupt flag kills the dispatchers (patched). async-test-lib names neither (#1964, #1965). See [98](98-mbassador.md).
