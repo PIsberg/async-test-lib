@@ -797,3 +797,19 @@ Filed findings #2005, #2006, #2007 and detection issues #2009 [P3], #2010 [P4]; 
 Helidon 27.0.2 ([138-helidon](reports/138-helidon.md), probe [helidon](probes/helidon)): three defects, each reproduced agent-free and removed by a patch: `Config.onChange` registers into a plain `LinkedList` (306 to 3,198 of 3,200 listeners called from 16 threads, `ConcurrentModificationException` on the delivery thread; MEDIUM), a context supplier that registers into its own context deadlocks the registry read lock (LOW to MEDIUM), and `WebClientServiceRequest.whenComplete()` is never completed on read timeout, interrupt or connection refused (LOW).
 The shared client, keep-alive reuse after interrupt, timeout and abandoned entities, server stop under load, SSE and request contexts were clean (0 wrong replies in about 10,000 requests).
 async-test-lib found all three, but only with `collections=true` (`SharedCollectionDetector`, `LockUpgradeDeadlockDetector`, `CompletableFutureCompletionLeakDetector`); the default agent reported nothing, as documented for the opt-in modes. Findings #2002, #2003, #2004.
+
+## Iteration 139 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Dubbo 3.3.7 (provider and consumer in one JVM, direct url): one low-severity defect, [reports/139-dubbo.md](139-dubbo.md). `ActiveLimitFilter.invoke` ignores the `InterruptedException` of its slot wait, so a caller interrupted at 200 ms stayed blocked 2,723 ms and lost its flag; a patched filter frees it at 202 ms. Not known upstream. Shared-proxy replies, attachments, async calls, first-use identity and stop under load (8,000 of 8,000 each) were clean.
+async-test-lib: default agent missed the catch (documented preset); `fields=true;collections=true` reported it as FACT. Finding #2012; comments on #1871 and #1963.
+
+## Iteration 140 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Quarkus ArC 4.0.1 (standalone, build-time processor run in the test JVM): one defect, [reports/140-arc.md](140-arc.md). `AbstractSharedContext.destroy()` and `CurrentManagedContext.destroy(ContextState)` snapshot the instances present, destroy them, then clear the map, so a bean created meanwhile, or from another bean's `@PreDestroy`, never gets `@PreDestroy`: 20 of 20 and 40 of 40 rounds unpatched, 0 patched. Lazy init (16 threads x 300 containers), `InstanceHandle.destroy`, request-context sharing and events were clean.
+async-test-lib reported only the per-thread-object AtomicityValidator prompts (#1871 shape); nothing for the lost destroy (detection idea #2013 [P4]). Finding #2011.
+
+## Iteration 141 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Ignite 2.18.0, two in-JVM server nodes, persistence off ([141](141-ignite2.md), probe [ignite2](../probes/ignite2)). Data paths clean: ATOMIC and TRANSACTIONAL `invoke`, CAS, `putIfAbsent`, pessimistic and optimistic-serializable transactions, atomic long, sequence and reference, semaphore, lock, latch, queue, continuous query (8,000 of 8,000 updates), cache destroy and node stop under load; 24 interrupted public calls and 4 interrupted blocked waits leaked no permit, lock or element.
+One defect, known upstream (IGNITE-29241, In Progress) and reproduced on 2.18.0: an interrupted ATOMIC `put` of a new `Externalizable` or `writeObject` value is reported as a corrupted B+Tree and calls the failure handler (halts the JVM by default); registering the class first on an uninterrupted thread gives 0 calls. A thread waiting on a transaction key lock ignores interrupts by design (9 of 9).
+async-test-lib reported neither; with `fields=true;collections=true` the run was 6x slower (21 s to 139 s, timed out at 480 of 800) and `SemaphoreMisuseDetector` called Ignite's internal semaphore a leak at VERDICT at the timeout. Finding #2014; comments on #1973 (slowdown) and #1841.
