@@ -1,0 +1,21 @@
+--- patch/orig/io/r2dbc/pool/ConnectionPool.java	2026-12-06 16:26:57.392055700 +0100
++++ patch/io/r2dbc/pool/ConnectionPool.java	2026-12-06 16:21:05.212730200 +0100
+@@ -177,7 +177,7 @@
+ 
+ 
+         if (connection instanceof Lifecycle) {
+-            prepare = Mono.from(((Lifecycle) connection).postAllocate());
++            prepare = Mono.defer(() -> Mono.from(((Lifecycle) connection).postAllocate()));
+         }
+ 
+         if (configuration.getPostAllocate() != null) {
+@@ -199,7 +199,8 @@
+     }
+ 
+     private Mono<Connection> getValidConnection(Function<Connection, Mono<Void>> allocateValidation, Connection connection) {
+-        return allocateValidation.apply(connection).thenReturn(connection);
++        // PATCH: a synchronous throw from the driver must reach ref.invalidate() in prepareConnection, so build the validation lazily
++        return Mono.defer(() -> allocateValidation.apply(connection)).thenReturn(connection);
+     }
+ 
+     private Function<Connection, Mono<Void>> getValidationFunction(ConnectionPoolConfiguration configuration) {

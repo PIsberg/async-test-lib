@@ -1,0 +1,11 @@
+--- C:/dev/tmp/calcite-src/org/apache/calcite/jdbc/CalciteConnectionImpl.java	1980-02-01 00:00:00.000000000 +0100
++++ C:/dev/tmp/calcite-src/patched/org/apache/calcite/jdbc/CalciteConnectionImpl.java	2026-12-06 16:26:22.794598700 +0100
+@@ -369,7 +369,7 @@
+ 
+   /** Implementation of Server. */
+   private static class CalciteServerImpl implements CalciteServer {
+-    final Map<Integer, CalciteServerStatement> statementMap = new HashMap<>();
++    final Map<Integer, CalciteServerStatement> statementMap = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+     @Override public void removeStatement(Meta.StatementHandle h) {
+       statementMap.remove(h.id);
