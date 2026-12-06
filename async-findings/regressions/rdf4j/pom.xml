@@ -16,13 +16,47 @@
     <packaging>jar</packaging>
 
     <name>async-findings regression: Eclipse RDF4J</name>
-    <description>Pins the MemoryStore and NativeStore isolation defects of async-findings report 84 (#1923, #1924).</description>
+    <description>Pins the MemoryStore and NativeStore isolation defects (#1923, #1924) and the LmdbStore reopen failure and commit hang (#1921, #1922) of async-findings report 84.</description>
 
     <properties>
         <!-- RDF4J 6 is Java 25 bytecode. -->
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
+
+    <!-- mapdb 3.1.0, under rdf4j-sail-nativerdf, declares open version ranges for these (Guava at the
+         version this RDF4J release itself brings), which make
+         Maven ask the snapshot repositories in its pom for metadata and can move the resolved
+         version between runs. Pinned at what they resolved to when the build was written. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-stdlib</artifactId>
+                <version>${rdf4j-mapdb-kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.collections</groupId>
+                <artifactId>eclipse-collections-api</artifactId>
+                <version>${rdf4j-mapdb-eclipse-collections.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.collections</groupId>
+                <artifactId>eclipse-collections</artifactId>
+                <version>${rdf4j-mapdb-eclipse-collections.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.collections</groupId>
+                <artifactId>eclipse-collections-forkjoin</artifactId>
+                <version>${rdf4j-mapdb-eclipse-collections.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>${rdf4j-guava.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
@@ -61,6 +95,12 @@
             <version>${rdf4j.version}</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.eclipse.rdf4j</groupId>
+            <artifactId>rdf4j-sail-lmdb</artifactId>
+            <version>${rdf4j.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -74,6 +114,10 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${maven-surefire-plugin.version}</version>
+                <configuration>
+                    <!-- LmdbStore calls LMDB through LWJGL's native bindings. -->
+                    <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                </configuration>
             </plugin>
         </plugins>
     </build>
