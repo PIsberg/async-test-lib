@@ -26,6 +26,13 @@ test red, which is the signal to check the report and move the pin.
 |---|---|---|---|
 | `regressions/tupl/` | 25 (Tupl needs 22+) | #1933, #1934 | a rolled back delete over a 57-byte value leaves a 35,315-byte record holding 121 bytes (twin: 58 bytes); a checkpoint during rollbacks leaves a database `open` never returns from (twin: no rollbacks) |
 | `regressions/tinkerpop/` | 21 | #1930, #1931, #1932 | an edge to a vertex another transaction removed commits without it (twin: an unrelated vertex removed); closing that graph empties its saved GraphSON file (twin: nothing removed); concurrent commits of different vertices break the index (twin: commits under one lock) |
+| `regressions/spring-statemachine/` | 21 | #1907 | of `PAY` and `CANCEL` sent at once to one machine, both callers are told `ACCEPTED` while one transition runs (twin: each send and its completion under the machine's lock) |
+| `regressions/orientdb/` | 21 | #1915 | an update of a record another transaction deleted commits and is discarded while the rest of its transaction stays; an edge to a vertex deleted by another transaction commits (twins: the first transaction updates instead, and the conflicting commit is refused) |
+| `regressions/axon/` | 21 | #1893 | `InMemoryEventStorageEngine` keeps calling back a stream after `close()` (twin: streams still open are all called back) |
+| `regressions/moquette/` | 21 | #1911 | on 0.17, a publish after the subscriber reconnects reuses the packet id of an unacknowledged message and replaces it (twin: the publisher waits for the redelivery) |
+| `regressions/janusgraph/` | 21 | #1926, #1927 | one interrupted reader leaves the BerkeleyJE environment refusing every later transaction; a multi-threaded transaction with automatic schema throws `SchemaViolationException`, and its commit holds more vertices than calls returned (twins: no interrupt; the schema created first) |
+| `regressions/rdf4j/` | 25 | #1923, #1924 | two `SERIALIZABLE` transactions on `MemoryStore` both claim one name; a `NativeStore` `SNAPSHOT` read sees the old and the new value at once (twins: claims under a lock; `SERIALIZABLE` reads) |
+| `regressions/rdf4j-milestone/` | 25 | #1925 | on 6.2.0-M4, `SERIALIZABLE` read-then-write increments are lost on `NativeStore` and `LmdbStore` (twin: increments under a lock) |
 
 Run one with a JDK of the table's version: `mvn -f async-findings/regressions/tupl/pom.xml test`,
 after `mvn -DskipTests install` at the root so it tests the working tree.

@@ -40,7 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
-    # Each build on the JDK its report found the defect on.
+    # Each build on the JDK async-findings/README.md lists for it: the report's JDK where the library
+    # needs a newer one, otherwise 21, the oldest async-test-lib supports.
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +49,20 @@ jobs:
           - build: tinkerpop
             java-version: '21'
           - build: tupl
+            java-version: '25'
+          - build: spring-statemachine
+            java-version: '21'
+          - build: orientdb
+            java-version: '21'
+          - build: axon
+            java-version: '21'
+          - build: moquette
+            java-version: '21'
+          - build: janusgraph
+            java-version: '21'
+          - build: rdf4j
+            java-version: '25'
+          - build: rdf4j-milestone
             java-version: '25'
 
     steps:
