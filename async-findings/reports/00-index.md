@@ -716,3 +716,7 @@ New library: Chronicle Queue 2026.9. No defect: 320,000 concurrent appends read 
 ## Iteration 121 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: dnsjava 3.7.1. No defect: 99,200 concurrent queries each got the answer for their own name. Data points added to #1871 and #1963. See [121](121-dnsjava.md).
+
+## Iteration 122 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Tomcat 11.0.29 (embedded). No defect: 12,800 session reads, 12,800 async completions and 8,000 shared-session writes were all correct. No issue filed. See [122](122-tomcat-embed.md).
