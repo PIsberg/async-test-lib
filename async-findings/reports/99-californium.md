@@ -49,9 +49,9 @@ All with `detectAll = true`; the tests assert nothing.
 
 | Test | Agent off | Default | `fields=true;collections=true` | Main at c6ce35e1e | Detection issue |
 |---|---|---|---|---|---|
-| `RegisterTest` (1,000 invocations): stale observers | 13, nothing reported | 6, nothing reported | 0 reproduced; atomicity and executor prompts, latch and thread leak reports | 2, nothing reported (default) | [#1967](https://github.com/PIsberg/async-test-lib/issues/1967), late delivery [#1969](https://github.com/PIsberg/async-test-lib/issues/1969) |
+| `RegisterTest` (1,000 invocations): stale observers | 13, nothing reported | 6, nothing reported | 0 reproduced; atomicity and executor prompts, latch and thread leak reports | 2, nothing reported (default) | [#1968](https://github.com/PIsberg/async-test-lib/issues/1968), late delivery [#1969](https://github.com/PIsberg/async-test-lib/issues/1969) |
 | `LargeTest` (4 threads): `null` replies of 200 | 150, nothing reported | 150, atomicity prompt on cancellation flags | 150; prompts, thread leak `VERDICT` | 150, same (fields) | none: the test sees `null` |
-| `AsyncGetTest`: handlers never called | 3, nothing reported | 3, nothing reported | 3; other reports only | 3, other reports only (fields) | [#1968](https://github.com/PIsberg/async-test-lib/issues/1968) |
+| `AsyncGetTest`: handlers never called | 3, nothing reported | 3, nothing reported | 3; other reports only | 3, other reports only (fields) | [#1967](https://github.com/PIsberg/async-test-lib/issues/1967) |
 
 Reports from those runs that are about the library under async-test-lib rather than the findings:
 
