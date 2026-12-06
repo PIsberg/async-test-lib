@@ -77,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The default agent no longer reports a setter on a per-thread object as shared (#1871).** The getter and
+  setter advice recorded no receiver, so every instance of a class landed under one identity-0 key and a
+  bean each thread built for itself read as written by every thread. The advice now hands over the
+  receiver, keying each access per object. `AgentFeedsDetectorEndToEndTest` pins four threads using one
+  bean each (reported before, silent now) beside the shared-bean control. The advice `enter` methods take
+  the receiver as a second parameter.
+
 - **Setters called from a static initializer are no longer reported as races with `fields=true`
   (#1616).** Lucene's `StringField` sets up two `FieldType` objects in its static initializer by
   calling `setOmitNorms` and `freeze`. The JVM makes every other thread wait until that

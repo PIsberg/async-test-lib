@@ -43,7 +43,7 @@ class AsyncTestAgentTest {
         });
 
         // Trigger the write advice enter method directly with a pre-combined identifier.
-        AsyncTestAgent.WriteAccessAdvice.enter("TestClass.setCount");
+        AsyncTestAgent.WriteAccessAdvice.enter("TestClass.setCount", null);
 
         assertTrue(latch.await(5, TimeUnit.SECONDS), "Direct advice enter did not trigger registry callback");
         assertEquals(List.of("TestClass.setCount:true"), recorded);
@@ -60,7 +60,7 @@ class AsyncTestAgentTest {
         });
 
         // Trigger the read advice enter method directly with a pre-combined identifier.
-        AsyncTestAgent.ReadAccessAdvice.enter("TestClass.getCount");
+        AsyncTestAgent.ReadAccessAdvice.enter("TestClass.getCount", null);
 
         assertTrue(latch.await(5, TimeUnit.SECONDS), "Direct advice enter did not trigger registry callback");
         assertEquals(List.of("TestClass.getCount:false"), recorded);

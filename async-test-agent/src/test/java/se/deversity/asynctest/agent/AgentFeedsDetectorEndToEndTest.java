@@ -119,6 +119,42 @@ class AgentFeedsDetectorEndToEndTest {
                         + "the bridge detaches. Findings were: " + report.unsafeFieldAccesses);
     }
 
+    @Test
+    @DisplayName("a bean each thread creates for itself is not reported as shared (#1871)")
+    void aSetterOnAPerThreadBeanIsNotReportedAsShared() throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        Set<Long> workerThreadIds = ConcurrentHashMap.newKeySet();
+
+        CountDownLatch done = new CountDownLatch(4);
+        try (TelemetryBridge bridge =
+                     TelemetryBridge.activateWithFilter(validator, workerThreadIds::contains)) {
+            for (int t = 0; t < 4; t++) {
+                new Thread(() -> {
+                    workerThreadIds.add(Thread.currentThread().threadId());
+                    for (int i = 0; i < 50; i++) {
+                        // A fresh object per call: nothing here is shared between the threads.
+                        SharedCounterBean own = new SharedCounterBean();
+                        own.setValue(i);
+                        own.getValue();
+                    }
+                    done.countDown();
+                }, "owner-" + t).start();
+            }
+            assertTrue(done.await(10, TimeUnit.SECONDS), "worker threads did not finish");
+            TelemetryRegistry.flush();
+        }
+
+        // The positive control is weavedAccessorsFromTwoThreadsProduceAnAtomicityFinding above:
+        // the same fixture and the same pipeline report the field once one bean is shared.
+        AtomicityValidator.AtomicityReport report = validator.analyzeAtomicity();
+        assertTrue(report.unsafeFieldAccesses.stream()
+                        .noneMatch(f -> f.contains("SharedCounterBean.value")),
+                "Four threads each used a SharedCounterBean of their own, and the default agent "
+                        + "named the field as shared anyway: the accessor advice records no receiver, "
+                        + "so every instance lands under one key. Findings were: "
+                        + report.unsafeFieldAccesses);
+    }
+
     /**
      * Pins the agent's observation boundary: a field touched only from inside a method body is
      * invisible to it.
