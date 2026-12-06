@@ -116,7 +116,7 @@ in that language.
 | `org.apache.sshd:sshd-core` | `sshd.version` | Apache-2.0. `InterruptSwallowingLibraryDefectTest` only (#1889). `ClientChannel.waitFor` and `awaitUninterruptibly` drop the caller's interrupt. |
 | `org.flywaydb:flyway-core` | `flyway.version` | Apache-2.0. The same test only (#1891). Schema creation retries drop the caller's interrupt. |
 | `org.liquibase:liquibase-core` | `liquibase.version` | FSL-1.1-ALv2. `LiquibaseLibraryDefectTest` only (#1892). Concurrent `update()` calls leave changelog locks held. |
-| `io.agroal:agroal-pool` | `agroal.version` | Apache-2.0. `ConnectionPoolLibraryDefectTest` only (#1895). Closing a connection commits its open transaction. |
+| `io.agroal:agroal-pool` | `agroal.version` | Apache-2.0. `ConnectionPoolLibraryDefectTest` only (#1895, #1896). Closing a connection commits its open transaction; two concurrent closes break the pool. |
 | `org.vibur:vibur-dbcp` | `vibur-dbcp.version` | Apache-2.0. The same test only (#1898). Closing a connection never rolls back; the next borrower commits the half. |
 | `org.apache.velocity:velocity-engine-core` | `velocity.version` | Apache-2.0. `VelocityLibraryDefectTest` only (#1913). `DuckType` caches are plain `HashMap`s written by every rendering thread. |
 | `org.apache.camel:camel-core` | `camel.version` | Apache-2.0. `CamelLibraryDefectTest` only (#1914). Filter and choice counters are plain `long` increments. |

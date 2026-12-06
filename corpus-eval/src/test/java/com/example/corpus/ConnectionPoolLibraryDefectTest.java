@@ -7,6 +7,7 @@ import io.agroal.api.security.NamePrincipal;
 import io.agroal.api.security.SimplePassword;
 import org.junit.jupiter.api.Test;
 import org.vibur.dbcp.ViburDBCPDataSource;
+import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
@@ -16,16 +17,21 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Two connection pool defects from the async-findings hunt, with HikariCP 7.1.0 as the pool
+ * Three connection pool defects from the async-findings hunt, with HikariCP 7.1.0 as the pool
  * that gets them right:
  *
  * <ul>
@@ -33,12 +39,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       puts auto-commit back on (report 57, #1895).</li>
  *   <li>Vibur DBCP 26.0: closing a connection never rolls back, so the next borrower's commit
  *       makes the abandoned half permanent (report 60, #1898).</li>
+ *   <li>Agroal 3.3: two threads closing one handle at once race in {@code ConnectionWrapper.close}
+ *       (a check, then a separate write), and the pool goes on to lend a connection that two
+ *       borrowers share, or one whose database session is already closed (report 57, #1896;
+ *       upstream agroal#229, fixed after 3.3).</li>
  * </ul>
  *
  * <p>No detector names any of them; the tests assert what an application would notice. The
  * first two need no race: a transfer fails between its debit and its credit and is closed by
  * try-with-resources, which every pool must undo. The run supplies borrowers in parallel, as an
- * application would.
+ * application would. The double close does need the race: every worker of a round closes the same
+ * handle at once, then they all borrow and compare sessions.
  */
 class ConnectionPoolLibraryDefectTest {
 
@@ -140,4 +151,77 @@ class ConnectionPoolLibraryDefectTest {
         halfTransfers(Pool.HIKARI);
     }
 
+    private static int session(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select session_id()")) {
+            r.next();
+            return r.getInt(1);
+        }
+    }
+
+    /**
+     * Each round the first worker borrows a handle and every worker closes it at once; then each
+     * worker borrows a connection of its own and holds it until all have one. Each must work, and no
+     * two may share a database session.
+     */
+    private static void doubleCloses(boolean serialized) throws Throwable {
+        int threads = 6;
+        String url = "jdbc:h2:mem:pool" + DATABASES.incrementAndGet() + ";DB_CLOSE_DELAY=-1";
+        DataSource pool = pool(Pool.AGROAL, url, threads);
+        Map<Integer, Connection> handles = new ConcurrentHashMap<>();
+        Map<Integer, Thread> holders = new ConcurrentHashMap<>();
+        AtomicInteger bodies = new AtomicInteger();
+        Lock lock = new ReentrantLock();
+        try {
+            AsyncTestRunner.run(config(threads, serialized ? 30 : 150).build(), () -> {
+                int round = bodies.getAndIncrement() / threads;
+                Connection handle = handles.computeIfAbsent(round, r -> {
+                    try {
+                        return pool.getConnection();
+                    } catch (SQLException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+                AsyncTestContext.rendezvous(); // every worker of the round has the handle
+                if (serialized) {
+                    lock.lock();
+                }
+                try {
+                    handle.close();
+                } catch (SQLException alreadyClosed) {
+                    // a close that loses to another one may say so
+                } finally {
+                    if (serialized) {
+                        lock.unlock();
+                    }
+                }
+                AsyncTestContext.rendezvous(); // every close has returned
+                try (Connection mine = pool.getConnection()) {
+                    int session;
+                    try {
+                        session = session(mine);
+                    } catch (SQLException broken) {
+                        throw new AssertionError("the pool lent a closed connection after a concurrent close", broken);
+                    }
+                    Thread other = holders.putIfAbsent(session, Thread.currentThread());
+                    assertNull(other, "two borrowers hold database session " + session);
+                    AsyncTestContext.rendezvous(); // all hold their connection at once
+                    holders.remove(session, Thread.currentThread());
+                }
+            });
+        } finally {
+            close(pool);
+        }
+    }
+
+    @Test
+    void agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose() {
+        Throwable thrown = assertThrows(Throwable.class, () -> doubleCloses(false));
+        String chain = causeChain(thrown);
+        assertTrue(chain.contains("two borrowers hold") || chain.contains("lent a closed connection"), chain);
+    }
+
+    @Test
+    void agroalClosedOneAtATimeLendsEachConnectionOnce() throws Throwable {
+        doubleCloses(true);
+    }
 }
