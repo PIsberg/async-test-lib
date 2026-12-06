@@ -640,3 +640,7 @@ New library: sshj 0.41.2. Medium: `rekey()` during an SFTP transfer deadlocks th
 ## Iteration 102 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: async-http-client 3.0.15. Medium: `cancel()` on a finished request calls `onThrowable` after `onCompleted` (19,339 of 20,000 when cancelled 100 ms late; patched 0). No mixed-up responses in 60,000 requests. Not detected by async-test-lib (added to #1970). See [102](102-async-http-client.md).
+
+## Iteration 103 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Aeron 1.54.3. No defect: 3.2 million messages from 16 senders through one concurrent IPC publication, channel open/close churn and 20 KB UDP messages from 8 senders all arrived intact. Two early alarms were probe errors, recorded in the report. No issue filed. See [103](103-aeron.md).
