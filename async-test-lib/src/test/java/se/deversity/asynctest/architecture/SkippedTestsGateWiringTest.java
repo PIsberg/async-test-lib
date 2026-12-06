@@ -42,7 +42,8 @@ class SkippedTestsGateWiringTest {
             "e2e-tests.yml", List.of("consumer-fixture", "junit-compatibility"),
             "license-e2e.yml", List.of("license-e2e"),
             "gradle-tests.yml", List.of("gradle-test", "intellij-plugin"),
-            "load-tests.yml", List.of("load-tests"));
+            "load-tests.yml", List.of("load-tests"),
+            "findings-regressions.yml", List.of("regression"));
 
     private static final String DEMOS = "its skips are the @Disabled example demonstrations, which"
             + " ExampleDisabledDemoTest and example-demos.yml already gate";

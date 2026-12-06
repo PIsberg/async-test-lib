@@ -125,5 +125,13 @@
         <jakarta-servlet.version>6.1.0</jakarta-servlet.version>
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <hollow.version>7.17.0</hollow.version>
+        <!-- The isolated regression builds under async-findings/regressions/ (label async-finding,
+             P4). Each is the exact version its report found the defect on, pinned on purpose: no
+             directory Dependabot watches uses these, so nothing bumps them. A release that fixes
+             the defect turns its test red; that is the signal to check the report and move the pin. -->
+        <tupl.version>1.9.1</tupl.version>
+        <cojen-maker.version>2.9.1</cojen-maker.version>
+        <cojen-dirmi.version>2.4.5</cojen-dirmi.version>
+        <tinkerpop.version>3.8.3</tinkerpop.version>
     </properties>
 </project>

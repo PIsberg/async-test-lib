@@ -1,0 +1,127 @@
+name: Findings Regressions
+
+# The isolated regression builds under async-findings/regressions/: one Maven build per library
+# whose async-findings defect cannot be pinned in corpus-eval (label async-finding, P4 on GitHub).
+# Each test runs the buggy library under async-test-lib's runner, asserts the failure its report
+# describes, and runs a twin that stays green, so a change to the library that stops catching a
+# real defect shows up here.
+#
+# Not in corpus-eval because these builds pin a JDK (Tupl 1.9.1 is built for 25; corpus-eval also
+# runs on 21) or bring a dependency set that would clash with corpus-eval's pins. The library
+# versions are pinned on purpose in versions/pom.xml, where no build Dependabot watches uses them:
+# a fixed upstream release turns a test red, which is the signal to check the report and move the
+# pin, and that should be a deliberate edit rather than a bot's PR.
+#
+# Scheduled and manual, plus pull requests that touch these builds or the versions they read. Not
+# a required check: the regression builds test a third party's defect, and an upstream change
+# must not block an unrelated merge.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'async-findings/regressions/**'
+      - 'versions/pom.xml'
+      - '.github/workflows/findings-regressions.yml'
+  schedule:
+    - cron: '15 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  regression:
+    name: Findings Regression (${{ matrix.build }}, Java ${{ matrix.java-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    # Each build on the JDK its report found the defect on.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: tinkerpop
+            java-version: '21'
+          - build: tupl
+            java-version: '25'
+
+    steps:
+      - name: Harden the runner (Block unexpected outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # The same hosts as corpus.yml: setup-java, Maven Central and the artifact upload.
+          allowed-endpoints: >
+            agent.api.stepsecurity.io:443
+            api.adoptium.net:443
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            repo.maven.apache.org:443
+            repo1.maven.org:443
+            results-receiver.actions.githubusercontent.com:443
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java
+        id: setup-java
+        # JDKs 26 and 27 are on no runner image yet, so these legs resolve and download them from
+        # api.adoptium.net on every run, while 21 and 25 come from the image cache. The action
+        # has no retry of its own, so one DNS blip fails the job before a line of code runs:
+        # "Error: Java setup process failed due to: getaddrinfo EAI_AGAIN api.adoptium.net",
+        # seen on 2026-08-25 in a leg that had passed on the previous commit and in 21 of the
+        # 22 preceding JDK 26 job runs. continue-on-error hands that case to the retry below.
+        # A genuine outage or a wrong version still fails the job, because the retry does not
+        # carry continue-on-error.
+        continue-on-error: true
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: 'temurin'
+
+      - name: Set up Java (retry after a transient resolver failure)
+        if: steps.setup-java.outcome == 'failure'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: 'temurin'
+
+      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # never saved again after a hit, so the corpus libraries came from Central on every run
+      # (#890). The library itself is never cached: each run installs it from source, and a cached
+      # build of the same version must not stand in for it.
+      - name: Cache this job's Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-findings-regressions-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-findings-regressions-
+
+      - name: Install library to local Maven repository
+        run: mvn -DskipTests clean install
+
+      - name: Run the regression build
+        run: mvn -f async-findings/regressions/${{ matrix.build }}/pom.xml test
+
+      - name: Check skipped tests against the baseline
+        # A skip is a pass to the build tool; this fails on one .github/skipped-tests.txt does not list (#905). No test here is conditional, so the baseline lists none.
+        shell: bash
+        run: $(command -v python3 || command -v python) .github/scripts/skipped_tests_gate.py . "findings-regressions/${{ matrix.build }}" async-findings/regressions/${{ matrix.build }}
+
+      - name: Upload test reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: findings-regression-${{ matrix.build }}-java-${{ matrix.java-version }}
+          path: async-findings/regressions/${{ matrix.build }}/target/surefire-reports/
+          retention-days: 7
