@@ -692,3 +692,7 @@ New library: tinylog 2.8.1. The buffered rolling file writer synchronizes on a f
 ## Iteration 115 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: jboss-logmanager 3.2.2.Final. `AsyncHandler.close()` closes its nested handlers while the drain thread still holds queued records: 47,078 of 48,000 lines lost at 16 threads, 0 with a join. The synchronous rotating handler was clean. A shutdown-ordering rule is new to async-test-lib: issue [#1978](https://github.com/PIsberg/async-test-lib/issues/1978) filed; data point added to #1871. See [115](115-jboss-logmanager.md).
+
+## Iteration 116 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: logstash-logback-encoder 9.0. No library defect (drops on a full ring buffer are by design). It exposed a bug in async-test-agent: `fields=true` throws `InternalError: Field not found at offset` into the application for a VarHandle on an inherited field (Disruptor `Sequence`). Issue [#1979](https://github.com/PIsberg/async-test-lib/issues/1979) [P2]. See [116](116-logstash-logback.md).
