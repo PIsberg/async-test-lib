@@ -102,14 +102,19 @@ class CompactedTopicUnderWritesTest {
         for (long version = 1; System.currentTimeMillis() < end; version++) {
             // only compaction can lose a key that is written once
             String key = "k" + (writer + WRITERS * (version <= 200 ? (int) version - 1 : 200 + r.nextInt(200)));
-            try {
-                if (p.send(message(topic, key, version), (list, msg, arg) -> list.get(Math.floorMod(arg.hashCode(), list.size())), key)
-                        .getSendStatus() == SendStatus.SEND_OK) {
-                    acked.put(key, version);
-                    sends.incrementAndGet();
+            // a key written once is retried until acknowledged, so the twin's check that every one
+            // was written cannot fail on one send that timed out on a slow runner
+            for (int tries = version <= 200 ? 5 : 1; tries > 0; tries--) {
+                try {
+                    if (p.send(message(topic, key, version), (list, msg, arg) -> list.get(Math.floorMod(arg.hashCode(), list.size())), key)
+                            .getSendStatus() == SendStatus.SEND_OK) {
+                        acked.put(key, version);
+                        sends.incrementAndGet();
+                        break;
+                    }
+                } catch (Exception unacknowledged) {
+                    // the key's expected value stays at its last acknowledged version
                 }
-            } catch (Exception unacknowledged) {
-                // the key's expected value stays at its last acknowledged version
             }
             EmbeddedBroker.sleep(1);
         }
@@ -180,7 +185,10 @@ class CompactedTopicUnderWritesTest {
     @EnabledOnOs(OS.LINUX)
     void compactingWhileProducersWriteLosesTheNewestAcknowledgedValueOfKeys() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("buggy", false));
-        assertTrue(causeChain(thrown).contains("compaction lost the newest acknowledged value of"), causeChain(thrown));
+        String chain = causeChain(thrown);
+        assertTrue(chain.contains("compaction lost the newest acknowledged value of"), chain);
+        // the loss came through the window, not from a reader that received nothing
+        assertTrue(chain.matches("(?s).*[1-9]\\d* files a writer rolled into the emptied live log.*"), chain);
     }
 
     @Test

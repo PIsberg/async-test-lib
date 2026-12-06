@@ -29,6 +29,10 @@ import java.util.Map;
  * <p>Nothing here reaches beyond loopback: the clients and the broker are given the name server's
  * address, so neither asks an address server for one ({@code fetchNamesrvAddrByAddressServer} is
  * off by default), and broker metrics export is off by default.
+ *
+ * <p>The broker refuses every write once the store's partition is 90% full, and no setting lifts
+ * that ({@code CleanCommitLogService} clamps the warning ratio to 0.9), so the constructor fails
+ * fast on such a disk rather than letting the tests fail at their first send.
  */
 final class EmbeddedBroker implements AutoCloseable {
 
@@ -42,6 +46,12 @@ final class EmbeddedBroker implements AutoCloseable {
         // and the name server drops the broker's topics.
         System.setProperty(RemotingCommand.REMOTING_VERSION_KEY, Integer.toString(MQVersion.CURRENT_VERSION));
         dir = Files.createDirectories(Path.of("target", "rocketmq", name + "-" + System.nanoTime())).toAbsolutePath();
+        java.nio.file.FileStore disk = Files.getFileStore(dir);
+        double used = 1.0 - (double) disk.getUsableSpace() / disk.getTotalSpace();
+        if (used >= 0.9) {
+            throw new IllegalStateException(String.format("the partition of %s is %.0f%% full; RocketMQ refuses"
+                    + " writes at 90%%, so this test cannot run here", dir, used * 100));
+        }
 
         NettyServerConfig namesrvServer = new NettyServerConfig();
         namesrvServer.setListenPort(free());

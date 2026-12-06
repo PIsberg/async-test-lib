@@ -110,8 +110,10 @@ class PostCommitCleanTest {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(false, 30));
         String chain = causeChain(thrown);
         assertTrue(chain.contains("rows were committed, and the rerun inserted them again"), chain);
-        // the route of the report: the loser of the race on a pending clean
-        assertTrue(chain.contains(".clean.inflight") && chain.contains("FileAlreadyExistsException"), chain);
+        // one of the report's two routes from the post-commit clean: the loser of the race on a
+        // pending clean, or a rollback of it that cannot delete its instant
+        assertTrue(chain.contains(".clean.inflight") && chain.contains("FileAlreadyExistsException")
+                || chain.contains("Could not delete instant"), chain);
     }
 
     @Test

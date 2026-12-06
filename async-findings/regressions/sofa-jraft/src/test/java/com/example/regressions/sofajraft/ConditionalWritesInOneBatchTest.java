@@ -158,7 +158,8 @@ class ConditionalWritesInOneBatchTest {
 
     private static void assertSeveralWinners(Op op) {
         Throwable thrown = assertThrows(Throwable.class, () -> run(rocks, op));
-        String chain = causeChain(thrown);        assertTrue(chain.matches("(?s).*[2-8] of 8 " + op.call + " callers won key .*"), chain);
+        String chain = causeChain(thrown);
+        assertTrue(chain.matches("(?s).*[2-8] of 8 " + op.call + " callers won key .*"), chain);
     }
 
     @Test
