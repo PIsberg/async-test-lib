@@ -110,10 +110,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${maven-surefire-plugin.version}</version>
                 <configuration>
-                    <!-- A JVM per test class, and each class runs its twin first, so no twin
-                         shares a JVM with a failed concurrent run: a fresh data source opened after
-                         a failed concurrent DDL run in the same JVM got a duplicate order_id on a
-                         serial insert in 1 of 16 local tries (ConcurrentDdlTest). -->
+                    <!-- A JVM per test class, and each class runs its twin first, so the threads,
+                         pools and corrupted metadata a failed concurrent run may leave behind (a
+                         hang is accepted as the defect, ConcurrentDdlTest) never reach a twin. -->
                     <forkCount>1</forkCount>
                     <reuseForks>false</reuseForks>
                 </configuration>

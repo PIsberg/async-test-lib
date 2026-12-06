@@ -46,10 +46,6 @@ final class Shards {
 
     /** A new data source over two new in-memory H2 databases, so no two tests share metadata. */
     static DataSource open() throws SQLException {
-        return open(false);
-    }
-
-    static DataSource open(boolean ownParser) throws SQLException {
         int name = NAMES.incrementAndGet();
         Map<String, DataSource> units = new LinkedHashMap<>();
         for (int i = 0; i < 2; i++) {
@@ -66,12 +62,7 @@ final class Shards {
             units.put("ds_" + i, unit);
         }
         try {
-            String rules = ownParser ? RULES + """
-            - !SQL_PARSER
-              sqlStatementCache: {initialCapacity: 2001, maximumSize: 65535}
-              parseTreeCache: {initialCapacity: 129, maximumSize: 1024}
-            """ : RULES;
-            return YamlShardingSphereDataSourceFactory.createDataSource(units, rules.getBytes(StandardCharsets.UTF_8));
+            return YamlShardingSphereDataSourceFactory.createDataSource(units, RULES.getBytes(StandardCharsets.UTF_8));
         } catch (java.io.IOException e) {
             throw new SQLException(e);
         }

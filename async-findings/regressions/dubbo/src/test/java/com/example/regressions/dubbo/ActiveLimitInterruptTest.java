@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * QoS off and the MetadataService in-JVM, so Dubbo opens no socket; the report called over
  * {@code dubbo://127.0.0.1}, and the consumer's filter chain is the same on both paths. Two workers
  * per round, three rounds: one calls {@code slow} for 2,000 ms and so holds the only slot of {@code actives=1}, the
- * other calls it 300 ms later and is interrupted 200 ms into its wait. An interrupted caller must
+ * other calls it once the holder's call has reached the provider and is interrupted 200 ms into its
+ * wait; only a caller that waited at least those 200 ms and then ran the call counts as the defect. An interrupted caller must
  * give up with its flag set rather than run the call. The twin limits the calls with the
  * application's own {@link Semaphore} of one permit instead of {@code actives}; its
  * {@code acquire()} throws {@code InterruptedException}, the waiter gives up within 1,000 ms with
@@ -90,7 +91,10 @@ class ActiveLimitInterruptTest {
                         }
                     }
                 } else {
-                    Thread.sleep(300); // the holder's call has the only slot
+                    // the holder's call has reached the provider, so it has the only slot
+                    if (!SlowService.HOLDING.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new AssertionError("the holder's call never reached the provider");
+                    }
                     Thread waiter = Thread.currentThread();
                     Thread interrupter = new Thread(() -> {
                         try {
@@ -124,7 +128,8 @@ class ActiveLimitInterruptTest {
                         flag = Thread.interrupted(); // read and clear: the runner's barrier must not see this test's interrupt
                         interrupter.join();
                     }
-                    if (outcome.startsWith("returned") && !flag) {
+                    // a defect needs a real wait: a call that ran without waiting proves nothing
+                    if (outcome.startsWith("returned") && !flag && blocked >= INTERRUPT_AFTER_MS) {
                         throw new AssertionError("the caller interrupted while waiting for an actives slot ran the call: it was blocked "
                                 + blocked + " ms, " + outcome + ", and its interrupt flag is cleared");
                     }

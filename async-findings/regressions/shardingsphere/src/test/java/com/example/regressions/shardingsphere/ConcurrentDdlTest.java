@@ -42,12 +42,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The twin runs the same 8 workers and the same cycle, each whole cycle under one lock (the
  * report's {@code lockall} control: 160 of 160 clean), and checks that all 160 cycles completed.
- * It runs first, and the build gives each test class its own JVM, so it never shares one with a
- * failed concurrent run. The report's cycle also inserted into {@code t_order}; that insert is
- * left out because, with it, the locked twin got a duplicate {@code order_id} in 2 of about 30
- * local runs (and a fresh data source opened after a failed concurrent run in the same JVM did in
- * 1 of 16), although no two statements overlapped. Duplicate keys are #2006's subject
- * ({@link SnowflakeKeyAfterDdlTest}); the serial case is not root-caused.
+ * It runs first, and the build gives each test class its own JVM, so the threads and pools a
+ * failed concurrent run may leave behind never reach it. The report's cycle also inserted into
+ * {@code t_order}; that insert is left out because every CREATE or DROP rebuilds the Snowflake
+ * generator, which can reissue a key in the same millisecond with no statement overlapping it, so
+ * the locked twin got a duplicate {@code order_id} in 2 of about 30 local runs. That is #2006's
+ * defect ({@link SnowflakeKeyAfterDdlTest}), not this one.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ConcurrentDdlTest {
@@ -113,8 +113,14 @@ class ConcurrentDdlTest {
 
     @Test
     @Order(2)
-    void overlappingDdlCorruptsTheSharedMetadata() {
-        Throwable thrown = assertThrows(Throwable.class, () -> run(Shards.open(), false, 50, 60_000, new AtomicInteger()));
+    void overlappingDdlCorruptsTheSharedMetadata() throws Exception {
+        DataSource ds = Shards.open();
+        Throwable thrown;
+        try {
+            thrown = assertThrows(Throwable.class, () -> run(ds, false, 50, 60_000, new AtomicInteger()));
+        } finally {
+            Shards.close(ds);
+        }
         String chain = causeChain(thrown);
         assertTrue(chain.contains("DDL cycle failed at") || chain.contains("Invocation round timed out"), chain);
         assertTrue(SYMPTOMS.stream().anyMatch(chain::contains), chain);

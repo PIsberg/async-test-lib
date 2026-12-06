@@ -138,10 +138,15 @@ class SnowflakeKeyAfterDdlTest {
 
     @Test
     @Order(2)
-    void aRuleRebuildDuringInsertsHandsOutDuplicateKeys() {
+    void aRuleRebuildDuringInsertsHandsOutDuplicateKeys() throws Exception {
         Map<String, AtomicInteger> failures = new ConcurrentHashMap<>();
-        Throwable thrown = assertThrows(Throwable.class,
-                () -> run(Shards.open(), true, 20, new AtomicInteger(), failures));
+        DataSource ds = Shards.open();
+        Throwable thrown;
+        try {
+            thrown = assertThrows(Throwable.class, () -> run(ds, true, 20, new AtomicInteger(), failures));
+        } finally {
+            Shards.close(ds);
+        }
         String chain = causeChain(thrown);
         System.out.println("Insert failures other than a duplicate key: " + failures);
         assertTrue(chain.contains("rejected as a duplicate generated order_id"), chain);

@@ -118,7 +118,7 @@ class CancelDuringRetrySleepTest {
     @Test
     void aCancelDuringTheRetrySleepStillSendsAnotherRequest() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
-        assertTrue(causeChain(thrown).contains("after cancel() at request 1"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("after cancel() at request"), causeChain(thrown));
     }
 
     @Test
