@@ -25,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * left the cause open. Read in the 4.2.0 sources: {@code BrokerImpl.endStoreManagerTransaction}
  * evicts the changed types from the query cache and only then commits the JDBC connection, and with
  * the {@code sjvm} commit provider nothing evicts again after the commit. A query that misses the
- * cache inside that window reads the old row and caches it until the next write to the type.
+ * cache inside that window reads the old row and caches it until the next write to the type. The
+ * window is confirmed in the bytecode and this test widens it; that the report's unarranged
+ * failures came from this window rather than another is inferred, not shown.
  *
  * <p>Two workers per round, one counter per round, ordered by rendezvous. The writer adds one to the
  * counter and commits; {@link CommitWindow}, a {@code JDBCListener}, holds its commit after the

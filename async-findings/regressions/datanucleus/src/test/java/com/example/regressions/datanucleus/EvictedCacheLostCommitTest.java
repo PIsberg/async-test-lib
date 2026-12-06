@@ -120,10 +120,24 @@ class EvictedCacheLostCommitTest {
             if (em.getTransaction().isActive()) {
                 em.getTransaction().rollback();
             }
+            if (!optimisticLockFailure(refused)) {
+                throw refused; // a connection or pool error is not a refused increment
+            }
             return false;
         } finally {
             em.close();
         }
+    }
+
+    /** Whether {@code e} is the documented {@code @Version} conflict, anywhere in its cause chain. */
+    private static boolean optimisticLockFailure(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof jakarta.persistence.OptimisticLockException
+                    || t instanceof org.datanucleus.exceptions.NucleusOptimisticException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The balance in the row, read with plain JDBC, past every DataNucleus cache. */

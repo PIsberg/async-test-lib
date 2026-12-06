@@ -126,8 +126,11 @@
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <hollow.version>7.17.0</hollow.version>
         <!-- The isolated regression builds under async-findings/regressions/ (label async-finding,
-             P4). Each is the exact version its report found the defect on, pinned on purpose: no
-             directory Dependabot watches uses these, so nothing bumps them. A release that fixes
+             P4). Each library is the exact version its report found the defect on, pinned on purpose:
+             no directory Dependabot watches uses these, so nothing bumps them. Helpers a report did
+             not name (Weld, the Jakarta APIs, embedded PostgreSQL, the JDBC driver) are the newest
+             stable release when added; helpers shared with other builds (H2, HikariCP, SLF4J) use
+             the reactor's own properties and move with them. A release that fixes
              the defect turns its test red; that is the signal to check the report and move the pin. -->
         <tupl.version>1.9.1</tupl.version>
         <cojen-maker.version>2.9.1</cojen-maker.version>
@@ -151,6 +154,7 @@
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <spring-boot.version>4.2.0</spring-boot.version>
         <spring-batch.version>6.1.0</spring-batch.version>
+        <spring-batch-framework.version>7.1.0</spring-batch-framework.version>
         <datanucleus.version>6.0.11</datanucleus.version>
         <datanucleus-api-jakarta.version>6.0.1</datanucleus-api-jakarta.version>
         <datanucleus-jakarta-persistence.version>3.1.1</datanucleus-jakarta-persistence.version>

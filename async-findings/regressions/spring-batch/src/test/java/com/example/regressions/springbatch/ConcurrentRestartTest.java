@@ -45,8 +45,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 50 of 50 instances completed twice on 6.0.0 to 6.1.0, and 0 of 150 on 5.2.6.
  *
  * <p>Two workers per round on a job instance of their own: its first run fails, then both start it
- * again with the same identifying parameter after a rendezvous. The invariant is that the step of
- * one instance runs to completion exactly once; the loser must be refused. The twin is the same
+ * again with the same identifying parameter after a rendezvous. The invariant is that one restart
+ * is refused and the step runs to completion exactly once; the test fails on a round where both
+ * restarts are accepted, which usually also runs the step twice (a restart reaching the step after
+ * the other completed it skips the step, so the completion count alone would miss that round). The twin is the same
  * workload with the two restarts serialized by a lock in the application, as a single launcher
  * would: one completes, the other is refused with {@code JobInstanceAlreadyCompleteException}.
  *
@@ -160,9 +162,12 @@ class ConcurrentRestartTest {
             if (body % 2 == 0) {
                 int times = settlement.completed.getOrDefault(key, new AtomicInteger()).get();
                 int refusals = settlement.refused.getOrDefault(key, new AtomicInteger()).get();
-                if (times > 1) {
-                    throw new AssertionError("the step of restarted job instance " + key + " ran to completion "
-                            + times + " times, refusals " + refusals);
+                // Both restarts accepted is the defect. Usually both then run the step (2 completions),
+                // but a restart that reaches the step after the other completed it skips it, so the
+                // completion count alone would miss that round.
+                if (refusals == 0) {
+                    throw new AssertionError("both concurrent restarts of failed job instance " + key
+                            + " were accepted; its step ran to completion " + times + " times");
                 }
                 if (times != 1 || refusals != 1) {
                     throw new AssertionError("job instance " + key + " completed " + times + " times with "
@@ -175,7 +180,7 @@ class ConcurrentRestartTest {
     @Test
     void twoConcurrentRestartsOfAFailedJobBothRunIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("settle", null));
-        assertTrue(causeChain(thrown).contains("ran to completion 2 times"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("were accepted"), causeChain(thrown));
     }
 
     @Test

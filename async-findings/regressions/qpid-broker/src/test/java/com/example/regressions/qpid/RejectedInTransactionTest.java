@@ -54,7 +54,11 @@ class RejectedInTransactionTest {
     /** Commits that returned and transactions refused, summed over every round of a run. */
     private record Totals(long committed, long refused) { }
 
-    private static Totals run(String clientOptions, int rounds) throws Throwable {
+    /**
+     * @param refusedAtSend whether a refusal must come from the credit send, as the twin's
+     *     synchronous sends promise; any other {@code JMSException} then fails the run
+     */
+    private static Totals run(String clientOptions, int rounds, boolean refusedAtSend) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, AtomicInteger> committedInRound = new ConcurrentHashMap<>();
         LongAdder committed = new LongAdder();
@@ -73,13 +77,19 @@ class RejectedInTransactionTest {
                         Session s = c.createSession(true, Session.SESSION_TRANSACTED);
                         MessageProducer p = s.createProducer(null);
                         p.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
+                        int sent = 0;
                         try {
                             p.send(s.createQueue("debits"), s.createTextMessage("t" + body));
+                            sent = 1;
                             p.send(s.createQueue("credits"), s.createTextMessage("t" + body));
+                            sent = 2;
                             s.commit();
                             committed.increment();
                             committedInRound.computeIfAbsent(round, r -> new AtomicInteger()).incrementAndGet();
                         } catch (JMSException rejected) {
+                            if (refusedAtSend && sent != 1) {
+                                throw rejected; // not the rejected credit: a session or commit failure
+                            }
                             refused.increment();
                             s.rollback();
                         }
@@ -134,7 +144,7 @@ class RejectedInTransactionTest {
 
     @Test
     void aCommitThatReturnsDeliversTheDebitWithoutTheRejectedCredit() {
-        Throwable thrown = assertThrows(Throwable.class, () -> run("", 10));
+        Throwable thrown = assertThrows(Throwable.class, () -> run("", 10, false));
         assertTrue(causeChain(thrown).contains(THREADS + " commits returned, but " + THREADS + " debits and "
                 + CAPACITY + " credits were delivered"), causeChain(thrown));
     }
@@ -142,7 +152,7 @@ class RejectedInTransactionTest {
     @Test
     void withSynchronousSendsTheRejectedTransactionIsRolledBackWhole() throws Throwable {
         int rounds = 10;
-        Totals totals = run("jms.forceSyncSend=true", rounds);
+        Totals totals = run("jms.forceSyncSend=true", rounds, true);
         assertEquals(rounds * CAPACITY, totals.committed(), "transfers committed");
         assertEquals(rounds * (THREADS - CAPACITY), totals.refused(), "transfers refused");
     }

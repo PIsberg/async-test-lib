@@ -65,7 +65,9 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>
-            <version>${spring.version}</version>
+            <!-- The Spring Framework release spring-batch-core brings, pinned with it: the shared
+                 spring.version is bumped by Dependabot and would move this module alone. -->
+            <version>${spring-batch-framework.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

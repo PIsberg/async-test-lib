@@ -28,7 +28,7 @@ Increments in the database matched the commits in every run, so no write was los
 
 The first 1500 query-cache trials used a variant with one commit per trial, the rest twenty.
 
-Cause: **not established.** I read `QueryCacheStoreQuery`, `AbstractQueryCache` and `DataCacheStoreManager` and did not find the window. The controls place it in the query cache. Not reported upstream; one web search and one JIRA text search found nothing describing it ([OPENJPA-1967](https://issues.apache.org/jira/browse/OPENJPA-1967) is about the data cache).
+Cause: **a window, found later while building the regression test (#1897).** In 4.2.0 `BrokerImpl.endStoreManagerTransaction` tells the query cache which types changed (`QueryCache.onTypesChanged`) before it commits the JDBC connection (`DelegatingStoreManager.commit`), and with the default `sjvm` remote commit provider nothing evicts again after the commit (`SingleJVMRemoteCommitProvider.broadcast` skips its own provider). A query that misses the cache in that gap reads the old row and caches it. Confirmed in the bytecode; `async-findings/regressions/openjpa/` holds a commit in that gap and fails every round. That the 5 in 6100 unarranged failures above came from this window rather than another is inferred, not shown. The controls place it in the query cache, which agrees. Not reported upstream; one web search and one JIRA text search found nothing describing it ([OPENJPA-1967](https://issues.apache.org/jira/browse/OPENJPA-1967) is about the data cache).
 
 ## Vibur DBCP: an unfinished transaction reaches the next borrower [high]
 

@@ -19,7 +19,8 @@ The heavier ones, which pin a JDK or bring a dependency set corpus-eval cannot t
 build under `regressions/<library>/` instead, run by `.github/workflows/findings-regressions.yml`
 nightly, on demand, and on pull requests that touch them. Each build inherits `versions/pom.xml`,
 where its library is pinned on purpose to the version the report found the defect on; no directory
-Dependabot watches uses those properties, so nothing bumps them. A fixed upstream release turns its
+Dependabot watches uses those properties, so nothing bumps them. Helpers shared with other builds
+(H2, HikariCP, SLF4J, JUnit) use the reactor's own properties and move with them. A fixed upstream release turns its
 test red, which is the signal to check the report and move the pin.
 
 | build | JDK | issues | what each test asserts |
@@ -33,13 +34,13 @@ test red, which is the signal to check the report and move the pin.
 | `regressions/janusgraph/` | 21 | #1926, #1927 | one interrupted reader leaves the BerkeleyJE environment refusing every later transaction; a multi-threaded transaction with automatic schema throws `SchemaViolationException`, and its commit holds more vertices than calls returned (twins: no interrupt; the schema created first) |
 | `regressions/rdf4j/` | 25 | #1923, #1924 | two `SERIALIZABLE` transactions on `MemoryStore` both claim one name; a `NativeStore` `SNAPSHOT` read sees the old and the new value at once (twins: claims under a lock; `SERIALIZABLE` reads) |
 | `regressions/rdf4j-milestone/` | 25 | #1925 | on 6.2.0-M4, `SERIALIZABLE` read-then-write increments are lost on `NativeStore` and `LmdbStore` (twin: increments under a lock) |
-| `regressions/artemis/` | 21 | #1894 | eight transacted sessions committing one duplicate id all return and the queue delivers it more than once; concurrent auto-commit sends of one id deliver it more than once (twins: sends under one lock, 1 delivered, the rest refused with `ActiveMQDuplicateIdException`) |
+| `regressions/artemis/` | 21 | #1894 | eight transacted sessions committing one duplicate id all return and the queue delivers it more than once; concurrent auto-commit sends of one id deliver it more than once (twins, sends under one lock: transacted, 1 commit returns and 7 throw `ActiveMQDuplicateIdException`; auto-commit, all 8 sends return and 1 message is delivered) |
 | `regressions/qpid-broker/` | 21 | #1929 | transacted sends to a full queue with `REJECT` commit while the broker drops the rejected half (twin: `jms.forceSyncSend=true`, the send throws and the application rolls back) |
 | `regressions/openjpa/` | 21 | #1897 | a JPQL query in the window between the query cache's invalidation and the JDBC commit caches the old row for good (twin: query cache off) |
 | `regressions/ebean/` | 21 | #1903 | a `@Cache` bean loaded during a concurrent commit is cached stale, so `find` returns the old balance and saving it throws `OptimisticLockException` (twin: no `@Cache`) |
 | `regressions/spring-integration-jdbc/` | 21 | #1900, #1901 | a `JdbcLockRegistry` lock kept across `expireUnusedOlderThan` is held by two threads and taken by another node; an interrupted `tryLock(timeout)` throws `CannotAcquireLockException` with the flag cleared (twins: lock fetched right before locking; `lockInterruptibly`) |
 | `regressions/spring-modulith/` | 21 | #1902 | two instances resubmitting failed event publications handle some twice (twin: one resubmission at a time) |
-| `regressions/spring-batch/` | 21 | #1899 | two concurrent restarts of a failed job both run it to completion on PostgreSQL (twin: restarts under a lock, the second refused) |
+| `regressions/spring-batch/` | 21 | #1899 | two concurrent restarts of a failed job on PostgreSQL are both accepted, and usually both run it to completion (twin: restarts under a lock, the second refused) |
 | `regressions/datanucleus/` | 21 | #1906 | with the level 2 cache and evictions, committed `@Version` increments go missing on PostgreSQL (twin: level 2 cache off) |
 | `regressions/jberet/` | 21 | #1904 | two concurrent restarts of one failed execution are both accepted and the job completes twice (twin: under a lock, one refused with `JobExecutionNotMostRecentException`) |
 | `regressions/cayenne/` | 21 | #1905 | a lookup by primary key racing optimistic increments caches a stale snapshot, so the lookup disagrees with the row and later increments all fail (twin: shared cache off) |

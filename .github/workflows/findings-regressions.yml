@@ -132,8 +132,11 @@ jobs:
           path: |
             ~/.m2/repository
             !~/.m2/repository/se/deversity
-          key: maven-${{ runner.os }}-findings-regressions-${{ hashFiles('**/pom.xml') }}
+          # One cache per leg: with a shared key only the first leg to finish saved, and the rest
+          # downloaded their own dependency set on every run.
+          key: maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
+            maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-
             maven-${{ runner.os }}-findings-regressions-
 
       - name: Install library to local Maven repository
