@@ -7,9 +7,13 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import se.deversity.asynctest.AsyncTest;
 
-/** Four workers call invokeAll(AlwaysFilter, increment) on one shared cache with a four-thread service pool. */
+/**
+ * Four workers call invokeAll(AlwaysFilter, increment) on one shared cache with a four-thread service pool.
+ * Invariant: every key ends at the number of calls; a key below it lost updates.
+ */
 class InvokeAllTest {
     static NamedCache<Integer, Integer> cache;
     static final int KEYS = 1000;
@@ -34,5 +38,6 @@ class InvokeAllTest {
         for (int k = 0; k < KEYS; k++) h.merge(cache.get(k), 1, Integer::sum);
         System.out.println("RESULT calls=" + calls + " histogram(value=keys)=" + h);
         CacheFactory.shutdown();
+        assertEquals(Map.of(calls.get(), KEYS), h, "keys by final value; every key must equal the number of calls");
     }
 }
