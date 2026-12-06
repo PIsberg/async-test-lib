@@ -126,8 +126,11 @@
         <jgit.version>7.8.1.202611041320-r</jgit.version>
         <hollow.version>7.17.0</hollow.version>
         <!-- The isolated regression builds under async-findings/regressions/ (label async-finding,
-             P4). Each is the exact version its report found the defect on, pinned on purpose: no
-             directory Dependabot watches uses these, so nothing bumps them. A release that fixes
+             P4). Each library is the exact version its report found the defect on, pinned on purpose:
+             no directory Dependabot watches uses these, so nothing bumps them. Helpers a report did
+             not name (Weld, the Jakarta APIs, embedded PostgreSQL, the JDBC driver) are the newest
+             stable release when added; helpers shared with other builds (H2, HikariCP, SLF4J) use
+             the reactor's own properties and move with them. A release that fixes
              the defect turns its test red; that is the signal to check the report and move the pin. -->
         <tupl.version>1.9.1</tupl.version>
         <cojen-maker.version>2.9.1</cojen-maker.version>
@@ -141,5 +144,33 @@
         <janusgraph.version>1.2.0</janusgraph.version>
         <rdf4j.version>6.1.0</rdf4j.version>
         <rdf4j-milestone.version>6.2.0-M4</rdf4j-milestone.version>
+        <artemis.version>2.57.0</artemis.version>
+        <qpid-broker.version>10.1.1</qpid-broker.version>
+        <qpid-jms.version>2.11.0</qpid-jms.version>
+        <openjpa.version>4.2.0</openjpa.version>
+        <ebean.version>19.6.0</ebean.version>
+        <ebean-maven-plugin.version>19.7.0</ebean-maven-plugin.version>
+        <spring-integration.version>7.2.0</spring-integration.version>
+        <spring-modulith.version>2.2.0</spring-modulith.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
+        <spring-batch.version>6.1.0</spring-batch.version>
+        <spring-batch-framework.version>7.1.0</spring-batch-framework.version>
+        <datanucleus.version>6.0.11</datanucleus.version>
+        <datanucleus-api-jakarta.version>6.0.1</datanucleus-api-jakarta.version>
+        <datanucleus-jakarta-persistence.version>3.1.1</datanucleus-jakarta-persistence.version>
+        <datanucleus-maven-plugin.version>6.0.1</datanucleus-maven-plugin.version>
+        <embedded-postgres.version>2.2.3</embedded-postgres.version>
+        <embedded-postgres-binaries.version>19.0.0</embedded-postgres-binaries.version>
+        <postgresql.version>42.7.15</postgresql.version>
+        <jberet.version>3.2.0.Final</jberet.version>
+        <weld-se.version>7.0.0.Final</weld-se.version>
+        <jboss-marshalling.version>2.3.0</jboss-marshalling.version>
+        <wildfly-security-manager.version>1.1.2.Final</wildfly-security-manager.version>
+        <jakarta-batch-api.version>2.1.1</jakarta-batch-api.version>
+        <jakarta-cdi-api.version>5.0.0</jakarta-cdi-api.version>
+        <jakarta-inject-api.version>2.0.1.MR</jakarta-inject-api.version>
+        <jakarta-transaction-api.version>2.0.1</jakarta-transaction-api.version>
+        <jboss-logging.version>3.6.3.Final</jboss-logging.version>
+        <cayenne.version>4.2.3</cayenne.version>
     </properties>
 </project>

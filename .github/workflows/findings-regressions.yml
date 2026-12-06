@@ -64,6 +64,26 @@ jobs:
             java-version: '25'
           - build: rdf4j-milestone
             java-version: '25'
+          - build: artemis
+            java-version: '21'
+          - build: qpid-broker
+            java-version: '21'
+          - build: openjpa
+            java-version: '21'
+          - build: ebean
+            java-version: '21'
+          - build: spring-integration-jdbc
+            java-version: '21'
+          - build: spring-modulith
+            java-version: '21'
+          - build: spring-batch
+            java-version: '21'
+          - build: datanucleus
+            java-version: '21'
+          - build: jberet
+            java-version: '21'
+          - build: cayenne
+            java-version: '21'
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
@@ -112,8 +132,11 @@ jobs:
           path: |
             ~/.m2/repository
             !~/.m2/repository/se/deversity
-          key: maven-${{ runner.os }}-findings-regressions-${{ hashFiles('**/pom.xml') }}
+          # One cache per leg: with a shared key only the first leg to finish saved, and the rest
+          # downloaded their own dependency set on every run.
+          key: maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
+            maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-
             maven-${{ runner.os }}-findings-regressions-
 
       - name: Install library to local Maven repository
