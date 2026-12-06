@@ -680,3 +680,7 @@ New library: Apache Maven Resolver 2.0.26. Concurrent deploys of different versi
 ## Iteration 112 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: GreenMail 2.1.16. No defect: 3,200 concurrent SMTP deliveries all stored once, and 1,440 IMAP appends under 24 concurrent readers all stored. No issue filed. See [112](112-greenmail.md).
+
+## Iteration 113 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Ivy 2.6.0. With the default `no-lock` strategy, 8 concurrent resolves over one cache fail in 39 of 40 cases; a file lock strategy gives 0 failures in 4,000. async-test-lib sees nothing about the cache files; added as a second case to #1975. See [113](113-ivy.md).
