@@ -26,6 +26,22 @@ class AtomicityValidatorRecordCapTest {
     }
 
     @Test
+    @DisplayName("the report text says how many accesses were not recorded")
+    void theReportTextSaysHowManyWereDropped() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.limitRecordsForTest(10);
+        for (int i = 0; i < 40; i++) {
+            validator.recordFieldAccess("counter", i, i % 2 == 0, 101L + (i % 2));
+        }
+        AtomicityValidator.AtomicityReport report = validator.analyzeAtomicity();
+        // A finding makes the report print; a drop alone must not invent one.
+        report.unsafeFieldAccesses.add("counter: written by 2 threads");
+
+        assertTrue(report.toString().contains("Not checked: " + report.droppedRecords),
+                report.toString());
+    }
+
+    @Test
     @DisplayName("a run under the bound drops nothing")
     void aRunUnderTheBoundDropsNothing() {
         AtomicityValidator validator = new AtomicityValidator();
