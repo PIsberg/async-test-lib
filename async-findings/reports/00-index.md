@@ -628,3 +628,7 @@ New library: MBassador 1.3.2. High: an unsubscribed listener is relinked by a se
 ## Iteration 99 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Eclipse Californium 3.14.0 (CoAP). High: a new observer can be left on the old value for good (4 of 3,000; patched 0). High: concurrent GETs of a block-wise resource cancel each other and asynchronous callers get no callback (patched). Low: an early notification is delivered only by retransmission. async-test-lib names none (#1967, #1968, #1969) and gives a false `VERDICT` on a correct buffer (#1966). See [99](99-californium.md).
+
+## Iteration 100 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: SNMP4J 3.13.2. High: a retry timer reports a timeout for a request already answered, and `TableUtils` ends tables with "Request timed out" (14 of 400 near the timer; patched 0). Medium: a retry survives `cancel()` (patched). async-test-lib names neither (#1970, #1971). SNMPv3 discovery under 32 threads held. See [100](100-snmp4j.md).
