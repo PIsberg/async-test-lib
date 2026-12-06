@@ -728,3 +728,7 @@ New library: Brave 6.3.1. No defect: 384,000 spans reported exactly once (includ
 ## Iteration 124 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Saxon-HE 13.1. No defect: 192,000 shared-stylesheet transforms all correct. The default agent made the test 3.2 times slower and `fields=true` ran out its 250 s budget; data points added to #1973 and #1871. See [124](124-saxon.md).
+
+## Iteration 125 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Okio 3.18.2. No defect: 200 pipes intact and 25,600 timeout results right. The default agent named lock-guarded `AsyncTimeout` fields; a plain control stayed silent, so no issue. Data point on #1963. See [125](125-okio.md).
