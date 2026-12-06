@@ -668,3 +668,7 @@ New library: ModelMapper 3.2.8. No defect: 40,000 first-use mappings from fresh 
 ## Iteration 109 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: LangChain4j 1.24.1. `MessageWindowChatMemory.add()` loses messages under concurrent use (2,258 of 6,400 kept at 16 threads; already open upstream as #7254). Only `fields=true` reports it; issue [#1974](https://github.com/PIsberg/async-test-lib/issues/1974) filed. See [109](109-langchain4j.md).
+
+## Iteration 110 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Tika 4.2.0. No defect in a shared `Tika` facade (24,300 results equal). Default-agent atomicity prompts on per-call handlers added as a data point to #1871; fields mode 8.9 times slower. No new issue. See [110](110-tika.md).
