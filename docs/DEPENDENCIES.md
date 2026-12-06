@@ -120,6 +120,10 @@ in that language.
 | `org.vibur:vibur-dbcp` | `vibur-dbcp.version` | Apache-2.0. The same test only (#1898). Closing a connection never rolls back; the next borrower commits the half. |
 | `org.apache.velocity:velocity-engine-core` | `velocity.version` | Apache-2.0. `VelocityLibraryDefectTest` only (#1913). `DuckType` caches are plain `HashMap`s written by every rendering thread. |
 | `org.apache.camel:camel-core` | `camel.version` | Apache-2.0. `CamelLibraryDefectTest` only (#1914). Filter and choice counters are plain `long` increments. |
+| `org.springframework.security:spring-security-web` | `spring-security.version` | Apache-2.0. `SpringSecurityLibraryDefectTest` only (#1890). Simultaneous logins bypass `maximumSessions`. |
+| `org.springframework:spring-test`, `jakarta.servlet:jakarta.servlet-api` | `spring.version`, `jakarta-servlet.version` | Apache-2.0; EPL-2.0 or GPL-2.0 with Classpath Exception. The same test only: mock requests and sessions for the login. |
+| `org.eclipse.jgit:org.eclipse.jgit` | `jgit.version` | EDL-1.0 (BSD-3-Clause). `JGitLibraryDefectTest` only (#1908). On reftable, two compare-and-swaps can win one tip. |
+| `com.netflix.hollow:hollow` | `hollow.version` | Apache-2.0. `HollowLibraryDefectTest` only (#1928). `HollowSparseIntegerSet` loses ids under delta updates. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |

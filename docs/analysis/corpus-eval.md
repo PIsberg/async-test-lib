@@ -2591,10 +2591,12 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Vibur DBCP 26.0 | close never rolls back; the next borrower commits the half | #1898 | same | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
 | Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` after every worker clears the cache under a lock | rendering under a lock: no such finding |
 | Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | AtomicityValidator (PROMPT) names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
+| Spring Security 7.2.0 | simultaneous logins bypass `maximumSessions = 1` | #1890 | `SpringSecurityLibraryDefectTest` | live sessions of the round's user after a rendezvous | the same logins one at a time under a lock |
+| Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | winners per expected tip after a rendezvous | read, commit and update as one locked step |
+| Netflix Hollow 7.17.0 | `HollowSparseIntegerSet` loses ids on every delta that modifies them | #1928 | `HollowLibraryDefectTest` | ids the set holds after 30 deltas | a `HollowPrimaryKeyIndex` on the same deltas keeps all |
 
 Of the first eight, three are named by a detector, all of them lost interrupts; of the second
-batch's eight, four are (two lost interrupts, Velocity's and Camel's races), so seven of sixteen in
-all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), and the third batch's three none, so seven of nineteen in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
 rendezvous; #1937 tracks that split across every finding. `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.
 
@@ -2619,3 +2621,10 @@ Vibur close-with-open-transaction defects need no race at all: the run only supp
 parallel, as an application would, and HikariCP doing the same job stays green. Local check: the
 eight new tests and their twins passed 5 of 5 runs of the default-test lane pinned to 4 cores
 (JDK 27, Windows); the Agroal double close failed as it should in each.
+
+A third batch (#1890, #1908, #1928) completes the light candidates. Spring Security and JGit are
+races caught by the invariant after a rendezvous; Hollow's sparse set needs no race, and the run
+only reproduces the report's setting, one worker per round applying a delta while the others read.
+Local check: the three tests and their twins passed 5 of 5 runs of the default-test lane pinned to
+4 cores (JDK 27, Windows). Every remaining `async-finding` issue is P4 and waits for the isolated
+regression builds.

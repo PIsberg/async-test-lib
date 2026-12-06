@@ -121,5 +121,9 @@
         <vibur-dbcp.version>26.0</vibur-dbcp.version>
         <velocity.version>2.5</velocity.version>
         <camel.version>4.24.0</camel.version>
+        <spring-security.version>7.2.0</spring-security.version>
+        <jakarta-servlet.version>6.1.0</jakarta-servlet.version>
+        <jgit.version>7.8.1.202611041320-r</jgit.version>
+        <hollow.version>7.17.0</hollow.version>
     </properties>
 </project>
