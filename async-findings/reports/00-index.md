@@ -605,6 +605,6 @@ New library: HiveMQ MQTT Client 1.4.2. High: after a reconnect to a broker with 
 
 New library: RSocket-Java 1.1.5. High: after a half-open connection drop the server ignores the client's RESUME until its keepalive timeout, 99 s with default settings, and then ends the session if more than the 100,000 byte cache was produced meanwhile (confirmed by patch). Two-sided cuts resumed exactly in every run. **async-test-lib [#1952](https://github.com/PIsberg/async-test-lib/issues/1952) [P2]**: fields owned by a work-in-progress drain loop are reported as raced; detection support for the finding is [#1953](https://github.com/PIsberg/async-test-lib/issues/1953) [P4]. See [93](93-rsocket.md).
 
-## Iteration 94 (2026-12-05, async-test-lib 1.15.0 from Maven Central)
+## Iteration 94 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
-New library: netty-socketio 2.0.14. High: a long-polling response discards the packet after its 50th (patched). High: a join concurrent with a leave of the same room is lost (patched). `@AsyncTest` probes not yet run. See [94](94-netty-socketio.md).
+New library: netty-socketio 2.0.14. High: a long-polling response discards the packet after its 50th (patched). High: a join concurrent with a leave of the same room is lost (patched). Medium: a waiting long-poll is not answered after close. async-test-lib names none of the defects (#1955 to #1958). See [94](94-netty-socketio.md).

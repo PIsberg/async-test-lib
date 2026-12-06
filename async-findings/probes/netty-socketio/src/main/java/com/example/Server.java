@@ -31,6 +31,12 @@ public final class Server implements AutoCloseable {
         options.forceNew = true;
         options.reconnection = false;
         if (transports.length > 0) options.transports = transports;
+        if (Boolean.getBoolean("ownHttp")) {
+            // an OkHttp client per socket, so requests an earlier socket left open cannot take this one's slots
+            var http = new okhttp3.OkHttpClient.Builder().readTimeout(java.time.Duration.ofMinutes(2)).build();
+            options.callFactory = http;
+            options.webSocketFactory = http;
+        }
         Socket socket = IO.socket(URI.create("http://127.0.0.1:" + port), options);
         listeners.accept(socket);
         var connected = new CountDownLatch(1);
