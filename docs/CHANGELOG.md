@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Every public finding has a GitHub issue with label `async-finding`. A second batch (#1889..#1914) pins
   eight more: MINA SSHD and Flyway dropping interrupts, Liquibase leaving changelog locks held, Agroal
   and Vibur DBCP closing connections with open transactions (HikariCP as the twin) or breaking under a
-  concurrent close, Velocity's unlocked `DuckType` caches and Camel's route counters.
+  concurrent close, Velocity's unlocked `DuckType` caches and Camel's route counters. A third (#1890,
+  #1908, #1928) adds Spring Security's session limit, JGit's reftable compare-and-swap and Hollow's
+  sparse set under deltas.
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
