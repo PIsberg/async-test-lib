@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>hunt</groupId>
+  <artifactId>probe-shardingsphere</artifactId>
+  <version>0</version>
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <ss.version>5.5.3</ss.version>
+    <!-- -Dprobe.agent= turns the agent off -->
+    <probe.stuck>false</probe.stuck>
+    <probe.agent>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=includes=com.example;org.apache.shardingsphere</probe.agent>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>6.1.3</version><scope>test</scope></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-lib</artifactId><version>1.15.0</version><scope>test</scope></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-agent</artifactId><version>1.15.0</version><scope>test</scope></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-jdbc</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-sharding-core</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-standalone-mode-repository-memory</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-standalone-mode-core</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-infra-data-source-pool-hikari</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-parser-sql-engine-mysql</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-parser-sql-engine-sql92</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-infra-url-classpath</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-authority-simple</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-encrypt-core</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>org.apache.shardingsphere</groupId><artifactId>shardingsphere-readwrite-splitting-core</artifactId><version>${ss.version}</version></dependency>
+    <dependency><groupId>com.zaxxer</groupId><artifactId>HikariCP</artifactId><version>7.1.0</version></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>2.5.252</version></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.11.0</version>
+        <executions><execution><goals><goal>properties</goal></goals></execution></executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>
+        <configuration>
+          <systemPropertyVariables><probe.stuck>${probe.stuck}</probe.stuck></systemPropertyVariables>
+          <argLine>${probe.agent} -Dlicense.mock.mode=true -Dasync-test.report.full=true -Dorg.slf4j.simpleLogger.defaultLogLevel=warn</argLine>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

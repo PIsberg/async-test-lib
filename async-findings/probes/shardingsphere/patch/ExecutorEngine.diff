@@ -1,0 +1,10 @@
+--- a/org/apache/shardingsphere/infra/executor/kernel/ExecutorEngine.java	2026-12-06 15:29:16.610866400 +0100
++++ b/org/apache/shardingsphere/infra/executor/kernel/ExecutorEngine.java	2026-12-06 15:29:17.146238800 +0100
+@@ -118,6 +118,7 @@
+                 result.addAll(each.get());
+             } catch (final InterruptedException ex) {
+                 Thread.currentThread().interrupt();
++                throw new SQLException("interrupted while waiting for execution groups", ex);
+             } catch (final ExecutionException ex) {
+                 return throwException(ex);
+             }

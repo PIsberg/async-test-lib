@@ -1,0 +1,11 @@
+--- a/org/apache/shardingsphere/mode/repository/standalone/memory/MemoryRepository.java	2026-12-06 15:29:19.569831700 +0100
++++ b/org/apache/shardingsphere/mode/repository/standalone/memory/MemoryRepository.java	2026-12-06 15:29:20.098198300 +0100
+@@ -29,7 +29,7 @@
+ public final class MemoryRepository implements StandalonePersistRepository {
+     
+     // CHECKSTYLE:OFF
+-    private final TreeMap<String, String> metaDataSortedMap = new TreeMap<>();
++    private final java.util.concurrent.ConcurrentSkipListMap<String, String> metaDataSortedMap = new java.util.concurrent.ConcurrentSkipListMap<>();
+     // CHECKSTYLE:ON
+     
+     @Override

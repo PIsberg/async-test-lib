@@ -1,0 +1,28 @@
+--- a/org/apache/shardingsphere/sharding/algorithm/keygen/SnowflakeKeyGenerateAlgorithm.java	2026-12-06 15:29:18.100262100 +0100
++++ b/org/apache/shardingsphere/sharding/algorithm/keygen/SnowflakeKeyGenerateAlgorithm.java	2026-12-06 15:29:18.638270600 +0100
+@@ -78,11 +78,11 @@
+     
+     private final AtomicReference<ComputeNodeInstanceContext> computeNodeInstanceContext = new AtomicReference<>();
+     
+-    private final AtomicInteger sequenceOffset = new AtomicInteger(-1);
++    private static final AtomicInteger sequenceOffset = new AtomicInteger(-1);
+     
+-    private final AtomicLong sequence = new AtomicLong();
++    private static final AtomicLong sequence = new AtomicLong();
+     
+-    private final AtomicLong lastMillis = new AtomicLong();
++    private static final AtomicLong lastMillis = new AtomicLong();
+     
+     private Properties props;
+     
+@@ -132,7 +132,9 @@
+     }
+     
+     @HighFrequencyInvocation
+-    private synchronized Long generateKey() {
++    private Long generateKey() { synchronized (SnowflakeKeyGenerateAlgorithm.class) { return generateKey0(); } }
++    
++    private Long generateKey0() {
+         long currentMillis = timeService.getCurrentMillis();
+         if (waitTolerateTimeDifferenceIfNeed(currentMillis)) {
+             currentMillis = timeService.getCurrentMillis();
