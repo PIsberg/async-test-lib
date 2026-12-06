@@ -632,3 +632,7 @@ New library: Eclipse Californium 3.14.0 (CoAP). High: a new observer can be left
 ## Iteration 100 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: SNMP4J 3.13.2. High: a retry timer reports a timeout for a request already answered, and `TableUtils` ends tables with "Request timed out" (14 of 400 near the timer; patched 0). Medium: a retry survives `cancel()` (patched). async-test-lib names neither (#1970, #1971). SNMPv3 discovery under 32 threads held. See [100](100-snmp4j.md).
+
+## Iteration 101 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: sshj 0.41.2. Medium: `rekey()` during an SFTP transfer deadlocks the channel lock against the transport reader and fails the transfer after 30 s (12 of 19 downloads; patched 0 of 20). Server-initiated rekeys held. async-test-lib names no cycle (#1972). See [101](101-sshj.md).
