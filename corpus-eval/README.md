@@ -73,6 +73,13 @@ by the test body itself is reported. It runs in the attached lane only.
 [the measurements](../docs/analysis/linearizability-checking.md#two-library-defects-no-detector-sees-1718).
 `CacheLimitLibraryDefectTest` asserts that a bounded cache stays within its limit: JsonPath's
 `LRUCache` does not, and the same cache under a lock does.
+The other `*LibraryDefectTest` classes pin one async-findings defect each (GitHub label
+`async-finding`): the buggy library under `AsyncTestRunner` fails its invariant or draws the
+detector finding the report describes, and a twin (a lock, a fixed order, or JDK code doing the
+same job) stays green, see
+[the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each). `LibraryDefectRuns`
+holds their shared settings. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
+also pulls it into the agent-off `recording` lane, where the detector tests fail by design.
 
 ## Adding a subject
 

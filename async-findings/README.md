@@ -10,6 +10,11 @@ detectors. The issues it filed (#1576 onwards) cite these reports.
   `src/test/java/com/example/` sources. A `-noagent` probe runs the same test without the agent
   attached to the library under test, and a `-fix` probe the same test against a candidate fix.
 
+Every confirmed defect in these reports that is public has a GitHub issue with label
+`async-finding` (the reports never name findings held for private disclosure). The light
+in-process ones are pinned by a `*LibraryDefectTest` in `corpus-eval`, which CI runs on every PR;
+see [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each).
+
 ## Running a probe
 
 Each probe depends on the published async-test-lib and async-test-agent at the version its
