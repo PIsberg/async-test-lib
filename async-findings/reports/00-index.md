@@ -656,3 +656,7 @@ New library: ClassGraph 6.0.3 (needs JDK 25). No defect: 2,320 concurrent scans 
 ## Iteration 106 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Spring Retry 2.0.13 (archived; moved to spring-attic). Medium: `CircuitBreakerRetryPolicy` throws `NullPointerException` under concurrent use (36 to 55 of 3,200 threads; patched 0), a residual of a 2022 fix. The `fields=true` agent names the racy fields at prompt level; default reports nothing; no issue filed. See [106](106-spring-retry.md).
+
+## Iteration 107 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Commons Exec 1.6.0. No defect: 600 watchdog-supervised child processes (including 131 with the kill racing the exit) gave exactly one callback each and left no child behind, and 500 captured outputs were byte-exact. No issue filed. See [107](107-commons-exec.md).
