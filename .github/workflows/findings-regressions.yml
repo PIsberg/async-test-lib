@@ -99,6 +99,34 @@ jobs:
             java-version: '21'
           - build: rocketmq
             java-version: '21'
+          - build: thrift
+            java-version: '21'
+          - build: shardingsphere
+            java-version: '21'
+          - build: helidon
+            java-version: '27'
+          - build: micronaut
+            java-version: '25'
+          - build: quarkus-arc
+            java-version: '21'
+          - build: smallrye-fault-tolerance
+            java-version: '21'
+          - build: openfeign
+            java-version: '21'
+          - build: r2dbc-pool
+            java-version: '21'
+          - build: dubbo
+            java-version: '21'
+          - build: angus-mail
+            java-version: '21'
+          - build: jersey
+            java-version: '21'
+          - build: geode
+            java-version: '21'
+          - build: opennlp
+            java-version: '21'
+          - build: arrow
+            java-version: '21'
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)

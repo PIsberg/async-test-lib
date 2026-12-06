@@ -27,7 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Integration JDBC (#1900, #1901), Spring Modulith (#1902), Spring Batch and DataNucleus on embedded
   PostgreSQL (#1899, #1906), JBeret (#1904) and Cayenne (#1905). Seven more cover storage engines and clusters: Paimon (#1919),
   Ignite 3 (#1917), SOFAJRaft RheaKV (#1916), RDF4J's LmdbStore (#1921, #1922), and, Linux only,
-  Hudi (#1920), Delta Kernel (#1909) and RocketMQ (#1918).
+  Hudi (#1920), Delta Kernel (#1909) and RocketMQ (#1918). Fourteen more cover servers, frameworks and
+  clients: Thrift (#2037..#2039), ShardingSphere JDBC (#2005..#2007), Helidon on JDK 27 (#2002..#2004),
+  Micronaut on JDK 25 (#2000, #2001), Quarkus ArC (#2011), SmallRye Fault Tolerance (#2018, #2019),
+  OpenFeign (#2025, #2026), r2dbc-pool (#2016, #2017), Dubbo (#2012), Angus Mail (#2027), Jersey
+  (#2029), Geode (#2030), OpenNLP (#2031) and Arrow (#2035).
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
