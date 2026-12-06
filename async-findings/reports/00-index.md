@@ -736,3 +736,17 @@ New library: Okio 3.18.2. No defect: 200 pipes intact and 25,600 timeout results
 ## Iteration 126 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: JSch 2.28.9. No defect: 6,400 exec replies and 640 SFTP files over shared sessions all correct. Two bare `catch (InterruptedException)` blocks read in the source; `fields=true` reports them, the default agent does not (not examined). See [126](126-jsch.md).
+
+## Iteration 127 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Armeria 1.43.1. No defect in the library: more than 100,000 requests and stream rounds over a shared client, retry, circuit breaker, concurrency limit, throttling, load balancing, reconfigure, close and shutdown were all correct. Two low-severity data races read in `DefaultEventLoopScheduler` (a plain `cleanupCounter++`, and `allActiveRequests` read under a lock that its writers do not hold); `fields=true` reports both. Two agent bugs: `collections=true` throws `VerifyError` in `Server.builder()` (ConstructionWeaver loads local 0 before a constructor `RETURN` whose frame has no locals), and the default agent prints two "Failed to instrument" lines. Filed #1984 [P2], #1985 [P3]. See [127](127-armeria.md).
+
+## Iteration 128 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Chronicle Map 2026.2. No defect: 144,000 counter updates, 1,600 iterations under writes and 320,000 conditional removes all correct; 20 `close()` rounds under load gave only `ChronicleHashClosedException`. Library findings: `LockLeakDetector` reports a lock released by `ctx.close()` as leaked (FACT, HIGH), and `fields=true` ran out of heap (36 million `FieldAccessRecord`); data points for #1973 and #1871. Filed #1986 [P3], #1987 [P2]. See [128](128-chroniclemap.md).
+
+## Iteration 129 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Jedis 8.1.0 against jedis-mock 1.1.21 ([report](129-jedis.md), [probe](../probes/jedis)): pool, pipeline, MULTI/EXEC, WATCH and unsubscribe held; concurrent `subscribe()` on one `JedisPubSub` loses 24 to 28 percent of the commands silently because `JedisSafeAuthenticator.sendAndFlushCommand` only locks when a re-auth is pending (patched control 401 of 401), and `isSubscribed()` reads a non-volatile int that a spin loop never sees change. Neither is known upstream.
+async-test-lib: the default agent reported nothing for the lost subscribes; `fields=true` named `RedisOutputStream.count` at PROMPT only. Pooled `Jedis` hand-off through commons-pool2 draws false PROMPTs.
+Filed #1988 [P4, finding], #1982 [P3], #1983 [P3].

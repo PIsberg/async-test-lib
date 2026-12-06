@@ -1,0 +1,23 @@
+--- jedis-src/redis/clients/jedis/JedisSafeAuthenticator.java	2026-11-25 11:13:34.000000000 +0100
++++ jedis-fix/src/redis/clients/jedis/JedisSafeAuthenticator.java	2026-12-06 12:10:40.644288300 +0100
+@@ -27,6 +27,7 @@
+   protected final Consumer<Token> authenticationHandler = this::safeReAuthenticate;
+ 
+   protected final AtomicReference<Token> pendingTokenRef = new AtomicReference<Token>(null);
++  private final Object sendLock = new Object();
+   protected final ReentrantLock commandSync = new ReentrantLock();
+   protected final Queue<Consumer<Object>> resultHandler = new ConcurrentLinkedQueue<Consumer<Object>>();
+ 
+@@ -44,8 +45,10 @@
+       commandSync.lock();
+     }
+     try {
+-      client.sendCommand(cargs);
+-      client.flush();
++      synchronized (sendLock) {
++        client.sendCommand(cargs);
++        client.flush();
++      }
+     } finally {
+       Token newerToken = pendingTokenRef.getAndSet(null);
+       // lets check if a newer token received since the beginning of this sendAndFlushCommand call
