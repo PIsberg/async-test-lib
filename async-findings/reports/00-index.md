@@ -724,3 +724,7 @@ New library: Apache Tomcat 11.0.29 (embedded). No defect: 12,800 session reads, 
 ## Iteration 123 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Brave 6.3.1. No defect: 384,000 spans reported exactly once (including concurrent double finish), no tag lost under 64 taggers. No issue filed. See [123](123-brave.md).
+
+## Iteration 124 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Saxon-HE 13.1. No defect: 192,000 shared-stylesheet transforms all correct. The default agent made the test 3.2 times slower and `fields=true` ran out its 250 s budget; data points added to #1973 and #1871. See [124](124-saxon.md).
