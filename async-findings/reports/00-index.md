@@ -636,3 +636,7 @@ New library: SNMP4J 3.13.2. High: a retry timer reports a timeout for a request 
 ## Iteration 101 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: sshj 0.41.2. Medium: `rekey()` during an SFTP transfer deadlocks the channel lock against the transport reader and fails the transfer after 30 s (12 of 19 downloads; patched 0 of 20). Server-initiated rekeys held. async-test-lib names no cycle (#1972). See [101](101-sshj.md).
+
+## Iteration 102 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: async-http-client 3.0.15. Medium: `cancel()` on a finished request calls `onThrowable` after `onCompleted` (19,339 of 20,000 when cancelled 100 ms late; patched 0). No mixed-up responses in 60,000 requests. Not detected by async-test-lib (added to #1970). See [102](102-async-http-client.md).
