@@ -102,7 +102,7 @@
         <h2.version>2.5.252</h2.version>
         <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <json-path.version>3.0.0</json-path.version>
-        <datasketches.version>7.0.1</datasketches.version>
+        <datasketches.version>9.1.0</datasketches.version>
         <!-- One async-findings defect each, pinned by a *LibraryDefectTest in corpus-eval (label
              async-finding). Each is the latest release on Maven Central (read 2026-12-05) and the
              version its report confirmed the defect on. A bump that fixes the defect turns that
