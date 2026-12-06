@@ -672,3 +672,7 @@ New library: LangChain4j 1.24.1. `MessageWindowChatMemory.add()` loses messages 
 ## Iteration 110 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Tika 4.2.0. No defect in a shared `Tika` facade (24,300 results equal). Default-agent atomicity prompts on per-call handlers added as a data point to #1871; fields mode 8.9 times slower. No new issue. See [110](110-tika.md).
+
+## Iteration 111 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Maven Resolver 2.0.26. Concurrent deploys of different versions into one file repository lose versions from `maven-metadata.xml` (21 of 160 listed; 160 of 160 with the deployer's lock made exclusive). async-test-lib reports nothing about it; issue [#1975](https://github.com/PIsberg/async-test-lib/issues/1975) filed. See [111](111-maven-resolver.md).
