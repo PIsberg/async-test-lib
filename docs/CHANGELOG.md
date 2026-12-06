@@ -77,13 +77,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`SharedByteBufferDetector` no longer flags a buffer filled before it was shared (#1966).** Its creator fills it
-  outside the lock every later user takes (Californium's `BlockwiseStatus`), and that unguarded fill emptied the
-  common lock, so a correct hand-off through a synchronized method got a `VERDICT`. The first thread's accesses
-  now wait until a second thread arrives: a second thread holding a lock of the buffer ends the exclusive phase,
-  one holding none counts the first's accesses as unguarded, as before. Verified on the library-free twins of the
-  report: 20 findings in each of two twins before, none after; the unguarded two-thread case still fires.
-
 - **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
   kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
   Map loop. It now keeps at most 4,000,000 and counts the rest; the report says how many accesses were not

@@ -75,12 +75,6 @@ public final class SharedByteBufferDetector extends AbstractInstanceDetector<Sha
         final Set<String> absoluteThreadNames   = ConcurrentHashMap.newKeySet();
         final Set<String> absoluteOperations    = ConcurrentHashMap.newKeySet();
 
-        /** The thread that touched the buffer first, or 0 before anyone has (#1966). */
-        final java.util.concurrent.atomic.AtomicLong firstThread = new java.util.concurrent.atomic.AtomicLong();
-
-        /** Whether only that thread has touched it so far: the exclusive phase of a buffer being filled. */
-        volatile boolean exclusive = true;
-
         State(String label, String kind) {
             this.label = label;
             this.kind = kind;
@@ -105,7 +99,7 @@ public final class SharedByteBufferDetector extends AbstractInstanceDetector<Sha
     public void recordAccess(Object buffer, String operation, Thread thread) {
         if (buffer == null || thread == null) return;
         State s = resolve(buffer);
-        notePositional(s, buffer, thread.threadId());
+        s.noteAccess(buffer);
         SelfGuard.addThreadId(s.positionalThreadIds, thread.threadId());
         s.positionalThreadNames.add(thread.getName());
         s.positionalOperations.add(operation != null ? operation : "unknown");
@@ -120,8 +114,8 @@ public final class SharedByteBufferDetector extends AbstractInstanceDetector<Sha
     public void recordPositionalAccess(Object buffer, String operation) {
         if (buffer == null) return;
         State s = resolve(buffer);
+        s.noteAccess(buffer);
         Thread thread = Thread.currentThread();
-        notePositional(s, buffer, thread.threadId());
         SelfGuard.addThreadId(s.positionalThreadIds, thread.threadId());
         s.positionalThreadNames.add(thread.getName());
         s.positionalOperations.add(operation != null ? operation : "unknown");
@@ -143,37 +137,6 @@ public final class SharedByteBufferDetector extends AbstractInstanceDetector<Sha
         SelfGuard.addThreadId(s.absoluteThreadIds, thread.threadId());
         s.absoluteThreadNames.add(thread.getName());
         s.absoluteOperations.add(operation != null ? operation : "unknown");
-    }
-
-    /**
-     * Feeds the lock rules, leaving out what the first thread did while it was alone with the buffer.
-     *
-     * <p>A buffer is filled before it is published: by its creator, outside the lock every later user
-     * takes. Counted as unguarded, that fill emptied the lock every other access agreed on, and a
-     * correct hand-off through a synchronized method read as shared (#1966). So the first thread's
-     * accesses wait until a second thread arrives. If that thread holds no lock of the buffer, the
-     * first's accesses were not excused by anything and are counted then, as unguarded; if it holds
-     * one, the exclusive phase ends there and only later accesses are judged. A first thread that goes
-     * on using the buffer after that is judged like any other.
-     */
-    private static void notePositional(State s, Object buffer, long threadId) {
-        long first = s.firstThread.get();
-        if (first == 0L && s.firstThread.compareAndSet(0L, threadId)) {
-            return;
-        }
-        first = s.firstThread.get();
-        if (s.exclusive) {
-            if (threadId == first) {
-                return;
-            }
-            s.exclusive = false;
-            if (HeldLocks.intersect(null, buffer, true).length == 0) {
-                // Asked of the caller, as always: it holds nothing that guards the buffer, so the
-                // first thread's accesses are as unguarded as this one.
-                s.noteAccess(buffer, true, first);
-            }
-        }
-        s.noteAccess(buffer);
     }
 
     private State resolve(Object buffer) {
