@@ -2583,9 +2583,18 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws or loses later increments | #1880 | `PrometheusClientLibraryDefectTest` | the body throws, or the after-run increment is missing | calls serialized |
 | Quartz 2.5.2 | `deleteJob` throws when its trigger completes during the call | #1882 | `QuartzLibraryDefectTest` | the body throws | jobs scheduled an hour ahead |
 | Dropwizard Metrics 4.2.40 | `counter` racing `remove` throws a false type error | #1883 | `DropwizardMetricsLibraryDefectTest` | the body throws | calls serialized |
+| Apache MINA SSHD 2.20.1 | `ClientChannel.waitFor` and `awaitUninterruptibly` drop the interrupt | #1889 | `InterruptSwallowingLibraryDefectTest` | InterruptMonitor (FACT) names `AbstractClientChannel.waitFor` and `DefaultSshFuture.await0` | a timed wait on a JDK future: no interrupt finding |
+| Flyway 13.13.0 | schema creation retries drop the interrupt | #1891 | same | InterruptMonitor (FACT) names `DbSchemas.create` | a retry that restores the interrupt: no finding |
+| Liquibase 5.0.4 | concurrent `update()`, one database each, leaves changelog locks held | #1892 | `LiquibaseLibraryDefectTest` | the lock row after `update()` returns | updates one at a time under a lock |
+| Agroal 3.3 | closing a connection commits its open transaction | #1895 | `ConnectionPoolLibraryDefectTest` | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
+| Agroal 3.3 | two threads closing one handle at once break the pool | #1896 | same | each borrower after the closes gets a working, unshared session | the same closes under a lock |
+| Vibur DBCP 26.0 | close never rolls back; the next borrower commits the half | #1898 | same | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
+| Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` after every worker clears the cache under a lock | rendering under a lock: no such finding |
+| Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | AtomicityValidator (PROMPT) names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
 
-Three of the eight are named by a detector, all of them lost interrupts. The other five are caught
-by an assertion the test author wrote, with async-test-lib supplying the contention and the
+Of the first eight, three are named by a detector, all of them lost interrupts; of the second
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), so seven of sixteen in
+all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
 rendezvous; #1937 tracks that split across every finding. `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.
 
@@ -2599,3 +2608,14 @@ reads the name again: over four names it missed once in 5 local runs at one call
 on CI (Java 26) at ten. Every call now uses one name, and it reproduced 5 of 5 pinned to 4 cores, and
 2 of 2 at a tenth of the rounds. Local check: the full module on JDK 27; the new classes 3 times
 pinned to 4 cores.
+
+The second batch (#1889 to #1914) adds eight more, with three notes. Velocity caches each class
+once per JVM, so its body calls Velocity's own `DuckType.clearCache()` before rendering and every
+render writes the cache again, as the first renders after a start or a clear do. The Agroal
+double close (#1896) showed up locally as a borrower getting a connection whose H2 session was
+already closed (`this.session` is null), not as two holders of one session, which the probe saw
+in 2 of 6 runs; either outcome fails the test, the serialized twin gets neither. The Agroal and
+Vibur close-with-open-transaction defects need no race at all: the run only supplies borrowers in
+parallel, as an application would, and HikariCP doing the same job stays green. Local check: the
+eight new tests and their twins passed 5 of 5 runs of the default-test lane pinned to 4 cores
+(JDK 27, Windows); the Agroal double close failed as it should in each.

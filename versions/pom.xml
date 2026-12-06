@@ -114,5 +114,12 @@
         <prometheus-metrics.version>1.10.0</prometheus-metrics.version>
         <quartz.version>2.5.2</quartz.version>
         <dropwizard-metrics.version>4.2.40</dropwizard-metrics.version>
+        <sshd.version>2.20.1</sshd.version>
+        <flyway.version>13.13.0</flyway.version>
+        <liquibase.version>5.0.4</liquibase.version>
+        <agroal.version>3.3</agroal.version>
+        <vibur-dbcp.version>26.0</vibur-dbcp.version>
+        <velocity.version>2.5</velocity.version>
+        <camel.version>4.24.0</camel.version>
     </properties>
 </project>

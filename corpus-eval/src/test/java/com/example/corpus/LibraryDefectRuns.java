@@ -45,6 +45,16 @@ final class LibraryDefectRuns {
     }
 
     /**
+     * Every finding, from any detector, whose message, sites or attributes contain {@code text},
+     * such as a class or field name: detectors put what they saw in one of the three.
+     */
+    static List<Violation> findingsNaming(AsyncFindings findings, String text) {
+        return findings.violations().stream()
+                .filter(v -> String.valueOf(v).contains(text)) // message, sites and attributes
+                .toList();
+    }
+
+    /**
      * Whether any interrupt finding names {@code site}, a class and method such as {@code Foo.bar}.
      * The message is the report's heading; the sites are in its {@code report} attribute.
      */
