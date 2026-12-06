@@ -1,0 +1,10 @@
+--- IdleManager.orig	2026-12-06 16:53:52.472960400 +0100
++++ fix/src/org/eclipse/angus/mail/imap/IdleManager.java	2026-12-06 16:53:53.243118600 +0100
+@@ -237,7 +237,6 @@
+      * to poll each watched folder for events sent from the server.
+      */
+     private void select() {
+-        die = false;
+         try {
+             while (!die) {
+                 watchAll();

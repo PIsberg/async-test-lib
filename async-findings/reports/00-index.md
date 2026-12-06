@@ -828,3 +828,17 @@ async-test-lib reported neither stranded slot with the agent off, default or `fi
 
 Apache Calcite 1.42.0 (Avatica 1.28.0) embedded JDBC driver, [144-calcite](144-calcite.md): statements created on one shared connection collide. `MetaImpl.createStatement` increments a plain `int` (`statementCount++`) and `CalciteServerImpl.statementMap` is a plain `HashMap`; 35 to 59 of 4,800 queries threw, 0 of 4,800 with both patches (three runs). Per-thread connections 800 of 800, cancel 30 of 30, close 30 of 30 without a hang; mutating the root schema during queries threw `ConcurrentModificationException` (not claimed, undocumented use).
 The library named `statementCount` only with `fields=true` (PROMPT, among about 30 fields); finding #2020, comments on #1974 and #1973, bug #2024 [P4] (SqlFunctions fails to instrument, Index 65536). Not reported upstream; JIRA CALCITE-906 and CALCITE-4489 are the same class in the remote `JdbcMeta`.
+
+## Iteration 145 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- [145 OpenFeign 13.19](145-feign.md): two defects confirmed by patch. `AsyncFeign` sends one more request after `cancel()` during a retry sleep (server hits 1 then 2, 3 of 3 runs; patched 1), and `Http2Client` builds one `HttpClient` per racing first caller (16 for 16, expected 1; patched 1). Shared-proxy correctness clean: 3,200 of 3,200 per client for default, java11 and okhttp, 5,600 of 5,600 under `@AsyncTest`.
+- The library found the second one under `fields=true;collections=true` (`NonAtomicConcurrentMapUpdate` VERDICT) and the blocking retry sleep (`CompletableFutureBlockingCallback` FACT); the cancel-then-send case was reported by no configuration, comment on #1971. Findings #2025, #2026. Not known upstream.
+
+## Iteration 146 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Angus Mail 2.0.5 (Jakarta Mail) against GreenMail 2.1.16. One defect, confirmed by a one-line patch: `IdleManager.select()` starts with `die = false`, so a `stop()` that runs before the executor starts the task is lost (50 of 50 with a thread-per-task executor, 5 of 5 on a busy pool; the select thread and selector live forever and `watch()` still works). Not known upstream (angus-mail #159, #193, #196 are different). Shared `IMAPStore` (24,000 reads), shared `MimeMessage` and 8 x 60 SMTP sends were clean. ThreadLeakDetector found the leaked threads with the agent off and with fields and collections, but never as a lost `stop()`. Finding #2027. See [146](146-jakartamail.md).
+
+## Iteration 147 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Apache Commons Net 3.13.0** ([report](147-commons-net.md), [probe](../probes/commons-net)): no defect in FTP (embedded FtpServer), SMTP (GreenMail) or Telnet under concurrency. 240 of 240 listings equal across 8 clients, 130 of 130 control replies in step after cutting a download, 1,600 of 1,600 messages delivered once, 33,477 of 33,477 Telnet bursts complete, 200 of 200 close and interrupt trials returned. `disconnect()` from another thread during a transfer gives `NullPointerException` in `completePendingCommand` (undocumented use, not claimed); `TelnetInputStream.start()` sets `threaded` after `thread.start()` (read, not provoked).
+- The library found nothing (nothing to find); default agent prompts are the per-call-object shape (comment on #1871). `fields=true` makes a 16 KB Telnet read about 25x slower alone and fails the 8-worker run on its timeout (comment on #1973).
