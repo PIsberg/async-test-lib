@@ -708,3 +708,7 @@ New library: Handlebars.java 4.5.8. No defect: 336,000 concurrent compile-and-re
 ## Iteration 119 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache FtpServer 1.2.1. No defect: 1,400 concurrent upload and download round trips were byte-equal; the failures seen were the default login limit (10) and a connect burst refused by the OS. No issue filed. See [119](119-ftpserver.md).
+
+## Iteration 120 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Chronicle Queue 2026.9. No defect: 320,000 concurrent appends read back exactly once. A roll per millisecond fails with one appender too (file system limit). Data point added to #1871. See [120](120-chronicle-queue.md).
