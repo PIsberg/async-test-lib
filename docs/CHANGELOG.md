@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JanusGraph (#1926, #1927) and RDF4J 6.1.0 and 6.2.0-M4 (#1923..#1925). Ten more pin brokers, ORMs and
   batch runtimes: Artemis (#1894), Qpid Broker-J (#1929), OpenJPA (#1897), Ebean (#1903), Spring
   Integration JDBC (#1900, #1901), Spring Modulith (#1902), Spring Batch and DataNucleus on embedded
-  PostgreSQL (#1899, #1906), JBeret (#1904) and Cayenne (#1905).
+  PostgreSQL (#1899, #1906), JBeret (#1904) and Cayenne (#1905). Seven more cover storage engines and clusters: Paimon (#1919),
+  Ignite 3 (#1917), SOFAJRaft RheaKV (#1916), RDF4J's LmdbStore (#1921, #1922), and, Linux only,
+  Hudi (#1920), Delta Kernel (#1909) and RocketMQ (#1918).
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.

@@ -172,5 +172,18 @@
         <jakarta-transaction-api.version>2.0.1</jakarta-transaction-api.version>
         <jboss-logging.version>3.6.3.Final</jboss-logging.version>
         <cayenne.version>4.2.3</cayenne.version>
+        <paimon.version>2.1.1</paimon.version>
+        <ignite3.version>3.1.0</ignite3.version>
+        <sofa-jraft.version>1.4.1</sofa-jraft.version>
+        <hudi.version>1.2.1</hudi.version>
+        <hudi-hadoop.version>3.5.0</hudi-hadoop.version>
+        <hudi-parquet.version>1.18.2</hudi-parquet.version>
+        <!-- 1.11, as Hudi 1.2.1's default build: 1.12 refuses Hudi's archived timeline classes
+             (SecurityException from ClassSecurityValidator), which fails archiving after commit. -->
+        <hudi-avro.version>1.11.5</hudi-avro.version>
+        <hudi-kryo.version>4.0.3</hudi-kryo.version>
+        <delta-kernel.version>4.4.1</delta-kernel.version>
+        <delta-hadoop.version>3.5.0</delta-hadoop.version>
+        <rocketmq.version>5.5.1</rocketmq.version>
     </properties>
 </project>

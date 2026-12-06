@@ -53,3 +53,8 @@ se.deversity.asynctest.runner.LicenseValidationCacheTransientReadTest#aRecordLoc
 # Lane five reruns lane four's library rows with the libraries excluded from weaving; its JDK
 # rows have nothing to say there and are disabled by LibraryRowsOnly (46 of 80 on 2026-10-05).
 com.example.corpus.CorpusAgentPairLaneTest#* corpus/*/surefire-reports-agent-pairs-library-excluded # lane five runs library rows only
+
+# LMDB's writer lock is a mutex owned by the thread that took it; on Windows a commit after
+# removals on a second thread never returns, while the report saw both orders commit on Linux, so
+# the defect half runs on Windows only and its twin runs everywhere (#1922).
+com.example.regressions.rdf4j.LmdbCommitHangTest#commitAfterRemovalsOnTwoThreadsNeverReturns findings-regressions/rdf4j/* # Windows only (#1922)

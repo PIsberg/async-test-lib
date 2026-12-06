@@ -32,7 +32,7 @@ test red, which is the signal to check the report and move the pin.
 | `regressions/axon/` | 21 | #1893 | `InMemoryEventStorageEngine` keeps calling back a stream after `close()` (twin: streams still open are all called back) |
 | `regressions/moquette/` | 21 | #1911 | on 0.17, a publish after the subscriber reconnects reuses the packet id of an unacknowledged message and replaces it (twin: the publisher waits for the redelivery) |
 | `regressions/janusgraph/` | 21 | #1926, #1927 | one interrupted reader leaves the BerkeleyJE environment refusing every later transaction; a multi-threaded transaction with automatic schema throws `SchemaViolationException`, and its commit holds more vertices than calls returned (twins: no interrupt; the schema created first) |
-| `regressions/rdf4j/` | 25 | #1923, #1924 | two `SERIALIZABLE` transactions on `MemoryStore` both claim one name; a `NativeStore` `SNAPSHOT` read sees the old and the new value at once (twins: claims under a lock; `SERIALIZABLE` reads) |
+| `regressions/rdf4j/` | 25 | #1921..#1924 | two `SERIALIZABLE` transactions on `MemoryStore` both claim one name; a `NativeStore` `SNAPSHOT` read sees the old and the new value at once; an `LmdbStore` with the default configuration refuses to reopen (`triple-indexes missing in store.properties`); on Windows, a commit after removals on a second thread never returns (twins: claims under a lock; `SERIALIZABLE` reads; explicit triple indexes; both removals on one thread, every OS) |
 | `regressions/rdf4j-milestone/` | 25 | #1925 | on 6.2.0-M4, `SERIALIZABLE` read-then-write increments are lost on `NativeStore` and `LmdbStore` (twin: increments under a lock) |
 | `regressions/artemis/` | 21 | #1894 | eight transacted sessions committing one duplicate id all return and the queue delivers it more than once; concurrent auto-commit sends of one id deliver it more than once (twins, sends under one lock: transacted, 1 commit returns and 7 throw `ActiveMQDuplicateIdException`; auto-commit, all 8 sends return and 1 message is delivered) |
 | `regressions/qpid-broker/` | 21 | #1929 | transacted sends to a full queue with `REJECT` commit while the broker drops the rejected half (twin: `jms.forceSyncSend=true`, the send throws and the application rolls back) |
@@ -44,8 +44,16 @@ test red, which is the signal to check the report and move the pin.
 | `regressions/datanucleus/` | 21 | #1906 | with the level 2 cache and evictions, committed `@Version` increments go missing on PostgreSQL (twin: level 2 cache off) |
 | `regressions/jberet/` | 21 | #1904 | two concurrent restarts of one failed execution are both accepted and the job completes twice (twin: under a lock, one refused with `JobExecutionNotMostRecentException`) |
 | `regressions/cayenne/` | 21 | #1905 | a lookup by primary key racing optimistic increments caches a stale snapshot, so the lookup disagrees with the row and later increments all fail (twin: shared cache off) |
+| `regressions/paimon/` | 21 | #1919 | batch jobs whose `commit()` threw "File deletion conflicts detected" and are rerun leave the table holding the rows of the commit that threw (twin: a `write-only` table, as Paimon documents for several writers) |
+| `regressions/ignite3/` | 21 | #1917 | `commit()` of a transaction past its timeout returns normally and its write is not stored (twin: a timeout longer than the work) |
+| `regressions/sofa-jraft/` | 21 | #1916 | on RocksDB storage, several of 8 concurrent `compareAndPut`, `putIfAbsent` or `getAndPut` callers win one key (twins: the same on memory storage, one winner) |
+| `regressions/hudi/` | 21, Linux only | #1920 | a post-commit clean racing a pending one makes `commit()` throw after its rows committed, so the rerun inserts them twice (twin: `hoodie.write.can.ignore.post.commit.failures=true`) |
+| `regressions/delta-kernel/` | 21, Linux only | #1909 | appends racing for one log version are reported committed but missing from the table, or leave the log unreadable (twin: commits under one lock) |
+| `regressions/rocketmq/` | 21, Linux only | #1918 | compaction of a topic under writes loses the newest acknowledged value of keys; the swap window is widened to 20 ms, as in the report's own experiment (twin: the swap under the compaction log's put lock) |
 
-Run one with a JDK of the table's version: `mvn -f async-findings/regressions/tupl/pom.xml test`,
+"Linux only" builds need Hadoop's or RocketMQ's local file handling, which fails on Windows before the
+defect can show; their tests carry `@EnabledOnOs(LINUX)` and the CI legs run on Linux. Run one with
+a JDK of the table's version: `mvn -f async-findings/regressions/tupl/pom.xml test`,
 after `mvn -DskipTests install` at the root so it tests the working tree.
 
 ## Running a probe
