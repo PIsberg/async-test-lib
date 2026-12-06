@@ -644,3 +644,7 @@ New library: async-http-client 3.0.15. Medium: `cancel()` on a finished request 
 ## Iteration 103 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Aeron 1.54.3. No defect: 3.2 million messages from 16 senders through one concurrent IPC publication, channel open/close churn and 20 KB UDP messages from 8 senders all arrived intact. Two early alarms were probe errors, recorded in the report. No issue filed. See [103](103-aeron.md).
+
+## Iteration 104 (2026-12-06, plain Java only; async-test-lib not run)
+
+New library: Apache Pekko 2.0.0. `CircuitBreaker` half-open admitted exactly one call in 1,550 rounds and `Scheduler.cancel()` never ran a task it reported cancelled (only 9 cancels won the race). No defect, no issue. Actors, ask and streams were not probed. See [104](104-pekko.md).
