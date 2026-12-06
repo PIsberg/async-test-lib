@@ -855,3 +855,14 @@ New library: Eclipse Jersey 4.0.3 (Grizzly, HK2, SSE). **Confirmed [P3]: `SseBro
 ## Iteration 150 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache OpenNLP 3.0.0 (and PDFBox 3.0.8, clean). **Confirmed [P4]: `DownloadUtil.downloadModel` writes the model under its final name before it is complete, so a second caller fails the SHA-512 check (4 of 4 runs, 8 to 11 of 24 calls under `@AsyncTest`) and a truncated download makes every later call fail until the file is deleted; a 15-line temp-file-and-atomic-move patch fixes both.** Not known upstream. The new `@ThreadSafe` ME classes and stemmers were clean (48,000 and 192,000 shared-instance calls, 480,000 stemmer calls, 0 mismatches). async-test-lib detected none of it; finding #2031, detection idea #2034 [P4], comment on #1871 (`LastResultOwnerOrThreadLocal.set` and PDFBox per-document fields). See [150](150-opennlp.md).
+
+## Iteration 151 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Apache Thrift 0.25.0** ([report](151-thrift.md), [probe](../probes/thrift)): two defects confirmed by patch. **[P3] `TThreadPoolServer.preServe()` resets `stopped_` after an earlier `stop()`: `serve()` never returns and spins on `accept()` logging 880,621 WARN lines in about 20 s (10 of 10 rounds; patched 0 of 20; the other three servers 0 of 80).** **[P3] `TAsyncClientManager.stop()` never calls back a pending or in-flight call (199 of 199 accepted calls lost; patched 0 of 200).** A [P4] interrupt of the `serve()` thread leaves the selector threads alive. Not found in apache JIRA; master has both lines. Server stop under load, 16,000 calls per server type and 1,600 async calls clean.
+- async-test-lib reported the leaked thread and the unreleased latch with the agent off and with `fields=true;collections=true`, and neither under the default agent (3 of 3 runs); never the cause. Draft issue for that gap, comments on #1871 and #2027 (same lost-stop shape).
+Findings #2037, #2038, #2039; comments on #1871 and #2027.
+
+## Iteration 152 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Arrow Java 20.0.0 memory ([152-arrow.md](reports/152-arrow.md)): one defect, confirmed by patch. `Accountant.allocate` adds the request to the counter first and checks the limit after, so a refused oversize request is visible to peers until it is rolled back, and a request that fits is refused with `OutOfMemoryException` (367,943 spurious refusals in 5 s in plain Java; 0 with a compare-and-set patch). Refcount, ownership transfer, child allocators and reservations were clean (counts in the report). Not known upstream (apache/arrow-java searched, read-only). async-test-lib reported nothing under any of the three configurations; one enhancement draft.
+Finding #2035, detection idea #2036 [P4].
