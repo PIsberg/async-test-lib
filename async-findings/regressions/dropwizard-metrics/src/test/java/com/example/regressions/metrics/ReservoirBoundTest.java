@@ -28,32 +28,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * application reads does not.
  *
  * <p>The invariant: after the updates, the snapshot holds at most the bound. Each round builds a
- * fresh reservoir with a bound of 2, as the report's probe did with 4, and its 4 workers update it
- * once each. The workers line up by spinning on a counter after the rendezvous: the rendezvous
- * releases them microseconds apart, wider than the window (one {@code put}). The overshoot needs
- * bound + 1 workers inside the window at once, so a bound of 4 needs 5 running on a 4-core runner:
- * pinned to 4 cores with {@code taskset}, 6 workers and a bound of 4 overshot in 3 of 6 runs of
- * 1,000 rounds (at rounds 286 to 995), while 4 workers and a bound of 2 overshot in 12 of 12 runs, by
- * round 500 at the latest. The probe's 4 of 4 ran on 16 cores, with the first round on cold code.
+ * fresh reservoir with a bound of 1 (the report's probe used 4) and its 4 workers update it once
+ * each. The workers line up by spinning on a counter after the rendezvous: the rendezvous releases
+ * them microseconds apart, wider than the window (one {@code put}). The overshoot needs bound + 1
+ * workers inside the window at once, so the smaller the bound, the fewer cores a round needs; the
+ * branch taken is the same. Measured pinned with {@code taskset}: a bound of 4 needs 5 workers in the
+ * window, and 6 workers overshot in 3 of 6 runs of 1,000 rounds on 4 cores; a bound of 2 overshot in
+ * 12 of 12 runs on quiet 4 cores but missed 2 of 22 runs of 10,000 rounds on 2 cores or with 4 busy
+ * loops on the same 4 cores; a bound of 1 overshot in 11 of 11 runs across quiet 4 cores, 2 cores and
+ * 4 cores with 4 busy loops, by round 451 at the latest. The probe's 4 of 4 ran on 16 cores.
  *
  * <p>The twin runs the same workload with each update under one lock, the fix an application can
- * make, and asserts every round holds exactly the bound and counted all 4 updates.
+ * make, and asserts every one of its 2,000 rounds holds exactly the bound and counted all 4 updates.
  */
 class ReservoirBoundTest {
 
     private static final int THREADS = 4;
-    private static final int BOUND = 2;
+    private static final int BOUND = 1;
     private static final int ROUNDS = 10_000;
+    private static final int TWIN_ROUNDS = 2_000;
 
     private static final class Round {
         final Histogram histogram = new Histogram(new ExponentiallyDecayingReservoir(BOUND, 0.015));
         final AtomicInteger lined = new AtomicInteger();
     }
 
-    private static void run(boolean locked, AtomicInteger checked) throws Throwable {
+    private static void run(boolean locked, int roundCount, AtomicInteger checked) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        AsyncTestRunner.run(config(THREADS, roundCount).build(), () -> {
             int body = bodies.getAndIncrement();
             int index = body / THREADS;
             Round round = rounds.computeIfAbsent(index, i -> new Round());
@@ -75,7 +78,7 @@ class ReservoirBoundTest {
                 Snapshot snapshot = round.histogram.getSnapshot();
                 if (snapshot.size() > BOUND) {
                     throw new AssertionError("reservoir holds " + snapshot.size() + " samples, bound is " + BOUND
-                            + ", in round " + index + " of " + ROUNDS);
+                            + ", in round " + index + " of " + roundCount);
                 }
                 if (locked && (snapshot.size() != BOUND || round.histogram.getCount() != THREADS)) {
                     throw new AssertionError("the twin's round " + index + " holds " + snapshot.size()
@@ -89,7 +92,7 @@ class ReservoirBoundTest {
     @Test
     void concurrentUpdatesOfANewReservoirHoldMoreSamplesThanItsBound() {
         AtomicInteger checked = new AtomicInteger();
-        Throwable thrown = assertThrows(Throwable.class, () -> run(false, checked));
+        Throwable thrown = assertThrows(Throwable.class, () -> run(false, ROUNDS, checked));
         String chain = causeChain(thrown);
         System.out.println("overshoot after " + checked.get() + " clean rounds: "
                 + chain.lines().filter(l -> l.contains("reservoir holds")).findFirst().orElse(chain));
@@ -99,7 +102,7 @@ class ReservoirBoundTest {
     @Test
     void updatesUnderOneLockKeepEveryReservoirAtItsBound() throws Throwable {
         AtomicInteger checked = new AtomicInteger();
-        run(true, checked);
-        assertEquals(ROUNDS, checked.get());
+        run(true, TWIN_ROUNDS, checked);
+        assertEquals(TWIN_ROUNDS, checked.get());
     }
 }

@@ -81,6 +81,8 @@ class InterruptedBeginTxTest {
             }
         }
         return new DatabaseManagementServiceBuilder(home)
+                // Far past any stall, so beginTx() never times out before the interrupt lands
+                .setConfig(GraphDatabaseInternalSettings.transaction_start_timeout, java.time.Duration.ofSeconds(60))
                 .setConfig(BoltConnector.enabled, false)
                 .setConfig(BoltConnector.server_bolt_telemetry_enabled, false)
                 .setConfig(BoltConnector.enable_discovery, false)
