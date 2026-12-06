@@ -736,3 +736,133 @@ New library: Okio 3.18.2. No defect: 200 pipes intact and 25,600 timeout results
 ## Iteration 126 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: JSch 2.28.9. No defect: 6,400 exec replies and 640 SFTP files over shared sessions all correct. Two bare `catch (InterruptedException)` blocks read in the source; `fields=true` reports them, the default agent does not (not examined). See [126](126-jsch.md).
+
+## Iteration 127 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Armeria 1.43.1. No defect in the library: more than 100,000 requests and stream rounds over a shared client, retry, circuit breaker, concurrency limit, throttling, load balancing, reconfigure, close and shutdown were all correct. Two low-severity data races read in `DefaultEventLoopScheduler` (a plain `cleanupCounter++`, and `allActiveRequests` read under a lock that its writers do not hold); `fields=true` reports both. Two agent bugs: `collections=true` throws `VerifyError` in `Server.builder()` (ConstructionWeaver loads local 0 before a constructor `RETURN` whose frame has no locals), and the default agent prints two "Failed to instrument" lines. Filed #1984 [P2], #1985 [P3]. See [127](127-armeria.md).
+
+## Iteration 128 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Chronicle Map 2026.2. No defect: 144,000 counter updates, 1,600 iterations under writes and 320,000 conditional removes all correct; 20 `close()` rounds under load gave only `ChronicleHashClosedException`. Library findings: `LockLeakDetector` reports a lock released by `ctx.close()` as leaked (FACT, HIGH), and `fields=true` ran out of heap (36 million `FieldAccessRecord`); data points for #1973 and #1871. Filed #1986 [P3], #1987 [P2]. See [128](128-chroniclemap.md).
+
+## Iteration 129 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Jedis 8.1.0 against jedis-mock 1.1.21 ([report](129-jedis.md), [probe](../probes/jedis)): pool, pipeline, MULTI/EXEC, WATCH and unsubscribe held; concurrent `subscribe()` on one `JedisPubSub` loses 24 to 28 percent of the commands silently because `JedisSafeAuthenticator.sendAndFlushCommand` only locks when a re-auth is pending (patched control 401 of 401), and `isSubscribed()` reads a non-volatile int that a spin loop never sees change. Neither is known upstream.
+async-test-lib: the default agent reported nothing for the lost subscribes; `fields=true` named `RedisOutputStream.count` at PROMPT only. Pooled `Jedis` hand-off through commons-pool2 draws false PROMPTs.
+Filed #1988 [P4, finding], #1982 [P3], #1983 [P3].
+
+## Iteration 130 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- [130 Neo4j 2026.10.2](reports/130-neo4j.md) (embedded): transactions, unique constraints, MERGE, concurrent schema creation, dense-node degree, create-vs-delete, deadlock detection, terminate, index population and shutdown under load were all correct (11 plain-Java scenarios, 0 lost updates, 0 duplicates, 0 dangling relationships, 0 lost acknowledged commits).
+- One LOW defect: `DatabaseAvailabilityGuard.availability(long)` line 203 calls `Thread.interrupted()`, which clears the flag, so an interrupted `beginTx` on an unavailable database ends in a "Timeout ... Waited 1s" error after 0.3 s; a one-line patched control keeps the flag. Not known upstream (search).
+- async-test-lib: fields mode named the interrupt catch (FACT), the default agent did not (the preset that runs `INTERRUPT_MISHANDLING` reports it, as documented). Filed #1990 (finding, [P4]), #1992 [P4] (class left unwoven by an ASM limit), #1993 [P3] (map findings name no owner). The never-published future reported as a HIGH VERDICT leak is the case #1735 fixed on main after 1.15.0.
+
+## Iteration 131 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Kafka Streams 4.4.0 on an embedded KRaft broker ([report](131-kafkastreams.md), [probe](../probes/kafkastreams)): no wrong result. EOS v2 counts stayed exact through a mid-stream rebalance, 6 instance start/close cycles, random add/removeStreamThread from 4 callers (84 adds, 82 removes) and 4 racing `close()` calls; a punctuator plus interactive queries saw 0 regressions.
+Two things read worth a look, neither called a defect: 40 random interrupts of StreamThreads left the app permanently REBALANCING with 0 tasks in 2 of 10 runs (Kafka's own message says an interrupt there is a bug), and `close(30s)` returned false for 5 of 6 closes with two peers rebalancing in the same JVM. Three `InterruptedException` catches in `TaskManager` and `StoreChangelogReader` still do not restore the flag in 4.4.0 (KAFKA-20403 lists 4.4.0); `collections=true` reports them, the default agent does not (documented). No issues drafted.
+
+## Iteration 132 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+lmdbjava 0.9.3 ([132](132-lmdbjava.md)): one defect, partly known upstream. `Env.close()` guards the native `mdb_env_close` with a plain boolean, so 8 concurrent callers reached it twice for 2 of 90,000 Envs (JDK 21); `volatile` plus `synchronized` gave 0 of 60,000. `Env.setMapSize` with 6 active readers killed the JVM in 3 of 3 runs (LMDB-documented, absent from the Javadoc). Counters, snapshot reads, concurrent `openDbi`, cursors and a full reader table were clean.
+async-test-lib named `Env.closed` (AtomicityValidator PROMPT, mixed compound access and TOCTOU) under self-attach (7 hits) and `fields=true` (3 hits), not under the default `-javaagent`; it also reported `CursorIterable$KeyVal` fields as raced (per-thread objects, the #1871 shape).
+Filed #1991 (finding, [P4]); comment on #1871.
+
+## Iteration 133 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Coherence CE 26.10** ([report](133-coherence.md), [probe](../probes/coherence)): one confirmed defect. Concurrent `invokeAll(Filter, processor)` calls lose updates on one entry (999 of 1,000 keys at 200, one at 25 to 55, on the shipped cache config, 4 of 4 runs); the 26.10 sources show `Storage.createQueryResult` reading the value before `lockEntry`, and a patched copy re-reading it after the lock passes 3 of 3. `invokeAll(keys)` and a service-thread-only pool are clean. Near cache, ContinuousQueryCache, write-behind, expiry, listener ordering, locks and `async()` ran clean. Known upstream: no. async-test-lib did not detect it under any of the three configurations (#1998 [P4]), and the default agent's `AtomicityValidator` rows on Coherence message objects are the #1871 shape (comment on #1871).
+Finding issue #1994.
+
+## Iteration 134 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache CXF 4.2.4. One low-severity defect: `HttpClientBodyPublisher.contentLength()` checks the plain field `stream` and dereferences it again while `close()` nulls it, so an async request fails with `NullPointerException`. It showed once in 4,800 async GETs under `fields=true;collections=true` (twice in two runs) and never in 76,000 agent-free calls; an isolated `-Xint` repro gives 6 to 12 NPEs in 300,000 rounds, and a `synchronized` patch gives 0. Related to CXF-9267, not the same symptom. The library did not report it; the shared `Client`, thread-safe proxy, `WebClient` and `Bus` shutdown were otherwise correct (4,800 of 4,800 right agent off and default, 200 of 200 on the Bus test). See [134](134-cxf.md).
+Filed #1995 (finding, [P4]), #1997 [P3] (detection idea); comment on #1693.
+
+## Iteration 135 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Solr 10.1.0 embedded. No data defect: atomic inc, `_version_` read-modify-write, create-if-absent, delete-by-query, core reload during writes, real-time get and close all correct (about 6,000 operations per scenario family). One low-to-medium interrupt defect: `commit(waitSearcher=true)` swallows an interrupt at `DirectUpdateHandler2.commit:945` (`SolrCore.getSearcher` wait does the same) and returns with the new searcher not registered, 5 of 5 odd rounds; a patch restoring the flag fixes that site. `fields=true` reports all four interrupt catches. See [135](135-solr.md).
+Filed #1996 (finding, [P4]); comment on #1871.
+
+## Iteration 136 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache ShardingSphere JDBC 5.5.3 (in-process over H2). Transactions, inserts and multi-shard reads over one shared datasource were correct (1,866 of 1,866 rows) and `close()` under load ended cleanly. Defects: concurrent DDL through one datasource corrupts shared state, with a plain `TreeMap` in `MemoryRepository` (a CPU-bound hang in 2 of 4 full-agent runs), lost single and sharded tables, and 282 duplicate Snowflake keys in 24,000 inserts because every rule rebuild resets the generator (0 with its state made static); and an interrupted caller of a multi-shard `SELECT` gets 20 of 40 rows with no error (known upstream, apache/shardingsphere#39399, fixed after 5.5.3). `collections=true` reports the three corrupted collections; the default agent does not. See [136](136-shardingsphere.md).
+Filed findings #2005, #2006, #2007 and detection issues #2009 [P3], #2010 [P4]; comment on #1871.
+
+## Iteration 137 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Micronaut 5.3.0** ([report](137-micronaut.md), [probe](../probes/micronaut)): two confirmed defects, both reproduced agent-free on the shipped jar and fixed by a patch that was run. (1) `registerSingleton` and `registerBeanDefinition` add to per-type `ArrayList` index lists in `DefaultBeanDefinitionService` that lookups iterate: `ConcurrentModificationException` in 100 of 100 rounds (one writer, four readers), `ArrayIndexOutOfBoundsException` and a later `NullPointerException` from a corrupted list when writers overlap; 0 of 100 with copy-on-write lists. (2) `RefreshScope.getOrCreate` is get, create, `putIfAbsent`, close the loser: 16 threads first-touching one `@Refreshable` bean build 16 targets (16 `@PostConstruct`, 15 `@PreDestroy`, 17 instances alive at once); a per-identifier monitor gives 1 target. Singleton first creation, refresh events under calls, context stop during `getBean` and environment refresh with `addPropertySource` were clean; `@Cacheable` non-atomic repeats are documented. Known upstream: no (related #9913, #12581). async-test-lib reports the list race only under `fields=true;collections=true` (PROMPT, owner unnamed) and the duplicate construction not by name; filed findings #2000, #2001, detection issue #2008 [P3] for the silent get / create / putIfAbsent shape, comments on #1993 and #1871.
+
+## Iteration 138 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Helidon 27.0.2 ([138-helidon](reports/138-helidon.md), probe [helidon](probes/helidon)): three defects, each reproduced agent-free and removed by a patch: `Config.onChange` registers into a plain `LinkedList` (306 to 3,198 of 3,200 listeners called from 16 threads, `ConcurrentModificationException` on the delivery thread; MEDIUM), a context supplier that registers into its own context deadlocks the registry read lock (LOW to MEDIUM), and `WebClientServiceRequest.whenComplete()` is never completed on read timeout, interrupt or connection refused (LOW).
+The shared client, keep-alive reuse after interrupt, timeout and abandoned entities, server stop under load, SSE and request contexts were clean (0 wrong replies in about 10,000 requests).
+async-test-lib found all three, but only with `collections=true` (`SharedCollectionDetector`, `LockUpgradeDeadlockDetector`, `CompletableFutureCompletionLeakDetector`); the default agent reported nothing, as documented for the opt-in modes. Findings #2002, #2003, #2004.
+
+## Iteration 139 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Dubbo 3.3.7 (provider and consumer in one JVM, direct url): one low-severity defect, [reports/139-dubbo.md](139-dubbo.md). `ActiveLimitFilter.invoke` ignores the `InterruptedException` of its slot wait, so a caller interrupted at 200 ms stayed blocked 2,723 ms and lost its flag; a patched filter frees it at 202 ms. Not known upstream. Shared-proxy replies, attachments, async calls, first-use identity and stop under load (8,000 of 8,000 each) were clean.
+async-test-lib: default agent missed the catch (documented preset); `fields=true;collections=true` reported it as FACT. Finding #2012; comments on #1871 and #1963.
+
+## Iteration 140 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Quarkus ArC 4.0.1 (standalone, build-time processor run in the test JVM): one defect, [reports/140-arc.md](140-arc.md). `AbstractSharedContext.destroy()` and `CurrentManagedContext.destroy(ContextState)` snapshot the instances present, destroy them, then clear the map, so a bean created meanwhile, or from another bean's `@PreDestroy`, never gets `@PreDestroy`: 20 of 20 and 40 of 40 rounds unpatched, 0 patched. Lazy init (16 threads x 300 containers), `InstanceHandle.destroy`, request-context sharing and events were clean.
+async-test-lib reported only the per-thread-object AtomicityValidator prompts (#1871 shape); nothing for the lost destroy (detection idea #2013 [P4]). Finding #2011.
+
+## Iteration 141 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Ignite 2.18.0, two in-JVM server nodes, persistence off ([141](141-ignite2.md), probe [ignite2](../probes/ignite2)). Data paths clean: ATOMIC and TRANSACTIONAL `invoke`, CAS, `putIfAbsent`, pessimistic and optimistic-serializable transactions, atomic long, sequence and reference, semaphore, lock, latch, queue, continuous query (8,000 of 8,000 updates), cache destroy and node stop under load; 24 interrupted public calls and 4 interrupted blocked waits leaked no permit, lock or element.
+One defect, known upstream (IGNITE-29241, In Progress) and reproduced on 2.18.0: an interrupted ATOMIC `put` of a new `Externalizable` or `writeObject` value is reported as a corrupted B+Tree and calls the failure handler (halts the JVM by default); registering the class first on an uninterrupted thread gives 0 calls. A thread waiting on a transaction key lock ignores interrupts by design (9 of 9).
+async-test-lib reported neither; with `fields=true;collections=true` the run was 6x slower (21 s to 139 s, timed out at 480 of 800) and `SemaphoreMisuseDetector` called Ignite's internal semaphore a leak at VERDICT at the timeout. Finding #2014; comments on #1973 (slowdown) and #1841.
+
+## Iteration 142 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+r2dbc-pool 1.0.2 over r2dbc-h2 1.1.0 with reactor-pool 1.3.0 ([142](142-r2dbcpool.md), probe [r2dbcpool](../probes/r2dbcpool)). Acquire and release under contention (16 threads x 500), random cancel of pending acquires, background idle eviction, warmup, transactions rolled back on release and dispose during use were clean: 0 connections owned twice, 1,600 of 1,600 commits and rows.
+Two defects, neither filed upstream, each reproduced agent-free and removed by a small patch: a `close()` cancelled while the rollback runs strands the pool slot for good (3 of 3 rounds, 20 of 20 in the tests; `close()` then throws on retry), and a synchronous throw from the driver while the validation query is built skips `ref.invalidate()` (20 of 20). A rare `unexpected decrement below 0` on stderr comes from reactor-pool racing dispose.
+async-test-lib reported neither stranded slot with the agent off, default or `fields=true;collections=true`; only AtomicityValidator prompts on reactor-pool's `Borrower.pendingAcquireStart` and `lastInteractionTimestamp` (#1871 and #1952 shapes). Findings #2016, #2017; detection idea #2021 [P4]; comments on #1871 and #1952.
+
+## Iteration 143 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **SmallRye Fault Tolerance 7.1.1** ([report](143-smallryeft.md), [probe](../probes/smallryeft)), standalone programmatic API: two confirmed defects, each reproduced agent-free and removed by a patch that was run. (1) `Timeout` interrupts the recorded caller thread after a compare-and-set, so a call returning within a few hundred microseconds of the timeout gets `InterruptedException` from `FutureImpl.awaitBlocking:141` instead of `TimeoutException` (1 to 3 of 12,000 calls; with `Retry` 12 to 21 of 12,000 and the retried action keeps running after the caller was told it failed); a patch that waits for the interrupt before the caller's `Thread.interrupted()` gives 0 in 5 runs. (2) `CircuitBreaker` fires `onStateChange` after the CAS on the calling thread, so notifications arrive out of order: 4.6% of 273,000 arrivals impossible for the state machine, and with `delay=0` 4 to 7% of quiet breakers end with the observer on OPEN while the real state is HALF_OPEN; CAS plus notification under one lock gives 0. Bulkhead (sync, queue, synchronous queueing, cancellation), rate limit (permitted count within bound), breaker probe bound and recovery, and async retry + timeout + bulkhead were clean; rate limit rejected-count semantics (#973) and the non-daemon timer thread (`shutdown()` required) are documented. Known upstream: no. async-test-lib reported neither race under any configuration (the `fields=true` run named the `awaitBlocking:123` swallow site, FACT); findings #2018, #2019; detection ideas #2022, #2023 [P4]; comments on #1963 and #1973.
+
+## Iteration 144 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Calcite 1.42.0 (Avatica 1.28.0) embedded JDBC driver, [144-calcite](144-calcite.md): statements created on one shared connection collide. `MetaImpl.createStatement` increments a plain `int` (`statementCount++`) and `CalciteServerImpl.statementMap` is a plain `HashMap`; 35 to 59 of 4,800 queries threw, 0 of 4,800 with both patches (three runs). Per-thread connections 800 of 800, cancel 30 of 30, close 30 of 30 without a hang; mutating the root schema during queries threw `ConcurrentModificationException` (not claimed, undocumented use).
+The library named `statementCount` only with `fields=true` (PROMPT, among about 30 fields); finding #2020, comments on #1974 and #1973, bug #2024 [P4] (SqlFunctions fails to instrument, Index 65536). Not reported upstream; JIRA CALCITE-906 and CALCITE-4489 are the same class in the remote `JdbcMeta`.
+
+## Iteration 145 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- [145 OpenFeign 13.19](145-feign.md): two defects confirmed by patch. `AsyncFeign` sends one more request after `cancel()` during a retry sleep (server hits 1 then 2, 3 of 3 runs; patched 1), and `Http2Client` builds one `HttpClient` per racing first caller (16 for 16, expected 1; patched 1). Shared-proxy correctness clean: 3,200 of 3,200 per client for default, java11 and okhttp, 5,600 of 5,600 under `@AsyncTest`.
+- The library found the second one under `fields=true;collections=true` (`NonAtomicConcurrentMapUpdate` VERDICT) and the blocking retry sleep (`CompletableFutureBlockingCallback` FACT); the cancel-then-send case was reported by no configuration, comment on #1971. Findings #2025, #2026. Not known upstream.
+
+## Iteration 146 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Angus Mail 2.0.5 (Jakarta Mail) against GreenMail 2.1.16. One defect, confirmed by a one-line patch: `IdleManager.select()` starts with `die = false`, so a `stop()` that runs before the executor starts the task is lost (50 of 50 with a thread-per-task executor, 5 of 5 on a busy pool; the select thread and selector live forever and `watch()` still works). Not known upstream (angus-mail #159, #193, #196 are different). Shared `IMAPStore` (24,000 reads), shared `MimeMessage` and 8 x 60 SMTP sends were clean. ThreadLeakDetector found the leaked threads with the agent off and with fields and collections, but never as a lost `stop()`. Finding #2027. See [146](146-jakartamail.md).
+
+## Iteration 147 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Apache Commons Net 3.13.0** ([report](147-commons-net.md), [probe](../probes/commons-net)): no defect in FTP (embedded FtpServer), SMTP (GreenMail) or Telnet under concurrency. 240 of 240 listings equal across 8 clients, 130 of 130 control replies in step after cutting a download, 1,600 of 1,600 messages delivered once, 33,477 of 33,477 Telnet bursts complete, 200 of 200 close and interrupt trials returned. `disconnect()` from another thread during a transfer gives `NullPointerException` in `completePendingCommand` (undocumented use, not claimed); `TelnetInputStream.start()` sets `threaded` after `thread.start()` (read, not provoked).
+- The library found nothing (nothing to find); default agent prompts are the per-call-object shape (comment on #1871). `fields=true` makes a 16 KB Telnet read about 25x slower alone and fails the 8-worker run on its timeout (comment on #1973).
+
+## Iteration 148 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse Jersey 4.0.3 (Grizzly, HK2, SSE). **Confirmed [P3]: `SseBroadcaster` closes a healthy client and discards its buffered events when a publisher gets 256 events ahead (`BEST_EFFORT` `SubmissionPublisher.offer`): 0 of 300 events received, 200 of 200 pass; a `BLOCKING` strategy patch receives 300 of 300 and 4 x 4,000 of 4,000.** Related upstream #4551 and #5425, not the same. Shared `Client` (3,200 of 3,200), cold start (16 of 16) and `AsyncResponse` resume versus timeout (1,597 + 3, 0 mismatches) clean; `Cache.apply` drops the interrupt flag (agent-free repro). async-test-lib saw none of it under three configurations; finding #2029, detection idea #2032 [P4]. See [148](148-jersey.md).
+
+## Iteration 149 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Apache Geode 2.0.4** ([report](149-geode.md), [probe](../probes/geode)): one defect confirmed by a 4-line patch. `Region.remove(key, value)` on LOCAL and REPLICATE regions returns `true` to every thread racing on one present entry (998 of 1,000 rounds with 8 threads, 6,370 `true` for 1,000 removals; PARTITION and `replace` are correct) because `LocalRegionDataView.destroyExistingEntry` drops the boolean from `mapDestroy`. Patched: exactly one `true` in 2,000 of 2,000 rounds. Transactions, `putIfAbsent`, `replace` CAS, TTL expiry and LRU eviction were clean. Not found in apache JIRA GEODE.
+- No async-test-lib configuration reported it (only `AtomicityValidator` PROMPT lines on Geode's own entry fields); finding #2030, detection idea #2033 [P3] (a conditional ConcurrentMap contract check), comments on #1973 (176.6 s with fields and collections against 10.2 s agent off) and #1871.
+
+## Iteration 150 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache OpenNLP 3.0.0 (and PDFBox 3.0.8, clean). **Confirmed [P4]: `DownloadUtil.downloadModel` writes the model under its final name before it is complete, so a second caller fails the SHA-512 check (4 of 4 runs, 8 to 11 of 24 calls under `@AsyncTest`) and a truncated download makes every later call fail until the file is deleted; a 15-line temp-file-and-atomic-move patch fixes both.** Not known upstream. The new `@ThreadSafe` ME classes and stemmers were clean (48,000 and 192,000 shared-instance calls, 480,000 stemmer calls, 0 mismatches). async-test-lib detected none of it; finding #2031, detection idea #2034 [P4], comment on #1871 (`LastResultOwnerOrThreadLocal.set` and PDFBox per-document fields). See [150](150-opennlp.md).
+
+## Iteration 151 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Apache Thrift 0.25.0** ([report](151-thrift.md), [probe](../probes/thrift)): two defects confirmed by patch. **[P3] `TThreadPoolServer.preServe()` resets `stopped_` after an earlier `stop()`: `serve()` never returns and spins on `accept()` logging 880,621 WARN lines in about 20 s (10 of 10 rounds; patched 0 of 20; the other three servers 0 of 80).** **[P3] `TAsyncClientManager.stop()` never calls back a pending or in-flight call (199 of 199 accepted calls lost; patched 0 of 200).** A [P4] interrupt of the `serve()` thread leaves the selector threads alive. Not found in apache JIRA; master has both lines. Server stop under load, 16,000 calls per server type and 1,600 async calls clean.
+- async-test-lib reported the leaked thread and the unreleased latch with the agent off and with `fields=true;collections=true`, and neither under the default agent (3 of 3 runs); never the cause. Draft issue for that gap, comments on #1871 and #2027 (same lost-stop shape).
+Findings #2037, #2038, #2039; comments on #1871 and #2027.
+
+## Iteration 152 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Arrow Java 20.0.0 memory ([152-arrow.md](reports/152-arrow.md)): one defect, confirmed by patch. `Accountant.allocate` adds the request to the counter first and checks the limit after, so a refused oversize request is visible to peers until it is rolled back, and a request that fits is refused with `OutOfMemoryException` (367,943 spurious refusals in 5 s in plain Java; 0 with a compare-and-set patch). Refcount, ownership transfer, child allocators and reservations were clean (counts in the report). Not known upstream (apache/arrow-java searched, read-only). async-test-lib reported nothing under any of the three configurations; one enhancement draft.
+Finding #2035, detection idea #2036 [P4].

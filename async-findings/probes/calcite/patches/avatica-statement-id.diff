@@ -1,0 +1,5 @@
+--- a/org/apache/calcite/avatica/MetaImpl.java (avatica-core 1.28.0)
++++ b/org/apache/calcite/avatica/MetaImpl.java
+@@ public StatementHandle createStatement(ConnectionHandle ch) {
+-    return new StatementHandle(ch.id, connection.statementCount++, null);
++    synchronized (connection) { return new StatementHandle(ch.id, connection.statementCount++, null); }

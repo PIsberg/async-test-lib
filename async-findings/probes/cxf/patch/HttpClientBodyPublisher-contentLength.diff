@@ -1,0 +1,11 @@
+--- orig.java	2026-12-06 14:12:13.607024100 +0100
++++ src/org/apache/cxf/transport/http/HttpClientHTTPConduit.java	2026-12-06 14:12:14.490944900 +0100
+@@ -682,7 +682,7 @@
+         }
+ 
+         @Override
+-        public long contentLength() {
++        public synchronized long contentLength() {
+             if (stream != null) {
+                 contentLen = stream.contentLen;
+             }
