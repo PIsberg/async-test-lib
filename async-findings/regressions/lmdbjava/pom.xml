@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>se.deversity.async-test-lib</groupId>
+        <artifactId>async-test-satellite-versions</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../../../versions/pom.xml</relativePath>
+    </parent>
+
+    <groupId>se.deversity.async-test-lib</groupId>
+    <artifactId>findings-regression-lmdbjava</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <name>async-findings regression: lmdbjava</name>
+    <description>Pins the lmdbjava 0.9.3 concurrent Env.close() defect of async-findings report 132 (#1991).</description>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>se.deversity.async-test-lib</groupId>
+            <artifactId>async-test-lib</artifactId>
+            <version>${async-test.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- The runner loads it into the test JVM before the first round; its field weaving makes
+             every access to Env.closed a point of the controlled schedule. -->
+        <dependency>
+            <groupId>se.deversity.async-test-lib</groupId>
+            <artifactId>async-test-agent</artifactId>
+            <version>${async-test.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <version>${junit.jupiter.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-engine</artifactId>
+            <version>${junit.jupiter.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Brings org.lmdbjava:native 0.9.33-5, which bundles LMDB for Linux, Windows and macOS. -->
+        <dependency>
+            <groupId>org.lmdbjava</groupId>
+            <artifactId>lmdbjava</artifactId>
+            <version>${lmdbjava.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${maven-compiler-plugin.version}</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>${maven-surefire-plugin.version}</version>
+                <configuration>
+                    <!-- The opens lmdbjava's ByteBufferProxy needs (as report 132 ran it); jnr-ffi calls
+                         LMDB through JNI; the agent is loaded at run time. -->
+                    <argLine>--add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-exports=java.base/sun.nio.ch=ALL-UNNAMED --enable-native-access=ALL-UNNAMED -XX:+EnableDynamicAgentLoading</argLine>
+                    <systemPropertyVariables>
+                        <!-- Weave field accesses in lmdbjava and in this build's own classes, so the
+                             controlled schedule can switch workers between Env.close()'s read and
+                             write of closed, and knows the monitor the twin takes. -->
+                        <asynctest.agent>fields=true;includes=org.lmdbjava;com.example.regressions.lmdbjava</asynctest.agent>
+                        <!-- The LMDB library is extracted here instead of java.io.tmpdir. -->
+                        <lmdbjava.extract.dir>${project.build.directory}</lmdbjava.extract.dir>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
