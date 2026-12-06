@@ -5,11 +5,13 @@ that project's own tracker. Order of reporting: highest severity first (critical
 findings not already known upstream first. Security findings are not reported here; they go through
 each project's private channel, and these reports never name them.
 
-What every upstream issue contains: a reproducer that needs nothing but the library, the cause with
-file and line at the released tag, the candidate patch and what it changed, what was not checked, and a
-section on how the finding was made with [async-test-lib](https://github.com/PIsberg/async-test-lib):
-the `@AsyncTest` probe test that fails on the release and passes with the patch, so it can confirm a
-fix. The before-and-after numbers quoted there were run on the day of reporting.
+What every upstream issue contains: the `@AsyncTest` probe test from
+[async-test-lib](https://github.com/PIsberg/async-test-lib) that fails on the release and passes with
+the candidate patch, a plain program that shows the same without a test framework, the cause with file
+and line at the released tag, the patch and what it changed, what was not checked, and an offer to
+take the test into the project's own suite as its regression test, with the Maven coordinates. Rows 1
+to 5 lead with the plain program and show the test in their last section; from row 6 on the test is the
+reproducer and comes first. The before-and-after numbers quoted there were run on the day of reporting.
 
 State is as last checked; `gh issue view <url> --json state` gives the current one.
 
@@ -17,9 +19,14 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 |---|---|---|---|---|---|---|---|---|
 | 1 | 2026-12-06 | Apache RocketMQ 5.5.1 | compacting a topic while it is written loses the newest acknowledged values of its keys (`CompactionLog.replaceFiles` swaps the file list without the put lock) | critical | [apache/rocketmq#11675](https://github.com/apache/rocketmq/issues/11675) | open | [#1918](https://github.com/PIsberg/async-test-lib/issues/1918) | [81](reports/81-rocketmq.md) |
 | 2 | 2026-12-06 | SOFAJRaft RheaKV 1.4.1 | on RocksDB, `compareAndPut`, `putIfAbsent` and `getAndPut` in one batch are all judged against the pre-batch value; several callers win and replicas diverge | critical | [sofastack/sofa-jraft#1284](https://github.com/sofastack/sofa-jraft/issues/1284) | open | [#1916](https://github.com/PIsberg/async-test-lib/issues/1916) | [79](reports/79-rheakv.md) |
-| 3 | 2026-12-06 | Cojen Tupl 1.9.1 | a rolled back transaction can replace a large value with its fragmented-value descriptor (`Node.updateLeafValue`, one-byte header) | critical | [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126) | open | [#1933](https://github.com/PIsberg/async-test-lib/issues/1933) | [89](reports/89-tupl.md) |
+| 3 | 2026-12-06 | Cojen Tupl 1.9.1 | a rolled back transaction can replace a large value with its fragmented-value descriptor (`Node.updateLeafValue`, one-byte header) | critical | [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126) | open, labelled bug, maintainer replied | [#1933](https://github.com/PIsberg/async-test-lib/issues/1933) | [89](reports/89-tupl.md) |
 | 4 | 2026-12-06 | Apache Hudi 1.2.1 | with several writers `commit()` throws after committing (race on a pending clean), so a retried insert duplicates rows; [apache/hudi#16187](https://github.com/apache/hudi/issues/16187) was closed as fixed | critical | [apache/hudi#21119](https://github.com/apache/hudi/issues/21119) | open | [#1920](https://github.com/PIsberg/async-test-lib/issues/1920) | [83](reports/83-hudi.md) |
 | 5 | 2026-12-06 | Apache Paimon 2.1.1 | `BatchTableCommit.commit()` throws on a COMPACT conflict after its APPEND snapshot is published, so a rerun doubles the rows (partly known: [apache/paimon#11693](https://github.com/apache/paimon/issues/11693)) | critical | [apache/paimon#11719](https://github.com/apache/paimon/issues/11719) | open | [#1919](https://github.com/PIsberg/async-test-lib/issues/1919) | [82](reports/82-paimon.md) |
+| 6 | 2026-12-06 | Agroal 3.3 | a transaction that never reached `commit()` is committed on return (`setAutoCommit(true)` in `ConnectionHandler.resetConnection`) or left open for the next borrower to commit | high | [agroal/agroal#238](https://github.com/agroal/agroal/issues/238) | open | [#1895](https://github.com/PIsberg/async-test-lib/issues/1895) | [57](reports/57-agroal-atomikos.md) |
+| 7 | 2026-12-06 | Spring Integration JDBC 7.2.0 | after `expireUnusedOlderThan`, a kept `Lock` and a fresh `obtain` of the same key are both held, and another node can take it (`JdbcLock.doLock` checks `containsKey`, not identity) | high | [spring-projects/spring-integration#11878](https://github.com/spring-projects/spring-integration/issues/11878) | open | [#1900](https://github.com/PIsberg/async-test-lib/issues/1900) | [61](reports/61-spring-batch-spring-integration.md) |
+| 8 | 2026-12-06 | Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win the same compare-and-swap (`FileReftableRefUpdate.tryLock` only reads) | high | [eclipse-jgit/jgit#332](https://github.com/eclipse-jgit/jgit/issues/332) | open | [#1908](https://github.com/PIsberg/async-test-lib/issues/1908) | [74](reports/74-jgit.md) |
+| 9 | 2026-12-06 | Coherence CE 26.10 | concurrent `invokeAll(Filter, processor)` calls lose updates on one key (`Storage.createQueryResult` reads the value before `lockEntry`) | high | [oracle/coherence#166](https://github.com/oracle/coherence/issues/166) | open | [#1994](https://github.com/PIsberg/async-test-lib/issues/1994) | [133](reports/133-coherence.md) |
+| 10 | 2026-12-06 | Eclipse RDF4J 6.2.0-M4 (pre-release) | `SERIALIZABLE` read-then-write increments on `NativeStore` and `LmdbStore` lose commits that returned; 6.1.0 keeps them (cause not established) | high | [eclipse-rdf4j/rdf4j#6568](https://github.com/eclipse-rdf4j/rdf4j/issues/6568) | open | [#1925](https://github.com/PIsberg/async-test-lib/issues/1925) | [84](reports/84-rdf4j.md) |
 
 ## Verification on the day of reporting (2026-12-06)
 
@@ -30,15 +37,23 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | Tupl | `Undone` damages 1 record of 200 for each of 4 sizes; `TuplProbeTest#rolledBackDeleteOfALargeValue` fails, 121 bytes for 35,315 | `Undone` 0 of 200 for all sizes; the test passes |
 | Hudi | `HudiProbeTest` on WSL Ubuntu 22.04, agent off: 494 rows for 328 keys, 83 writes threw | 328 rows, 0 threw, patched branch taken 268 times |
 | Paimon | `PaimonProbeTest`, agent off: batch sum 1,290 for 800, 49 commits threw | sum 800, 0 threw, 91 conflicting compactions dropped |
+| Agroal | `AbandonedTransactionProbeTest` fails, 400 of 400 never-committed rows kept, with auto-commit on and off; `HalfTransfer` totals 170/170 (on) and 200/170 (off), HikariCP 200/200 | passes, 0 in both configurations |
+| Spring Integration | `LockCleanupProbeTest` fails, 23 sections with two holders and 39 `ConcurrentModificationException`; `LockNoCleanupControlTest` passes; `EvictedLock` shows two holders, then another node taking the lock | passes, 0 and 0 |
+| JGit | `ReftableCasProbeTest` fails, 183 successes for 50 commits; plain `ReftableCas` 393, 391, 396 for 200 (files 115 for 115) | passes (on an unsigned copy of the signed jar) |
+| Coherence | `InvokeAllTest`, agent off, fails with one key at 55 of 200; plain `InvokeAllLostUpdate` on the shipped config: key 878 at 50, 3 of 3 | passes, 1,000 keys at 200 |
+| RDF4J | `SerializableIncrementProbeTest`, agent off: 387 of 400 on 6.2.0-M4, 400 on 6.1.0 (with the agent it kept 400 on M4, in 161 s); plain `SerializableIncrement` 233, 297, 221 on M4, 400, 400 on 6.1.0 | no patch: cause not established |
 
 Patched classes were compiled from the release's sources jar on Maven Central with the probe's own
-`patch/*.py` script and put first on the test class path.
+`patch/*.py` script (Coherence: `fix/storage-stale-read.patch`) and put first on the test class path; the
+JGit jar is signed, so its patched run replaced it with an unsigned copy through a temporary pom.
 
 ## Next candidates
 
 Highest severity first, from [reports/00-index.md](reports/00-index.md). Before posting, check the
 upstream tracker again for a duplicate, the latest release for a fix, and rerun the reproducer.
 
-- Eclipse RDF4J (report 84): the 6.2.0 milestones lose `SERIALIZABLE` increments on `NativeStore` and `LmdbStore` (unreleased, cause not established); the `LmdbStore` reopen failure is fixed from 6.2.0-M2 but 6.1.0 is still the latest stable release.
+- Vibur DBCP 26.0 (report 60, high): a connection closed after a failed transaction is lent on with the transaction open; the same shape as row 6.
+- OpenJPA 4.2.0 (report 60, high): with the query cache on, a query can return and keep a value older than the caller's own commit; the window is confirmed by `regressions/openjpa`.
+- Eclipse RDF4J 6.1.0 (report 84): the `LmdbStore` reopen failure and the Windows hang are fixed in the 6.2.0 milestones, so they need no report unless 6.1.x gets a patch release.
 - Cojen Tupl (report 89), defects 2 and 3: offered in [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126), file only if the maintainer wants them.
 - Known upstream, comment rather than file: Apache Ignite 3 ([IGNITE-24233](https://issues.apache.org/jira/browse/IGNITE-24233)), Spring Batch ([spring-batch#5397](https://github.com/spring-projects/spring-batch/issues/5397)).

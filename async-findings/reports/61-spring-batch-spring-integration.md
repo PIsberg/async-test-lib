@@ -41,7 +41,7 @@ Cause, read in the sources: `JdbcLock.doLock` rejects an evicted lock only if th
 
 `LockCleanupProbeTest` (8 threads, 800 bodies, two registries): when one body in four runs `expireUnusedOlderThan(0)` between `obtain` and `tryLock`, 11 runs saw 6 to 15 critical sections with two holders (4 to 12 within one registry). Without the cleanup, 0 in every run. The failures also included `ConcurrentModificationException` ("released in the store due to expiration") although the 60 s lease had not expired.
 
-Not reported upstream. Searches of spring-integration for it found nothing; [#11631](https://github.com/spring-projects/spring-integration/issues/11631) is about the same check failing the other way.
+Not reported upstream at the time; reported on 2026-12-06 as [spring-projects/spring-integration#11878](https://github.com/spring-projects/spring-integration/issues/11878), see [the upstream reports list](../upstream-reports.md). Searches of spring-integration for it found nothing; [#11631](https://github.com/spring-projects/spring-integration/issues/11631) is about the same check failing the other way.
 
 ## Spring Integration: an interrupted `tryLock` throws the wrong exception [medium]
 

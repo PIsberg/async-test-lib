@@ -49,7 +49,7 @@ The `SegmentedHashMap` row is not a defect I claim: the class implements raw `Ma
 
 ## Upstream search
 
-`gh issue list --repo oracle/coherence --state all` for "invokeAll", "EntryProcessor", "lost update", "invokeAll stale", "createQueryResult": nothing on this. Open issue #165 (filtered aggregation double-counts through `Storage.createStreamer`) is a different path. Not filed; I did not contact the project.
+`gh issue list --repo oracle/coherence --state all` for "invokeAll", "EntryProcessor", "lost update", "invokeAll stale", "createQueryResult": nothing on this. Open issue #165 (filtered aggregation double-counts through `Storage.createStreamer`) is a different path. Not filed at the time. Reported upstream on 2026-12-06 as [oracle/coherence#166](https://github.com/oracle/coherence/issues/166), see [the upstream reports list](../upstream-reports.md).
 
 ## async-test-lib
 

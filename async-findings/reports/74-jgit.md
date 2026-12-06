@@ -44,7 +44,7 @@ Candidate fix, tried: in `doUpdate` and `doDelete`, take the database lock, re-r
 - Reftable is opt-in (`extensions.refStorage = reftable`). Repositories on the default files backend are not affected.
 - It needs two threads updating through **one** `Repository` instance with `RefUpdate`, or a porcelain command built on it.
 - 6.10.1 has the same `tryLock` and `doUpdate`, without any database lock (read in its sources, not run).
-- `master` on GitHub differed from 7.8.1 in this file only in ref storage conversion (diffed 2026-12-04). A search of the eclipse-jgit/jgit issues for "reftable" (7 open), of its Gerrit changes touching this file and open reftable changes, and one web search found nothing describing this. Not reported upstream.
+- `master` on GitHub differed from 7.8.1 in this file only in ref storage conversion (diffed 2026-12-04). A search of the eclipse-jgit/jgit issues for "reftable" (7 open), of its Gerrit changes touching this file and open reftable changes, and one web search found nothing describing this. Not reported upstream at the time; reported on 2026-12-06 as [eclipse-jgit/jgit#332](https://github.com/eclipse-jgit/jgit/issues/332), see [the upstream reports list](../upstream-reports.md).
 
 Workaround: use `BatchRefUpdate`, or one `Repository` instance per writing thread, or serialize ref writes in the caller.
 
