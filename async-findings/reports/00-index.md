@@ -624,3 +624,7 @@ New library: Wisp 2.5.0. High: a cancel promise never completes across a shutdow
 ## Iteration 98 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: MBassador 1.3.2. High: an unsubscribed listener is relinked by a second cleanup and receives every later message (patched). High: a handler that restores the interrupt flag kills the dispatchers (patched). async-test-lib names neither (#1964, #1965). See [98](98-mbassador.md).
+
+## Iteration 99 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse Californium 3.14.0 (CoAP). High: a new observer can be left on the old value for good (4 of 3,000; patched 0). High: concurrent GETs of a block-wise resource cancel each other and asynchronous callers get no callback (patched). Low: an early notification is delivered only by retransmission. async-test-lib names none (#1967, #1968, #1969) and gives a false `VERDICT` on a correct buffer (#1966). See [99](99-californium.md).
