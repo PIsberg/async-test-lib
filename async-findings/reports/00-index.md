@@ -732,3 +732,7 @@ New library: Saxon-HE 13.1. No defect: 192,000 shared-stylesheet transforms all 
 ## Iteration 125 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Okio 3.18.2. No defect: 200 pipes intact and 25,600 timeout results right. The default agent named lock-guarded `AsyncTimeout` fields; a plain control stayed silent, so no issue. Data point on #1963. See [125](125-okio.md).
+
+## Iteration 126 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: JSch 2.28.9. No defect: 6,400 exec replies and 640 SFTP files over shared sessions all correct. Two bare `catch (InterruptedException)` blocks read in the source; `fields=true` reports them, the default agent does not (not examined). See [126](126-jsch.md).
