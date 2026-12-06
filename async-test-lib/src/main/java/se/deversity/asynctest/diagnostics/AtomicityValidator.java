@@ -409,6 +409,25 @@ public class AtomicityValidator implements RoundScoped {
                 ignored -> lastInstance.incrementAndGet());
     }
 
+    /** How many access records the validator keeps before it drops and counts them (#1987). */
+    static final long MAX_RECORDS = 4_000_000L;
+
+    /** The bound in force; only a test lowers it. */
+    private volatile long recordCap = MAX_RECORDS;
+
+    /** Records added and not released since the last look through the histories: the bound's count. */
+    private final java.util.concurrent.atomic.AtomicLong storedRecords =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** Records dropped past {@link #recordCap} in this run. */
+    private final java.util.concurrent.atomic.LongAdder droppedRecords =
+            new java.util.concurrent.atomic.LongAdder();
+
+    /** Lowers the record bound, for the test that fills it. */
+    void limitRecordsForTest(long cap) {
+        recordCap = cap;
+    }
+
     /** The instance numbers of collected receivers whose records have not been looked at yet (#1595). */
     private final Set<Integer> collectedOwners = ConcurrentHashMap.newKeySet();
 
@@ -462,6 +481,7 @@ public class AtomicityValidator implements RoundScoped {
             nextBatch = RELEASE_BATCH;
             releaseConfinedOwnersLocked();
             recordsLeft = retainedAccessRecords();
+            storedRecords.set(recordsLeft);
         }
     }
 
@@ -1310,7 +1330,16 @@ public class AtomicityValidator implements RoundScoped {
                     exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
                     ownerLocks);
             if (isWrite || !coalescedIntoARun(history, access)) {
-                history.add(access);
+                if (storedRecords.get() >= recordCap) {
+                    // Past the bound a record is dropped and counted, not kept: a shared object that
+                    // stays alive keeps one record per distinct access, and 36 million of them ran a
+                    // Chronicle Map loop out of an 8 GB heap (#1987). A dropped access can only hide
+                    // a race, so the report says how many there were.
+                    droppedRecords.increment();
+                } else {
+                    storedRecords.incrementAndGet();
+                    history.add(access);
+                }
             }
             // Index the owner's own writes as they arrive, so asking "did this published object
             // then go quiet" later costs a map lookup rather than a scan of every history.
@@ -1691,6 +1720,7 @@ public class AtomicityValidator implements RoundScoped {
     public AtomicityReport analyzeAtomicity() {
         AtomicityReport report = new AtomicityReport();
         report.untrackedArrayAccesses = untrackedArrayAccesses;
+        report.droppedRecords = droppedRecords.sum();
         report.trackedArrayElements = trackedArrayElements;
         for (String violation : atomicityViolations) {
             report.add(report.checkThenActViolations, "checkThenAct", violation);
@@ -2822,6 +2852,8 @@ public class AtomicityValidator implements RoundScoped {
         activeOperations.clear();
         fieldHistory.clear();
         recordsLeft = 0;
+        storedRecords.set(0);
+        droppedRecords.reset();
         nextBatch = RELEASE_BATCH;
         fieldLocks.clear();
         forgottenFields.clear();
@@ -2886,6 +2918,9 @@ public class AtomicityValidator implements RoundScoped {
         /** The tracked bound itself: how many leading elements of an array were recorded. */
         int trackedArrayElements;
 
+        /** Accesses the run did not record, past the bound on how many records are kept (#1987). */
+        long droppedRecords;
+
         /** Adds a finding to its text set and, when it is new there, as a structured finding. */
         void add(Set<String> section, String kind, String message) {
             if (section.add(message)) {
@@ -2947,6 +2982,11 @@ public class AtomicityValidator implements RoundScoped {
                         .append(" accesses to array elements past the first ").append(trackedArrayElements)
                         .append(" were not checked; a race on them would not appear above (arrays=true tracks "
                                 + "the first ").append(trackedArrayElements).append(" elements, #1262).\n");
+            }
+            if (droppedRecords > 0) {
+                sb.append("\nNot checked: ").append(droppedRecords)
+                        .append(" field accesses past the first ").append(MAX_RECORDS)
+                        .append(" kept were not recorded; a race among them would not appear above (#1987).\n");
             }
             sb.append("\nFix: synchronize the full compound operation or use CAS-based primitives");
             return sb.toString();

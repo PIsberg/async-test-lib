@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
+  kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
+  Map loop. It now keeps at most 4,000,000 and counts the rest; the report says how many accesses were not
+  recorded, as it does for array elements past the tracked bound. `AtomicityValidatorRecordCapTest` pins the bound.
+
 - **`fields=true` no longer throws `InternalError` into the application for a `VarHandle` on an inherited field (#1979).**
   `VarHandle.describeConstable()` throws an `Error` for such a handle on JDK 21 and 25 (Disruptor's
   `Sequence`), and `ReferenceSlots.describe` caught only `RuntimeException`, so the first `compareAndSet`
