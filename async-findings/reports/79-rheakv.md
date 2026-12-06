@@ -60,7 +60,7 @@ The restarted node holds `second`, a value the cluster told the only client it h
 
 Age: the `multiGet` form is in the source at tags 1.2.6 and 1.3.0 (read, not run). `compareAndPut` batching came with commit fcd642b (2019-07-05), `putIfAbsent` batching with 991b943 (2019-07-07). The storage package on `master` (30fc568, 2026-11-20) does not differ from v1.4.1.
 
-Upstream search: no open or closed issue or pull request found for `batchCompareAndPut`, concurrent `compareAndPut` or `putIfAbsent` results, or diverging RheaKV replicas (GitHub issue search, 2026-12-04). Nothing was filed upstream from this iteration.
+Upstream search: no open or closed issue or pull request found for `batchCompareAndPut`, concurrent `compareAndPut` or `putIfAbsent` results, or diverging RheaKV replicas (GitHub issue search, 2026-12-04). Nothing was filed upstream from this iteration. Reported upstream on 2026-12-06 as [sofastack/sofa-jraft#1284](https://github.com/sofastack/sofa-jraft/issues/1284), see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 
