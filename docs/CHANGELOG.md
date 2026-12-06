@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`collections=true` no longer breaks a constructor whose last stack map frame has no locals (#1984).**
+  `ConstructionWeaver` inserted `ALOAD 0` before each constructor `RETURN`, which reads a TOP local when a
+  chop or full frame has dropped `this` (Armeria 1.43.1 builds such constructors) and failed with a
+  `VerifyError`. The visitor now follows the frames and skips the hook where local 0 is not `this`.
+  `ConstructionWeaverTest` builds the shape by hand: it failed with the `VerifyError` before the change.
+
 - **The default agent no longer reports a setter on a per-thread object as shared (#1871).** The getter and
   setter advice recorded no receiver, so every instance of a class landed under one identity-0 key and a
   bean each thread built for itself read as written by every thread. The advice now hands over the

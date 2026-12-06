@@ -288,6 +288,50 @@ class ConstructionWeaverTest {
                 "only the subclass is woven here, and its return names it");
     }
 
+    @Test
+    @DisplayName("a constructor whose last frame has no locals still verifies once woven (#1984)")
+    void aReturnReachedThroughAFrameWithNoLocalsIsLeftAlone() throws Exception {
+        // javac never emits this; Armeria's build does: a final frame of locals=[] (valid for a bare
+        // RETURN, where local 0 is TOP), so an inserted ALOAD 0 there fails verification.
+        String name = "com/example/agentfixture/EmptyFrameReturn";
+        org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+        cw.visit(org.objectweb.asm.Opcodes.V17, org.objectweb.asm.Opcodes.ACC_PUBLIC, name, null,
+                "java/lang/Object", null);
+        org.objectweb.asm.MethodVisitor mv = cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC,
+                "<init>", "(I)V", null, null);
+        mv.visitCode();
+        mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>",
+                "()V", false);
+        org.objectweb.asm.Label end = new org.objectweb.asm.Label();
+        mv.visitVarInsn(org.objectweb.asm.Opcodes.ILOAD, 1);
+        mv.visitJumpInsn(org.objectweb.asm.Opcodes.IFEQ, end);
+        mv.visitInsn(org.objectweb.asm.Opcodes.NOP);
+        mv.visitLabel(end);
+        mv.visitFrame(org.objectweb.asm.Opcodes.F_FULL, 0, new Object[0], 0, new Object[0]);
+        mv.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        mv.visitMaxs(1, 2);
+        mv.visitEnd();
+        cw.visitEnd();
+
+        String binary = name.replace('/', '.');
+        net.bytebuddy.dynamic.ClassFileLocator locator = new net.bytebuddy.dynamic.ClassFileLocator.Compound(
+                net.bytebuddy.dynamic.ClassFileLocator.Simple.of(binary, cw.toByteArray()),
+                net.bytebuddy.dynamic.ClassFileLocator.ForClassLoader.ofSystemLoader());
+        Class<?> loaded = new ByteBuddy()
+                .redefine(net.bytebuddy.pool.TypePool.Default.of(locator).describe(binary).resolve(),
+                        locator)
+                .visit(ConstructionWeaver.of(Recorder.class))
+                .make()
+                .load(ConstructionWeaverTest.class.getClassLoader(),
+                        ClassLoadingStrategy.Default.CHILD_FIRST)
+                .getLoaded();
+
+        // Loading verifies on first use: a VerifyError here is the defect.
+        loaded.getConstructor(int.class).newInstance(1);
+        loaded.getConstructor(int.class).newInstance(0);
+    }
+
     private static Class<?> woven(Class<?> type) {
         return new ByteBuddy()
                 .redefine(type)
