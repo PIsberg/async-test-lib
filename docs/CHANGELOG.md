@@ -77,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A work-in-progress drain loop no longer reports the fields it guards (#1952).**
+  The caller that raises an `AtomicInteger` or `AtomicLong` counter from zero is alone in the loop until it lowers
+  it to zero again (Reactor, RxJava). A lowering to zero now releases the counter and a raise from zero acquires
+  it, so the owners form one chain and `AtomicityValidator` stops reporting the fields they touch. A thread that
+  skips the counter is still reported. Only the zero crossing orders: a bump from a non-zero value acquires nothing
+  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain.
+
 - **`ThreadLeakDetector` grades a daemon thread a static initializer started as a prompt, not a verdict (#1963).**
   A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
   (Sentinel, JeroMQ, Dubbo); it read as "the code is wrong" because the test happened to load the class first.
