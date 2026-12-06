@@ -113,6 +113,13 @@ in that language.
 | `io.prometheus:prometheus-metrics-core` | `prometheus-metrics.version` | Apache-2.0. `PrometheusClientLibraryDefectTest` only (#1880). `inc()` racing `clear()` throws or loses later increments. |
 | `org.quartz-scheduler:quartz` | `quartz.version` | Apache-2.0. `QuartzLibraryDefectTest` only (#1882). `deleteJob` throws when its one-shot trigger completes during the call. |
 | `io.dropwizard.metrics:metrics-core` | `dropwizard-metrics.version` | Apache-2.0. `DropwizardMetricsLibraryDefectTest` only (#1883). `counter` racing `remove` throws a false type error. |
+| `org.apache.sshd:sshd-core` | `sshd.version` | Apache-2.0. `InterruptSwallowingLibraryDefectTest` only (#1889). `ClientChannel.waitFor` and `awaitUninterruptibly` drop the caller's interrupt. |
+| `org.flywaydb:flyway-core` | `flyway.version` | Apache-2.0. The same test only (#1891). Schema creation retries drop the caller's interrupt. |
+| `org.liquibase:liquibase-core` | `liquibase.version` | FSL-1.1-ALv2. `LiquibaseLibraryDefectTest` only (#1892). Concurrent `update()` calls leave changelog locks held. |
+| `io.agroal:agroal-pool` | `agroal.version` | Apache-2.0. `ConnectionPoolLibraryDefectTest` only (#1895). Closing a connection commits its open transaction. |
+| `org.vibur:vibur-dbcp` | `vibur-dbcp.version` | Apache-2.0. The same test only (#1898). Closing a connection never rolls back; the next borrower commits the half. |
+| `org.apache.velocity:velocity-engine-core` | `velocity.version` | Apache-2.0. `VelocityLibraryDefectTest` only (#1913). `DuckType` caches are plain `HashMap`s written by every rendering thread. |
+| `org.apache.camel:camel-core` | `camel.version` | Apache-2.0. `CamelLibraryDefectTest` only (#1914). Filter and choice counters are plain `long` increments. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |
