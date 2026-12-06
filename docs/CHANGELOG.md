@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Vibur DBCP closing connections with open transactions (HikariCP as the twin) or breaking under a
   concurrent close, Velocity's unlocked `DuckType` caches and Camel's route counters. A third (#1890,
   #1908, #1928) adds Spring Security's session limit, JGit's reftable compare-and-swap and Hollow's
-  sparse set under deltas.
+  sparse set under deltas. The heavier defects get isolated builds under `async-findings/regressions/`,
+  run nightly by `findings-regressions.yml`: Cojen Tupl 1.9.1 on JDK 25 (#1933, #1934) and TinkerPop
+  3.8.3's `TinkerTransactionGraph` (#1930..#1932), each pinned on purpose to the version its report found.
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.

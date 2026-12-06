@@ -15,6 +15,21 @@ Every confirmed defect in these reports that is public has a GitHub issue with l
 in-process ones are pinned by a `*LibraryDefectTest` in `corpus-eval`, which CI runs on every PR;
 see [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each).
 
+The heavier ones, which pin a JDK or bring a dependency set corpus-eval cannot take, get an isolated
+build under `regressions/<library>/` instead, run by `.github/workflows/findings-regressions.yml`
+nightly, on demand, and on pull requests that touch them. Each build inherits `versions/pom.xml`,
+where its library is pinned on purpose to the version the report found the defect on; no directory
+Dependabot watches uses those properties, so nothing bumps them. A fixed upstream release turns its
+test red, which is the signal to check the report and move the pin.
+
+| build | JDK | issues | what each test asserts |
+|---|---|---|---|
+| `regressions/tupl/` | 25 (Tupl needs 22+) | #1933, #1934 | a rolled back delete over a 57-byte value leaves a 35,315-byte record holding 121 bytes (twin: 58 bytes); a checkpoint during rollbacks leaves a database `open` never returns from (twin: no rollbacks) |
+| `regressions/tinkerpop/` | 21 | #1930, #1931, #1932 | an edge to a vertex another transaction removed commits without it (twin: an unrelated vertex removed); closing that graph empties its saved GraphSON file (twin: nothing removed); concurrent commits of different vertices break the index (twin: commits under one lock) |
+
+Run one with a JDK of the table's version: `mvn -f async-findings/regressions/tupl/pom.xml test`,
+after `mvn -DskipTests install` at the root so it tests the working tree.
+
 ## Running a probe
 
 Each probe depends on the published async-test-lib and async-test-agent at the version its

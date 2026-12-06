@@ -124,6 +124,8 @@ in that language.
 | `org.springframework:spring-test`, `jakarta.servlet:jakarta.servlet-api` | `spring.version`, `jakarta-servlet.version` | Apache-2.0; EPL-2.0 or GPL-2.0 with Classpath Exception. The same test only: mock requests and sessions for the login. |
 | `org.eclipse.jgit:org.eclipse.jgit` | `jgit.version` | EDL-1.0 (BSD-3-Clause). `JGitLibraryDefectTest` only (#1908). On reftable, two compare-and-swaps can win one tip. |
 | `com.netflix.hollow:hollow` | `hollow.version` | Apache-2.0. `HollowLibraryDefectTest` only (#1928). `HollowSparseIntegerSet` loses ids under delta updates. |
+| `org.cojen:tupl`, `org.cojen:cojen-maker`, `org.cojen:cojen-dirmi` | `tupl.version`, `cojen-maker.version`, `cojen-dirmi.version` | AGPL-3.0 (Tupl), Apache-2.0. Test scope in the isolated `async-findings/regressions/tupl/` build only (#1933, #1934), which is never packaged or published, so nothing is distributed with Tupl in it. Pinned on purpose to 1.9.1, the version the defects were found on. |
+| `org.apache.tinkerpop:tinkergraph-gremlin` | `tinkerpop.version` | Apache-2.0. Test scope in `async-findings/regressions/tinkerpop/` only (#1930..#1932). Pinned on purpose to 3.8.3. |
 | Groovy (`org.apache.groovy:groovy`, `gmavenplus-plugin`) | `groovy.version`, `gmavenplus-plugin.version` | The Groovy fixture (plain JUnit 5, not Spock). |
 | Scala 3 (`scala3-library_3`, `scala-maven-plugin`) | `scala.version`, `scala-maven-plugin.version` | The Scala fixture. |
 | Clojure (`org.clojure:clojure`, `clojure-maven-plugin`) | `clojure.version`, `clojure-maven-plugin.version` | The Clojure fixture; `gen-class` AOT is the only way to put JUnit annotations on a Clojure class. |

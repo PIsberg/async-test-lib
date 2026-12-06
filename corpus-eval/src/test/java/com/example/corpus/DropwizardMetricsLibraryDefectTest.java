@@ -27,12 +27,14 @@ class DropwizardMetricsLibraryDefectTest {
     private static void registry(boolean locked) throws Throwable {
         MetricRegistry registry = new MetricRegistry();
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
-            // One name for every call, ten calls a body: the false error needs a register that
+        AsyncTestRunner.run(config(6, locked ? 50 : 3000).build(), () -> {
+            // One name for every call, 100 calls a body: the false error needs a register that
             // loses to another thread and a remove before the loser reads the name again. With
-            // four names and one call a body it missed in 1 of 5 local runs, and with four names
-            // and ten calls once on CI (Java 26).
-            for (int i = 0; i < 10; i++) {
+            // four names and one call a body it missed in 1 of 5 local runs, with four names and
+            // ten calls once on CI (Java 26), and with one name, ten calls and 300 rounds once on
+            // CI (Java 21, the 300 rounds took 0.15 s). The runner stops at the first failing
+            // round, so the 3,000-round cap costs time only on a run that never races.
+            for (int i = 0; i < 100; i++) {
                 String name = "c";
                 boolean remove = ThreadLocalRandom.current().nextInt(3) == 0;
                 if (locked) {
