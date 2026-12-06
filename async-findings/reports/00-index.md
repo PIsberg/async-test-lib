@@ -720,3 +720,7 @@ New library: dnsjava 3.7.1. No defect: 99,200 concurrent queries each got the an
 ## Iteration 122 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Apache Tomcat 11.0.29 (embedded). No defect: 12,800 session reads, 12,800 async completions and 8,000 shared-session writes were all correct. No issue filed. See [122](122-tomcat-embed.md).
+
+## Iteration 123 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Brave 6.3.1. No defect: 384,000 spans reported exactly once (including concurrent double finish), no tag lost under 64 taggers. No issue filed. See [123](123-brave.md).
