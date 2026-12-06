@@ -592,3 +592,147 @@ New library: Cojen Tupl 1.9.1, an embedded transactional database. **Critical**:
 ## Iteration 90 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: QuickFIX/J 3.0.2, a FIX engine. Reconnects under load lost nothing. **QuickFIX/J defect, high**: a session reset (`ResetOnDisconnect`, `reset()`) running while the application sends damages the message store, so a resend delivers another message under the number and the order is never delivered (patched). **async-test-lib [#1871](https://github.com/PIsberg/async-test-lib/issues/1871) [P1]**: default agent options report a setter on a per-thread object as shared. See [90](90-quickfixj.md).
+
+## Iteration 91 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse Milo 1.1.8, an OPC UA server and client. High: after a connection cut of 300 ms the next event or data change of a quiet subscription arrives after about 20 s, because the server keeps the dead channel's Publish requests in front of the new ones (confirmed by patch; 1.2.0-RC4 too). Medium: a second cut while the client is repairing the gap loses events for good, with the client told. See [91](91-milo.md)
+
+## Iteration 92 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: HiveMQ MQTT Client 1.4.2. High: after a reconnect to a broker with a smaller Receive Maximum the client publishes one window and then nothing, state `CONNECTED`, futures never complete (confirmed by patch). High: after one cut, a manual-ack QoS 1 subscriber that is behind disconnects itself about once a second and stops making progress, 12 of 40 messages in 230 s (confirmed by patch). async-test-lib names neither: [#1950](https://github.com/PIsberg/async-test-lib/issues/1950) [P3], [#1951](https://github.com/PIsberg/async-test-lib/issues/1951) [P4]. See [92](92-hivemq-client.md).
+
+## Iteration 93 (2026-12-05, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: RSocket-Java 1.1.5. High: after a half-open connection drop the server ignores the client's RESUME until its keepalive timeout, 99 s with default settings, and then ends the session if more than the 100,000 byte cache was produced meanwhile (confirmed by patch). Two-sided cuts resumed exactly in every run. **async-test-lib [#1952](https://github.com/PIsberg/async-test-lib/issues/1952) [P2]**: fields owned by a work-in-progress drain loop are reported as raced; detection support for the finding is [#1953](https://github.com/PIsberg/async-test-lib/issues/1953) [P4]. See [93](93-rsocket.md).
+
+## Iteration 94 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: netty-socketio 2.0.14. High: a long-polling response discards the packet after its 50th (patched). High: a join concurrent with a leave of the same room is lost (patched). Medium: a waiting long-poll is not answered after close. async-test-lib names none of the defects (#1955 to #1958). See [94](94-netty-socketio.md).
+
+## Iteration 95 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: JeroMQ 0.6.0. High: a refused inproc bind takes the address from its owner (patched). High: `ZContext.close()` hangs when a socket is created during it (patched; async-test-lib catches it by timeout). The timeout report calls a thread asleep in `select()` a livelock (#1960); the bind overwrite is not detected (#1959). See [95](95-jeromq.md).
+
+## Iteration 96 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Alibaba Sentinel 1.8.10. High: a call admitted before a breaker opened closes it from half open (patched). High: a newly opened breaker can go half open at once (patched). async-test-lib names neither (#1961, #1962) and gives a `VERDICT` leak on a static daemon thread (#1963). See [96](96-sentinel.md).
+
+## Iteration 97 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Wisp 2.5.0. High: a cancel promise never completes across a shutdown (patched). High: `remove()` can lose a newly scheduled job, which then runs beside a replacement (patched). Medium: cancel during schedule throws (patched). async-test-lib detects both high ones with `fields=true;collections=true` as `VERDICT` and is quiet on the patched build; no issue filed. See [97](97-wisp.md).
+
+## Iteration 98 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: MBassador 1.3.2. High: an unsubscribed listener is relinked by a second cleanup and receives every later message (patched). High: a handler that restores the interrupt flag kills the dispatchers (patched). async-test-lib names neither (#1964, #1965). See [98](98-mbassador.md).
+
+## Iteration 99 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Eclipse Californium 3.14.0 (CoAP). High: a new observer can be left on the old value for good (4 of 3,000; patched 0). High: concurrent GETs of a block-wise resource cancel each other and asynchronous callers get no callback (patched). Low: an early notification is delivered only by retransmission. async-test-lib names none (#1967, #1968, #1969) and gives a false `VERDICT` on a correct buffer (#1966). See [99](99-californium.md).
+
+## Iteration 100 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: SNMP4J 3.13.2. High: a retry timer reports a timeout for a request already answered, and `TableUtils` ends tables with "Request timed out" (14 of 400 near the timer; patched 0). Medium: a retry survives `cancel()` (patched). async-test-lib names neither (#1970, #1971). SNMPv3 discovery under 32 threads held. See [100](100-snmp4j.md).
+
+## Iteration 101 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: sshj 0.41.2. Medium: `rekey()` during an SFTP transfer deadlocks the channel lock against the transport reader and fails the transfer after 30 s (12 of 19 downloads; patched 0 of 20). Server-initiated rekeys held. async-test-lib names no cycle (#1972). See [101](101-sshj.md).
+
+## Iteration 102 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: async-http-client 3.0.15. Medium: `cancel()` on a finished request calls `onThrowable` after `onCompleted` (19,339 of 20,000 when cancelled 100 ms late; patched 0). No mixed-up responses in 60,000 requests. Not detected by async-test-lib (added to #1970). See [102](102-async-http-client.md).
+
+## Iteration 103 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Aeron 1.54.3. No defect: 3.2 million messages from 16 senders through one concurrent IPC publication, channel open/close churn and 20 KB UDP messages from 8 senders all arrived intact. Two early alarms were probe errors, recorded in the report. No issue filed. See [103](103-aeron.md).
+
+## Iteration 104 (2026-12-06, plain Java only; async-test-lib not run)
+
+New library: Apache Pekko 2.0.0. `CircuitBreaker` half-open admitted exactly one call in 1,550 rounds and `Scheduler.cancel()` never ran a task it reported cancelled (only 9 cancels won the race). No defect, no issue. Actors, ask and streams were not probed. See [104](104-pekko.md).
+
+## Iteration 105 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: ClassGraph 6.0.3 (needs JDK 25). No defect: 2,320 concurrent scans all saw the same 135 classes. async-test-lib side: `fields=true` made a 200-scan test at least 30 times slower and failed it on its timeout (#1973). See [105](105-classgraph.md).
+
+## Iteration 106 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Spring Retry 2.0.13 (archived; moved to spring-attic). Medium: `CircuitBreakerRetryPolicy` throws `NullPointerException` under concurrent use (36 to 55 of 3,200 threads; patched 0), a residual of a 2022 fix. The `fields=true` agent names the racy fields at prompt level; default reports nothing; no issue filed. See [106](106-spring-retry.md).
+
+## Iteration 107 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Commons Exec 1.6.0. No defect: 600 watchdog-supervised child processes (including 131 with the kill racing the exit) gave exactly one callback each and left no child behind, and 500 captured outputs were byte-exact. No issue filed. See [107](107-commons-exec.md).
+
+## Iteration 108 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: ModelMapper 3.2.8. No defect: 40,000 first-use mappings from fresh mappers and about 200 million mixed mappings on shared mappers were all correct. A second `fields=true` slowdown data point (4.6 times) went onto #1973. See [108](108-modelmapper.md).
+
+## Iteration 109 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: LangChain4j 1.24.1. `MessageWindowChatMemory.add()` loses messages under concurrent use (2,258 of 6,400 kept at 16 threads; already open upstream as #7254). Only `fields=true` reports it; issue [#1974](https://github.com/PIsberg/async-test-lib/issues/1974) filed. See [109](109-langchain4j.md).
+
+## Iteration 110 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Tika 4.2.0. No defect in a shared `Tika` facade (24,300 results equal). Default-agent atomicity prompts on per-call handlers added as a data point to #1871; fields mode 8.9 times slower. No new issue. See [110](110-tika.md).
+
+## Iteration 111 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Maven Resolver 2.0.26. Concurrent deploys of different versions into one file repository lose versions from `maven-metadata.xml` (21 of 160 listed; 160 of 160 with the deployer's lock made exclusive). async-test-lib reports nothing about it; issue [#1975](https://github.com/PIsberg/async-test-lib/issues/1975) filed. See [111](111-maven-resolver.md).
+
+## Iteration 112 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: GreenMail 2.1.16. No defect: 3,200 concurrent SMTP deliveries all stored once, and 1,440 IMAP appends under 24 concurrent readers all stored. No issue filed. See [112](112-greenmail.md).
+
+## Iteration 113 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Ivy 2.6.0. With the default `no-lock` strategy, 8 concurrent resolves over one cache fail in 39 of 40 cases; a file lock strategy gives 0 failures in 4,000. async-test-lib sees nothing about the cache files; added as a second case to #1975. See [113](113-ivy.md).
+
+## Iteration 114 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: tinylog 2.8.1. The buffered rolling file writer synchronizes on a field it reassigns at every rollover: 16 threads lose about 300 of 48,000 lines and duplicate 3,500 to 6,200 (0 with a final lock). `SynchronizedNonFinalDetector` reports it with `fields=true` only; issue [#1976](https://github.com/PIsberg/async-test-lib/issues/1976) filed. See [114](114-tinylog.md).
+
+## Iteration 115 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: jboss-logmanager 3.2.2.Final. `AsyncHandler.close()` closes its nested handlers while the drain thread still holds queued records: 47,078 of 48,000 lines lost at 16 threads, 0 with a join. The synchronous rotating handler was clean. A shutdown-ordering rule is new to async-test-lib: issue [#1978](https://github.com/PIsberg/async-test-lib/issues/1978) filed; data point added to #1871. See [115](115-jboss-logmanager.md).
+
+## Iteration 116 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: logstash-logback-encoder 9.0. No library defect (drops on a full ring buffer are by design). It exposed a bug in async-test-agent: `fields=true` throws `InternalError: Field not found at offset` into the application for a VarHandle on an inherited field (Disruptor `Sequence`). Issue [#1979](https://github.com/PIsberg/async-test-lib/issues/1979) [P2]. See [116](116-logstash-logback.md).
+
+## Iteration 117 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: zipkin-reporter 3.5.3. No defect: spans lost at `close()` or after one `flush()` are dropped by design with a warning, and a running reporter delivered 24,000 of 24,000. A version check on #1979 (the `InternalError` also occurs in agent 1.14.3 and 1.14.4) is the only issue activity. See [117](117-zipkin-reporter.md).
+
+## Iteration 118 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Handlebars.java 4.5.8. No defect: 336,000 concurrent compile-and-render calls over both template caches, with and without reload, all matched. No issue filed. See [118](118-handlebars.md).
+
+## Iteration 119 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache FtpServer 1.2.1. No defect: 1,400 concurrent upload and download round trips were byte-equal; the failures seen were the default login limit (10) and a connect burst refused by the OS. No issue filed. See [119](119-ftpserver.md).
+
+## Iteration 120 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Chronicle Queue 2026.9. No defect: 320,000 concurrent appends read back exactly once. A roll per millisecond fails with one appender too (file system limit). Data point added to #1871. See [120](120-chronicle-queue.md).
+
+## Iteration 121 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: dnsjava 3.7.1. No defect: 99,200 concurrent queries each got the answer for their own name. Data points added to #1871 and #1963. See [121](121-dnsjava.md).
+
+## Iteration 122 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Tomcat 11.0.29 (embedded). No defect: 12,800 session reads, 12,800 async completions and 8,000 shared-session writes were all correct. No issue filed. See [122](122-tomcat-embed.md).
+
+## Iteration 123 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Brave 6.3.1. No defect: 384,000 spans reported exactly once (including concurrent double finish), no tag lost under 64 taggers. No issue filed. See [123](123-brave.md).
+
+## Iteration 124 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Saxon-HE 13.1. No defect: 192,000 shared-stylesheet transforms all correct. The default agent made the test 3.2 times slower and `fields=true` ran out its 250 s budget; data points added to #1973 and #1871. See [124](124-saxon.md).
+
+## Iteration 125 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Okio 3.18.2. No defect: 200 pipes intact and 25,600 timeout results right. The default agent named lock-guarded `AsyncTimeout` fields; a plain control stayed silent, so no issue. Data point on #1963. See [125](125-okio.md).
+
+## Iteration 126 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: JSch 2.28.9. No defect: 6,400 exec replies and 640 SFTP files over shared sessions all correct. Two bare `catch (InterruptedException)` blocks read in the source; `fields=true` reports them, the default agent does not (not examined). See [126](126-jsch.md).
