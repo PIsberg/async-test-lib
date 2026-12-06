@@ -303,7 +303,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             this.ownInternalName = ownInternalName;
             this.ownBinaryName = ownBinaryName;
             this.thisInLocalZero = constructor;
-            this.frameLocals = 1 + net.bytebuddy.jar.asm.Type.getArgumentTypes(descriptor).length;
+            this.frameLocals = 1 + Type.getArgumentTypes(descriptor).length;
             this.futureSite = futureSite;
         }
 
