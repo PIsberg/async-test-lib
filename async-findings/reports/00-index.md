@@ -688,3 +688,7 @@ New library: Apache Ivy 2.6.0. With the default `no-lock` strategy, 8 concurrent
 ## Iteration 114 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: tinylog 2.8.1. The buffered rolling file writer synchronizes on a field it reassigns at every rollover: 16 threads lose about 300 of 48,000 lines and duplicate 3,500 to 6,200 (0 with a final lock). `SynchronizedNonFinalDetector` reports it with `fields=true` only; issue [#1976](https://github.com/PIsberg/async-test-lib/issues/1976) filed. See [114](114-tinylog.md).
+
+## Iteration 115 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: jboss-logmanager 3.2.2.Final. `AsyncHandler.close()` closes its nested handlers while the drain thread still holds queued records: 47,078 of 48,000 lines lost at 16 threads, 0 with a join. The synchronous rotating handler was clean. A shutdown-ordering rule is new to async-test-lib: issue [#1978](https://github.com/PIsberg/async-test-lib/issues/1978) filed; data point added to #1871. See [115](115-jboss-logmanager.md).
