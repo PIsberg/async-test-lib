@@ -704,3 +704,7 @@ New library: zipkin-reporter 3.5.3. No defect: spans lost at `close()` or after 
 ## Iteration 118 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Handlebars.java 4.5.8. No defect: 336,000 concurrent compile-and-render calls over both template caches, with and without reload, all matched. No issue filed. See [118](118-handlebars.md).
+
+## Iteration 119 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache FtpServer 1.2.1. No defect: 1,400 concurrent upload and download round trips were byte-equal; the failures seen were the default login limit (10) and a connect burst refused by the OS. No issue filed. See [119](119-ftpserver.md).
