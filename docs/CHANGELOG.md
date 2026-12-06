@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fields=true` no longer throws `InternalError` into the application for a `VarHandle` on an inherited field (#1979).**
+  `VarHandle.describeConstable()` throws an `Error` for such a handle on JDK 21 and 25 (Disruptor's
+  `Sequence`), and `ReferenceSlots.describe` caught only `RuntimeException`, so the first `compareAndSet`
+  killed the calling thread. The handle is now unresolved, as its comment says. `ReferenceSlotsInheritedFieldTest`
+  failed with the `InternalError` on JDK 21 before the change.
+
 - **`collections=true` no longer breaks a constructor whose last stack map frame has no locals (#1984).**
   `ConstructionWeaver` inserted `ALOAD 0` before each constructor `RETURN`, which reads a TOP local when a
   chop or full frame has dropped `this` (Armeria 1.43.1 builds such constructors) and failed with a
