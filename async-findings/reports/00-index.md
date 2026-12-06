@@ -664,3 +664,7 @@ New library: Apache Commons Exec 1.6.0. No defect: 600 watchdog-supervised child
 ## Iteration 108 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: ModelMapper 3.2.8. No defect: 40,000 first-use mappings from fresh mappers and about 200 million mixed mappings on shared mappers were all correct. A second `fields=true` slowdown data point (4.6 times) went onto #1973. See [108](108-modelmapper.md).
+
+## Iteration 109 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: LangChain4j 1.24.1. `MessageWindowChatMemory.add()` loses messages under concurrent use (2,258 of 6,400 kept at 16 threads; already open upstream as #7254). Only `fields=true` reports it; issue [#1974](https://github.com/PIsberg/async-test-lib/issues/1974) filed. See [109](109-langchain4j.md).
