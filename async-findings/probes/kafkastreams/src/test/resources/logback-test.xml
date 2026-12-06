@@ -1,0 +1,4 @@
+<configuration>
+  <appender name="C" class="ch.qos.logback.core.ConsoleAppender"><encoder><pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -- %msg%n</pattern></encoder></appender>
+  <root level="WARN"><appender-ref ref="C"/></root>
+</configuration>

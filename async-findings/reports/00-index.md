@@ -750,3 +750,20 @@ New library: Chronicle Map 2026.2. No defect: 144,000 counter updates, 1,600 ite
 Jedis 8.1.0 against jedis-mock 1.1.21 ([report](129-jedis.md), [probe](../probes/jedis)): pool, pipeline, MULTI/EXEC, WATCH and unsubscribe held; concurrent `subscribe()` on one `JedisPubSub` loses 24 to 28 percent of the commands silently because `JedisSafeAuthenticator.sendAndFlushCommand` only locks when a re-auth is pending (patched control 401 of 401), and `isSubscribed()` reads a non-volatile int that a spin loop never sees change. Neither is known upstream.
 async-test-lib: the default agent reported nothing for the lost subscribes; `fields=true` named `RedisOutputStream.count` at PROMPT only. Pooled `Jedis` hand-off through commons-pool2 draws false PROMPTs.
 Filed #1988 [P4, finding], #1982 [P3], #1983 [P3].
+
+## Iteration 130 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- [130 Neo4j 2026.10.2](reports/130-neo4j.md) (embedded): transactions, unique constraints, MERGE, concurrent schema creation, dense-node degree, create-vs-delete, deadlock detection, terminate, index population and shutdown under load were all correct (11 plain-Java scenarios, 0 lost updates, 0 duplicates, 0 dangling relationships, 0 lost acknowledged commits).
+- One LOW defect: `DatabaseAvailabilityGuard.availability(long)` line 203 calls `Thread.interrupted()`, which clears the flag, so an interrupted `beginTx` on an unavailable database ends in a "Timeout ... Waited 1s" error after 0.3 s; a one-line patched control keeps the flag. Not known upstream (search).
+- async-test-lib: fields mode named the interrupt catch (FACT), the default agent did not (the preset that runs `INTERRUPT_MISHANDLING` reports it, as documented). Filed #1990 (finding, [P4]), #1992 [P4] (class left unwoven by an ASM limit), #1993 [P3] (map findings name no owner). The never-published future reported as a HIGH VERDICT leak is the case #1735 fixed on main after 1.15.0.
+
+## Iteration 131 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+Apache Kafka Streams 4.4.0 on an embedded KRaft broker ([report](131-kafkastreams.md), [probe](../probes/kafkastreams)): no wrong result. EOS v2 counts stayed exact through a mid-stream rebalance, 6 instance start/close cycles, random add/removeStreamThread from 4 callers (84 adds, 82 removes) and 4 racing `close()` calls; a punctuator plus interactive queries saw 0 regressions.
+Two things read worth a look, neither called a defect: 40 random interrupts of StreamThreads left the app permanently REBALANCING with 0 tasks in 2 of 10 runs (Kafka's own message says an interrupt there is a bug), and `close(30s)` returned false for 5 of 6 closes with two peers rebalancing in the same JVM. Three `InterruptedException` catches in `TaskManager` and `StoreChangelogReader` still do not restore the flag in 4.4.0 (KAFKA-20403 lists 4.4.0); `collections=true` reports them, the default agent does not (documented). No issues drafted.
+
+## Iteration 132 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+lmdbjava 0.9.3 ([132](132-lmdbjava.md)): one defect, partly known upstream. `Env.close()` guards the native `mdb_env_close` with a plain boolean, so 8 concurrent callers reached it twice for 2 of 90,000 Envs (JDK 21); `volatile` plus `synchronized` gave 0 of 60,000. `Env.setMapSize` with 6 active readers killed the JVM in 3 of 3 runs (LMDB-documented, absent from the Javadoc). Counters, snapshot reads, concurrent `openDbi`, cursors and a full reader table were clean.
+async-test-lib named `Env.closed` (AtomicityValidator PROMPT, mixed compound access and TOCTOU) under self-attach (7 hits) and `fields=true` (3 hits), not under the default `-javaagent`; it also reported `CursorIterable$KeyVal` fields as raced (per-thread objects, the #1871 shape).
+Filed #1991 (finding, [P4]); comment on #1871.

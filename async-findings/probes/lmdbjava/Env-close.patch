@@ -1,0 +1,20 @@
+--- C:/dev/tmp/scratch-lmdb/src/org/lmdbjava/Env.java	2026-02-06 03:16:10.000000000 +0100
++++ patch/src/org/lmdbjava/Env.java	2026-12-06 12:55:40.328455000 +0100
+@@ -57,7 +57,7 @@
+    */
+   public static final boolean SHOULD_CHECK = !getBoolean(DISABLE_CHECKS_PROP);
+ 
+-  private boolean closed;
++  private volatile boolean closed;
+   private final int maxKeySize;
+   private final boolean noSubDir;
+   private final BufferProxy<T> proxy;
+@@ -116,7 +116,7 @@
+    * <p>Will silently return if already closed or never opened.
+    */
+   @Override
+-  public void close() {
++  public synchronized void close() {
+     if (closed) {
+       return;
+     }
