@@ -32,6 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class LiquibaseLibraryDefectTest {
 
+    static {
+        // Liquibase 5 fetches an analytics config and sends usage events unless told not to;
+        // a test has no business phoning home, and CI's egress policy blocks the host anyway.
+        System.setProperty("liquibase.analytics.enabled", "false");
+    }
+
     private static final AtomicInteger DATABASES = new AtomicInteger();
 
     private static String newDatabase() {

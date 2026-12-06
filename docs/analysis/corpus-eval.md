@@ -2589,11 +2589,12 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Agroal 3.3 | closing a connection commits its open transaction | #1895 | `ConnectionPoolLibraryDefectTest` | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
 | Agroal 3.3 | two threads closing one handle at once break the pool | #1896 | same | each borrower after the closes gets a working, unshared session | the same closes under a lock |
 | Vibur DBCP 26.0 | close never rolls back; the next borrower commits the half | #1898 | same | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
-| Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` | rendering under a lock: no such finding |
-| Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | a detector names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
+| Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` after every worker clears the cache under a lock | rendering under a lock: no such finding |
+| Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | AtomicityValidator (PROMPT) names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
 
-Three of the eight are named by a detector, all of them lost interrupts. The other five are caught
-by an assertion the test author wrote, with async-test-lib supplying the contention and the
+Of the first eight, three are named by a detector, all of them lost interrupts; of the second
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), so seven of sixteen in
+all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
 rendezvous; #1937 tracks that split across every finding. `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.
 
@@ -2615,4 +2616,6 @@ double close (#1896) showed up locally as a borrower getting a connection whose 
 already closed (`this.session` is null), not as two holders of one session, which the probe saw
 in 2 of 6 runs; either outcome fails the test, the serialized twin gets neither. The Agroal and
 Vibur close-with-open-transaction defects need no race at all: the run only supplies borrowers in
-parallel, as an application would, and HikariCP doing the same job stays green.
+parallel, as an application would, and HikariCP doing the same job stays green. Local check: the
+eight new tests and their twins passed 5 of 5 runs of the default-test lane pinned to 4 cores
+(JDK 27, Windows); the Agroal double close failed as it should in each.

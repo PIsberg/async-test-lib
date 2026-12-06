@@ -5,9 +5,11 @@ import org.HdrHistogram.Recorder;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.channel.ClientChannelEvent;
+import org.apache.sshd.client.config.hosts.HostConfigEntryResolver;
 import org.apache.sshd.client.future.DefaultAuthFuture;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
 import org.apache.sshd.server.SshServer;
@@ -38,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Three library methods that catch {@link InterruptedException} and drop it, each found by the
+ * Five libraries whose methods catch {@link InterruptedException} and drop it, each found by the
  * interrupt detectors (FACT) during the async-findings hunt and confirmed by a plain repro:
  *
  * <ul>
@@ -132,6 +134,8 @@ class InterruptSwallowingLibraryDefectTest {
         server.start();
         try (SshClient client = SshClient.setUpDefaultClient()) {
             client.setServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE);
+            client.setHostConfigEntryResolver(HostConfigEntryResolver.EMPTY); // not the developer's ~/.ssh/config
+            client.setKeyIdentityProvider(KeyIdentityProvider.EMPTY_KEYS_PROVIDER); // nor ~/.ssh/id_* keys
             client.start();
             try (ClientSession session = client.connect("u", "127.0.0.1", server.getPort()).verify(20_000).getSession()) {
                 session.addPasswordIdentity("p");
@@ -153,12 +157,19 @@ class InterruptSwallowingLibraryDefectTest {
         }
     }
 
+    private static final AtomicInteger FLYWAY_DATABASES = new AtomicInteger();
+
     @Test
     void flywaySchemaCreationIsReported() throws Throwable {
-        AtomicInteger databases = new AtomicInteger();
-        AsyncFindings findings = AsyncTestRunner.run(config(4, 3).build(), () -> Flyway.configure()
-                .dataSource("jdbc:h2:mem:flyway" + databases.incrementAndGet() + ";DB_CLOSE_DELAY=-1", "sa", "")
-                .schemas("LEDGER").locations("classpath:asyncfindings/flyway").load().migrate());
+        AsyncFindings findings = AsyncTestRunner.run(config(4, 3).build(), () -> {
+            String url = "jdbc:h2:mem:flyway" + FLYWAY_DATABASES.incrementAndGet() + ";DB_CLOSE_DELAY=-1";
+            Flyway.configure().dataSource(url, "sa", "")
+                    .schemas("LEDGER").locations("classpath:asyncfindings/flyway").load().migrate();
+            try (java.sql.Connection c = java.sql.DriverManager.getConnection(url, "sa", "");
+                    java.sql.Statement s = c.createStatement()) {
+                s.execute("shutdown"); // drop the in-memory database
+            }
+        });
         assertTrue(interruptFindingNames(findings, "DbSchemas.create"),
                 "no interrupt finding names DbSchemas.create: " + interruptFindings(findings));
     }

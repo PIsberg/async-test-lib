@@ -89,8 +89,22 @@ class ConnectionPoolLibraryDefectTest {
         }
     }
 
-    private static void close(DataSource pool) throws Exception {
-        ((AutoCloseable) pool).close();
+    /** Closes the pool and drops its in-memory database, without hiding a failure of the run. */
+    private static void close(DataSource pool, String url, Throwable failure) throws Throwable {
+        try {
+            ((AutoCloseable) pool).close();
+            try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement()) {
+                s.execute("shutdown");
+            }
+        } catch (Exception e) {
+            if (failure == null) {
+                throw e;
+            }
+            failure.addSuppressed(e);
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     private static int total(String url) throws SQLException {
@@ -113,6 +127,7 @@ class ConnectionPoolLibraryDefectTest {
             s.execute("insert into account values (1, " + TOTAL + "), (2, 0)");
         }
         DataSource pool = pool(kind, url, 1);
+        Throwable failure = null;
         try {
             AsyncTestRunner.run(config(4, 10).build(), () -> {
                 try (Connection c = pool.getConnection(); Statement s = c.createStatement()) {
@@ -129,9 +144,10 @@ class ConnectionPoolLibraryDefectTest {
                 }
                 assertEquals(TOTAL, total(url), "half a transfer was committed");
             });
-        } finally {
-            close(pool);
+        } catch (Throwable t) {
+            failure = t;
         }
+        close(pool, url, failure);
     }
 
     @Test
@@ -171,6 +187,7 @@ class ConnectionPoolLibraryDefectTest {
         Map<Integer, Thread> holders = new ConcurrentHashMap<>();
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
+        Throwable failure = null;
         try {
             AsyncTestRunner.run(config(threads, serialized ? 30 : 150).build(), () -> {
                 int round = bodies.getAndIncrement() / threads;
@@ -196,21 +213,20 @@ class ConnectionPoolLibraryDefectTest {
                 }
                 AsyncTestContext.rendezvous(); // every close has returned
                 try (Connection mine = pool.getConnection()) {
-                    int session;
-                    try {
-                        session = session(mine);
-                    } catch (SQLException broken) {
-                        throw new AssertionError("the pool lent a closed connection after a concurrent close", broken);
-                    }
+                    int session = session(mine);
                     Thread other = holders.putIfAbsent(session, Thread.currentThread());
                     assertNull(other, "two borrowers hold database session " + session);
                     AsyncTestContext.rendezvous(); // all hold their connection at once
                     holders.remove(session, Thread.currentThread());
+                } catch (SQLException broken) {
+                    // borrowing, using or returning: a pool undamaged by the closes does none of these wrong
+                    throw new AssertionError("the pool lent a closed connection after a concurrent close", broken);
                 }
             });
-        } finally {
-            close(pool);
+        } catch (Throwable t) {
+            failure = t;
         }
+        close(pool, url, failure);
     }
 
     @Test

@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * increments with {@code ++}, so the route statistics lose counts; plain threads lost 2.3 to 6.7
  * percent (async-findings report 78, #1914). Routing itself is unaffected.
  *
- * <p>A detector names both fields. The twin routes the same messages one at a time under a lock:
+ * <p>AtomicityValidator names both fields (at PROMPT tier). The twin routes the same messages one at a time under a lock:
  * no finding on either field, and every count arrives.
  */
 class CamelLibraryDefectTest {
@@ -72,13 +72,18 @@ class CamelLibraryDefectTest {
         }
     }
 
+    private static java.util.List<se.deversity.asynctest.report.Violation> atomicityFindingsNaming(
+            AsyncFindings findings, String field) {
+        return findingsNaming(findings, field).stream().filter(v -> v.detector().equals("AtomicityValidator")).toList();
+    }
+
     @Test
     void routeCountersAreReported() throws Throwable {
         AsyncFindings findings = route(false).findings();
-        assertFalse(findingsNaming(findings, "FilterProcessor.filtered").isEmpty(),
-                "no finding names FilterProcessor.filtered: " + findings.violations());
-        assertFalse(findingsNaming(findings, "ChoiceProcessor.notFiltered").isEmpty(),
-                "no finding names ChoiceProcessor.notFiltered: " + findings.violations());
+        assertFalse(atomicityFindingsNaming(findings, "FilterProcessor.filtered").isEmpty(),
+                "no AtomicityValidator finding names FilterProcessor.filtered: " + findings.violations());
+        assertFalse(atomicityFindingsNaming(findings, "ChoiceProcessor.notFiltered").isEmpty(),
+                "no AtomicityValidator finding names ChoiceProcessor.notFiltered: " + findings.violations());
     }
 
     @Test

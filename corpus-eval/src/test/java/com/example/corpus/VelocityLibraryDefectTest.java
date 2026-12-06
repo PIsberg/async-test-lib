@@ -8,9 +8,12 @@ import org.apache.velocity.runtime.resource.util.StringResourceRepository;
 import org.apache.velocity.util.DuckType;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.report.Violation;
 import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.StringWriter;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -27,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * damage the table; here a lost entry only costs a recomputation, which is why the report rates
  * it low.
  *
- * <p>A detector names it: rendering from several threads draws a finding on the cache. Each class
- * is cached once per JVM, so a body clears the cache with Velocity's own
- * {@code DuckType.clearCache()} before it renders, and every render writes it again, as the first
- * renders after a start or a clear do. The twin does the same under one lock and draws no such
- * finding.
+ * <p>SharedCollectionDetector names it. Each class is cached once per JVM, so a body first clears
+ * the cache with Velocity's own {@code DuckType.clearCache()}, under a lock so the clear itself is
+ * not a race, waits at a rendezvous until every worker has cleared, and then renders, so the
+ * renders write the cache again at once, as the first renders after a start or a clear do. The
+ * twin renders under the same lock and draws no such finding.
  */
 class VelocityLibraryDefectTest {
 
@@ -63,11 +66,17 @@ class VelocityLibraryDefectTest {
         Lock lock = new ReentrantLock();
         return AsyncTestRunner.run(config(6, 40).build(), () -> {
             int i = ThreadLocalRandom.current().nextInt(1 << 20);
+            lock.lock();
+            try {
+                DuckType.clearCache();
+            } finally {
+                lock.unlock();
+            }
+            AsyncTestContext.rendezvous(); // every worker has cleared; the renders start together
             if (locked) {
                 lock.lock();
             }
             try {
-                DuckType.clearCache();
                 Template template = engine.getTemplate("t" + (i % 4));
                 VelocityContext context = new VelocityContext();
                 Object b = bean(i);
@@ -83,15 +92,21 @@ class VelocityLibraryDefectTest {
         });
     }
 
+    private static List<Violation> duckTypeFindings(AsyncFindings findings) {
+        return findingsNaming(findings, "DuckType").stream()
+                .filter(v -> v.detector().equals("SharedCollectionDetector"))
+                .toList();
+    }
+
     @Test
     void duckTypeCacheIsReported() throws Throwable {
         AsyncFindings findings = render(false);
-        assertFalse(findingsNaming(findings, "DuckType").isEmpty(),
-                "no finding names DuckType: " + findings.violations());
+        assertFalse(duckTypeFindings(findings).isEmpty(),
+                "no SharedCollectionDetector finding names DuckType: " + findings.violations());
     }
 
     @Test
     void renderingUnderALockDrawsNoDuckTypeFinding() throws Throwable {
-        assertEquals(java.util.List.of(), findingsNaming(render(true), "DuckType"));
+        assertEquals(List.of(), findingsNaming(render(true), "DuckType"));
     }
 }
