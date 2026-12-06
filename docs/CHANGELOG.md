@@ -77,6 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ThreadLeakDetector` grades a daemon thread a static initializer started as a prompt, not a verdict (#1963).**
+  A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
+  (Sentinel, JeroMQ, Dubbo); it read as "the code is wrong" because the test happened to load the class first.
+  The finding stays, as a prompt that says why. A non-daemon thread, and a daemon a test body starts, remain
+  verdicts. Only the `<clinit>` shape is covered: a lazily built singleton that starts a daemon outside a static
+  initializer (Californium, okio, dnsjava) still reads as a verdict. `ThreadLeakDetectorTest` pins both twins.
+
 - **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
   kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
   Map loop. It now keeps at most 4,000,000 and counts the rest; the report says how many accesses were not

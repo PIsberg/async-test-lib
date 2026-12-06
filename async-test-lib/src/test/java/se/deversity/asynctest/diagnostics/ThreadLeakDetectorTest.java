@@ -329,4 +329,85 @@ class ThreadLeakDetectorTest {
         thread.start();
         return thread;
     }
+
+    /** The detector a static initializer below records into: set before the class is touched. */
+    static ThreadLeakDetector recordInto;
+
+    /** Starts a daemon thread from its own static initializer, so `<clinit>` is on the creator's stack. */
+    static final class DaemonClock {
+        static Thread thread;
+
+        static void touch() { }
+
+        static {
+            thread = new Thread(() -> {
+                try { Thread.sleep(20_000); } catch (InterruptedException e) { /* ends */ }
+            }, "clock-tick-thread");
+            thread.setDaemon(true);
+            thread.start();
+            recordInto.recordThreadStart(thread, "clock-tick-thread");
+        }
+    }
+
+    /** Starts a non-daemon thread from its own static initializer, so `<clinit>` is on the creator's stack. */
+    static final class PlainClock {
+        static Thread thread;
+
+        static void touch() { }
+
+        static {
+            thread = new Thread(() -> {
+                try { Thread.sleep(20_000); } catch (InterruptedException e) { /* ends */ }
+            }, "clock-tick-thread");
+            thread.setDaemon(false);
+            thread.start();
+            recordInto.recordThreadStart(thread, "clock-tick-thread");
+        }
+    }
+
+    @Test
+    @DisplayName("a daemon thread a static initializer started is a prompt, not a verdict (#1963)")
+    void aDaemonStartedByAStaticInitializerIsOnlyAPrompt() {
+        recordInto = detector;
+        DaemonClock.touch();
+        try {
+            ThreadLeakDetector.ThreadLeakReport report = detector.analyzeLeaks();
+
+            assertTrue(report.hasIssues(), "it is still reported: a prompt is a finding too");
+            assertEquals(TrustTier.PROMPT, report.grades().get(0).tier(),
+                    "the thread belongs to the class, not to the test, and is a daemon by design");
+        } finally {
+            DaemonClock.thread.interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("a non-daemon thread a static initializer started stays a verdict")
+    void aNonDaemonStartedByAStaticInitializerStaysAVerdict() {
+        recordInto = detector;
+        PlainClock.touch();
+        try {
+            assertEquals(TrustTier.VERDICT, detector.analyzeLeaks().grades().get(0).tier(),
+                    "a non-daemon thread keeps the JVM alive, which is a defect whoever started it");
+        } finally {
+            PlainClock.thread.interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("a daemon thread a test body starts stays a verdict")
+    void aDaemonStartedByTheBodyStaysAVerdict() {
+        Thread body = new Thread(() -> {
+            try { Thread.sleep(20_000); } catch (InterruptedException e) { /* ends */ }
+        }, "per-call-daemon");
+        body.setDaemon(true);
+        body.start();
+        detector.recordThreadStart(body, "per-call-daemon");
+        try {
+            assertEquals(TrustTier.VERDICT, detector.analyzeLeaks().grades().get(0).tier(),
+                    "a thread per call that never stops is the leak this detector exists for");
+        } finally {
+            body.interrupt();
+        }
+    }
 }

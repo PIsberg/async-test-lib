@@ -308,6 +308,13 @@ public class ThreadLeakDetector {
         /** Why the thread was flagged, shown in the report. */
         public final String reason;
 
+        /**
+         * Whether a daemon thread was started while a class was being initialized: a clock, a
+         * flusher or an I/O thread that belongs to the class and lives for the JVM by design, not to
+         * the test that happened to load the class first (#1963).
+         */
+        final boolean processWide;
+
         ThreadLeakEvent(String threadName, @Nullable Thread thread, long startTime,
                        StackTraceElement @Nullable [] creationStack, String reason) {
             this.threadName = threadName;
@@ -315,6 +322,19 @@ public class ThreadLeakDetector {
             this.startTime = startTime;
             this.creationStack = creationStack;
             this.reason = reason;
+            this.processWide = thread != null && thread.isDaemon() && startedInStaticInitializer(creationStack);
+        }
+
+        private static boolean startedInStaticInitializer(StackTraceElement @Nullable [] stack) {
+            if (stack == null) {
+                return false;
+            }
+            for (StackTraceElement frame : stack) {
+                if ("<clinit>".equals(frame.getMethodName())) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -357,7 +377,8 @@ public class ThreadLeakDetector {
          * <p>A tracked thread the test started, never recorded as ended, and that
          * {@link Thread#isAlive()} still answers for is a {@link TrustTier#VERDICT} on
          * {@link DetectorTrust.Evidence#OBSERVED} evidence; it is the only path that carries its
-         * {@link Thread}. Growth of {@link Thread#activeCount()} in the opt-in auto mode counts every
+         * {@link Thread}, except a daemon a static initializer started, which is a
+         * {@link TrustTier#PROMPT} (#1963). Growth of {@link Thread#activeCount()} in the opt-in auto mode counts every
          * thread in the group, the test's or not, so it stays a {@link TrustTier#PROMPT}; before
          * this the whole detector was rated by it. Every grade keeps the severity the gate has
          * always read for this report.
@@ -370,10 +391,14 @@ public class ThreadLeakDetector {
             IssueSeverity severity = DetectorDefaultSeverity.of(ThreadLeakDetector.class.getSimpleName(), toString());
             List<GradedFindings.Grade> out = new ArrayList<>(leaks.size());
             for (ThreadLeakEvent leak : leaks) {
-                boolean tracked = leak.thread != null;
+                // A daemon a static initializer started is the class's own, not the test's: a prompt (#1963).
+                boolean tracked = leak.thread != null && !leak.processWide;
                 out.add(new GradedFindings.Grade(severity,
                         tracked ? TrustTier.VERDICT : TrustTier.PROMPT,
-                        leak.threadName + ": " + leak.reason,
+                        leak.threadName + ": " + leak.reason
+                                + (leak.processWide
+                                        ? " (a daemon started by a static initializer, so it belongs to the class and lives for the JVM; check that it is meant to)"
+                                        : ""),
                         tracked ? DetectorTrust.Evidence.OBSERVED : DetectorTrust.Evidence.HEURISTIC));
             }
             return List.copyOf(out);
