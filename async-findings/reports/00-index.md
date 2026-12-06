@@ -616,3 +616,7 @@ New library: JeroMQ 0.6.0. High: a refused inproc bind takes the address from it
 ## Iteration 96 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Alibaba Sentinel 1.8.10. High: a call admitted before a breaker opened closes it from half open (patched). High: a newly opened breaker can go half open at once (patched). async-test-lib names neither (#1961, #1962) and gives a `VERDICT` leak on a static daemon thread (#1963). See [96](96-sentinel.md).
+
+## Iteration 97 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Wisp 2.5.0. High: a cancel promise never completes across a shutdown (patched). High: `remove()` can lose a newly scheduled job, which then runs beside a replacement (patched). Medium: cancel during schedule throws (patched). async-test-lib detects both high ones with `fields=true;collections=true` as `VERDICT` and is quiet on the patched build; no issue filed. See [97](97-wisp.md).
