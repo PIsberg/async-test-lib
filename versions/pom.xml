@@ -144,6 +144,10 @@
         <janusgraph.version>1.2.0</janusgraph.version>
         <rdf4j.version>6.1.0</rdf4j.version>
         <rdf4j-milestone.version>6.2.0-M4</rdf4j-milestone.version>
+        <rdf4j-mapdb-kotlin.version>1.9.25</rdf4j-mapdb-kotlin.version>
+        <rdf4j-mapdb-eclipse-collections.version>10.4.0</rdf4j-mapdb-eclipse-collections.version>
+        <rdf4j-guava.version>33.6.0-jre</rdf4j-guava.version>
+        <rdf4j-milestone-guava.version>33.7.2-jre</rdf4j-milestone-guava.version>
         <artemis.version>2.57.0</artemis.version>
         <qpid-broker.version>10.1.1</qpid-broker.version>
         <qpid-jms.version>2.11.0</qpid-jms.version>
@@ -172,5 +176,18 @@
         <jakarta-transaction-api.version>2.0.1</jakarta-transaction-api.version>
         <jboss-logging.version>3.6.3.Final</jboss-logging.version>
         <cayenne.version>4.2.3</cayenne.version>
+        <paimon.version>2.1.1</paimon.version>
+        <ignite3.version>3.1.0</ignite3.version>
+        <sofa-jraft.version>1.4.1</sofa-jraft.version>
+        <hudi.version>1.2.1</hudi.version>
+        <hudi-hadoop.version>3.5.0</hudi-hadoop.version>
+        <hudi-parquet.version>1.18.2</hudi-parquet.version>
+        <!-- 1.11, as Hudi 1.2.1's default build: 1.12 refuses Hudi's archived timeline classes
+             (SecurityException from ClassSecurityValidator), which fails archiving after commit. -->
+        <hudi-avro.version>1.11.5</hudi-avro.version>
+        <hudi-kryo.version>4.0.3</hudi-kryo.version>
+        <delta-kernel.version>4.4.1</delta-kernel.version>
+        <delta-hadoop.version>3.5.0</delta-hadoop.version>
+        <rocketmq.version>5.5.1</rocketmq.version>
     </properties>
 </project>
