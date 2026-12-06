@@ -49,6 +49,20 @@ jobs:
             java-version: '21'
           - build: tupl
             java-version: '25'
+          - build: spring-statemachine
+            java-version: '21'
+          - build: orientdb
+            java-version: '21'
+          - build: axon
+            java-version: '21'
+          - build: moquette
+            java-version: '21'
+          - build: janusgraph
+            java-version: '21'
+          - build: rdf4j
+            java-version: '25'
+          - build: rdf4j-milestone
+            java-version: '25'
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)

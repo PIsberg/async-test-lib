@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sparse set under deltas. The heavier defects get isolated builds under `async-findings/regressions/`,
   run nightly by `findings-regressions.yml`: Cojen Tupl 1.9.1 on JDK 25 (#1933, #1934) and TinkerPop
   3.8.3's `TinkerTransactionGraph` (#1930..#1932), each pinned on purpose to the version its report found.
+  Seven more builds follow: Spring Statemachine (#1907), OrientDB (#1915), Axon (#1893), Moquette (#1911),
+  JanusGraph (#1926, #1927) and RDF4J 6.1.0 and 6.2.0-M4 (#1923..#1925).
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.
