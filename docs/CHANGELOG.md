@@ -22,7 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run nightly by `findings-regressions.yml`: Cojen Tupl 1.9.1 on JDK 25 (#1933, #1934) and TinkerPop
   3.8.3's `TinkerTransactionGraph` (#1930..#1932), each pinned on purpose to the version its report found.
   Seven more builds follow: Spring Statemachine (#1907), OrientDB (#1915), Axon (#1893), Moquette (#1911),
-  JanusGraph (#1926, #1927) and RDF4J 6.1.0 and 6.2.0-M4 (#1923..#1925).
+  JanusGraph (#1926, #1927) and RDF4J 6.1.0 and 6.2.0-M4 (#1923..#1925). Ten more pin brokers, ORMs and
+  batch runtimes: Artemis (#1894), Qpid Broker-J (#1929), OpenJPA (#1897), Ebean (#1903), Spring
+  Integration JDBC (#1900, #1901), Spring Modulith (#1902), Spring Batch and DataNucleus on embedded
+  PostgreSQL (#1899, #1906), JBeret (#1904) and Cayenne (#1905).
 - **Ready-made rules for `OperationHistory` (#1719).** `SequentialSpec.latestWrite` checks that a cache or
   shared loader never returns a value older than the last finished write. `SequentialSpec.loans` checks
   that a pool lends nothing twice and never more than its limit. `Partition.byKey()` checks each key alone.

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Every publication fails its first attempt on purpose, and Spring logs each failure with a stack
+     trace; the tests assert what they need, so the build log stays quiet. -->
+<configuration>
+    <root level="OFF"/>
+</configuration>
