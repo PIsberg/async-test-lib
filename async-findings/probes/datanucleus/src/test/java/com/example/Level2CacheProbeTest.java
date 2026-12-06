@@ -13,7 +13,7 @@ import se.deversity.asynctest.AsyncTest;
 /**
  * Eight threads add one to a versioned balance (retrying a refused commit), look accounts up and
  * sometimes evict one from the second level cache. Every successful commit must be in the row, and at
- * the end every find must match its row.
+ * the end every find must match its row. -Dprobe.level2=false turns the second level cache off (the control).
  */
 class Level2CacheProbeTest {
     static final int ACCOUNTS = 4;
@@ -23,7 +23,7 @@ class Level2CacheProbeTest {
 
     @BeforeAll
     static void start() throws Exception {
-        shop = new Shop("probe", true, false);
+        shop = new Shop("probe", Boolean.parseBoolean(System.getProperty("probe.level2", "true")), false);
         for (int i = 0; i < ACCOUNTS; i++) ids.add(shop.create(Account.class));
     }
 
@@ -41,7 +41,7 @@ class Level2CacheProbeTest {
             }
         }
         long other = ids.get(ThreadLocalRandom.current().nextInt(ACCOUNTS));
-        shop.factory.getCache().evict(Account.class, other);
+        if (shop.factory.getCache() != null) shop.factory.getCache().evict(Account.class, other);   // null with the cache off
         for (int i = 0; i < 3; i++) shop.find(Account.class, other);
     }
 
