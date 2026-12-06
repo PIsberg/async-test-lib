@@ -608,3 +608,7 @@ New library: RSocket-Java 1.1.5. High: after a half-open connection drop the ser
 ## Iteration 94 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: netty-socketio 2.0.14. High: a long-polling response discards the packet after its 50th (patched). High: a join concurrent with a leave of the same room is lost (patched). Medium: a waiting long-poll is not answered after close. async-test-lib names none of the defects (#1955 to #1958). See [94](94-netty-socketio.md).
+
+## Iteration 95 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: JeroMQ 0.6.0. High: a refused inproc bind takes the address from its owner (patched). High: `ZContext.close()` hangs when a socket is created during it (patched; async-test-lib catches it by timeout). The timeout report calls a thread asleep in `select()` a livelock (#1960); the bind overwrite is not detected (#1959). See [95](95-jeromq.md).
