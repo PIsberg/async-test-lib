@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`LockLeakDetector` grades a leak on a lock class from outside the JDK as a prompt, not a fact (#1986).**
+  Chronicle Map releases its entry locks when the query context closes, which no recorded `unlock()` shows, so the
+  report said "released only 0 times" at FACT and HIGH on a correct run. A JDK lock, or any lock the lock itself
+  confirms, keeps its grade. A foreign lock that really leaks is still reported, as a prompt. `LockLeakDetectorTest`
+  pins both.
+
 - **A work-in-progress drain loop no longer reports the fields it guards (#1952).**
   The caller that raises an `AtomicInteger` or `AtomicLong` counter from zero is alone in the loop until it lowers
   it to zero again (Reactor, RxJava). A lowering to zero now releases the counter and a raise from zero acquires

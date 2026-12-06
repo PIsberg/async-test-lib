@@ -757,4 +757,40 @@ public class LockLeakDetectorTest {
         assertTrue(max.find(), activity);
         assertTrue(Integer.parseInt(max.group(1)) >= 190, "the outer hold spans the inner one: " + activity);
     }
+
+    /** A lock from a library: its owner's close() releases it, which no recording sees (#1986). */
+    private static final class OwnerReleasedLock implements java.util.concurrent.locks.Lock {
+        public void lock() { }
+        public void lockInterruptibly() { }
+        public boolean tryLock() { return true; }
+        public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+        public void unlock() { }
+        public java.util.concurrent.locks.Condition newCondition() { throw new UnsupportedOperationException(); }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("an acquire of a foreign lock class with no release seen is a prompt, not a fact (#1986)")
+    void aForeignLockWithNoRecordedReleaseIsOnlyAPrompt() {
+        LockLeakDetector detector = new LockLeakDetector();
+        OwnerReleasedLock lock = new OwnerReleasedLock();
+        detector.registerLock(lock, "entry-lock");
+        detector.recordLockAcquired(lock, "entry-lock");
+
+        List<GradedFindings.Grade> grades = detector.analyze().grades();
+
+        assertFalse(grades.isEmpty(), "it is still reported");
+        assertTrue(grades.stream().allMatch(g -> g.tier() == TrustTier.PROMPT),
+                "its release may be made by closing its owner, which nothing here sees: " + grades);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("the same leak on a JDK lock stays a fact")
+    void aJdkLockWithNoRecordedReleaseStaysAFact() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        detector.registerLock(lock, "jdk-lock");
+        detector.recordLockAcquired(lock, "jdk-lock");
+
+        assertTrue(detector.analyze().grades().stream().allMatch(g -> g.tier() == TrustTier.FACT));
+    }
 }
