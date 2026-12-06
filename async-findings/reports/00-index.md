@@ -700,3 +700,7 @@ New library: logstash-logback-encoder 9.0. No library defect (drops on a full ri
 ## Iteration 117 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: zipkin-reporter 3.5.3. No defect: spans lost at `close()` or after one `flush()` are dropped by design with a warning, and a running reporter delivered 24,000 of 24,000. A version check on #1979 (the `InternalError` also occurs in agent 1.14.3 and 1.14.4) is the only issue activity. See [117](117-zipkin-reporter.md).
+
+## Iteration 118 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Handlebars.java 4.5.8. No defect: 336,000 concurrent compile-and-render calls over both template caches, with and without reload, all matched. No issue filed. See [118](118-handlebars.md).
