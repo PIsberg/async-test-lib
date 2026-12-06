@@ -167,4 +167,60 @@ class SharedByteBufferDetectorTest {
         SharedByteBufferDetector d = new SharedByteBufferDetector();
         AbstractInstanceDetectorTest.assertNotRetained(() -> ByteBuffer.allocate(4), b -> d.recordPositionalAccess(b, "get"));
     }
+
+    /** Runs {@code body} on a new thread and waits, so the threads touch the buffer one after another. */
+    private static void onThread(Runnable body) throws InterruptedException {
+        Thread t = new Thread(body);
+        t.start();
+        t.join();
+    }
+
+    @Test
+    void aBufferFilledBeforeItIsSharedAndThenOnlyUsedUnderItsMonitorIsNotFlagged() throws Exception {
+        // The filling thread holds no lock of the buffer's (#1966); every later user holds its monitor.
+        var d = new SharedByteBufferDetector();
+        var buffer = ByteBuffer.allocate(16);
+        d.recordPositionalAccess(buffer, "put");
+        d.recordPositionalAccess(buffer, "flip");
+        for (int i = 0; i < 3; i++) {
+            onThread(() -> {
+                synchronized (buffer) {
+                    d.recordPositionalAccess(buffer, "get");
+                }
+            });
+        }
+
+        assertFalse(d.analyze().hasIssues(), "the unguarded fill came before anyone else could see the buffer");
+    }
+
+    @Test
+    void aFillingThreadThatKeepsUsingTheBufferWithoutTheLockIsStillFlagged() throws Exception {
+        var d = new SharedByteBufferDetector();
+        var buffer = ByteBuffer.allocate(16);
+        d.recordPositionalAccess(buffer, "put");
+        onThread(() -> {
+            synchronized (buffer) {
+                d.recordPositionalAccess(buffer, "get");
+            }
+        });
+        // Back on the first thread, after the buffer was shared, and still holding nothing.
+        d.recordPositionalAccess(buffer, "flip");
+        onThread(() -> {
+            synchronized (buffer) {
+                d.recordPositionalAccess(buffer, "get");
+            }
+        });
+
+        assertTrue(d.analyze().hasIssues(), "the first thread went on without the lock after the hand-off");
+    }
+
+    @Test
+    void twoThreadsThatBothHoldNoLockAreStillFlaggedWhateverCameFirst() throws Exception {
+        var d = new SharedByteBufferDetector();
+        var buffer = ByteBuffer.allocate(16);
+        d.recordPositionalAccess(buffer, "put");
+        onThread(() -> d.recordPositionalAccess(buffer, "flip"));
+
+        assertTrue(d.analyze().hasIssues(), "an unguarded second thread leaves the first one's accesses unexcused");
+    }
 }
