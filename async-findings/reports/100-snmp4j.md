@@ -29,7 +29,7 @@ The agent in the probe answers every request. "Near the timer" means after 95 to
 |---|---|---|
 | no retries, 99 to 101 ms, 3.13.2 (two runs) | 13, 16 | 3 / 3, 2 / 2 |
 | 2 retries, 99 to 102 ms, 3.13.2 (three runs) | 30, 25, 33 | 8 / 18, 10 / 13, 10 / 18 |
-| both patches (three runs) | 0 | 0 / 0 |
+| both patches (two runs with 2 retries, one with none) | 0 | 0 / 0 |
 | timer patch only, 2 retries | 0 | 19 / 0 |
 | cancel patch only, 2 retries | 15 | 0 / 4 |
 | control: no retries, 20 to 30 ms | 0 | 0 / 0 |
@@ -64,7 +64,7 @@ All with `detectAll = true`; the tests assert nothing.
 | `CancelTest`: told both outcomes | 53, nothing reported | 104, nothing reported | 292; atomicity prompts (some on `PendingRequest` fields), shared collection prompt | [#1970](https://github.com/PIsberg/async-test-lib/issues/1970) |
 | `CancelTest`: calls after `cancel()` (response / timeout) | 3 / 40 | 67 / 92 | 185 / 223 | [#1971](https://github.com/PIsberg/async-test-lib/issues/1971) |
 
-The pinning reports are true: `AsyncTest` workers are virtual threads here and synchronous sends wait inside `synchronized`. The spurious wakeup report is true too: `TableUtils.getTable` waits once, outside a loop. In the `fields` run of `CancelTest` 348 requests were still pending and 281 listeners had not completed a first callback when counted; this was not examined.
+The pinning reports are true: `AsyncTest` workers are virtual threads here and synchronous sends wait inside `synchronized`. The spurious wakeup report is true too: `TableUtils.getTable` waits once, outside a loop; a correct timed wait loop shaped like `Snmp.send` stays silent (`WaitLoopTest`). In the `fields` run of `CancelTest` 348 requests were still pending and 281 listeners had not completed a first callback when counted; this was not examined.
 
 ## Running it
 
