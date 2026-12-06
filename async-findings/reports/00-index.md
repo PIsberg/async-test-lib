@@ -712,3 +712,7 @@ New library: Apache FtpServer 1.2.1. No defect: 1,400 concurrent upload and down
 ## Iteration 120 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: Chronicle Queue 2026.9. No defect: 320,000 concurrent appends read back exactly once. A roll per millisecond fails with one appender too (file system limit). Data point added to #1871. See [120](120-chronicle-queue.md).
+
+## Iteration 121 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: dnsjava 3.7.1. No defect: 99,200 concurrent queries each got the answer for their own name. Data points added to #1871 and #1963. See [121](121-dnsjava.md).
