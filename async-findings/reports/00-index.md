@@ -767,3 +767,18 @@ Two things read worth a look, neither called a defect: 40 random interrupts of S
 lmdbjava 0.9.3 ([132](132-lmdbjava.md)): one defect, partly known upstream. `Env.close()` guards the native `mdb_env_close` with a plain boolean, so 8 concurrent callers reached it twice for 2 of 90,000 Envs (JDK 21); `volatile` plus `synchronized` gave 0 of 60,000. `Env.setMapSize` with 6 active readers killed the JVM in 3 of 3 runs (LMDB-documented, absent from the Javadoc). Counters, snapshot reads, concurrent `openDbi`, cursors and a full reader table were clean.
 async-test-lib named `Env.closed` (AtomicityValidator PROMPT, mixed compound access and TOCTOU) under self-attach (7 hits) and `fields=true` (3 hits), not under the default `-javaagent`; it also reported `CursorIterable$KeyVal` fields as raced (per-thread objects, the #1871 shape).
 Filed #1991 (finding, [P4]); comment on #1871.
+
+## Iteration 133 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+- **Coherence CE 26.10** ([report](133-coherence.md), [probe](../probes/coherence)): one confirmed defect. Concurrent `invokeAll(Filter, processor)` calls lose updates on one entry (999 of 1,000 keys at 200, one at 25 to 55, on the shipped cache config, 4 of 4 runs); the 26.10 sources show `Storage.createQueryResult` reading the value before `lockEntry`, and a patched copy re-reading it after the lock passes 3 of 3. `invokeAll(keys)` and a service-thread-only pool are clean. Near cache, ContinuousQueryCache, write-behind, expiry, listener ordering, locks and `async()` ran clean. Known upstream: no. async-test-lib did not detect it under any of the three configurations (#1998 [P4]), and the default agent's `AtomicityValidator` rows on Coherence message objects are the #1871 shape (comment on #1871).
+Finding issue #1994.
+
+## Iteration 134 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache CXF 4.2.4. One low-severity defect: `HttpClientBodyPublisher.contentLength()` checks the plain field `stream` and dereferences it again while `close()` nulls it, so an async request fails with `NullPointerException`. It showed once in 4,800 async GETs under `fields=true;collections=true` (twice in two runs) and never in 76,000 agent-free calls; an isolated `-Xint` repro gives 6 to 12 NPEs in 300,000 rounds, and a `synchronized` patch gives 0. Related to CXF-9267, not the same symptom. The library did not report it; the shared `Client`, thread-safe proxy, `WebClient` and `Bus` shutdown were otherwise correct (4,800 of 4,800 right agent off and default, 200 of 200 on the Bus test). See [134](134-cxf.md).
+Filed #1995 (finding, [P4]), #1997 [P3] (detection idea); comment on #1693.
+
+## Iteration 135 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Apache Solr 10.1.0 embedded. No data defect: atomic inc, `_version_` read-modify-write, create-if-absent, delete-by-query, core reload during writes, real-time get and close all correct (about 6,000 operations per scenario family). One low-to-medium interrupt defect: `commit(waitSearcher=true)` swallows an interrupt at `DirectUpdateHandler2.commit:945` (`SolrCore.getSearcher` wait does the same) and returns with the new searcher not registered, 5 of 5 odd rounds; a patch restoring the flag fixes that site. `fields=true` reports all four interrupt catches. See [135](135-solr.md).
+Filed #1996 (finding, [P4]); comment on #1871.

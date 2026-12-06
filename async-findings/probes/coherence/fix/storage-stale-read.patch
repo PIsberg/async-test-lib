@@ -1,0 +1,31 @@
+--- C:/dev/tmp/cohx/com/tangosol/coherence/component/util/daemon/queueProcessor/service/grid/partitionedService/partitionedCache/Storage.java	2026-11-09 14:19:56.000000000 +0100
++++ src/Storage.java	2026-12-06 14:39:42.507410000 +0100
+@@ -3149,6 +3149,13 @@
+                                      ? ctxInvoke.lockEntry(this, binKey, false)
+                                      : null;
+ 
++                if (fInvoke)
++                    {
++                    // PATCH: re-read after the lock; the value read above may predate another request's commit
++                    Binary binLocked = (Binary) mapPrime.get(binKey);
++                    if (binLocked != null) { binValue = binLocked; }
++                    }
++
+                 BinaryEntry entry  = fInvoke
+                                      ? status.getBinaryEntry().setBinaryValue(binValue)
+                                      : instantiateBinaryEntry(binKey, binValue, true);
+@@ -3256,6 +3263,14 @@
+                                              ? ctxInvoke.lockEntry(this, binKey, false)
+                                              : null;
+ 
++                        if (fInvoke)
++                            {
++ // PATCH: the value read before the lock may be stale once the lock was acquired
++                            Binary binLocked = (Binary) mapPrime.get(binKey);
++                            if (binLocked == null) { continue; }
++                            binValue = binLocked;
++                            }
++
+                         BinaryEntry entry = fInvoke
+                                             ? status.getBinaryEntry().setBinaryValue(binValue)
+                                             : instantiateBinaryEntry(binKey, binValue, true);
