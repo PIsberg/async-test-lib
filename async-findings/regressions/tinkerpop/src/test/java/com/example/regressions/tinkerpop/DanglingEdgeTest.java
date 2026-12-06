@@ -75,12 +75,16 @@ class DanglingEdgeTest {
                     }
                 }
                 try {
-                    for (Iterator<Edge> it = g.edges(); it.hasNext(); ) {
+                    int edges = 0;
+                    for (Iterator<Edge> it = g.edges(); it.hasNext(); edges++) {
                         Edge e = it.next();
                         if (e.outVertex() == null || e.inVertex() == null) {
                             throw new AssertionError("a committed edge has no " + (e.outVertex() == null ? "out" : "in")
                                     + " vertex in round " + body / 2);
                         }
+                    }
+                    if (removed == UNRELATED && edges != 1) {
+                        throw new AssertionError("the twin's edge a to b was not committed in round " + body / 2);
                     }
                 } finally {
                     g.tx().rollback();

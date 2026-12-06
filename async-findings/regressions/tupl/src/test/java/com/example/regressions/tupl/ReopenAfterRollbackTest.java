@@ -38,7 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Each round has its own database and two workers: one changes the same 8 records in
  * transactions, every second one rolled back; the other checkpoints once and stops it. Then the
  * database is closed and opened again, with 10 seconds for {@code open} to return. The report saw
- * 11 hangs in 69 rounds. The twin commits every transaction and must reopen every time.
+ * 11 hangs in 69 rounds; the runner stops at the first failing round, so the 200-round cap costs
+ * time only when the defect does not show. The twin commits every transaction and must reopen every time.
  */
 class ReopenAfterRollbackTest {
 
@@ -83,11 +84,7 @@ class ReopenAfterRollbackTest {
     private void run(boolean rollBack, int rounds) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> byRound = new ConcurrentHashMap<>();
-        AtomicBoolean hung = new AtomicBoolean();
         AsyncTestRunner.run(config(2, rounds).build(), () -> {
-            if (hung.get()) {
-                return; // one hang settles it; every further one would cost another 10 seconds
-            }
             int body = bodies.getAndIncrement();
             Round round = byRound.computeIfAbsent(body / 2, this::newRound);
             AsyncTestContext.rendezvous(); // both workers have the round's database
@@ -118,14 +115,14 @@ class ReopenAfterRollbackTest {
             AsyncTestContext.rendezvous(); // the writer has stopped between two transactions
             if (body % 2 == 0) {
                 round.db().close();
-                reopen(round, body / 2, hung);
+                reopen(round, body / 2);
                 deleteRound(dir.resolve("r" + body / 2));
             }
         });
     }
 
     /** Opens the closed database on a thread of its own, since a hung open never returns. */
-    private static void reopen(Round round, int n, AtomicBoolean hung) throws Exception {
+    private static void reopen(Round round, int n) throws Exception {
         CompletableFuture<String> content = new CompletableFuture<>();
         Thread opener = new Thread(() -> {
             try {
@@ -149,7 +146,6 @@ class ReopenAfterRollbackTest {
         try {
             wrong = content.get(OPEN_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            hung.set(true);
             throw new AssertionError("Database.open had not returned after " + OPEN_SECONDS + " s in round " + n);
         }
         if (!wrong.isEmpty()) {
@@ -168,7 +164,7 @@ class ReopenAfterRollbackTest {
 
     @Test
     void aCheckpointDuringARollbackLeavesADatabaseThatNeverOpens() {
-        Throwable thrown = assertThrows(Throwable.class, () -> run(true, 60));
+        Throwable thrown = assertThrows(Throwable.class, () -> run(true, 200));
         assertTrue(causeChain(thrown).contains("Database.open had not returned"), causeChain(thrown));
     }
 

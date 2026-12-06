@@ -110,7 +110,8 @@ class SavedGraphTest {
     @Test
     void closingAGraphWithADanglingEdgeEmptiesItsSavedFile() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
-        assertTrue(causeChain(thrown).contains("the saved graph lost its vertices"), causeChain(thrown));
+        String chain = causeChain(thrown);
+        assertTrue(chain.contains("the saved graph lost its vertices: close() threw") && chain.contains("holds 0 bytes"), chain);
     }
 
     @Test

@@ -6,8 +6,8 @@ name: Findings Regressions
 # describes, and runs a twin that stays green, so a change to the library that stops catching a
 # real defect shows up here.
 #
-# Not in corpus-eval because these builds pin a JDK (Tupl 1.9.1 is built for 25; corpus-eval also
-# runs on 21) or bring a dependency set that would clash with corpus-eval's pins. The library
+# Not in corpus-eval because these builds need a newer JDK (Tupl 1.9.1 is Java 22 bytecode, and
+# corpus-eval also runs on 21; its leg uses 25, the JDK its report ran) or bring a dependency set that would clash with corpus-eval's pins. The library
 # versions are pinned on purpose in versions/pom.xml, where no build Dependabot watches uses them:
 # a fixed upstream release turns a test red, which is the signal to check the report and move the
 # pin, and that should be a deliberate edit rather than a bot's PR.
@@ -72,14 +72,9 @@ jobs:
 
       - name: Set up Java
         id: setup-java
-        # JDKs 26 and 27 are on no runner image yet, so these legs resolve and download them from
-        # api.adoptium.net on every run, while 21 and 25 come from the image cache. The action
-        # has no retry of its own, so one DNS blip fails the job before a line of code runs:
-        # "Error: Java setup process failed due to: getaddrinfo EAI_AGAIN api.adoptium.net",
-        # seen on 2026-08-25 in a leg that had passed on the previous commit and in 21 of the
-        # 22 preceding JDK 26 job runs. continue-on-error hands that case to the retry below.
-        # A genuine outage or a wrong version still fails the job, because the retry does not
-        # carry continue-on-error.
+        # setup-java has no retry of its own, so one DNS blip on api.adoptium.net fails the job
+        # before a line of code runs (seen in corpus.yml, 2026-08-25). continue-on-error hands that
+        # case to the retry below; a genuine outage or a wrong version still fails the job.
         continue-on-error: true
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -93,10 +88,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
-      # never saved again after a hit, so the corpus libraries came from Central on every run
-      # (#890). The library itself is never cached: each run installs it from source, and a cached
-      # build of the same version must not stand in for it.
+      # A cache of this workflow's own, as in corpus.yml (#890). The library itself is never cached:
+      # each run installs it from source, and a cached build of the same version must not stand in
+      # for it.
       - name: Cache this job's Maven dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

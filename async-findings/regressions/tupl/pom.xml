@@ -16,7 +16,7 @@
     <packaging>jar</packaging>
 
     <name>async-findings regression: Cojen Tupl</name>
-    <description>Pins the Cojen Tupl 1.9.1 defects of async-findings report 89 (#1933, #1934, #1935). Needs JDK 25: Tupl 1.9.1 is built for it.</description>
+    <description>Pins two Cojen Tupl 1.9.1 defects of async-findings report 89 (#1933, #1934). Tupl 1.9.1 is Java 22 bytecode; this build targets 25, the JDK the report ran.</description>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>

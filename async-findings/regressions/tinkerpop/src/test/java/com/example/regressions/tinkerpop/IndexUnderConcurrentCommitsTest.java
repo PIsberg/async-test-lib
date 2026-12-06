@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Eight workers each change the indexed colour of their own vertex 100 times a round, in
  * committed transactions. After the round a lookup by colour must agree with a scan, and no commit
  * may throw anything but the documented {@code TransactionException}. The report saw 3 to 5 wrong
- * rounds in 300; this runs 600. The twin is the same with every commit under one lock.
+ * rounds in 300; this allows 3,000, and the runner stops at the first failing round. The twin is the same with every commit under one lock.
  */
 class IndexUnderConcurrentCommitsTest {
 
@@ -97,9 +97,10 @@ class IndexUnderConcurrentCommitsTest {
 
     @Test
     void concurrentCommitsOfDifferentVerticesBreakTheIndex() {
-        Throwable thrown = assertThrows(Throwable.class, () -> run(false, 600));
+        Throwable thrown = assertThrows(Throwable.class, () -> run(false, 3000));
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("differs from a scan") || chain.contains("NullPointerException"), chain);
+        assertTrue(chain.contains("differs from a scan")
+                || chain.contains("a commit of vertex") && chain.contains("NullPointerException"), chain);
     }
 
     @Test

@@ -24,7 +24,7 @@ test red, which is the signal to check the report and move the pin.
 
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|
-| `regressions/tupl/` | 25 | #1933, #1934 | a rolled back delete over a 57-byte value leaves a 35,315-byte record holding 121 bytes (twin: 58 bytes); a checkpoint during rollbacks leaves a database `open` never returns from (twin: no rollbacks) |
+| `regressions/tupl/` | 25 (Tupl needs 22+) | #1933, #1934 | a rolled back delete over a 57-byte value leaves a 35,315-byte record holding 121 bytes (twin: 58 bytes); a checkpoint during rollbacks leaves a database `open` never returns from (twin: no rollbacks) |
 | `regressions/tinkerpop/` | 21 | #1930, #1931, #1932 | an edge to a vertex another transaction removed commits without it (twin: an unrelated vertex removed); closing that graph empties its saved GraphSON file (twin: nothing removed); concurrent commits of different vertices break the index (twin: commits under one lock) |
 
 Run one with a JDK of the table's version: `mvn -f async-findings/regressions/tupl/pom.xml test`,

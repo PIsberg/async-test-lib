@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * length of the large value's descriptor. {@code Node.updateLeafValue} ORs the fragmented bit
  * into a one-byte header, where it is part of the length.
  *
- * <p>No race is needed, so every worker hits it in every round; the run under the runner is what
- * a user's {@code @AsyncTest} would see. The twin is the same rollback with a 58-byte value, one
+ * <p>No race is needed, so every worker of the first round hits it, and the runner stops there;
+ * the run under the runner is what a user's {@code @AsyncTest} would see. The twin is the same rollback with a 58-byte value, one
  * byte longer than the descriptor, which takes the path that allocates a new entry.
  */
 class RolledBackLargeValueTest {
@@ -44,13 +44,11 @@ class RolledBackLargeValueTest {
     @TempDir
     static Path dir;
     static Database db;
-    static Index index;
 
     @BeforeAll
     static void open() throws IOException {
         db = Database.open(new DatabaseConfig().baseFile(dir.resolve("db").toFile())
                 .durabilityMode(DurabilityMode.NO_FLUSH));
-        index = db.openIndex("records");
     }
 
     @AfterAll
@@ -66,8 +64,13 @@ class RolledBackLargeValueTest {
         return value;
     }
 
-    /** One record of its own per body: store it, overwrite and delete it in a transaction, roll back. */
+    /**
+     * One record of its own per body: store it, overwrite and delete it in a transaction, roll back.
+     * Each short length has an index of its own, so the twin never shares a node with a record the
+     * defect damaged (the report saw a later test fail on one shared index with LargeKeyException).
+     */
     private static void rollBack(int shortLength) throws IOException {
+        Index index = db.openIndex("records-" + shortLength);
         byte[] key = ("record-" + KEYS.incrementAndGet()).getBytes();
         byte[] large = large();
         index.store(null, key, large);
