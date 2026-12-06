@@ -21,6 +21,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -68,6 +69,9 @@ class SpringSecurityLibraryDefectTest {
             AsyncTestContext.rendezvous(); // every login of the round has been decided
             int live = registry.getAllSessions(user, false).size();
             assertTrue(live <= 1, user.getUsername() + " holds " + live + " sessions with maximumSessions = 1");
+            if (serialized) {
+                assertEquals(1, live, "one at a time, the first login of the round must be let in");
+            }
         });
     }
 

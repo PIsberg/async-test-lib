@@ -18,6 +18,8 @@ import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntPredicate;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -37,6 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code HollowPrimaryKeyIndex} following the same deltas, which keeps every id.
  */
 class HollowLibraryDefectTest {
+
+    /** Hollow logs every cycle at INFO; kept here so the level is not lost to garbage collection. */
+    private static final Logger HOLLOW_LOG = Logger.getLogger("com.netflix.hollow");
+
+    static {
+        HOLLOW_LOG.setLevel(Level.WARNING);
+    }
 
     private static final int IDS = 500;
     private static final int THREADS = 6;
@@ -61,9 +70,10 @@ class HollowLibraryDefectTest {
         final Random random = new Random(3);
         int cycle;
 
-        Feed() throws IOException {
-            dir = Files.createTempDirectory("corpus-hollow");
-            producer = HollowProducer.withPublisher(new HollowFilesystemPublisher(dir)).build();
+        Feed(Path dir) {
+            this.dir = dir;
+            producer = HollowProducer.withPublisher(new HollowFilesystemPublisher(dir))
+                    .withBlobStagingDir(dir.resolve("staging").toFile()).build();
             producer.initializeDataModel(Movie.class);
             consumer = HollowConsumer.withBlobRetriever(new HollowFilesystemBlobRetriever(dir)).build();
             advance();
@@ -84,11 +94,20 @@ class HollowLibraryDefectTest {
             }));
         }
 
-        void delete() throws IOException {
+        /** Deletes the blobs; a failure to delete is added to the test's own failure, never hides it. */
+        static void delete(Path dir, Throwable failure) throws Throwable {
             try (Stream<Path> files = Files.walk(dir)) {
                 for (Path p : files.sorted(Comparator.reverseOrder()).toList()) {
                     Files.deleteIfExists(p);
                 }
+            } catch (IOException e) {
+                if (failure == null) {
+                    throw e;
+                }
+                failure.addSuppressed(e);
+            }
+            if (failure != null) {
+                throw failure;
             }
         }
     }
@@ -105,6 +124,10 @@ class HollowLibraryDefectTest {
                 contains.test(ThreadLocalRandom.current().nextInt(IDS));
             }
         });
+        return held(contains);
+    }
+
+    private static int held(IntPredicate contains) {
         int held = 0;
         for (int id = 0; id < IDS; id++) {
             if (contains.test(id)) {
@@ -116,26 +139,33 @@ class HollowLibraryDefectTest {
 
     @Test
     void sparseSetLosesIdsThatWereNeverRemoved() throws Throwable {
-        Feed feed = new Feed();
+        Path dir = Files.createTempDirectory("corpus-hollow");
+        Throwable failure = null;
         try {
+            Feed feed = new Feed(dir);
             HollowSparseIntegerSet set = new HollowSparseIntegerSet(feed.consumer.getStateEngine(), "Movie", "id");
             set.listenForDeltaUpdates();
+            assertEquals(IDS, held(set::get), "before any delta the set holds every id");
             int held = heldAfterDeltas(feed, set::get);
             assertTrue(held < IDS, "the sparse set still holds all " + IDS + " ids after the deltas");
-        } finally {
-            feed.delete();
+        } catch (Throwable t) {
+            failure = t;
         }
+        Feed.delete(dir, failure);
     }
 
     @Test
     void primaryKeyIndexKeepsEveryId() throws Throwable {
-        Feed feed = new Feed();
+        Path dir = Files.createTempDirectory("corpus-hollow");
+        Throwable failure = null;
         try {
+            Feed feed = new Feed(dir);
             HollowPrimaryKeyIndex index = new HollowPrimaryKeyIndex(feed.consumer.getStateEngine(), "Movie", "id");
             index.listenForDeltaUpdates();
             assertEquals(IDS, heldAfterDeltas(feed, id -> index.getMatchingOrdinal(id) >= 0));
-        } finally {
-            feed.delete();
+        } catch (Throwable t) {
+            failure = t;
         }
+        Feed.delete(dir, failure);
     }
 }
