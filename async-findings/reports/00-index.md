@@ -648,3 +648,7 @@ New library: Aeron 1.54.3. No defect: 3.2 million messages from 16 senders throu
 ## Iteration 104 (2026-12-06, plain Java only; async-test-lib not run)
 
 New library: Apache Pekko 2.0.0. `CircuitBreaker` half-open admitted exactly one call in 1,550 rounds and `Scheduler.cancel()` never ran a task it reported cancelled (only 9 cancels won the race). No defect, no issue. Actors, ask and streams were not probed. See [104](104-pekko.md).
+
+## Iteration 105 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: ClassGraph 6.0.3 (needs JDK 25). No defect: 2,320 concurrent scans all saw the same 135 classes. async-test-lib side: `fields=true` made a 200-scan test at least 30 times slower and failed it on its timeout (#1973). See [105](105-classgraph.md).
