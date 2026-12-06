@@ -612,3 +612,7 @@ New library: netty-socketio 2.0.14. High: a long-polling response discards the p
 ## Iteration 95 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
 
 New library: JeroMQ 0.6.0. High: a refused inproc bind takes the address from its owner (patched). High: `ZContext.close()` hangs when a socket is created during it (patched; async-test-lib catches it by timeout). The timeout report calls a thread asleep in `select()` a livelock (#1960); the bind overwrite is not detected (#1959). See [95](95-jeromq.md).
+
+## Iteration 96 (2026-12-06, async-test-lib and async-test-agent 1.15.0 from Maven Central)
+
+New library: Alibaba Sentinel 1.8.10. High: a call admitted before a breaker opened closes it from half open (patched). High: a newly opened breaker can go half open at once (patched). async-test-lib names neither (#1961, #1962) and gives a `VERDICT` leak on a static daemon thread (#1963). See [96](96-sentinel.md).
