@@ -1,0 +1,126 @@
+Project: JCS (Apache Commons JCS)
+Issue type: Bug
+Affects version: 3.2.1
+Summary: CacheAccess.putSafe lets two concurrent callers both succeed for the same key
+
+---- Description (Jira wiki markup) ----
+
+{{CacheAccess.putSafe(key, value)}} is documented to fail with {{ObjectExistsException}} when an object already exists for the key. When several threads call it for the same new key at the same moment, more than one of them succeeds, and each later call silently overwrites the value an earlier "successful" caller put. A caller that relies on {{putSafe}} to claim a key (a cheap "first one wins") cannot tell that it lost.
+
+h3. Cause
+
+{{CacheAccess.putSafe}} (3.2.1) checks {{getCacheControl().get(key) != null}} and then calls {{put(key, value)}}, with nothing making the two steps one. Two callers can both see the key absent and both put.
+
+h3. Reproducer
+
+Each round, 6 threads call {{putSafe}} on the same new key; 300 rounds. With no removes and no eviction, at most one call per key may succeed.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.commons.jcs3.JCS;
+import org.apache.commons.jcs3.access.CacheAccess;
+import org.apache.commons.jcs3.access.exception.ObjectExistsException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Invariant from CacheAccess.putSafe's contract: it fails when an object already exists for the key,
+ * so with no removes and no eviction at most one putSafe per key succeeds, and the cached value
+ * is the one that call put.
+ */
+class JcsPutSafeProbeTest {
+    private CacheAccess<Integer, String> cache;
+    private final Map<Integer, AtomicInteger> winners = new ConcurrentHashMap<>();
+    private final Map<Integer, String> winningValue = new ConcurrentHashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        Properties p = new Properties();
+        p.setProperty("jcs.default", "");
+        p.setProperty("jcs.default.cacheattributes", "org.apache.commons.jcs3.engine.CompositeCacheAttributes");
+        p.setProperty("jcs.default.cacheattributes.MaxObjects", "10000");
+        p.setProperty("jcs.default.cacheattributes.MemoryCacheName", "org.apache.commons.jcs3.engine.memory.lru.LRUMemoryCache");
+        p.setProperty("jcs.default.elementattributes.IsEternal", "true");
+        JCS.setConfigProperties(p);
+        cache = JCS.getInstance("probe" + System.nanoTime());
+    }
+
+    @AfterEach
+    void tearDown() {
+        Map<Integer, Integer> doubles = new java.util.TreeMap<>();
+        winners.forEach((k, n) -> { if (n.get() > 1) doubles.put(k, n.get()); });
+        JCS.shutdown();
+        System.out.println("RESULT keys=" + winners.size() + " keysWithSeveralWinners=" + doubles.size());
+        assertEquals(Map.of(), doubles, "keys whose putSafe succeeded more than once (key=successes)");
+    }
+
+    private final AtomicInteger bodies = new AtomicInteger();
+
+    @AsyncTest(threads = 6, invocations = 300, detectAll = true)
+    void putSafeHasOneWinnerPerKey() {
+        // the six threads of one round all race putSafe on the same new key
+        int k = bodies.getAndIncrement() / 6;
+        String v = Thread.currentThread().getName() + "#" + System.nanoTime();
+        try {
+            cache.putSafe(k, v);
+            winners.computeIfAbsent(k, x -> new AtomicInteger()).incrementAndGet();
+            winningValue.put(k, v);
+        } catch (ObjectExistsException expected) {
+            // lost the race or the key was already there
+        }
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||commons-jcs3-core||keys with more than one successful putSafe, of 300||
+|3.2.1|54, 82 (fails)|
+|3.2.1 with the candidate|0, 0 (passes)|
+
+h3. Candidate fix
+
+Make the check and the put one step, under a lock per region (the region's {{CompositeCache}}, shared by every {{CacheAccess}} of the region):
+
+{noformat}
+--- a/org/apache/commons/jcs3/access/CacheAccess.java
++++ b/org/apache/commons/jcs3/access/CacheAccess.java
+@@ -209,12 +209,16 @@
+     @Override
+     public void putSafe( final K key, final V value )
+     {
+-        if ( this.getCacheControl().get( key ) != null )
++        // check and put under one lock per region, so two callers cannot both find the key absent
++        synchronized ( this.getCacheControl() )
+         {
+-            throw new ObjectExistsException( "putSafe failed.  Object exists in the cache for key [" + key
+-                + "].  Remove first or use a non-safe put to override the value." );
++            if ( this.getCacheControl().get( key ) != null )
++            {
++                throw new ObjectExistsException( "putSafe failed.  Object exists in the cache for key [" + key
++                    + "].  Remove first or use a non-safe put to override the value." );
++            }
++            put( key, value );
+         }
+-        put( key, value );
+     }
+ 
+     /**
+{noformat}
+
+Not checked: your test suite; the cost of the region-wide lock under heavy {{putSafe}} use. It orders {{putSafe}} against {{putSafe}} only; a plain {{put}} may still overwrite, as its contract allows. An atomic putIfAbsent down through {{CompositeCache}} and the memory caches would avoid the lock, but is a bigger change I did not try.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

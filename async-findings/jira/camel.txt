@@ -1,0 +1,173 @@
+Project: CAMEL
+Issue type: Bug
+Affects version: 4.24.0
+Summary: FilterProcessor.filtered and ChoiceProcessor.notFiltered are plain long counters incremented by every routing thread, so the statistics lose counts
+
+---- Description (Jira wiki markup) ----
+
+The "filtered" statistic of a {{filter}} ({{FilterProcessor.getFilteredCount()}}) and the "otherwise" count of a {{choice}} ({{ChoiceProcessor.getNotFilteredCount()}}) are plain {{long}} fields that every thread routing a message increments with {{++}}. Under concurrent routing, increments are lost and the statistics read low. Routing itself is unaffected. Also on main as of 2026-12-03.
+
+h3. Cause
+
+{{FilterProcessor}}: {{private transient long filtered;}} with {{filtered++}} in {{matches}}. {{ChoiceProcessor}}: {{private transient long notFiltered;}} with {{notFiltered++}}. No lock or atomic.
+
+h3. Reproducer
+
+Every message sent to {{direct:f}} matches its filter, and every message sent to {{direct:c}} takes the {{otherwise}} branch of its choice. 8 threads route 200 messages each per round, 100 rounds (160,000 messages per route). Both counters must equal the number sent.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.camel.CamelContext;
+import org.apache.camel.ProducerTemplate;
+import org.apache.camel.builder.RouteBuilder;
+import org.apache.camel.impl.DefaultCamelContext;
+import org.apache.camel.processor.ChoiceProcessor;
+import org.apache.camel.processor.FilterProcessor;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Every message sent to direct:f matches its filter, and every message sent to direct:c takes the otherwise branch of
+ * its choice. 8 threads route 200 messages each per round, 100 rounds. The filter's filtered count and the choice's
+ * not-filtered count must equal the number of messages sent.
+ */
+class CamelCounterProbeTest {
+    static CamelContext ctx;
+    static ProducerTemplate template;
+    static final AtomicLong sent = new AtomicLong();
+
+    @BeforeAll
+    static void start() throws Exception {
+        ctx = new DefaultCamelContext();
+        ctx.addRoutes(new RouteBuilder() {
+            @Override
+            public void configure() {
+                from("direct:f").filter(constant(true)).id("f").setBody(constant("in")).end();
+                from("direct:c").choice().id("c").when(constant(false)).setBody(constant("no"))
+                        .otherwise().setBody(constant("o")).end();
+            }
+        });
+        ctx.start();
+        template = ctx.createProducerTemplate();
+    }
+
+    @AsyncTest(threads = 8, invocations = 100, timeoutMs = 300_000)
+    void route() {
+        for (int i = 0; i < 200; i++) {
+            template.sendBody("direct:f", i);
+            template.sendBody("direct:c", i);
+            sent.incrementAndGet();
+        }
+    }
+
+    @AfterAll
+    static void countersMatch() {
+        long filtered = ctx.getProcessor("f", FilterProcessor.class).getFilteredCount();
+        long otherwise = ctx.getProcessor("c", ChoiceProcessor.class).getNotFilteredCount();
+        System.out.println("RESULT sent=" + sent + " filtered=" + filtered + " notFiltered=" + otherwise);
+        ctx.stop();
+        assertEquals(sent.get(), filtered, "FilterProcessor.getFilteredCount()");
+        assertEquals(sent.get(), otherwise, "ChoiceProcessor.getNotFilteredCount()");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||camel-core-processor||filtered / notFiltered, of 160,000||
+|4.24.0|159,655 / 159,510 and 159,680 / 159,544 (fails)|
+|4.24.0 with the candidate|160,000 / 160,000 both runs (passes)|
+
+h3. Candidate fix
+
+Use a {{LongAdder}} for both counters (+8/-8 lines in two files):
+
+{noformat}
+--- a/org/apache/camel/processor/FilterProcessor.java
++++ b/org/apache/camel/processor/FilterProcessor.java
+@@ -42,7 +42,7 @@
+     private String routeId;
+     private String stepId;
+     private final Predicate predicate;
+-    private transient long filtered;
++    private final java.util.concurrent.atomic.LongAdder filtered = new java.util.concurrent.atomic.LongAdder();
+     private String statusPropertyName;
+ 
+     public FilterProcessor(CamelContext context, Predicate predicate, Processor processor) {
+@@ -92,7 +92,7 @@
+         LOG.debug("Filter matches: {} for exchange: {}", matches, exchange);
+ 
+         if (matches) {
+-            filtered++;
++            filtered.increment();
+         }
+ 
+         return matches;
+@@ -146,14 +146,14 @@
+      * Gets the number of Exchanges that matched the filter predicate and therefore as filtered.
+      */
+     public long getFilteredCount() {
+-        return filtered;
++        return filtered.sum();
+     }
+ 
+     /**
+      * Reset counters.
+      */
+     public void reset() {
+-        filtered = 0;
++        filtered.reset();
+     }
+ 
+     @Override--- a/org/apache/camel/processor/ChoiceProcessor.java
++++ b/org/apache/camel/processor/ChoiceProcessor.java
+@@ -53,7 +53,7 @@
+     private final FilterProcessor[] filters;
+     private final int len;
+     private final AsyncProcessor otherwise;
+-    private transient long notFiltered;
++    private final java.util.concurrent.atomic.LongAdder notFiltered = new java.util.concurrent.atomic.LongAdder();
+ 
+     public ChoiceProcessor(List<FilterProcessor> filters, Processor otherwise) {
+         this.filters = filters.toArray(new FilterProcessor[0]);
+@@ -96,7 +96,7 @@
+ 
+         if (otherwise != null) {
+             // no filter matched then use otherwise
+-            notFiltered++;
++            notFiltered.increment();
+             return otherwise.process(exchange, callback);
+         } else {
+             // when no filter matches and there is no otherwise, then just continue
+@@ -127,7 +127,7 @@
+      * Gets the number of Exchanges that did not match any predicate and are routed using otherwise
+      */
+     public long getNotFilteredCount() {
+-        return notFiltered;
++        return notFiltered.sum();
+     }
+ 
+     /**
+@@ -137,7 +137,7 @@
+         for (int i = 0; i < len; i++) {
+             filters[i].reset();
+         }
+-        notFiltered = 0;
++        notFiltered.reset();
+     }
+ 
+     @Override
+{noformat}
+
+Not checked: your test suite; other processors' statistics counters (I only looked at these two); whether {{transient}} matters for any serialization of processors.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

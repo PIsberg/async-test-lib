@@ -1,0 +1,18 @@
+--- a/org/apache/commons/configuration2/AbstractConfiguration.java
++++ b/org/apache/commons/configuration2/AbstractConfiguration.java
+@@ -960,6 +960,16 @@
+ 
+     @Override
+     public List<Object> getList(final String key, final List<?> defaultValue) {
++        // copy the stored list under the same read lock that found it, or a concurrent add changes it mid-copy
++        beginRead(false);
++        try {
++            return getListUnderRead(key, defaultValue);
++        } finally {
++            endRead();
++        }
++    }
++
++    private List<Object> getListUnderRead(final String key, final List<?> defaultValue) {
+         final Object value = getProperty(key);
+         final List<Object> list;
