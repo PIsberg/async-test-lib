@@ -1,0 +1,10 @@
+--- a/src/main/java/com/coreoz/wisp/Scheduler.java
++++ b/src/main/java/com/coreoz/wisp/Scheduler.java
+@@ -172,7 +172,7 @@
+ 	 * @throws IllegalArgumentException if the same {@code nullableName} is
+ 	 * scheduled twice whereas the corresponding job status is not {@link JobStatus#DONE}
+ 	 */
+-	public Job schedule(String nullableName, Runnable runnable, Schedule when) {
++	public synchronized Job schedule(String nullableName, Runnable runnable, Schedule when) {
+ 		Objects.requireNonNull(runnable, "Runnable must not be null");
+ 		Objects.requireNonNull(when, "Schedule must not be null");
