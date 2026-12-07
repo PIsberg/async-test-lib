@@ -79,6 +79,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `NonAtomicConcurrentMapUpdateDetector` finding says where the map was first used (#1993).**
+  The text named the map as `ConcurrentHashMap@2` and nothing else, so a reader could not tell which of a library's
+  maps it was. It now ends the map's label with `(first used at Class.method(File.java:42))`, the first frame outside
+  the framework when the (map, key) pair was first seen. That is the first use, not the creation site, and it is
+  captured once per pair, off the hot path. `SharedCollectionDetector`, which the issue also names, is not changed.
+
+- **`LivelockDetector` no longer calls a thread waiting in a native select a livelock candidate (#1960).**
+  A worker in `Selector.select()` or a socket read is `RUNNABLE` to Java but uses no CPU. A timed-out worker that was
+  `RUNNABLE` is now a candidate only when its CPU time rose by 2 ms or more over the 50 ms sampling window; one that
+  stood still is reported as no progress. When CPU time cannot be read (a virtual thread) the old rule applies.
+  `LivelockDetectorTest` pins the select case and a spinning twin.
+
+- **`LockLeakDetector` grades a leak on a lock class from outside the JDK as a prompt, not a fact (#1986).**
+  Chronicle Map releases its entry locks when the query context closes, which no recorded `unlock()` shows, so the
+  report said "released only 0 times" at FACT and HIGH on a correct run. A JDK lock, or any lock the lock itself
+  confirms, keeps its grade. A foreign lock that really leaks is still reported, as a prompt. `LockLeakDetectorTest`
+  pins both.
+
+- **A work-in-progress drain loop no longer reports the fields it guards (#1952).**
+  The caller that raises an `AtomicInteger` or `AtomicLong` counter from zero is alone in the loop until it lowers
+  it to zero again (Reactor, RxJava). A lowering to zero now releases the counter and a raise from zero acquires
+  it, so the owners form one chain and `AtomicityValidator` stops reporting the fields they touch. A thread that
+  skips the counter is still reported. Only the zero crossing orders: a bump from a non-zero value acquires nothing
+  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain.
+
+- **`ThreadLeakDetector` grades a daemon thread a static initializer started as a prompt, not a verdict (#1963).**
+  A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
+  (Sentinel, JeroMQ, Dubbo); it read as "the code is wrong" because the test happened to load the class first.
+  The finding stays, as a prompt that says why. A non-daemon thread, and a daemon a test body starts, remain
+  verdicts. Only the `<clinit>` shape is covered: a lazily built singleton that starts a daemon outside a static
+  initializer (Californium, okio, dnsjava) still reads as a verdict. `ThreadLeakDetectorTest` pins both twins.
+
+- **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
+  kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
+  Map loop. It now keeps at most 4,000,000 and counts the rest; the report says how many accesses were not
+  recorded, as it does for array elements past the tracked bound. `AtomicityValidatorRecordCapTest` pins the bound.
+
+- **`fields=true` no longer throws `InternalError` into the application for a `VarHandle` on an inherited field (#1979).**
+  `VarHandle.describeConstable()` throws an `Error` for such a handle on JDK 21 and 25 (Disruptor's
+  `Sequence`), and `ReferenceSlots.describe` caught only `RuntimeException`, so the first `compareAndSet`
+  killed the calling thread. The handle is now unresolved, as its comment says. `ReferenceSlotsInheritedFieldTest`
+  failed with the `InternalError` on JDK 21 before the change.
+
+- **`collections=true` no longer breaks a constructor whose last stack map frame has no locals (#1984).**
+  `ConstructionWeaver` inserted `ALOAD 0` before each constructor `RETURN`, which reads a TOP local when a
+  chop or full frame has dropped `this` (Armeria 1.43.1 builds such constructors) and failed with a
+  `VerifyError`. The visitor now follows the frames and skips the hook where local 0 is not `this`.
+  `ConstructionWeaverTest` builds the shape by hand: it failed with the `VerifyError` before the change.
+
+- **The default agent no longer reports a setter on a per-thread object as shared (#1871).** The getter and
+  setter advice recorded no receiver, so every instance of a class landed under one identity-0 key and a
+  bean each thread built for itself read as written by every thread. The advice now hands over the
+  receiver, keying each access per object. `AgentFeedsDetectorEndToEndTest` pins four threads using one
+  bean each (reported before, silent now) beside the shared-bean control. The advice `enter` methods take
+  the receiver as a second parameter.
+
 - **Setters called from a static initializer are no longer reported as races with `fields=true`
   (#1616).** Lucene's `StringField` sets up two `FieldType` objects in its static initializer by
   calling `setOmitNorms` and `freeze`. The JVM makes every other thread wait until that

@@ -283,16 +283,25 @@ public class LockLeakDetector {
                 ? confirmedHold(reentrant, state.holder, platformThreads.get(), state.threads)
                 : null;
 
+        boolean foreign = confirmed == null && lock != null && !lock.getClass().getName().startsWith("java.");
         if (leaked) {
-            report.lockLeaks.add(withConfirmation(report, String.format(
+            String leak = withConfirmation(report, String.format(
                     "%s: acquired %d times but released only %d times (%d potential leaks)",
-                    state.name, acquires, releases, acquires - releases), confirmed));
+                    state.name, acquires, releases, acquires - releases), confirmed);
+            report.lockLeaks.add(leak);
+            if (foreign) {
+                report.foreign.add(leak);
+            }
         }
         if (state.currentlyHeld) {
             Long lastAcquire = state.lastAcquireTime;
             long holdTimeMs = lastAcquire != null ? System.currentTimeMillis() - lastAcquire : 0;
-            report.heldLocks.add(withConfirmation(report, String.format(
-                    "%s: lock is currently held (last acquired %dms ago)", state.name, holdTimeMs), confirmed));
+            String held = withConfirmation(report, String.format(
+                    "%s: lock is currently held (last acquired %dms ago)", state.name, holdTimeMs), confirmed);
+            report.heldLocks.add(held);
+            if (foreign) {
+                report.foreign.add(held);
+            }
         }
         if (!leaked && !state.currentlyHeld && lock instanceof ReentrantLock reentrant) {
             reportHelperHold(reentrant, state, platformThreads, report);
@@ -419,6 +428,11 @@ public class LockLeakDetector {
         final List<String> threadActivity = new ArrayList<>();
         /** The leak and held-lock findings the lock itself confirmed; see {@link #grades()}. */
         final Set<String> observed = new java.util.HashSet<>();
+        /**
+         * The findings on a lock class from outside the JDK that nothing confirmed: its owner may
+         * release it in a way no recording sees, such as closing a query context (#1986).
+         */
+        final Set<String> foreign = new java.util.HashSet<>();
 
         /**
          * Check if any issues were detected.
@@ -445,7 +459,9 @@ public class LockLeakDetector {
          * and both of that lock's findings are a
          * {@link TrustTier#VERDICT} on {@link DetectorTrust.Evidence#OBSERVED} evidence. The
          * correct twin, {@code unlock()} in a {@code finally}, leaves the lock free and the counts
-         * balanced, and draws neither.
+         * balanced, and draws neither. A lock whose class is not the JDK's and that nothing confirmed
+         * is a {@link TrustTier#PROMPT}: a library may release it when its owner closes, as Chronicle
+         * Map's query context does, and no recording sees that (#1986).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
@@ -468,6 +484,9 @@ public class LockLeakDetector {
 
         /** {@return a leak or held-lock finding's grade: observed if the lock confirmed it, else as recorded} */
         private GradedFindings.Grade gradeOf(IssueSeverity severity, String finding) {
+            if (foreign.contains(finding)) {
+                return new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC);
+            }
             return observed.contains(finding)
                     ? new GradedFindings.Grade(severity, TrustTier.VERDICT, finding, DetectorTrust.Evidence.OBSERVED)
                     : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED);

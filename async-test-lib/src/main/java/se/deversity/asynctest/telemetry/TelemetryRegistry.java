@@ -2872,11 +2872,39 @@ public final class TelemetryRegistry {
         for (;;) {
             int seen = count.get();
             int next = seen + delta;
+            giveUpOwnershipAtZero(count, next, delta < 0);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                takeOwnershipFromZero(count, seen, delta > 0);
                 return next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);
+        }
+    }
+
+    /**
+     * A raise from zero takes what the thread that brought the counter to zero gave up: the work-in-progress
+     * counter of a drain loop (Reactor, RxJava), where the caller that raises it from zero is the only one
+     * in the loop until it lowers it to zero again (#1952). Only this one raise acquires, and only when the
+     * value it read was zero: an acquire on every bump handed the whole clock of every earlier bumper to each
+     * bumping thread (#1317), while a counter is at zero only between two owners. It goes through the atomic's
+     * own clock and not the field's releases, which keep only the last few: peers that read the zero too have
+     * each released a one by then and pushed the zero's out.
+     */
+    private static void takeOwnershipFromZero(Object atomic, long seen, boolean raised) {
+        if (seen == 0L && raised) {
+            HappensBefore.acquire(atomic);
+        }
+    }
+
+    /**
+     * The release that pairs with {@link #takeOwnershipFromZero}, made before the swap that reaches zero so
+     * the next owner cannot read the zero first. A swap that loses leaves the release behind: it carries only
+     * what this thread has already done, which the later zero is ordered after anyway.
+     */
+    private static void giveUpOwnershipAtZero(Object atomic, long next, boolean lowered) {
+        if (next == 0L && lowered) {
+            HappensBefore.release(atomic);
         }
     }
 
@@ -2912,8 +2940,10 @@ public final class TelemetryRegistry {
         for (;;) {
             long seen = count.get();
             long next = seen + delta;
+            giveUpOwnershipAtZero(count, next, delta < 0L);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                takeOwnershipFromZero(count, seen, delta > 0L);
                 return next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);

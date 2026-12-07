@@ -899,11 +899,16 @@ public final class AsyncTestAgent {
          *
          * @param identifier fully-qualified {@code declaringClass.methodName} of the
          *                   intercepted getter (compile-time constant)
+         * @param receiver   the object the accessor runs on, or {@code null} for a static
+         *                   accessor; it keys the access per object, so a bean each thread builds
+         *                   for itself is not read as one shared object (#1871)
          */
         @Advice.OnMethodEnter
-        public static void enter(@Advice.Origin("#t.#m") String identifier) {
-            TelemetryRegistry.recordAccess(
-                    Thread.currentThread().threadId(), identifier, false);
+        public static void enter(@Advice.Origin("#t.#m") String identifier,
+                                 @Advice.This(optional = true) Object receiver) {
+            TelemetryRegistry.recordAccess(receiver, null,
+                    Thread.currentThread().threadId(), identifier, false, false,
+                    Integer.MIN_VALUE, false, false);
         }
     }
 
@@ -935,11 +940,16 @@ public final class AsyncTestAgent {
          *
          * @param identifier fully-qualified {@code declaringClass.methodName} of the
          *                   intercepted setter (compile-time constant)
+         * @param receiver   the object the accessor runs on, or {@code null} for a static
+         *                   accessor; it keys the access per object, so a bean each thread builds
+         *                   for itself is not read as one shared object (#1871)
          */
         @Advice.OnMethodEnter
-        public static void enter(@Advice.Origin("#t.#m") String identifier) {
-            TelemetryRegistry.recordAccess(
-                    Thread.currentThread().threadId(), identifier, true);
+        public static void enter(@Advice.Origin("#t.#m") String identifier,
+                                 @Advice.This(optional = true) Object receiver) {
+            TelemetryRegistry.recordAccess(receiver, null,
+                    Thread.currentThread().threadId(), identifier, true, false,
+                    Integer.MIN_VALUE, false, false);
         }
     }
 

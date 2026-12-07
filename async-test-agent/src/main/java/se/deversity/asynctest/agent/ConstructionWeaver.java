@@ -236,7 +236,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                         super.visitMethod(access, name, descriptor, signature, exceptions);
                 String futureSite = namesFutureSites && returnsAFuture(descriptor)
                         ? internalName + "." + name + descriptor : null;
-                return new MarkingVisitor(delegate, hookOwner, CONSTRUCTOR.equals(name),
+                return new MarkingVisitor(delegate, hookOwner, CONSTRUCTOR.equals(name), descriptor,
                         internalName, binaryName, futureSite);
             }
         };
@@ -278,12 +278,23 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
         private boolean thisInLocalZero;
 
         /**
+         * Whether the stack map frame in force still has {@code this} in local 0. A frame may drop
+         * every local (a chop frame, or a full frame with none) and still be valid for a bare
+         * {@code RETURN}, but an {@code ALOAD 0} there reads a TOP local and fails verification
+         * (#1984). Assumed true until a frame says otherwise.
+         */
+        private boolean thisInFrame = true;
+
+        /** How many verification-type entries the frame in force holds, to follow a chop frame. */
+        private int frameLocals;
+
+        /**
          * The method's name for the future hooks when it is declared to return a future and the
          * library has those hooks; {@code null} otherwise (#1741).
          */
         private final @org.jspecify.annotations.Nullable String futureSite;
 
-        MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean constructor,
+        MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean constructor, String descriptor,
                        String ownInternalName, String ownBinaryName,
                        @org.jspecify.annotations.Nullable String futureSite) {
             super(Opcodes.ASM9, delegate);
@@ -292,6 +303,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             this.ownInternalName = ownInternalName;
             this.ownBinaryName = ownBinaryName;
             this.thisInLocalZero = constructor;
+            this.frameLocals = 1 + Type.getArgumentTypes(descriptor).length;
             this.futureSite = futureSite;
         }
 
@@ -311,7 +323,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitInsn(int opcode) {
-            if (opcode == Opcodes.RETURN && constructor && thisInLocalZero) {
+            if (opcode == Opcodes.RETURN && constructor && thisLoadable()) {
                 callWithThis(RETURNED_HOOK);
             }
             String site = futureSite;
@@ -323,6 +335,30 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                         CONSTRUCTOR_HOOK_DESCRIPTOR, false);
             }
             super.visitInsn(opcode);
+        }
+
+        /** Whether an {@code ALOAD 0} here would load {@code this}, as the verifier sees locals. */
+        private boolean thisLoadable() {
+            return thisInLocalZero && thisInFrame;
+        }
+
+        @Override
+        public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            switch (type) {
+                case Opcodes.F_NEW, Opcodes.F_FULL -> {
+                    frameLocals = numLocal;
+                    thisInFrame = numLocal > 0 && local[0] instanceof String;
+                }
+                case Opcodes.F_APPEND -> frameLocals += numLocal;
+                case Opcodes.F_CHOP -> {
+                    frameLocals -= numLocal;
+                    if (frameLocals <= 0) {
+                        thisInFrame = false;
+                    }
+                }
+                default -> { }
+            }
+            super.visitFrame(type, numLocal, local, numStack, stack);
         }
 
         /** Inserts {@code ALOAD 0}, the class's name and a call to {@code hook}. */
@@ -349,7 +385,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 if (openOwnInstances > 0) {
                     openOwnInstances--;
-                } else if (thisInLocalZero) {
+                } else if (thisLoadable()) {
                     callWithThis(RESUMED_HOOK);
                 }
                 return;
@@ -387,7 +423,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                 openMaps--;
             }
             boolean ordered = ORDERED_CONSTRUCTOR.equals(descriptor)
-                    && (newExpression || thisInLocalZero);
+                    && (newExpression || thisLoadable());
             if (ordered) {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, ACCESS_ORDER_HOOK,
                         ACCESS_ORDER_DESCRIPTOR, false);

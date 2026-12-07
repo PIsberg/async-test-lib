@@ -98,7 +98,9 @@ final class ReferenceSlots {
             String descriptor = type.descriptorString();
             return descriptor.substring(1, descriptor.length() - 1).replace('/', '.')
                     + '.' + desc.constantName();
-        } catch (RuntimeException e) { // NOPMD - an undescribable handle is only an unresolved one
+        } catch (RuntimeException | InternalError e) { // NOPMD - an undescribable handle is only an unresolved one
+            // describeConstable() throws InternalError, an Error, for a handle on an inherited
+            // field on JDK 21 and 25 (Disruptor's Sequence); uncaught it killed the woven thread (#1979).
             return "";
         }
     }

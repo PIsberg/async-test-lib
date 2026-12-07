@@ -27,8 +27,9 @@ import org.jspecify.annotations.Nullable;
  * {@link #roundTimedOut()} before it interrupts anyone. A worker still in its body then is sampled
  * {@value #TIMEOUT_SAMPLES} times, {@value #TIMEOUT_SAMPLE_GAP_MS} ms apart, through
  * {@link Thread#getState()}, which unlike a thread dump answers for a virtual thread too: RUNNABLE in
- * any sample is a livelock candidate (a spin, a retry that never succeeds, a long computation or a
- * blocking native call), every sample BLOCKED or WAITING is starvation, and anything else, such as a
+ * any sample is a livelock candidate (a spin, a retry that never succeeds, a long computation) unless
+ * its CPU time stood still over the window, which is a thread waiting in the kernel, such as a
+ * {@code Selector.select()}, and is no progress (#1960); every sample BLOCKED or WAITING is starvation, and anything else, such as a
  * retry loop asleep in TIMED_WAITING, is no progress. A round that finishes is never reported, and the
  * only threshold is the {@code timeoutMs} the test chose.
  *
@@ -61,6 +62,9 @@ public class LivelockDetector {
 
     /** How many times a worker still in its body is sampled when its round times out. */
     private static final int TIMEOUT_SAMPLES = 5;
+
+    /** CPU time below this over the sampling window is a thread waiting, not working: 2 ms of a 50 ms window. */
+    private static final long IDLE_CPU_NANOS = 2_000_000L;
 
     /** The gap between those samples, in milliseconds. */
     private static final long TIMEOUT_SAMPLE_GAP_MS = 10;
@@ -165,6 +169,10 @@ public class LivelockDetector {
         Map<Thread, Set<Thread.State>> seen = new HashMap<>();
         // Asked once, and only when a worker looks starved: it costs a thread dump on virtual workers.
         Set<Long> inReportedDeadlock = null;
+        Map<Thread, Long> cpuAtStart = new HashMap<>();
+        for (Thread worker : workersInBody) {
+            cpuAtStart.put(worker, cpuTimeOf(worker));
+        }
         for (int sample = 0; sample < TIMEOUT_SAMPLES; sample++) {
             for (Thread worker : workersInBody) {
                 seen.computeIfAbsent(worker, k -> EnumSet.noneOf(Thread.State.class)).add(worker.getState());
@@ -183,7 +191,11 @@ public class LivelockDetector {
             }
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
-            if (states.contains(Thread.State.RUNNABLE)) {
+            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
+                // RUNNABLE to Java, but it spent none of the window on a processor: it waits in the
+                // kernel (a Selector.select, a socket read), which is no spin (#1960).
+                timedOutElsewhere.add(name);
+            } else if (states.contains(Thread.State.RUNNABLE)) {
                 timedOutRunning.add(name);
             } else if (BLOCKED_OR_WAITING.containsAll(states)) {
                 if (inReportedDeadlock == null) {
@@ -198,6 +210,25 @@ public class LivelockDetector {
         }
     }
     
+    /** {@return the thread's CPU time in nanoseconds, or -1 when it cannot be read (a virtual thread, or no support)} */
+    private long cpuTimeOf(Thread thread) {
+        if (thread.isVirtual() || !threadMXBean.isThreadCpuTimeSupported()) {
+            return -1L;
+        }
+        return threadMXBean.getThreadCpuTime(thread.threadId());
+    }
+
+    /**
+     * {@return whether the thread may have used the processor during the sampling window}: true
+     * whenever that cannot be told, so only a thread whose CPU time provably stood still is
+     * excused. The margin covers a clock that ticks in milliseconds.
+     */
+    private boolean usedCpuSince(Thread thread, Map<Thread, Long> before) {
+        long start = before.getOrDefault(thread, -1L);
+        long now = cpuTimeOf(thread);
+        return start < 0 || now < 0 || now - start >= IDLE_CPU_NANOS;
+    }
+
     /**
      * Capture current thread state. Call periodically during test execution.
      */
