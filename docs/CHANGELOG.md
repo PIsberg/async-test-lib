@@ -368,6 +368,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **`ControlledScheduleLockTest` no longer fails on one round that fell back for a real hold (#2048).** The
+  three stale-hold tests required every one of 20 rounds to grant without a fallback. A worker that blocks for a
+  moment while it holds the lock, before it reaches its wait, is escaped by `watch()` still holding it, and the
+  grant to its peer is then a correct fallback. That reproduces the one CI failure's signature exactly (seed 1,
+  `steps=4 switches=1 escapes=1 fallbacks=1`). The tests now allow one such round: with `releasingForWait`
+  switched off, 16 of 20 rounds fall back and both wait tests still fail.
+
 - **`OperationHistory` is shown to catch two library bugs that no detector reports (#1718).** MyBatis'
   second-level cache keeps an old row after a newer write, and nimbus-jose-jwt's key cache answers
   from a fetch older than the lookup. With the bad timing forced, each was reported in 20 of 20 runs,
