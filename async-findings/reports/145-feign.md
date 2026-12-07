@@ -28,6 +28,8 @@ Read, not run: `Request.Options.setMethodOptions` (marked `@Experimental`) keeps
 
 Reported upstream on 2026-12-07 as [OpenFeign/feign#3762](https://github.com/OpenFeign/feign/issues/3762), see [the upstream reports list](../upstream-reports.md).
 
+Also reported upstream on 2026-12-07 as [OpenFeign/feign#3763](https://github.com/OpenFeign/feign/issues/3763) (defect 2), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `FeignTest`: `sync` (plain, java11, bean encoder proxies) and `asyncCalls` (AsyncFeign), 8 workers, 100 rounds each, `detectAll = true`; 5,600 of 5,600 replies right in every configuration.

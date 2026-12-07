@@ -45,6 +45,8 @@ Searched eclipse-californium/californium issues for each; no report of these fou
 
 Reported upstream on 2026-12-07 as [eclipse-californium/californium#2428](https://github.com/eclipse-californium/californium/issues/2428), see [the upstream reports list](../upstream-reports.md).
 
+Also reported upstream on 2026-12-07 as [eclipse-californium/californium#2429](https://github.com/eclipse-californium/californium/issues/2429) (finding 2), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 All with `detectAll = true`; the tests assert nothing.

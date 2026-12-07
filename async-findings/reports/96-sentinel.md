@@ -34,6 +34,8 @@ No report of either was found. [#1638](https://github.com/alibaba/Sentinel/issue
 
 Reported upstream on 2026-12-07 as [alibaba/Sentinel#3681](https://github.com/alibaba/Sentinel/issues/3681) (finding 2; finding 1 offered there), see [the upstream reports list](../upstream-reports.md).
 
+Also reported upstream on 2026-12-07 as [alibaba/Sentinel#3682](https://github.com/alibaba/Sentinel/issues/3682) (finding 1), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 The single-thread and no-earlier-call controls behaved as documented.

@@ -34,6 +34,8 @@ Clean, with what was exercised: `@Singleton` first creation, 16 threads, 200 fre
 
 Reported upstream on 2026-12-07 as [micronaut-projects/micronaut-core#14678](https://github.com/micronaut-projects/micronaut-core/issues/14678) (defect 1; defect 2 offered there), see [the upstream reports list](../upstream-reports.md).
 
+Also reported upstream on 2026-12-07 as [micronaut-projects/micronaut-core#14680](https://github.com/micronaut-projects/micronaut-core/issues/14680) (defect 2), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `RegisterTest` (defect 1): 8 workers, 30 rounds, each registers a named singleton and calls `getBeansOfType`, exceptions counted; `detectAll = true`. `RefreshableTest` (defect 2): 16 workers, 1 round, first touch of one refreshable bean. Counts are from the shipped jars.
