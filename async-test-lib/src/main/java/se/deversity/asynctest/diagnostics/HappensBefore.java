@@ -578,8 +578,8 @@ public final class HappensBefore {
         }
         long value = guardedValue(owner, stored);
         for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.heldFromTop(i);
-            if (lock != null && !HeldLocks.sharedFromTop(i)) {
+            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
+            if (lock != null) {
                 releaseVolatile(lock, field, value, true, stored, true, true);
             }
         }
@@ -612,8 +612,8 @@ public final class HappensBefore {
         long value = guardedValue(owner, loaded);
         ThreadClock me = CLOCKS.get();
         for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.heldFromTop(i);
-            if (lock == null || HeldLocks.sharedFromTop(i)) {
+            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
+            if (lock == null) {
                 continue;
             }
             FieldClock clock = existingFieldClock(me, lock, field);
@@ -720,6 +720,10 @@ public final class HappensBefore {
      * {@code null} otherwise}: {@link #fieldClock} without creating one, for a load that has
      * nothing to learn from a field nobody released.
      */
+    @SuppressWarnings("ReferenceEquality") // the cached name is the same constant, by identity
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "ES_COMPARING_PARAMETER_STRING_WITH_EQ",
+            justification = "a cache hit test by identity: a different String with the same text is "
+                    + "only a miss, which hashes it again")
     private static @Nullable FieldClock existingFieldClock(ThreadClock me, Object owner,
                                                            String field) {
         FieldClock[] cache = me.fieldClocks;
@@ -731,7 +735,16 @@ public final class HappensBefore {
             }
         }
         SyncClock sync = SYNC.get(new IdentityKey.Weak(owner, null));
-        return sync == null ? null : sync.find(field);
+        if (sync == null) {
+            return null;
+        }
+        // An agent's field name is the constant its call site loads, so the same String comes
+        // back load after load; hashing it again was a quarter of a fields=true run (#1973).
+        if (me.hashedField != field) { // NOPMD CompareObjectsWithEquals - identity is the point
+            me.hashedFieldHash = simpleNameHash(field);
+            me.hashedField = field;
+        }
+        return sync.find(field, me.hashedFieldHash);
     }
 
     /**
@@ -811,11 +824,30 @@ public final class HappensBefore {
         }
     }
 
-    /** Merges {@code theirs} into {@code me}; {@code null} is nothing to merge. */
+    /**
+     * Merges {@code theirs} into {@code me}; {@code null} is nothing to merge.
+     *
+     * <p>A stamp this thread merged recently is skipped by identity (#1973). A thread's clock only
+     * grows between merges, by joins and its own ticks, so a stamp it already merged adds nothing,
+     * and a stamp never changes once made. Without that, a guarded load under a lock whose release
+     * carried thousands of threads walked the whole stamp in {@link Stamp#covers} again on every
+     * load: 41% of the samples of a ClassGraph scan under {@code fields=true}. Past the
+     * {@link #MAX_ENTRIES} cap a merge may drop an entry the skipped one would have put back and
+     * dropped again; a retired worker's entry is left out either way.
+     */
     private static void acquireStamp(ThreadClock me, @Nullable Stamp theirs) {
-        if (theirs != null) {
-            me.current = me.current.join(theirs, me.thread);
+        if (theirs == null) {
+            return;
         }
+        Stamp[] merged = me.merged;
+        for (Stamp seen : merged) {
+            if (seen == theirs) { // NOPMD CompareObjectsWithEquals - the same immutable stamp
+                return;
+            }
+        }
+        me.current = me.current.join(theirs, me.thread);
+        merged[me.nextMerged] = theirs;
+        me.nextMerged = (me.nextMerged + 1) % merged.length;
     }
 
     /**
@@ -1186,7 +1218,9 @@ public final class HappensBefore {
      * collections and atomics, including any implementation of {@code BlockingQueue} or
      * {@code ConcurrentMap}, whose interfaces promise the memory consistency effect, and the
      * synchronized wrappers and legacy synchronized collections. An {@code ArrayDeque} or a
-     * {@code HashMap} promises nothing, and an element passed through one is not ordered.
+     * {@code HashMap} promises nothing, and an element passed through one is not ordered. A
+     * commons-pool2 {@code GenericObjectPool}, or a subclass or shaded copy, hands a returned
+     * object to its next borrower through its idle {@code LinkedBlockingDeque} (#1983).
      *
      * @param container the queue, map or slot the element went through
      */
@@ -1203,8 +1237,29 @@ public final class HappensBefore {
         }
         String type = container.getClass().getName();
         return type.startsWith("java.util.concurrent.")
-                || type.startsWith("java.util.Collections$Synchronized");
+                || type.startsWith("java.util.Collections$Synchronized")
+                || OBJECT_POOLS.get(container.getClass());
     }
+
+    /**
+     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool}, matched by the
+     * tail of the name so a shaded copy counts (#1983).
+     *
+     * <p>The pool keeps its idle objects in a {@code LinkedBlockingDeque}, so a returned object
+     * reaches the next borrower through the deque's lock, which orders the hand-off. The answer is
+     * computed once per class; a lookup after that allocates nothing.
+     */
+    private static final ClassValue<Boolean> OBJECT_POOLS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                if (c.getName().endsWith(".commons.pool2.impl.GenericObjectPool")) {
+                    return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+    };
 
     /**
      * {@return whether the access stamped {@code earlier} on {@code earlierThread} happens before
@@ -1312,6 +1367,23 @@ public final class HappensBefore {
         return one.length() > other.length() ? endsWithField(one, other) : endsWithField(other, one);
     }
 
+    /**
+     * {@return a hash of the part of {@code field} after its last dot, all of it when it has none}
+     *
+     * <p>Equal for any two names {@link #sameField} accepts, since a dot-separated suffix ends in
+     * the same simple name, so a lock's field list rejects a name whose hash differs without
+     * comparing the strings. Agent names share long package prefixes, and comparing every one
+     * on every guarded load was a third of a {@code fields=true} run's time (#2056).
+     * Allocation-free.
+     */
+    static int simpleNameHash(String field) {
+        int hash = 0;
+        for (int i = field.lastIndexOf('.') + 1; i < field.length(); i++) {
+            hash = 31 * hash + field.charAt(i);
+        }
+        return hash;
+    }
+
     /** {@return whether {@code longer} ends with a dot followed by {@code shorter}} */
     private static boolean endsWithField(String longer, String shorter) {
         int at = longer.length() - shorter.length();
@@ -1387,20 +1459,96 @@ public final class HappensBefore {
 
         /** {@return the clock of {@code field}, or {@code null} while nobody has used it} */
         @Nullable FieldClock find(String field) {
+            return find(field, simpleNameHash(field));
+        }
+
+        /** {@link #find(String)} with the field's {@link #simpleNameHash} already known. */
+        @Nullable FieldClock find(String field, int hash) {
             if (isElement(field)) {
                 ConcurrentMap<String, FieldClock> byIndex = elements();
                 return byIndex == null ? null : byIndex.get(field);
             }
-            return find(fields, field);
-        }
-
-        private static @Nullable FieldClock find(@Nullable FieldClock from, String field) {
-            for (FieldClock clock = from; clock != null; clock = clock.next) {
-                if (sameField(clock.field, field)) {
+            FieldClock head = fields;
+            FieldIndex indexed = index;
+            FieldClock stop = indexed == null ? null : indexed.head;
+            int walked = 0;
+            // Up to the indexed part, by identity: the index holds that node and all after it.
+            for (FieldClock clock = head; clock != stop && clock != null; clock = clock.next) { // NOPMD CompareObjectsWithEquals
+                if (clock.nameHash == hash && sameField(clock.field, field)) {
+                    indexIfLong(walked, head);
                     return clock;
                 }
+                walked++;
             }
-            return null;
+            indexIfLong(walked, head);
+            return indexed == null ? null : indexed.find(field, hash);
+        }
+
+        private void indexIfLong(int walked, @Nullable FieldClock head) {
+            if (walked >= FieldIndex.FROM && head != null) {
+                // Racing builders each publish an index of some head of the same list, and every
+                // one is valid: the list is only prepended to, so a walk from any later head
+                // reaches it.
+                index = new FieldIndex(head);
+            }
+        }
+
+        /**
+         * A hashed copy of {@link #fields} from {@code head} down, built once a lookup has walked
+         * {@link #FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
+         * library's work collects every field stored under it: ClassGraph's scan put 43 on one,
+         * and with {@code fields=true} every plain reference load under the lock looked its field
+         * up there, 4.7 billion lookups in 250 s at 11 fields walked each. Built only for a long
+         * list, so an object with a few fields pays nothing.
+         */
+        private volatile @Nullable FieldIndex index;
+
+        /** Open addressing by {@link FieldClock#nameHash}, newest first within a probe run. */
+        private static final class FieldIndex {
+
+            /** The list length from which a lookup builds an index. */
+            static final int FROM = 8;
+
+            final FieldClock head;
+
+            private final @Nullable FieldClock[] table;
+
+            FieldIndex(FieldClock head) {
+                int count = 0;
+                for (FieldClock clock = head; clock != null; clock = clock.next) {
+                    count++;
+                }
+                FieldClock[] slots = new FieldClock[Integer.highestOneBit(count * 2 + 1) << 1];
+                int mask = slots.length - 1;
+                // Newest first, as the list is: names sameField accepts share a simple-name hash,
+                // so they share a probe run, and the newest is met first there, as in the walk.
+                for (FieldClock clock = head; clock != null; clock = clock.next) {
+                    int slot = mix(clock.nameHash) & mask;
+                    while (slots[slot] != null) {
+                        slot = (slot + 1) & mask;
+                    }
+                    slots[slot] = clock;
+                }
+                this.head = head;
+                this.table = slots;
+            }
+
+            @Nullable FieldClock find(String field, int hash) {
+                int mask = table.length - 1;
+                for (int slot = mix(hash) & mask; ; slot = (slot + 1) & mask) {
+                    FieldClock clock = table[slot];
+                    if (clock == null) {
+                        return null;
+                    }
+                    if (clock.nameHash == hash && sameField(clock.field, field)) {
+                        return clock;
+                    }
+                }
+            }
+
+            private static int mix(int hash) {
+                return hash ^ (hash >>> 16);
+            }
         }
 
         /**
@@ -1415,7 +1563,9 @@ public final class HappensBefore {
             }
             for (;;) {
                 FieldClock seen = fields;
-                FieldClock found = find(seen, field);
+                // Reads the head again, which is at least as new as seen: a name found there is
+                // the field's clock, and one missing from it is missing from seen too.
+                FieldClock found = find(field, simpleNameHash(field));
                 if (found != null) {
                     return found;
                 }
@@ -1462,6 +1612,9 @@ public final class HappensBefore {
 
         final String field;
 
+        /** {@link #simpleNameHash} of {@link #field}, to reject a lookup without comparing names. */
+        final int nameHash;
+
         /** The field its object had seen before this one, or {@code null}. */
         final @Nullable FieldClock next;
 
@@ -1486,6 +1639,7 @@ public final class HappensBefore {
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
             this.field = field;
+            this.nameHash = simpleNameHash(field);
             this.next = next;
         }
 
@@ -1917,6 +2071,14 @@ public final class HappensBefore {
 
         final long thread;
 
+        /**
+         * The field name {@link HappensBefore#existingFieldClock} last hashed, by identity, and its
+         * {@link HappensBefore#simpleNameHash}. Read and written by the owning thread only.
+         */
+        @Nullable String hashedField;
+
+        int hashedFieldHash;
+
         /** The stamp accesses get; replaced, never mutated. */
         volatile Stamp current;
 
@@ -1954,6 +2116,15 @@ public final class HappensBefore {
 
         /** Where the next clock goes in {@link #fieldClocks}. */
         int nextFieldClock;
+
+        /**
+         * The stamps {@link HappensBefore#acquireStamp} merged last, which merging again would not
+         * change (#1973). Read and written by the owning thread only.
+         */
+        final @Nullable Stamp[] merged = new Stamp[4];
+
+        /** Where the next stamp goes in {@link #merged}. */
+        int nextMerged;
 
         /**
          * The object this thread is trying to swap into a slot, from {@link HappensBefore#swapping}

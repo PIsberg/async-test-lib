@@ -254,6 +254,13 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     private record Site(IdentityKey map, @Nullable Object key) { }
 
+    /**
+     * Where a check on each map a pair has been recorded for ran, rendered once (#1993); an empty
+     * string while it is still wanted. A map enters on its first recorded pair, so a check on any
+     * other map costs one {@code isEmpty} or one lookup, and a wanted map reads one stack.
+     */
+    private final Map<IdentityKey, String> checkSites = new ConcurrentHashMap<>();
+
     private final Map<Site, State> sites = new ConcurrentHashMap<>();
 
     /**
@@ -319,6 +326,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         if (!absent && !read) {
             pending.clear();
             return;
+        }
+        if (!checkSites.isEmpty() && map != null) {
+            noteCheckSite(map);
         }
         pending.map = map;
         pending.key = key;
@@ -433,6 +443,15 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 Thread.currentThread(), absent && !remove, remove ? null : value);
     }
 
+    /** Renders where this thread's check on {@code map} runs, once per map that has a pair. */
+    private void noteCheckSite(Map<?, ?> map) {
+        String at = checkSites.get(IdentityKey.lookup(map));
+        if (at != null && at.isEmpty()) {
+            SiteCapture.capture().ifPresent(site ->
+                    checkSites.replace(new IdentityKey(map), "", site.render()));
+        }
+    }
+
     /** {@return whether {@code value} is a box or an enum constant, whose identity is its value's} */
     private static boolean isValueConstant(@Nullable Object value) {
         return value instanceof Number || value instanceof Boolean || value instanceof Character
@@ -511,6 +530,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             final String firstUse = SiteCapture.capture()
                     .map(at -> " (first used at " + at.render() + ")").orElse("");
             s = sites.computeIfAbsent(site, k -> new State(label, keyText, op, firstUse));
+            checkSites.putIfAbsent(site.map(), "");
         }
         RoundState round = s.roundFor(SelfGuard.RoundThreads.roundNow());
         // Probed on the calling thread while it is still inside the compound operation; the
@@ -528,9 +548,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public Report analyze() {
         Report r = new Report();
-        for (State s : sites.values()) {
+        for (Map.Entry<Site, State> entry : sites.entrySet()) {
+            State s = entry.getValue();
             RoundState round = s.finding.get();
             if (round == null) continue;
+            String checkedAt = checkSites.getOrDefault(entry.getKey().map(), "");
             boolean missOnly = round.onlyEqualMissFills();
             String msg = String.format(missOnly
                     ? "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s), each after "
@@ -545,7 +567,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             + "lose updates. Use putIfAbsent/computeIfAbsent/compute/merge"
                             + SelfGuard.REPORT_NOTE + ".",
                     s.operation,
-                    s.mapLabel + s.firstUse,
+                    s.mapLabel + s.firstUse
+                            + (checkedAt.isEmpty() ? "" : " (checked at " + checkedAt + ")"),
                     s.key,
                     round.threadCount(),
                     String.join(", ", round.threadNames()));

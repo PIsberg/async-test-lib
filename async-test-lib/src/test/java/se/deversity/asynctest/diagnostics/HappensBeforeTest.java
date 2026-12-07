@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
@@ -555,6 +556,18 @@ class HappensBeforeTest {
         assertFalse(HappensBefore.publishesElements(new java.util.HashMap<>()));
         assertFalse(HappensBefore.publishesElements(null));
     }
+
+    @Test
+    @DisplayName("a commons-pool2 GenericObjectPool, shaded or subclassed, publishes what it lends (#1983)")
+    void genericObjectPoolsPublishTheirObjects() {
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "JedisPool reaches GenericObjectPool through a superclass");
+        assertFalse(HappensBefore.publishesElements(new Object()),
+                "a class that is no pool and no java.util.concurrent type orders nothing");
+    }
     /**
      * A guarded store of {@code mail} into {@code owner}'s field under {@code storeLock}, then on a
      * second thread a load of {@code loadedOwner}'s field under {@code loadLock} returning
@@ -611,6 +624,100 @@ class HappensBeforeTest {
             HeldLocks.released(lock);
         }, false, () -> { });
         return ordered(adder, notifier);
+    }
+
+    @Test
+    @DisplayName("a lock with many guarded fields still finds each field's release (#1973)")
+    void aLockWithManyGuardedFieldsFindsEachRelease() throws InterruptedException {
+        Object lock = new Object();
+        Object box = new Object();
+        int count = 20;
+        Object[] mail = new Object[count + 1];
+        for (int i = 0; i <= count; i++) {
+            mail[i] = new Object();
+        }
+        Recorded writer = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            for (int i = 0; i < count; i++) {
+                HappensBefore.releaseGuarded(box, "com.example.Box.f" + i, mail[i]);
+            }
+            HeldLocks.released(lock);
+        });
+
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f0", mail[0])),
+                "the oldest field, found at the end of the list");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "Box.f7", mail[7])),
+                "a field named by a shorter suffix, as the walk accepts it");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f19", mail[19])),
+                "the newest field");
+        assertFalse(ordered(writer, guardedLoad(lock, box, "com.example.Box.never", mail[3])),
+                "a field nobody stored publishes nothing");
+
+        Recorded later = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, "com.example.Box.late", mail[count]);
+            HeldLocks.released(lock);
+        });
+        assertTrue(ordered(later, guardedLoad(lock, box, "com.example.Box.late", mail[count])),
+                "a field first stored after the lock's fields were indexed");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f3", mail[3])),
+                "an indexed field, with a newer one in front of the index");
+    }
+
+    /** A new thread's guarded load of {@code field} under {@code lock} returning {@code loaded}. */
+    private static Recorded guardedLoad(Object lock, Object owner, String field, Object loaded)
+            throws InterruptedException {
+        return onNewThread(() -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(owner, field, loaded);
+            HeldLocks.released(lock);
+        }, false, () -> { });
+    }
+
+    @Test
+    @DisplayName("a thread that merged a release already still merges a later one (#1973)")
+    void aRepeatedGuardedAcquireStillTakesALaterRelease() throws InterruptedException {
+        Object box = new Object();
+        Object lock = new Object();
+        Object mail = new Object();
+        String field = "com.example.Box.mail";
+        Step release = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        Step acquire = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        onNewThread(() -> { }, true, release);
+        CountDownLatch merged = new CountDownLatch(1);
+        CountDownLatch releasedAgain = new CountDownLatch(1);
+        AtomicReference<Recorded> afterSecond = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            // The same release twice: the second merge is the one the cache skips.
+            acquire.run();
+            acquire.run();
+            merged.countDown();
+            try {
+                releasedAgain.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            acquire.run();
+            afterSecond.set(stampHere(false));
+        });
+        reader.start();
+        merged.await();
+        Recorded second = onNewThread(() -> { }, true, release);
+        releasedAgain.countDown();
+        reader.join();
+
+        assertTrue(ordered(second, afterSecond.get()),
+                "the second writer's release is a new stamp, which a thread that merged the first "
+                        + "one must still take");
     }
 
     @Test
@@ -863,5 +970,26 @@ class HappensBeforeTest {
         } finally {
             HappensBefore.unretire(retired);
         }
+    }
+
+    @Test
+    @DisplayName("two names of one field share the simple-name hash a lock's field list rejects by (#2056)")
+    void namesOfOneFieldShareTheirSimpleNameHash() {
+        String[][] sameField = {
+            {"com.example.Sub.ready", "com.example.Sub.ready"},
+            {"com.example.Sub.ready", "Sub.ready"},
+            {"com.example.Sub.ready", "ready"},
+            {"ready", "ready"},
+        };
+        for (String[] pair : sameField) {
+            assertTrue(HappensBefore.sameField(pair[0], pair[1]), pair[0] + " and " + pair[1]);
+            assertEquals(HappensBefore.simpleNameHash(pair[0]), HappensBefore.simpleNameHash(pair[1]),
+                    "a differing hash must never reject a name sameField accepts: " + pair[0] + ", " + pair[1]);
+        }
+        assertFalse(HappensBefore.sameField("com.example.Sub.ready", "com.example.Base.ready"),
+                "a shadowed field is another field (#813), whatever its hash");
+        assertTrue(HappensBefore.simpleNameHash("com.example.Sub.ready")
+                        != HappensBefore.simpleNameHash("com.example.Sub.closed"),
+                "and fields of different names reject each other by the hash alone");
     }
 }

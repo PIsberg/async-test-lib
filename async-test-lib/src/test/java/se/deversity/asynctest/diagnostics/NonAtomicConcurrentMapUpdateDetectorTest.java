@@ -466,6 +466,34 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
+    void aWovenFindingNamesWhereTheCheckAndTheActRan() throws Exception {
+        // Neo4j's maps read as "get-then-remove on ConcurrentHashMap@2" with nothing to find
+        // them by (#1993): the put or remove site is the first use, and the check is its own line.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> sessions = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            checkTheSession(d, sessions);
+            dropTheSession(d, sessions);
+        });
+
+        String msg = d.analyze().violations.get(0);
+
+        assertTrue(msg.contains("dropTheSession"), "the act's line: " + msg);
+        assertTrue(msg.contains("checked at") && msg.contains("checkTheSession"),
+                "the check's line, so both halves of the pair can be found: " + msg);
+    }
+
+    private static void checkTheSession(NonAtomicConcurrentMapUpdateDetector d,
+                                        ConcurrentMap<String, String> sessions) {
+        d.agentCheck(sessions, "user-1", false, true);
+    }
+
+    private static void dropTheSession(NonAtomicConcurrentMapUpdateDetector d,
+                                       ConcurrentMap<String, String> sessions) {
+        d.agentAct(sessions, "user-1", null, true);
+    }
+
+    @Test
     void aWovenContainsKeyMissFillIsAPromptToo() throws Exception {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         ConcurrentMap<Class<?>, Boolean> cache = new ConcurrentHashMap<>();

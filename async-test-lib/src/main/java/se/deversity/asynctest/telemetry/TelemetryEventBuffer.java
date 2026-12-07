@@ -647,6 +647,16 @@ public final class TelemetryEventBuffer {
     }
 
     /**
+     * {@return how many events {@link #drain} has handed to a callback so far} Read on any thread;
+     * the consumer moves it at the end of each drain (#2054).
+     *
+     * @since 1.16.0
+     */
+    public long drainedCount() {
+        return consumerCursor + 1;
+    }
+
+    /**
      * Returns the number of events published so far (monotonically increasing).
      *
      * <p>The denominator {@link #droppedCount()} needs. Zero drops means nothing on its own: a run

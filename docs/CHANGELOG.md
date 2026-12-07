@@ -85,11 +85,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An object lent by a commons-pool2 `GenericObjectPool` is no longer reported as raced between
+  its borrowers (#1983).** Jedis's `JedisPool` lends one connection to one thread at a time and
+  takes it back through the pool's idle `LinkedBlockingDeque`, which orders each borrower after
+  the last. That deque sits inside commons-pool2, which a user rarely weaves, so with
+  `fields=true;collections=true` the connection's streams and fields read as written concurrently.
+  The agent now treats a `returnObject` call site as the offer and a no-argument `borrowObject` as
+  the take of a hand-off, on the concrete `GenericObjectPool` or a shaded copy, and the library
+  orders the borrower after the returning thread. The Jedis probe with a pool of 2 went from PROMPT
+  findings on six fields to none (2 of 2 runs). `OwnershipTransferWeavingTest` fails 2 of 2 with
+  the weave off and once with the library edge off (a part reached through the pooled object), and
+  passes 4 of 4 with both. Its twin writes a chunk after giving it back and is reported on every run.
+  The default agent mode has no call-site weaving and still reports a forced hand-off (#2057). Timed
+  and keyed borrows and `ObjectPool` interface calls are not recognised (#2058).
+
+- **A round no longer waits for the telemetry drain when there is nothing to drain (#2054).** The
+  runner flushes telemetry before every round, and a flush handed a task to the drain thread and
+  waited for it even when nothing had been published, as with the agent off. That wait was 0.2 to
+  0.3 ms of every round on Windows, a third to a half of an empty body's round. A flush now returns
+  at once when the drain has already consumed and settled everything published. Measured with
+  two empty-body `@AsyncTest` methods of 8 threads x 5,000 rounds, agent off, Windows 11, JDK 27:
+  the flush took 2,686 ms of 10,000 rounds before and 2 to 5 ms after, and the two methods ran in
+  3.4 to 3.5 s instead of 6.1 to 7.1 s (2 runs each). The new `TelemetryRegistryTest` case fails
+  without the change. The Wisp probe from the issue, at 3 to 15 ms a round, was not rerun.
+
+- **A lock with many guarded fields finds each one by hash (part of #1973).** Under `fields=true`
+  every plain reference load under a lock looks its field up among the fields stored under that
+  lock, a list walked from the newest. A lock held around a library's work collects every field
+  stored under it: ClassGraph's `ScanTest` put 43 on one and made 4.7 billion lookups in 250 s,
+  walking 11 fields each and hashing the field name again on every one, 38% of the profile
+  samples. A list that a lookup has walked 8 fields of now gets an index by name hash, which later
+  lookups use for every field older than the index, and a thread keeps the hash of the last field
+  name it looked up. Lookups fell to 7% of the samples, and `ScanTest` finished its 200 scans in
+  3 of 3 runs, where the build before timed out at 184 of 200. It finishes with little margin: the
+  rest is worker threads waiting for room in the event ring (36% of samples) and
+  `HeldLocks.dropRevoked` (11%). Draining the ring again at once while it stays busy made that
+  worse (144 and 168 scans), so it is not in this change. The new `HappensBeforeTest` case, 20
+  fields under one lock plus one added after the index, fails when the index finds nothing.
+
+- **`fields=true` no longer re-merges the same lock release on every guarded load (part of #1973).**
+  A plain reference load under a lock merges what the lock's last release published into the
+  loading thread's clock. A stamp keeps up to 4096 threads, and a ClassGraph scan starts new
+  threads for every scan, so each load walked a stamp of thousands of entries only to find nothing
+  new: 41% of the profile samples of the issue's `ScanTest` under `fields=true`. A thread now
+  skips a stamp it merged among its last four, which merging again could not change, since a
+  thread's clock only grows. `ScanTest` got through 176 of its 200 scans in its 250 s budget, up
+  from 104 (2 runs each), and still times out; the rest of the cost is the drain thread falling
+  behind (26%) and the per-lock field lookup (#2056). The new `HappensBeforeTest` case, a thread
+  that merged one release still taking a later one, fails when the cache counts any earlier merge
+  as a hit.
+
+- **`fields=true` costs less under a lock again (part of #2056).** Since #1754 every plain reference
+  load gets the guarded hand-off call, and under a held lock that call re-confirmed every revocable
+  lock twice per held lock, then compared the field's name against every field released under the
+  lock. Each call now confirms the locks once, and a name whose last segment hashes differently is
+  rejected without a string comparison. The Armeria probe (`fields=true`, 8 threads x 200 rounds)
+  timed out at 56 of 200 rounds on main and now passes, 1600 of 1600 in 189 s, against 99 s on
+  1.15.0. The rest of the gap is #2056.
+
+- **Armeria's shaded Guava is woven instead of printing `Failed to instrument` on every start (#1985).**
+  Byte Buddy built the full inherited-method graph of each class before the weavers ran, and that
+  resolves every supertype's generic signature. A shaded or minimized library can leave a signature
+  that passes type arguments to a supertype that no longer declares them, and
+  `MapMakerInternalMap$WeakKeyStrongValueEntry` failed with `MalformedParameterizedTypeException`.
+  No weaver overrides or implements a method, so the agent now describes only the methods a class
+  declares, in both attach modes. A hand-built class of that shape failed in both modes before the
+  change and is woven after; the agent's 819 tests pass.
+- **`collections=true` no longer breaks a shrunk method whose frame dropped `this` (#2055).** A
+  queue call in an instance method hands its hook the enclosing monitor, `ALOAD 0`. A shrinker may
+  mark local 0 dead (TOP) in a frame where javac never would, and Armeria's shaded Guava
+  `Splitter.splitToList` then failed with `VerifyError: Bad local variable type` from
+  `Server.builder()`. The weaver now follows the frames, as #1984 does for constructors, and passes
+  no monitor there. The Armeria probe now starts and runs with every agent mode.
+
+- **A buffer filled before publication and then used under another lock is no longer a race (#1966).**
+  `SharedByteBufferDetector` gave a VERDICT on Californium's `BlockwiseStatus.buf`: the creator fills the buffer
+  under one monitor, publishes it, and goes on reading it under the owner's monitor, which every other thread
+  also takes. The other threads are ordered after the fill but not after the creator's latest read, so the window
+  was shared and its lockset held both monitors' accesses, which have no lock in common. `SelfGuard` now keeps the
+  locks of each clock the owner of an unshared window had; a thread ordered after one of them hands the instance
+  over there, as at any ordered hand-off, and only the accesses since count. This applies to every detector of
+  the lock-aware `Shared*` family. Verified: a new `SharedByteBufferDetectorTest` case failed before the change
+  and passes after it, and its two twins (no acquire, no lock on the user) still report. With the agent
+  (`fields=true;collections=true`), the issue's `BufferTwinTest` and `BufferTwinCtorTest` went from
+  findings on 1.15.0 to none, while a copy of the twin without `synchronized` on `next()` still reports.
+
 - **A `NonAtomicConcurrentMapUpdateDetector` finding says where the map was first used (#1993).**
   The text named the map as `ConcurrentHashMap@2` and nothing else, so a reader could not tell which of a library's
   maps it was. It now ends the map's label with `(first used at Class.method(File.java:42))`, the first frame outside
   the framework when the (map, key) pair was first seen. That is the first use, not the creation site, and it is
-  captured once per pair, off the hot path. `SharedCollectionDetector`, which the issue also names, is not changed.
+  captured once per pair, off the hot path. With the agent the pair is first seen at its `put` or `remove`, and
+  the label also says `(checked at ...)`, where the `get` or `containsKey` ran: a check on a map with a recorded
+  pair reads one stack, once per map, and a check on any other map reads none. `SharedCollectionDetector`, which
+  the issue also names, prints its own `accessed at:` line since #1721.
 
 - **`LivelockDetector` no longer calls a thread waiting in a native select a livelock candidate (#1960).**
   A worker in `Selector.select()` or a socket read is `RUNNABLE` to Java but uses no CPU. A timed-out worker that was
@@ -108,14 +196,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it to zero again (Reactor, RxJava). A lowering to zero now releases the counter and a raise from zero acquires
   it, so the owners form one chain and `AtomicityValidator` stops reporting the fields they touch. A thread that
   skips the counter is still reported. Only the zero crossing orders: a bump from a non-zero value acquires nothing
-  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain.
+  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain. The same now holds
+  for a count kept through an `AtomicIntegerFieldUpdater` (Reactor's `WIP.getAndIncrement(this)`) or an
+  `AtomicLongFieldUpdater`, including rsocket-java's compare-and-set loop that keeps the count in the low 32 bits
+  of a `long` under flags: a won swap that clears the low half releases the field's own clock, and one that raises
+  it from zero acquires it. Verified with the agent (`fields=true;collections=true`): the rsocket probe's
+  `WipStoreTest` gave an `AtomicityValidator` and a `SharedCollectionDetector` prompt on 1.15.0 and is silent now,
+  while a copy whose `add` writes the deque without the counter every fifth call still gets both.
 
 - **`ThreadLeakDetector` grades a daemon thread a static initializer started as a prompt, not a verdict (#1963).**
   A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
   (Sentinel, JeroMQ, Dubbo); it read as "the code is wrong" because the test happened to load the class first.
   The finding stays, as a prompt that says why. A non-daemon thread, and a daemon a test body starts, remain
-  verdicts. Only the `<clinit>` shape is covered: a lazily built singleton that starts a daemon outside a static
-  initializer (Californium, okio, dnsjava) still reads as a verdict. `ThreadLeakDetectorTest` pins both twins.
+  verdicts. A lazily built singleton that starts a daemon outside a static initializer is a prompt too: the
+  detector now counts rounds, and a creation site that started all its threads in one round of a run of two or
+  more was a first use, where a body leaking a thread per call starts one at the same site in every round. A
+  run of one round cannot tell the two apart and keeps the verdict. Verified with the agent
+  (`fields=true;collections=true`): okio's `Okio Watchdog` (`TimeoutTest`) and Californium's four UDP threads
+  (`LargeTest`) went from VERDICT on 1.15.0 to PROMPT, and a body starting a daemon per call (2 threads x 5
+  invocations) still gives 10 verdicts. `ThreadLeakDetectorTest` pins the twins; the first-use test fails when
+  the round rule is switched off. Not covered: SmallRye's timer, which inherits a non-daemon flag and stays a
+  verdict, and Californium's `AsyncGetTest`, a single round.
 
 - **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
   kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
@@ -348,6 +449,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made the same finding read differently on the next run.
 
 ### Tests
+
+- **`ControlledScheduleLockTest` no longer fails on one round that fell back for a real hold (#2048).** The
+  three stale-hold tests required every one of 20 rounds to grant without a fallback. A worker that blocks for a
+  moment while it holds the lock, before it reaches its wait, is escaped by `watch()` still holding it, and the
+  grant to its peer is then a correct fallback. That reproduces the one CI failure's signature exactly (seed 1,
+  `steps=4 switches=1 escapes=1 fallbacks=1`). The tests now allow one such round: with `releasingForWait`
+  switched off, 16 of 20 rounds fall back and both wait tests still fail.
 
 - **`OperationHistory` is shown to catch two library bugs that no detector reports (#1718).** MyBatis'
   second-level cache keeps an old row after a newer write, and nimbus-jose-jwt's key cache answers

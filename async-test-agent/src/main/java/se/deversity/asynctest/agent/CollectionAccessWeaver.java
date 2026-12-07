@@ -175,7 +175,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.9.8
  */
-@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded and whenResultTested is a flag meaning the instruction just emitted was a substituted call whose result may be discarded or tested: visitInsn(POP) for a discard hook and visitJumpInsn(IFNE) for a tested hook, which takes the boolean and returns it in front of the jump (#1501), are its only consumers and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, and after a store to local 0. Besides the tested-result call, the instructions the visitor inserts outside a substitution are the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694), and the wait-returned call right after a wait such a loop encloses, which a dry replay of the buffered method finds before the emitting one and which must hand nothing over (#1555): both must stay static ()V calls, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
+@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded and whenResultTested is a flag meaning the instruction just emitted was a substituted call whose result may be discarded or tested: visitInsn(POP) for a discard hook and visitJumpInsn(IFNE) for a tested hook, which takes the boolean and returns it in front of the jump (#1501), are its only consumers and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, after a store to local 0, and where the stack map frame in force has dropped this from local 0, as a shrinker may (#2055); a synchronized method in that state gets the plain hook. Besides the tested-result call, the instructions the visitor inserts outside a substitution are the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694), and the wait-returned call right after a wait such a loop encloses, which a dry replay of the buffered method finds before the emitting one and which must hand nothing over (#1555): both must stay static ()V calls, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
 final class CollectionAccessWeaver {
 
     /**
@@ -2788,7 +2788,7 @@ final class CollectionAccessWeaver {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
-                            access, name, instrumentedType.getInternalName(),
+                            access, name, descriptor, instrumentedType.getInternalName(),
                             Collections.emptySet(), null)
                             .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()));
                 }
@@ -2947,7 +2947,7 @@ final class CollectionAccessWeaver {
                         if ((waitingMethods.contains(bm.methodKey()) || bm.callsAnyOf(trackedNames))
                                 && finalLoopHook.waitReturnedHookName() != null) {
                             bm.replay(new SubstitutingMethodVisitor(new MethodVisitor(Opcodes.ASM9) { },
-                                    targets, typePool, assignable, bm.access(), bm.name(),
+                                    targets, typePool, assignable, bm.access(), bm.name(), bm.descriptor(),
                                     instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
                                     .collectingEnclosedCalls(enclosed));
                         }
@@ -2955,7 +2955,8 @@ final class CollectionAccessWeaver {
                                 bm.descriptor(), bm.signature(), bm.exceptions());
                         SubstitutingMethodVisitor smv = new SubstitutingMethodVisitor(
                                 downstream, targets, typePool, assignable, bm.access(), bm.name(),
-                                instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
+                                bm.descriptor(), instrumentedType.getInternalName(), waitingMethods,
+                                finalLoopHook)
                                 .withEnclosedCalls(enclosed)
                                 .withDeclaredMethods(declaredMethods);
                         bm.replay(smv);
@@ -3018,6 +3019,18 @@ final class CollectionAccessWeaver {
          * which the slot may hold something else (#751).
          */
         private boolean thisIsLoadable;
+
+        /**
+         * Whether the stack map frame in force still has {@code this} in local 0. javac keeps it in
+         * every frame of an instance method, but a shrinker may drop it where it is dead (Armeria's
+         * shaded Guava, Splitter.splitToList, has a loop frame of locals=[TOP, TOP, ...]), and an
+         * ALOAD 0 there fails verification (#1984 for constructors). Assumed true until a frame says
+         * otherwise (#2055).
+         */
+        private boolean thisInFrame = true;
+
+        /** How many verification-type entries the frame in force holds, to follow a chop frame. */
+        private int frameLocals;
 
         /** The class being woven, for loading its {@code Class} as a static method's monitor. */
         private final String owningClassInternalName;
@@ -3202,7 +3215,8 @@ final class CollectionAccessWeaver {
 
         SubstitutingMethodVisitor(MethodVisitor delegate, List<Target> targets,
                                   TypePool typePool, Map<String, Boolean> assignable,
-                                  int access, String methodName, String owningClassInternalName,
+                                  int access, String methodName, String methodDescriptor,
+                                  String owningClassInternalName,
                                   Set<String> waitingMethods,
                                   @org.jspecify.annotations.Nullable Target loopHookTarget) {
             super(Opcodes.ASM9, delegate);
@@ -3212,6 +3226,7 @@ final class CollectionAccessWeaver {
             this.enclosingIsSynchronized = (access & Opcodes.ACC_SYNCHRONIZED) != 0;
             this.enclosingIsStatic = (access & Opcodes.ACC_STATIC) != 0;
             this.thisIsLoadable = !enclosingIsStatic && !"<init>".equals(methodName);
+            this.frameLocals = (enclosingIsStatic ? 0 : 1) + Type.getArgumentTypes(methodDescriptor).length;
             this.owningClassInternalName = owningClassInternalName;
             this.waitingMethods = waitingMethods;
             this.loopHookTarget = loopHookTarget;
@@ -3261,8 +3276,7 @@ final class CollectionAccessWeaver {
                             && name.equals(target.methodName())
                             && descriptor.equals(target.callSiteDescriptor())
                             && ownerIsAssignable(owner, target)) {
-                        if (target.hasSynchronizedVariant()
-                                && (enclosingIsSynchronized || thisIsLoadable)) {
+                        if (target.hasSynchronizedVariant() && enclosingMonitorLoadable()) {
                             // A queue offer or take: the enclosing method's own monitor goes on
                             // top of the call's arguments, as for the sleep below, and the
                             // variant takes it as its last parameter (#796). A synchronized
@@ -3317,7 +3331,8 @@ final class CollectionAccessWeaver {
                         //
                         // One extra value on the stack, no branch and no exception handler, which
                         // is exactly what COMPUTE_MAXS without COMPUTE_FRAMES allows.
-                        if (enclosingIsSynchronized && target.hasSynchronizedVariant()) {
+                        if (enclosingIsSynchronized && target.hasSynchronizedVariant()
+                                && enclosingMonitorLoadable()) {
                             loadEnclosingMonitor();
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
                                     target.hookOwnerInternalName(), target.synchronizedHookName(),
@@ -3365,6 +3380,7 @@ final class CollectionAccessWeaver {
          * grows.
          */
         private void loadEnclosingMonitor() {
+            // Every caller asks enclosingMonitorLoadable() first.
             if (enclosingIsStatic) {
                 super.visitLdcInsn(Type.getObjectType(owningClassInternalName));
             } else {
@@ -3448,9 +3464,33 @@ final class CollectionAccessWeaver {
             super.visitCode();
         }
 
+        /**
+         * Whether the enclosing method's monitor can be pushed here: the class for a synchronized
+         * static method, or {@code this} for an instance method while local 0 holds it, both as the
+         * method's own stores and as the frame in force see it. A synchronized method whose frame
+         * dropped this gets the plain hook, which a missing monitor only makes less precise.
+         */
+        private boolean enclosingMonitorLoadable() {
+            return enclosingIsStatic ? enclosingIsSynchronized : thisIsLoadable && thisInFrame;
+        }
+
         @Override
         public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
             justSubstituted = null;
+            switch (type) {
+                case Opcodes.F_NEW, Opcodes.F_FULL -> {
+                    frameLocals = numLocal;
+                    thisInFrame = numLocal > 0 && local[0] instanceof String;
+                }
+                case Opcodes.F_APPEND -> frameLocals += numLocal;
+                case Opcodes.F_CHOP -> {
+                    frameLocals -= numLocal;
+                    if (frameLocals <= 0) {
+                        thisInFrame = false;
+                    }
+                }
+                default -> { }
+            }
             super.visitFrame(type, numLocal, local, numStack, stack);
         }
 

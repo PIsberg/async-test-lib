@@ -942,9 +942,11 @@ public final class TelemetryRegistry {
             SpinLocks.aboutToAcquire(receiver, updater);
         }
         AtomicIntegerFieldUpdater<Object> target = erased(updater);
+        giveUpSlotAtZero(receiver, SpinLocks.fieldOf(updater), expected, update);
         boolean won = target.compareAndSet(receiver, expected, update);
         if (won) {
             updaterStoring(receiver, SpinLocks.fieldOf(updater), update);
+            takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
         }
         if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(updater);
@@ -1055,9 +1057,11 @@ public final class TelemetryRegistry {
         String field = SpinLocks.longFieldOf(updater);
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
         ControlledSchedule.point();
+        giveUpSlotAtZero(receiver, field, expected, update);
         boolean won = erasedLong(updater).compareAndSet(receiver, expected, update);
         if (won) {
             longUpdaterStoring(receiver, field, update);
+            takeSlotFromZero(receiver, field, expected, update);
         }
         return won;
     }
@@ -1272,8 +1276,10 @@ public final class TelemetryRegistry {
         for (;;) {
             long seen = target.get(receiver);
             long next = seen + delta;
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -1294,8 +1300,10 @@ public final class TelemetryRegistry {
         for (;;) {
             long seen = target.get(receiver);
             long next = function.applyAsLong(seen);
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2714,8 +2722,10 @@ public final class TelemetryRegistry {
         for (;;) {
             int seen = target.get(receiver);
             int next = seen + delta;
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2737,8 +2747,10 @@ public final class TelemetryRegistry {
         for (;;) {
             int seen = target.get(receiver);
             int next = function.applyAsInt(seen);
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2894,6 +2906,38 @@ public final class TelemetryRegistry {
     private static void takeOwnershipFromZero(Object atomic, long seen, boolean raised) {
         if (seen == 0L && raised) {
             HappensBefore.acquire(atomic);
+        }
+    }
+
+    /**
+     * The low half of a slot an updater counts in: all of an {@code int}, and the count rsocket-java
+     * keeps under flags in the high half of a {@code long} (#1952).
+     */
+    private static final long COUNT_BITS = 0xFFFF_FFFFL;
+
+    /**
+     * {@link #takeOwnershipFromZero} for a field swapped through an updater (#1952): a won swap that
+     * raises the count in the field's low half from zero takes what the swap that cleared it gave up,
+     * through the field's own clock. Reactor counts its drain loop's owner on an
+     * {@code AtomicIntegerFieldUpdater}, and rsocket-java in the low half of a {@code long} whose
+     * high half holds flags, so the count's zero is not the field's. Nothing when the updater's field
+     * could not be resolved.
+     */
+    private static void takeSlotFromZero(@Nullable Object receiver, @Nullable String field, long seen,
+                                         long next) {
+        if (receiver != null && field != null && (seen & COUNT_BITS) == 0L && (next & COUNT_BITS) != 0L) {
+            HappensBefore.acquire(HappensBefore.fieldKey(receiver, field));
+        }
+    }
+
+    /**
+     * The release that pairs with {@link #takeSlotFromZero}, made before the swap that clears the
+     * count, as {@link #giveUpOwnershipAtZero} is.
+     */
+    private static void giveUpSlotAtZero(@Nullable Object receiver, @Nullable String field, long seen,
+                                         long next) {
+        if (receiver != null && field != null && (seen & COUNT_BITS) != 0L && (next & COUNT_BITS) == 0L) {
+            HappensBefore.release(HappensBefore.fieldKey(receiver, field));
         }
     }
 
@@ -7721,11 +7765,21 @@ public final class TelemetryRegistry {
      * drain, and a drain that is rejected, interrupted or slow leaves the pending events for
      * the next periodic cycle rather than failing the test that asked for the flush.
      *
+     * <p>Returns at once when nothing has been published since the last flush settled: every
+     * event was already drained and the callback already told (#2054). The runner flushes before
+     * every round, so with the agent off this was a wait on another thread per round for nothing.
+     *
      * @since 1.7.0
      */
     public static void flush() {
         ScheduledExecutorService executor = drainExecutor;
         if (!RUNNING.get() || executor == null) {
+            return;
+        }
+        // Nothing published since the last settled flush was drained and settled, and nothing
+        // since: the drain thread has nothing to do, and asking it costs a round trip to another
+        // thread, 0.2 to 0.3 ms a round with the agent off on Windows (#2054).
+        if (BUFFER.publishedCount() == settledThrough) {
             return;
         }
         try {
@@ -7801,7 +7855,17 @@ public final class TelemetryRegistry {
         } catch (RuntimeException | StackOverflowError ignored) { // NOPMD EmptyCatchBlock - same containment rule as drainOnce
             // Best-effort like the drain itself: a failing consumer must not fail the flush.
         }
+        // What the drain consumed, not what producers claimed: a slot claimed and not yet written
+        // is not drained, and the next flush must still come for it.
+        settledThrough = BUFFER.drainedCount();
     }
+
+    /**
+     * How many events had been drained when the last requested flush settled, {@code -1} before
+     * the first (#2054). Written on the drain thread after the callback's {@code onFlush}, so a
+     * caller that reads it also sees what that flush did.
+     */
+    private static volatile long settledThrough = -1;
 
     /**
      * Delivers each drained event to the callback installed when that event is drained, not the

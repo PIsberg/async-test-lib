@@ -111,6 +111,14 @@ method generically, which fails on the static `-impl` methods kotlinc gives a ge
 ([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
 classes and never had the failure.
 
+In both modes the agent describes only the methods a class declares, not the ones it inherits: no
+weaver overrides or implements a method, so the inherited-method graph was never read, and building
+it resolved every supertype's generic signature. A shaded or minimized library can leave a signature
+that passes type arguments to a supertype that no longer declares them. Armeria's shaded Guava
+(`MapMakerInternalMap$WeakKeyStrongValueEntry`) was left unwoven that way, with
+`Failed to instrument ... MalformedParameterizedTypeException` on every start, before 1.16.0
+([#1985](https://github.com/PIsberg/async-test-lib/issues/1985)).
+
 ### 3.2 Launch flag with arguments
 
 ```
@@ -813,7 +821,11 @@ Three limits worth knowing before switching it on:
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
   the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
-  `poll`/`relaxedPoll` hands back, is reported as taken. A queue that orders nothing itself, an
+  `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
+  `GenericObjectPool.borrowObject()` lends, including a shaded copy or a subclass calling it, and its
+  `returnObject` publishes what the returning thread did to the next borrower, through the pool's
+  idle deque (#1983). That weaving needs `fields=true` or `collections=true`; the default mode sees
+  no pool hand-off (#2057), nor a timed or keyed borrow or an `ObjectPool` interface call (#2058). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

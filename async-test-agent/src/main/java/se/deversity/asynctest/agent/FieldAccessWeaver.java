@@ -1202,6 +1202,11 @@ final class FieldAccessWeaver {
                     && isMessagePassingQueueCall(opcode, owner, name, descriptor, true);
             boolean messagePassingPoll = weaveFieldInstructions
                     && isMessagePassingQueueCall(opcode, owner, name, descriptor, false);
+            // A commons-pool2 return and borrow hand a pooled object to the next borrower through
+            // the pool's idle deque, in every mode: a pooled object's accessors are reported
+            // without fields=true as well (#1983).
+            boolean poolReturn = isPoolCall(opcode, owner, name, descriptor, true);
+            boolean poolBorrow = isPoolCall(opcode, owner, name, descriptor, false);
             if (messagePassingOffer) {
                 // [queue, element] -> DUP2 -> SWAP -> [queue, element, element, queue]: the offer is
                 // published with its container before the queue is asked to accept it (#630, #664),
@@ -1213,6 +1218,18 @@ final class FieldAccessWeaver {
             }
             if (messagePassingPoll) {
                 // A copy of the queue waits under the call, for the take below to name it.
+                super.visitInsn(Opcodes.DUP);
+            }
+            if (poolReturn) {
+                // [pool, object] -> DUP2 -> SWAP -> [pool, object, object, pool]: the return is
+                // published before the pool can hand the object to anyone else (#1983).
+                super.visitInsn(Opcodes.DUP2);
+                super.visitInsn(Opcodes.SWAP);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+            }
+            if (poolBorrow) {
+                // A copy of the pool waits under the call, as for a JCTools poll.
                 super.visitInsn(Opcodes.DUP);
             }
             if (hook != null) {
@@ -1231,7 +1248,7 @@ final class FieldAccessWeaver {
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             }
-            if (messagePassingPoll) {
+            if (messagePassingPoll || poolBorrow) {
                 // [queue, taken] -> DUP_X1 -> SWAP -> [taken, taken, queue] -> call -> [taken].
                 super.visitInsn(Opcodes.DUP_X1);
                 super.visitInsn(Opcodes.SWAP);
@@ -1621,6 +1638,29 @@ final class FieldAccessWeaver {
                             && "(Ljava/lang/Object;)Z".equals(descriptor)
                     : ("poll".equals(name) || "relaxedPoll".equals(name))
                             && "()Ljava/lang/Object;".equals(descriptor);
+        }
+
+        /**
+         * {@return whether this is a {@code returnObject} ({@code returning}) or a no-argument
+         * {@code borrowObject} on a commons-pool2 {@code GenericObjectPool}}
+         *
+         * <p>The pool keeps idle objects in a {@code LinkedBlockingDeque}, so a returned object
+         * reaches the next borrower through a lock, and an object out on loan is in no one else's
+         * hands (#1983). Jedis's {@code JedisPool} reaches it through a superclass call, so
+         * {@code INVOKESPECIAL} counts as well as {@code INVOKEVIRTUAL}. Recognised by the tail of
+         * the owner's name, as shaded copies keep it, and only for the concrete class: a call typed
+         * by the {@code ObjectPool} interface may reach an implementation that orders nothing, and
+         * the library confirms the pool's class again before it orders anything.
+         */
+        private static boolean isPoolCall(int opcode, String owner, String name,
+                                          String descriptor, boolean returning) {
+            if (opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
+                    || !owner.endsWith("commons/pool2/impl/GenericObjectPool")) {
+                return false;
+            }
+            return returning
+                    ? "returnObject".equals(name) && "(Ljava/lang/Object;)V".equals(descriptor)
+                    : "borrowObject".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
         }
 
         /**

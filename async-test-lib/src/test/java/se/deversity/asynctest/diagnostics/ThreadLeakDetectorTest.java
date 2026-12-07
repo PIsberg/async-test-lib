@@ -410,4 +410,111 @@ class ThreadLeakDetectorTest {
             body.interrupt();
         }
     }
+
+    /** Starts a sleeping thread and records it, from one line: the site every start below shares. */
+    private static Thread startSleeper(ThreadLeakDetector into, String name, boolean daemon) {
+        Thread thread = new Thread(() -> {
+            try { Thread.sleep(20_000); } catch (InterruptedException e) { /* ends */ }
+        }, name);
+        thread.setDaemon(daemon);
+        thread.start();
+        into.recordThreadStart(thread, name);
+        return thread;
+    }
+
+    /** A lazily built watchdog, as okio's or dnsjava's: the first use starts it, later uses reuse it. */
+    private static final class LazyWatchdog {
+        private final ThreadLeakDetector into;
+        private final boolean daemon;
+        private Thread thread;
+
+        LazyWatchdog(ThreadLeakDetector into, boolean daemon) {
+            this.into = into;
+            this.daemon = daemon;
+        }
+
+        synchronized Thread get() {
+            if (thread == null) {
+                thread = startSleeper(into, "lazy-watchdog", daemon);
+            }
+            return thread;
+        }
+
+        synchronized void stop() {
+            if (thread != null) {
+                thread.interrupt();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a daemon a lazy singleton started on its first use only is a prompt, not a verdict (#1963)")
+    void aDaemonStartedOnFirstUseOnlyIsOnlyAPrompt() {
+        LazyWatchdog watchdog = new LazyWatchdog(detector, true);
+        detector.markInvocationStart();
+        watchdog.get();
+        watchdog.get();
+        detector.markInvocationStart();
+        watchdog.get();
+        try {
+            ThreadLeakDetector.ThreadLeakReport report = detector.analyzeLeaks();
+
+            assertTrue(report.hasIssues(), "it is still reported: a prompt is a finding too");
+            GradedFindings.Grade grade = report.grades().get(0);
+            assertEquals(TrustTier.PROMPT, grade.tier(),
+                    "its site started a thread in one round of two and none after: the first use "
+                            + "built a process-wide daemon, which lives for the JVM by design");
+            assertTrue(grade.summary().contains("first use"), grade.summary());
+        } finally {
+            watchdog.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("a daemon a body starts in every round stays a verdict")
+    void aDaemonStartedInEveryRoundStaysAVerdict() {
+        detector.markInvocationStart();
+        Thread first = startSleeper(detector, "per-call-daemon", true);
+        detector.markInvocationStart();
+        Thread second = startSleeper(detector, "per-call-daemon", true);
+        try {
+            for (GradedFindings.Grade grade : detector.analyzeLeaks().grades()) {
+                assertEquals(TrustTier.VERDICT, grade.tier(),
+                        "the same site started a daemon in each round: one per call, never stopped");
+            }
+        } finally {
+            first.interrupt();
+            second.interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("a non-daemon thread a lazy singleton started on first use stays a verdict")
+    void aNonDaemonStartedOnFirstUseStaysAVerdict() {
+        LazyWatchdog watchdog = new LazyWatchdog(detector, false);
+        detector.markInvocationStart();
+        watchdog.get();
+        detector.markInvocationStart();
+        watchdog.get();
+        try {
+            assertEquals(TrustTier.VERDICT, detector.analyzeLeaks().grades().get(0).tier(),
+                    "a non-daemon thread keeps the JVM alive, which is a defect whoever started it");
+        } finally {
+            watchdog.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("a daemon in a run of one round stays a verdict: one round cannot tell first use from every use")
+    void aDaemonInARunOfOneRoundStaysAVerdict() {
+        LazyWatchdog watchdog = new LazyWatchdog(detector, true);
+        detector.markInvocationStart();
+        watchdog.get();
+        try {
+            assertEquals(TrustTier.VERDICT, detector.analyzeLeaks().grades().get(0).tier(),
+                    "with one round, a thread started per call looks the same");
+        } finally {
+            watchdog.stop();
+        }
+    }
 }

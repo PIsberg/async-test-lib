@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.HandOffChunkBean;
+import com.example.agentfixture.PooledChunkBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -14,6 +15,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -77,6 +79,27 @@ class OwnershipTransferWeavingTest {
         return validator.analyzeAtomicity();
     }
 
+    /**
+     * {@link #drive} with the two threads lined up on a barrier before every call, so the pooled
+     * chunk changes hands between them instead of one thread finishing first. The barrier is
+     * awaited from this unwoven class, so it orders nothing the validator can see.
+     */
+    private static AtomicityValidator.AtomicityReport driveInStep(Runnable work) throws Exception {
+        CyclicBarrier step = new CyclicBarrier(2);
+        return drive(() -> {
+            await(step);
+            work.run();
+        });
+    }
+
+    private static void await(CyclicBarrier step) {
+        try {
+            step.await(10, TimeUnit.SECONDS);
+        } catch (Exception e) { // NOPMD - a broken step fails the run below by timing out
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Test
     @DisplayName("a chunk polled from a queue, used unlocked and offered back is not a race")
     void pollingFromAQueueTakesOwnership() throws Exception {
@@ -123,6 +146,50 @@ class OwnershipTransferWeavingTest {
                 "a signature-polymorphic VarHandle.getAndSet returns the reference it replaced; "
                         + "that is the take. Findings: "
                         + report.unsafeFieldAccesses + report.totcouRaces);
+    }
+
+    @Test
+    @DisplayName("a chunk borrowed from a commons-pool2 pool, used unlocked and returned is not a race")
+    void borrowingFromAGenericObjectPoolTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughPool);
+
+        assertFalse(report.hasIssues(),
+                "returnObject hands the chunk to the next borrowObject through the pool's idle "
+                        + "deque, which the agent does not weave here; the woven call sites must "
+                        + "report the return and the borrow (#1983). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a chunk written after it went back to the pool still fires")
+    void usingAChunkAfterReturningItIsStillReported() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 borrows and gives back; worker 1 borrows; then both write, worker 0 to a chunk
+        // it no longer holds. The barriers fix that order on every pass; they are awaited here,
+        // unwoven, so they order nothing the validator can see.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledChunkBean.Chunk chunk = stale ? bean.borrow() : null;
+            if (stale) {
+                bean.giveBack(chunk);
+            }
+            await(step);
+            if (!stale) {
+                chunk = bean.borrow();
+            }
+            await(step);
+            PooledChunkBean.use(chunk);
+            if (!stale) {
+                bean.giveBack(chunk);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the write after returnObject races the next borrower's; the hand-off must not "
+                        + "have quietened it");
     }
 
     @Test
