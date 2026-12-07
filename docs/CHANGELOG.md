@@ -132,7 +132,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The text named the map as `ConcurrentHashMap@2` and nothing else, so a reader could not tell which of a library's
   maps it was. It now ends the map's label with `(first used at Class.method(File.java:42))`, the first frame outside
   the framework when the (map, key) pair was first seen. That is the first use, not the creation site, and it is
-  captured once per pair, off the hot path. `SharedCollectionDetector`, which the issue also names, is not changed.
+  captured once per pair, off the hot path. With the agent the pair is first seen at its `put` or `remove`, and
+  the label also says `(checked at ...)`, where the `get` or `containsKey` ran: a check on a map with a recorded
+  pair reads one stack, once per map, and a check on any other map reads none. `SharedCollectionDetector`, which
+  the issue also names, prints its own `accessed at:` line since #1721.
 
 - **`LivelockDetector` no longer calls a thread waiting in a native select a livelock candidate (#1960).**
   A worker in `Selector.select()` or a socket read is `RUNNABLE` to Java but uses no CPU. A timed-out worker that was
