@@ -79,6 +79,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A buffer filled before publication and then used under another lock is no longer a race (#1966).**
+  `SharedByteBufferDetector` gave a VERDICT on Californium's `BlockwiseStatus.buf`: the creator fills the buffer
+  under one monitor, publishes it, and goes on reading it under the owner's monitor, which every other thread
+  also takes. The other threads are ordered after the fill but not after the creator's latest read, so the window
+  was shared and its lockset held both monitors' accesses, which have no lock in common. `SelfGuard` now keeps the
+  locks of each clock the owner of an unshared window had; a thread ordered after one of them hands the instance
+  over there, as at any ordered hand-off, and only the accesses since count. This applies to every detector of
+  the lock-aware `Shared*` family. Verified: a new `SharedByteBufferDetectorTest` case failed before the change
+  and passes after it, and its two twins (no acquire, no lock on the user) still report. With the agent
+  (`fields=true;collections=true`), the issue's `BufferTwinTest` and `BufferTwinCtorTest` went from
+  findings on 1.15.0 to none, while a copy of the twin without `synchronized` on `next()` still reports.
+
 - **A `NonAtomicConcurrentMapUpdateDetector` finding says where the map was first used (#1993).**
   The text named the map as `ConcurrentHashMap@2` and nothing else, so a reader could not tell which of a library's
   maps it was. It now ends the map's label with `(first used at Class.method(File.java:42))`, the first frame outside
