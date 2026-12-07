@@ -83,3 +83,7 @@ mvn -B test -Dtest=DownloadTest          # add -Dprobe.agent= to run without the
 - Linux and macOS, a real network (the real dlcdn.apache.org was not contacted), two JVMs racing on one folder (two threads in one JVM were used), the patch under `DownloadTest`.
 - NER with a published model (none on Central; a tiny in-process model was used), `ChunkerME`, `DependencyParserME`, `HunspellStemmer`, `TermVector`, the `ThreadSafe*ME` deprecated wrappers, ONNX modules, UIMA.
 - PDFBox: embedded and non-embedded TrueType, CJK CMaps, concurrent writes to one `PDDocument` (documented not thread-safe), `PDFMergerUtility`.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [apache/opennlp#1735](https://github.com/apache/opennlp/issues/1735) with an asserting `DownloadTest`; the candidate no longer uses `ATOMIC_MOVE` over an existing file (Windows `AccessDeniedException`). See [the upstream reports list](../upstream-reports.md).

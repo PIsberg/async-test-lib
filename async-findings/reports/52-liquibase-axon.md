@@ -50,3 +50,7 @@ No detector pointed at either defect. For Liquibase the probe's own assertion ca
 - Separate JVMs against one database were not probed; this finding is about threads of one JVM.
 - The "already exists" first-start race was observed, not investigated.
 - Axon: only the storage engine, not command handling, processors or a persistent store.
+
+## Upstream
+
+The Axon stream leak was reported upstream on 2026-12-07 as [AxonIQ/AxonFramework#5385](https://github.com/AxonIQ/AxonFramework/issues/5385) with `ClosedStreamsProbeTest`; see [the upstream reports list](../upstream-reports.md).

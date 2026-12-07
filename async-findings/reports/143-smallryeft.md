@@ -68,3 +68,7 @@ Patched controls: compile `patch/timeout` (Timeout, TimeoutExecution) or `patch/
 
 - A `TypedGuard` over `CompletionStage` with the timeout race (only the synchronous path was raced), Mutiny and Kotlin async types, fallback under load, `@Asynchronous` CDI usage, a custom executor passed to `StandaloneFaultTolerance.configure` (a bounded one could starve timeouts), metrics adapters, Linux, async-test-lib main.
 - Whether defect 1 needs the caller to be a pool thread to matter in practice; the repro uses plain threads.
+
+## Upstream
+
+Defect 2 (breaker notifications) reported upstream on 2026-12-07 as [smallrye/smallrye-fault-tolerance#1393](https://github.com/smallrye/smallrye-fault-tolerance/issues/1393) with an asserting `CircuitBreakerObserverTest`. Defect 1 (timeout interrupt) is still not reported: no asserting test reproduces it. See [the upstream reports list](../upstream-reports.md).

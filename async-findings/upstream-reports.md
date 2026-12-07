@@ -87,6 +87,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | 68 | 2026-12-07 | Cojen Tupl 1.9.1 | a checkpoint during a rollback leaves a database whose `open()` never returns (defect 2 of report 89) | high | [cojen/TuplDB#127](https://github.com/cojen/TuplDB/issues/127) | open | [#1934](https://github.com/PIsberg/async-test-lib/issues/1934) | [89](reports/89-tupl.md) |
 | 69 | 2026-12-07 | Spring Integration JDBC 7.2.0 | an interrupted `JdbcLock.tryLock(time, unit)` throws `CannotAcquireLockException` and clears the interrupt flag | medium | [spring-projects/spring-integration#11881](https://github.com/spring-projects/spring-integration/issues/11881) | open | [#1901](https://github.com/PIsberg/async-test-lib/issues/1901) | [61](reports/61-spring-batch-spring-integration.md) |
 | 70 | 2026-12-07 | Flyway 13.13.0 | schema creation and history table creation retries swallow the thread's interrupt | medium | [flyway/flyway#4319](https://github.com/flyway/flyway/issues/4319) | open | [#1891](https://github.com/PIsberg/async-test-lib/issues/1891) | [51](reports/51-fory-flyway.md) |
+| 71 | 2026-12-07 | Quarkus ArC 4.0.1 | a bean still in its `@PostConstruct` when `shutdown()` runs is never destroyed (snapshot, destroy, clear) | medium | [quarkusio/quarkus#59141](https://github.com/quarkusio/quarkus/issues/59141) | open | [#2011](https://github.com/PIsberg/async-test-lib/issues/2011) | [140](reports/140-arc.md) |
+| 72 | 2026-12-07 | SmallRye Fault Tolerance 7.1.1 | `onStateChange` notifications arrive in orders the breaker never went through | low | [smallrye/smallrye-fault-tolerance#1393](https://github.com/smallrye/smallrye-fault-tolerance/issues/1393) | open | [#2019](https://github.com/PIsberg/async-test-lib/issues/2019) | [143](reports/143-smallryeft.md) |
+| 73 | 2026-12-07 | Apache MINA SSHD 2.20.1 | `ClientChannel.waitFor` and `awaitUninterruptibly` clear the caller's interrupt flag | medium | [apache/mina-sshd#963](https://github.com/apache/mina-sshd/issues/963) | open | [#1889](https://github.com/PIsberg/async-test-lib/issues/1889) | [45](reports/45-unboundid-sshd.md) |
+| 74 | 2026-12-07 | Apache OpenNLP 3.0.0 | `DownloadUtil.downloadModel` writes the model under its final name before verifying it; a concurrent caller fails | medium | [apache/opennlp#1735](https://github.com/apache/opennlp/issues/1735) | open | [#2031](https://github.com/PIsberg/async-test-lib/issues/2031) | [150](reports/150-opennlp.md) |
+| 75 | 2026-12-07 | Axon Framework 5.4.2 | `InMemoryEventStorageEngine` keeps every stream it ever opened | medium | [AxonIQ/AxonFramework#5385](https://github.com/AxonIQ/AxonFramework/issues/5385) | open | [#1893](https://github.com/PIsberg/async-test-lib/issues/1893) | [52](reports/52-liquibase-axon.md) |
 
 ## Verification on the day of reporting (2026-12-06), rows 1 to 15
 
@@ -262,6 +267,20 @@ Agent off (`-Dprobe.agent=`), JDK 21.0.13 (Tupl: JDK 25.0.5.1), Windows 11. Test
 | Flyway retry interrupt (`InterruptedMigrateProbeTest`) | 5 of 5 ran on 7 to 8 s, flag false, twice | 5 of 5 stopped within 2 s, flag true, twice |
 
 Held back: ShardingSphere 5.5.3 concurrent DDL (#2005). `DdlTest` completes 42 of 200 cycles on the release; the `ConcurrentSkipListMap` candidate for `MemoryRepository` gives 12 of 200 with `ArrayIndexOutOfBoundsException` elsewhere, so there is no candidate worth posting yet.
+
+## Verification on the day of reporting (2026-12-07), rows 71 to 75
+
+Agent off (`-Dprobe.agent=`), JDK 21.0.13, Windows 11. Tests and candidate diffs in 966ffab92 (`patch/` of each probe; ArC's candidate is `src/fix` via `-Pfix`).
+
+| finding | released version | with the candidate |
+|---|---|---|
+| ArC (`ShutdownDuringCreationProbeTest`, asserts beans whose `@PostConstruct` began before `shutdown()`) | 76 never destroyed, twice | 0, twice; a lookup starting after `shutdown()` still leaks in 1 round per run on both, counted, not asserted |
+| SmallRye breaker (`CircuitBreakerObserverTest`) | 2,064 of 23,585 and 1,286 of 24,635 notifications out of order | 0 of 27,982 and 0 of 29,042 |
+| SSHD (`InterruptedWaitProbeTest`) | 16 of 16 waits returned with the flag cleared, twice | 16 of 16 kept it, twice |
+| OpenNLP (`DownloadTest`) | 4 and 11 of 24 calls failed | 0 of 24, twice (first verified copy wins; an `ATOMIC_MOVE` over the existing file failed with `AccessDeniedException` on Windows) |
+| Axon (`ClosedStreamsProbeTest`) | 400 of 400 closed streams reachable after GC, twice | 0 of 400, twice |
+
+Not posted this round: SmallRye's timeout interrupt (#2018), which the asserting test did not reproduce (0 of 12,000 earlier); lmdbjava's double close (#1991), 2 of 90,000, too rare for a test that fails on every run.
 
 ## Next candidates
 
