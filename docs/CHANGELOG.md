@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-07
+
+### Upgrading
+
+1.15.1 is a patch release carrying minor content: new public API (`SequentialSpec.latestWrite`,
+`SequentialSpec.loans`, `SequentialSpec.accepts`, `Partition.byKey()`, #1719, #1737) and new
+detections. These can turn a green build red, on a real defect:
+
+- With the agent and `collections=true`, a `CompletableFuture` a JDK map still holds, pending, when
+  the run ends is reported (#1803), and so is a future a method builds, returns and never
+  completes, even when the test never waits for it (#1741).
+
+These change a result or the shape of a report:
+
+- A `NonAtomicConcurrentMapUpdateDetector` finding now ends the map's label with
+  `(first used at ...)` and, with the agent, `(checked at ...)` (#1993). A per-finding baseline
+  entry recorded for such a finding before 1.15.1 no longer matches it, so the finding fails the
+  build again; record the baseline again. A detector-wide entry still matches.
+- A newly written baseline file is format version 3 (#1580). 1.15.0 reads it; earlier releases
+  refuse it.
+- The console prints report lines that differ only in numbers once (#1722).
+
+Most Fixed entries below go the other way: false positives on correct code that are gone.
+
 ### Added
 
 - **One regression test per light async-findings defect (#1874..#1883).** Eight confirmed third-party

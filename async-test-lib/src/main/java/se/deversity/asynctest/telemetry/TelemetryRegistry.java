@@ -7739,7 +7739,7 @@ public final class TelemetryRegistry {
      * {@return about how many access events woven code made in this JVM}, the repeated reads that
      * were not published included (#1729)
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static long trackedAccesses() {
         return BUFFER.publishedCount() + RepeatedReads.leftOut();

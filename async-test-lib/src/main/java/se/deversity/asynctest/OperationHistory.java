@@ -915,7 +915,7 @@ public final class OperationHistory<S> {
          * {@return the partition for {@link SequentialSpec#latestWrite}: the key, which is the
          * argument of a read and the key of a write's {@code Map.entry(key, value)}}
          *
-         * @since 1.16.0
+         * @since 1.15.1
          */
         static Partition byKey() {
             return (operation, argument) -> Objects.requireNonNull(

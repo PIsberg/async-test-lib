@@ -116,7 +116,7 @@ weaver overrides or implements a method, so the inherited-method graph was never
 it resolved every supertype's generic signature. A shaded or minimized library can leave a signature
 that passes type arguments to a supertype that no longer declares them. Armeria's shaded Guava
 (`MapMakerInternalMap$WeakKeyStrongValueEntry`) was left unwoven that way, with
-`Failed to instrument ... MalformedParameterizedTypeException` on every start, before 1.16.0
+`Failed to instrument ... MalformedParameterizedTypeException` on every start, before 1.15.1
 ([#1985](https://github.com/PIsberg/async-test-lib/issues/1985)).
 
 ### 3.2 Launch flag with arguments

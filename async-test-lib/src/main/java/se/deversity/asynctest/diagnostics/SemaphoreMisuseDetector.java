@@ -177,7 +177,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param semaphore the semaphore being recorded, tracked by identity
      * @param name the semaphore name (should match registration)
      * @param permits how many permits; zero or less records nothing
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordAcquire(Semaphore semaphore, String name, int permits) {
         if (!enabled || semaphore == null || permits <= 0) {
@@ -213,7 +213,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param semaphore the semaphore being recorded, tracked by identity
      * @param name the semaphore name (should match registration)
      * @param permits how many permits; zero or less records nothing
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordRelease(Semaphore semaphore, String name, int permits) {
         if (!enabled || semaphore == null || permits <= 0) {
@@ -282,7 +282,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param semaphore the semaphore being recorded, tracked by identity
      * @param name the semaphore name
      * @param permits how many permits; zero or less records nothing
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordHelperAcquire(Semaphore semaphore, String name, int permits) {
         if (!enabled || semaphore == null || permits <= 0) {
@@ -312,7 +312,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * @param semaphore the semaphore being recorded, tracked by identity
      * @param name the semaphore name
      * @param permits how many permits; zero or less records nothing
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordHelperRelease(Semaphore semaphore, String name, int permits) {
         if (!enabled || semaphore == null || permits <= 0) {
@@ -335,7 +335,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * permits held by threads that are still alive. A thread that ended holding a permit still
      * leaked it.
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void markRoundTimedOut() {
         roundTimedOut = true;

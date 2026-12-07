@@ -252,7 +252,7 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
-### Ready-made specs (1.16.0)
+### Ready-made specs (1.15.1)
 
 | You test | Rule | Spec | Record |
 |---|---|---|---|

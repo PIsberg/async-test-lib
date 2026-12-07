@@ -38,7 +38,7 @@ public final class SiteCapture {
      * (#1721). A baseline does not compare such a line, since the place can differ from run to run,
      * and the one-line console form repeats it.
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static final String REPORT_LINE = "accessed at: ";
 
