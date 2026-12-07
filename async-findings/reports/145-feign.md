@@ -26,6 +26,8 @@ Read, not run: `Request.Options.setMethodOptions` (marked `@Experimental`) keeps
 
 `gh search issues --repo OpenFeign/feign` for cancel, CancellableFuture, async cancel, AsyncFeign retry, Http2Client, BeanQueryMapEncoder: nothing on either defect. Related and closed: #624 (Retryer retried without sleeping after an interrupt, fixed: `DefaultRetryer` restores the flag), #1523 (Http2Client thread leak). Not filed upstream.
 
+Reported upstream on 2026-12-07 as [OpenFeign/feign#3762](https://github.com/OpenFeign/feign/issues/3762), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `FeignTest`: `sync` (plain, java11, bean encoder proxies) and `asyncCalls` (AsyncFeign), 8 workers, 100 rounds each, `detectAll = true`; 5,600 of 5,600 replies right in every configuration.
