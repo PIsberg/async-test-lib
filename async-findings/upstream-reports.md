@@ -37,6 +37,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | 18 | 2026-12-07 | JeroMQ 0.6.0 | `ZContext.close()` hangs forever when another thread creates a socket from the context while it closes (`destroy` closes, then clears, then terminates; `createSocket` takes no lock) | high | [zeromq/jeromq#1029](https://github.com/zeromq/jeromq/issues/1029) | open | none | [95](reports/95-jeromq.md) |
 | 19 | 2026-12-07 | netty-socketio 2.0.14 | a join that races a leave of the same room is lost: `join` returns, the room set does not hold the client, broadcasts miss it (`leave` drops the set with `remove(room, emptySet())`); probably the cause of [#478](https://github.com/mrniko/netty-socketio/issues/478) | high | [mrniko/netty-socketio#1069](https://github.com/mrniko/netty-socketio/issues/1069) | open | none | [94](reports/94-netty-socketio.md) |
 | 20 | 2026-12-07 | Wisp 2.5.0 | `remove(name)` racing `schedule(name, ...)` removes the new job, which keeps running unknown to the scheduler (`remove` checks, then removes unconditionally, outside the `prepareJob` lock) | high | [Coreoz/Wisp#37](https://github.com/Coreoz/Wisp/issues/37) | open | none | [97](reports/97-wisp.md) |
+| 21 | 2026-12-07 | tinylog 2.8.1 | the buffered rolling file writer loses, duplicates and tears lines from concurrent threads around each rollover (`write` locks on the `writer` field, which `internalWrite` replaces) | high | [tinylog-org/tinylog#956](https://github.com/tinylog-org/tinylog/issues/956) | open | none | [114](reports/114-tinylog.md) |
+| 22 | 2026-12-07 | Apache Arrow Java 20.0.0 | a refused oversize allocation makes concurrent allocations that fit fail with `OutOfMemoryException` (`Accountant.allocate` adds before it checks the limit and subtracts on refusal) | medium | [apache/arrow-java#1568](https://github.com/apache/arrow-java/issues/1568) | open | [#2035](https://github.com/PIsberg/async-test-lib/issues/2035) | [152](reports/152-arrow.md) |
+| 23 | 2026-12-07 | Apache Maven Resolver 2.0.26 | concurrent deploys of one artifact lose versions from `maven-metadata.xml` (`DefaultDeployer.deploy` takes a shared sync context, so each read, merge and write-back of the metadata runs beside the others) | medium | [apache/maven-resolver#2386](https://github.com/apache/maven-resolver/issues/2386) | open | none | [111](reports/111-maven-resolver.md) |
+| 24 | 2026-12-07 | HiveMQ MQTT client 1.4.2 | publishing stops for good after a reconnect to a broker with a smaller Receive Maximum (`completePending` reschedules only while resends are pending); finding 2, the redelivery loop, offered in the issue | high | [hivemq/hivemq-mqtt-client#887](https://github.com/hivemq/hivemq-mqtt-client/issues/887) | open | none | [92](reports/92-hivemq-client.md) |
+| 25 | 2026-12-07 | Eclipse Californium 3.14.0 | an observer that registers while the resource changes can get the old value under the new notification number and stay stale (`ObserveRelation.onResponse` stamps the current number); finding 2 offered in the issue | high | [eclipse-californium/californium#2428](https://github.com/eclipse-californium/californium/issues/2428) | open | none | [99](reports/99-californium.md) |
 
 ## Verification on the day of reporting (2026-12-06), rows 1 to 15
 
@@ -62,7 +67,7 @@ Patched classes were compiled from the release's sources jar on Maven Central wi
 `patch/*.py` script (Coherence: `fix/storage-stale-read.patch`) and put first on the test class path; the
 JGit jar is signed, so its patched run replaced it with an unsigned copy through a temporary pom.
 
-## Verification on the day of reporting (2026-12-07)
+## Verification on the day of reporting (2026-12-07), rows 16 to 20
 
 All with the agent off (`-Dprobe.agent=`), JDK 21.0.13, Windows 11.
 
@@ -80,6 +85,19 @@ without the change ran at the release's speed. Thread samples of both put the te
 async-test-lib's round-start telemetry flush (`TelemetryRegistry.flush` from `markRoundStart`; 6 of 8
 samples on the release, 8 of 8 patched); why the patched runs wait there longer was not established. Filed as [#2054](https://github.com/PIsberg/async-test-lib/issues/2054).
 
+## Verification on the day of reporting (2026-12-07), rows 21 to 25
+
+All with the agent off (`-Dprobe.agent=`), JDK 21.0.13, Windows 11. The four tests marked new assert the
+invariant; the older tests of those probes only counted and printed.
+
+| finding | released version, probe test | with the candidate patch |
+|---|---|---|
+| tinylog | `LostLinesProbeTest` (new) fails, 224 missing, 3,701 duplicated, 20 torn of 12,800 lines; a first run of 200 rounds x 15 lines ran out of its 300 s budget at round 159 with 1,973 missing, so the test was cut to 80 x 10; plain `Log` 198 missing, 4,451 duplicated, 5 torn of 48,000 | passes, 0, 0, 0 with `patch/RollingFileWriter.java` |
+| Arrow | `AllocatorProbeTest` (new) fails, 7,455 of 750,000 fitting allocations refused; plain `SpuriousOom` 531,206 refused in 5 s | passes, 0 refused with `patch/.../Accountant.java` |
+| Maven Resolver | `DeployProbeTest` (new, one local repository per round) fails, 200 of 240 versions missing, 57 deploys threw; plain `Deploy -DsharedLocal=true` 140 of 160 missing | passes, 0 and 0 with `patch/DefaultDeployer.java`. With a local repository per thread the patch does not help: 193 of 240 missing |
+| HiveMQ client | `FailoverTest` fails, 5 of 40 publishes complete, `TimeoutException` on 3 threads in round 1 | passes, 40 of 40 with `patch/window.py` |
+| Californium | `RegisterProbeTest` (new) fails, 3 of 500 observers stale; a first run of 1,000 rounds ran out of its 200 s budget at round 878 with 12 stale, so it was cut to 500 | passes, 0 of 500 with `patch/coap.py`, from an unsigned copy of `californium-core` (the signed jar refuses a patched class in its package) |
+
 ## Next candidates
 
 Highest severity first, from [reports/00-index.md](reports/00-index.md). Before posting, check the
@@ -89,5 +107,5 @@ upstream tracker again for a duplicate, the latest release for a fix, and rerun 
 - Apache Cayenne (next by rank): also Jira only, skipped for the same reason.
 - Eclipse RDF4J 6.1.0 (report 84): the `LmdbStore` reopen failure and the Windows hang are fixed in the 6.2.0 milestones, so they need no report unless 6.1.x gets a patch release.
 - Cojen Tupl (report 89), defects 2 and 3: offered in [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126), file only if the maintainer wants them.
-- From the 2026-12 sweep, high and confirmed by a patch, not yet reported: HiveMQ MQTT client 1.4.2 (report 92, two reconnect defects), Eclipse Milo 1.1.8 (report 91, about 20 s delay after a reconnect), RSocket-Java 1.1.5 (report 93, half-open resume stall), Moquette 0.17 and 0.18.2 (report 77, packet ids reused after a reconnect; sequential, a weaker `@AsyncTest` showcase), JeroMQ 0.6.0 finding 1 (report 95, a refused inproc bind takes the address; sequential), netty-socketio 2.0.14 finding 1 (report 94, the 51st packet of a poll is discarded; sequential), MBassador 1.3.2 (report 98, dormant project). Wisp findings 1 and 3 were offered in [Coreoz/Wisp#37](https://github.com/Coreoz/Wisp/issues/37).
+- From the 2026-12 sweep, high and confirmed by a patch, not yet reported: Eclipse Milo 1.1.8 (report 91, about 20 s delay after a reconnect), RSocket-Java 1.1.5 (report 93, half-open resume stall), Moquette 0.17 and 0.18.2 (report 77, packet ids reused after a reconnect; sequential, a weaker `@AsyncTest` showcase), JeroMQ 0.6.0 finding 1 (report 95, a refused inproc bind takes the address; sequential), netty-socketio 2.0.14 finding 1 (report 94, the 51st packet of a poll is discarded; sequential), MBassador 1.3.2 (report 98, dormant project). Wisp findings 1 and 3 were offered in [Coreoz/Wisp#37](https://github.com/Coreoz/Wisp/issues/37), HiveMQ finding 2 in [hivemq-mqtt-client#887](https://github.com/hivemq/hivemq-mqtt-client/issues/887), Californium finding 2 in [californium#2428](https://github.com/eclipse-californium/californium/issues/2428). Also confirmed by a patch and GitHub-tracked: SmallRye Fault Tolerance 7.1.1 (report 143, low to medium), r2dbc-pool 1.0.2 (report 142, two stranded slots), OpenFeign 13.19 (report 145).
 - Known upstream, comment rather than file: Apache Ignite 3 ([IGNITE-24233](https://issues.apache.org/jira/browse/IGNITE-24233)), Spring Batch ([spring-batch#5397](https://github.com/spring-projects/spring-batch/issues/5397)).
