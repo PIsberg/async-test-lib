@@ -1,6 +1,6 @@
 # Dropwizard Metrics 4.2.40: ExponentiallyDecayingReservoir overfills its bound
 
-**Verdict:** confirmed defect (**[P3]**: bounded cold-start capacity overshoot, no crash or lost count). A reservoir built to hold 4 samples held 6 under concurrent updates, without the agent as well as with it. The detector's finding is correct about the pattern. A candidate fix passed five runs with the agent. Offered upstream on 2026-12-07 (see Upstream below).
+**Verdict:** confirmed defect (**[P3]**: bounded cold-start capacity overshoot, no crash or lost count). A reservoir built to hold 4 samples held 6 under concurrent updates, without the agent as well as with it. The detector's finding is correct about the pattern. A candidate fix passed five runs with the agent. Reported upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 
@@ -72,4 +72,4 @@ and the kept priorities. The bound test in `probes/metrics/` is the starting poi
 
 ## Upstream
 
-Offered upstream on 2026-12-07 in [dropwizard/metrics#5500](https://github.com/dropwizard/metrics/issues/5500) (filed for report 22); not filed on its own yet.
+Reported upstream on 2026-12-07 as [dropwizard/metrics#5501](https://github.com/dropwizard/metrics/issues/5501), with a candidate that decides fill-or-replace under a small lock from the samples held, see [the upstream reports list](../upstream-reports.md).
