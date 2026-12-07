@@ -1,0 +1,184 @@
+Project: ARTEMIS (component: Broker)
+Issue type: Bug
+Affects version: 2.57.0
+Summary: Concurrent non-transactional sends with the same duplicate ID are all accepted: contains() and addToCache() are not atomic
+
+---- Description (Jira wiki markup) ----
+
+ARTEMIS-6366 covers two *transactions* that send the same duplicate id. The same happens without a client transaction: auto-commit sends of one {{_AMQ_DUPL_ID}} that arrive at the same time are each accepted and delivered. Duplicate detection exists for exactly this case, a retried send whose first attempt has an uncertain outcome.
+
+h3. Cause
+
+{{PostOfficeImpl.checkNotBridgeDuplicateID}} calls {{cache.contains(id)}} and then, for a send without a client transaction, creates a transaction and calls {{cache.addToCache(id, tx, true)}}. The two calls are separate, so two senders both pass {{contains}} before either adds. {{DuplicateIDCache.atomicVerify}} does both under the cache's lock with the same instant add; the bridge path beside it already uses it.
+
+h3. Reproducer
+
+Embedded broker, in-VM, persistent journal. 8 auto-commit sessions send a message with the same duplicate id; 50 rounds, so 50 ids. Afterwards the queue is drained: each id must be delivered exactly once.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.activemq.artemis.api.core.Message;
+import org.apache.activemq.artemis.api.core.QueueConfiguration;
+import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.api.core.SimpleString;
+import org.apache.activemq.artemis.api.core.TransportConfiguration;
+import org.apache.activemq.artemis.api.core.client.ActiveMQClient;
+import org.apache.activemq.artemis.api.core.client.ClientConsumer;
+import org.apache.activemq.artemis.api.core.client.ClientMessage;
+import org.apache.activemq.artemis.api.core.client.ClientProducer;
+import org.apache.activemq.artemis.api.core.client.ClientSession;
+import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
+import org.apache.activemq.artemis.api.core.client.ServerLocator;
+import org.apache.activemq.artemis.core.config.impl.ConfigurationImpl;
+import org.apache.activemq.artemis.core.remoting.impl.invm.InVMAcceptorFactory;
+import org.apache.activemq.artemis.core.remoting.impl.invm.InVMConnectorFactory;
+import org.apache.activemq.artemis.core.server.embedded.EmbeddedActiveMQ;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.io.TempDir;
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.DetectorType;
+
+/**
+ * Eight threads send a message with the same duplicate-detection id on auto-commit sessions (no client
+ * transaction). The broker must keep exactly one. Then everything is drained: each id must be found once.
+ */
+class ArtemisAutoCommitDuplicateProbeTest {
+    static final int THREADS = 8;
+    static final SimpleString QUEUE = SimpleString.of("jobs");
+    static EmbeddedActiveMQ broker;
+    static ServerLocator locator;
+    static ClientSessionFactory factory;
+    static final AtomicInteger bodies = new AtomicInteger(), seq = new AtomicInteger();
+    static final AtomicInteger committed = new AtomicInteger(), refused = new AtomicInteger();
+    static final Map<String, Integer> failures = new ConcurrentHashMap<>();
+
+    @TempDir
+    static Path dir;
+
+    @BeforeAll
+    static void start() throws Exception {
+        ConfigurationImpl config = new ConfigurationImpl();
+        config.setSecurityEnabled(false);
+        config.setMaxDiskUsage(-1);
+        config.setPersistenceEnabled(true);
+        config.setJournalDirectory(dir.resolve("journal").toString());
+        config.setBindingsDirectory(dir.resolve("bindings").toString());
+        config.setPagingDirectory(dir.resolve("paging").toString());
+        config.setLargeMessagesDirectory(dir.resolve("large").toString());
+        config.addAcceptorConfiguration(new TransportConfiguration(InVMAcceptorFactory.class.getName()));
+        config.addQueueConfiguration(QueueConfiguration.of(QUEUE).setAddress(QUEUE).setRoutingType(RoutingType.ANYCAST));
+        broker = new EmbeddedActiveMQ().setConfiguration(config);
+        broker.start();
+        locator = ActiveMQClient.createServerLocatorWithoutHA(new TransportConfiguration(InVMConnectorFactory.class.getName()));
+        locator.setBlockOnDurableSend(true);
+        factory = locator.createSessionFactory();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 50, detectAll = true, timeoutMs = 120000, excludes = DetectorType.SEMAPHORE)
+    void sameDuplicateId() {
+        String id = "job-" + (seq.getAndIncrement() / THREADS);
+        try (ClientSession session = factory.createSession(true, true)) {
+            ClientProducer producer = session.createProducer(QUEUE);
+            ClientMessage message = session.createMessage(true);
+            message.putStringProperty(Message.HDR_DUPLICATE_DETECTION_ID, SimpleString.of(id));
+            message.putStringProperty("job", id);
+            producer.send(message);
+            committed.incrementAndGet();
+        } catch (Exception e) {
+            if (String.valueOf(e.getMessage()).toLowerCase().contains("duplicate")) {
+                refused.incrementAndGet();
+            } else {
+                failures.merge(e.getClass().getSimpleName() + ": " + e.getMessage(), 1, Integer::sum);
+            }
+        }
+        bodies.incrementAndGet();
+    }
+
+    @AfterAll
+    static void verify() throws Exception {
+        Map<String, Integer> found = new HashMap<>();
+        try (ClientSession session = factory.createSession(true, true)) {
+            session.start();
+            ClientConsumer consumer = session.createConsumer(QUEUE);
+            for (ClientMessage m = consumer.receive(2000); m != null; m = consumer.receive(2000)) {
+                m.acknowledge();
+                found.merge(m.getStringProperty("job"), 1, Integer::sum);
+            }
+        }
+        factory.close();
+        locator.close();
+        broker.stop();
+        long ids = seq.get() / THREADS;
+        long doubled = found.values().stream().filter(v -> v > 1).count();
+        System.out.println("PROBE duplicate bodies=" + bodies + " ids=" + ids + " commitsOk=" + committed + " refused=" + refused
+                + " delivered=" + found.values().stream().mapToInt(Integer::intValue).sum() + " distinct=" + found.size() + " idsDeliveredTwice=" + doubled + " failures=" + failures);
+        assertEquals(ids, found.size(), "distinct jobs delivered");
+        assertEquals(0, doubled, "jobs delivered twice");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||artemis-server||delivered for 50 ids||ids delivered more than once||
+|2.57.0|57, 59 (fails)|1, 3|
+|2.57.0 with the candidate|50, 50 (passes)|0, 0|
+
+A plain program (5 runs): 55 to 59 delivered for 50 ids, with one id up to 7 times.
+
+h3. Candidate fix
+
+Use {{atomicVerify}} when the broker starts the transaction itself:
+
+{noformat}
+--- a/org/apache/activemq/artemis/core/postoffice/impl/PostOfficeImpl.java
++++ b/org/apache/activemq/artemis/core/postoffice/impl/PostOfficeImpl.java
+@@ -1926,16 +1926,23 @@
+          assert !rejectDuplicates;
+          return DuplicateCheckResult.NoDuplicateNotStartedTX;
+       }
+-      final boolean startedTX;
+       if (context.getTransaction() == null) {
+          // We need to store the duplicate id atomically with the message storage, so we need to create a tx for this
+-         context.setTransaction(new TransactionImpl(storageManager));
+-         startedTX = true;
+-      } else {
+-         startedTX = false;
++         final TransactionImpl tx = new TransactionImpl(storageManager);
++         // check and add under the cache's lock: another sender of the same id may have added it since contains()
++         if (!cache.atomicVerify(duplicateIDBytes, tx)) {
++            if (rejectDuplicates) {
++               ActiveMQServerLogger.LOGGER.duplicateMessageDetected(message);
++               message.usageDown(); // this will cause large message delete
++               return DuplicateCheckResult.DuplicateNotStartedTX;
++            }
++            return DuplicateCheckResult.NoDuplicateNotStartedTX;
++         }
++         context.setTransaction(tx);
++         return DuplicateCheckResult.NoDuplicateStartedTX;
+       }
+-      cache.addToCache(duplicateIDBytes, context.getTransaction(), startedTX);
+-      return startedTX ? DuplicateCheckResult.NoDuplicateStartedTX : DuplicateCheckResult.NoDuplicateNotStartedTX;
++      cache.addToCache(duplicateIDBytes, context.getTransaction(), false);
++      return DuplicateCheckResult.NoDuplicateNotStartedTX;
+    }
+ 
+    private DuplicateCheckResult checkBridgeDuplicateID(final Message message,
+{noformat}
+
+Not checked: your test suite; the transacted case (ARTEMIS-6366, unchanged here); AMQP and MQTT duplicate paths; a broker with {{persist-id-cache=false}} (the in-memory cache, read but not run).
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

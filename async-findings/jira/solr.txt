@@ -1,0 +1,189 @@
+Project: SOLR (component: update)
+Issue type: Bug
+Affects version: 10.1.0
+Summary: commit(waitSearcher=true) swallows the interrupt: an interrupted commit returns normally, with the flag cleared, before its searcher is registered
+
+---- Description (Jira wiki markup) ----
+
+An interrupt that reaches a thread blocked in {{commit(waitSearcher=true)}} is logged and dropped: the call returns normally and the interrupt flag is cleared. When the interrupt lands in {{DirectUpdateHandler2.commit}}'s wait, the commit returns before the new searcher is registered, so a search right after it misses the committed documents. A worker that is cancelled (shutdown, request timeout) neither stops nor learns that its commit is not visible yet. Related: SOLR-7022 (open) is about the logged {{ERROR}} from the same catch, not about the lost flag.
+
+h3. Cause
+
+Two catch blocks, both in the commit path:
+# {{DirectUpdateHandler2.commit}} (10.1.0 line 945): {{catch (InterruptedException | ExecutionException e) { log.error("Exception waiting for searcher", e); }}}
+# {{SolrCore.getSearcher}} (lines 2532 and 2563): {{searcherLock.wait()}} in a {{catch (InterruptedException e) { log.info(...); }}}, reached by a second committer while the first one's searcher warms.
+Restoring the flag inside {{getSearcher}} is not safe: the commit then writes its transaction log ({{UpdateLog.postCommit}}), and a set flag makes that {{FileChannel}} write fail with {{ClosedByInterruptException}}, which closes the tlog (I tried it: the core's tlog then failed with {{ClosedChannelException}}). So the candidate remembers the interrupt in {{getSearcher}} and hands it back when {{commit}} returns.
+
+h3. Reproducer
+
+Two committers at a time, 5 rounds: each adds a document, starts {{commit(waitSearcher=true)}}, and is interrupted 400 ms in, while a {{newSearcher}} listener sleeps 1,500 ms. Every interrupted commit must either throw or return with the flag set. Afterwards the core must still accept and serve a write, so a fix that damages the index cannot pass.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.solr.client.solrj.embedded.EmbeddedSolrServer;
+import org.apache.solr.common.SolrInputDocument;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * A thread blocked in commit(waitSearcher=true) is interrupted while the new searcher warms (a newSearcher listener
+ * sleeps 1,500 ms; the interrupt comes 400 ms into the commit). The caller must learn of the interrupt: either commit
+ * throws, or it returns with the interrupt flag still set. Two committers at a time, 5 rounds.
+ */
+class InterruptedCommitProbeTest {
+    static EmbeddedSolrServer s;
+    static final AtomicInteger ids = new AtomicInteger(), commits = new AtomicInteger(), lost = new AtomicInteger(), returnedBeforeSearchable = new AtomicInteger();
+
+    @BeforeAll
+    static void start() throws Exception {
+        System.setProperty("warm.ms", "1500");
+        s = Env.open(Env.home());
+        s.commit("c1");
+    }
+
+    @AsyncTest(threads = 2, invocations = 5, timeoutMs = 300_000, useVirtualThreads = false)
+    void interruptedCommit() throws Exception {
+        String id = "i" + ids.incrementAndGet();
+        SolrInputDocument d = new SolrInputDocument();
+        d.addField("id", id);
+        s.add("c1", d);
+        Thread committer = Thread.currentThread();
+        Thread interrupter = new Thread(() -> {
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            committer.interrupt();
+        });
+        interrupter.start();
+        boolean threw = false;
+        try {
+            s.commit("c1", true, true);
+        } catch (Exception e) {
+            threw = true;
+        }
+        interrupter.join();
+        boolean flagKept = Thread.interrupted(); // also clears it, so the worker thread is clean for the next round
+        commits.incrementAndGet();
+        if (!threw && !flagKept) {
+            lost.incrementAndGet();
+            long found = s.query("c1", new org.apache.solr.common.params.MapSolrParams(java.util.Map.of("q", "id:" + id, "rows", "0"))).getResults().getNumFound();
+            if (found == 0) returnedBeforeSearchable.incrementAndGet();
+        }
+    }
+
+    @AfterAll
+    static void report() throws Exception {
+        // the core must still work: a fix that lets the interrupt close the index or transaction log files must not pass
+        SolrInputDocument after = new SolrInputDocument();
+        after.addField("id", "after");
+        s.add("c1", after);
+        s.commit("c1");
+        long afterFound = s.query("c1", new org.apache.solr.common.params.MapSolrParams(java.util.Map.of("q", "id:after", "rows", "0"))).getResults().getNumFound();
+        s.close();
+        System.out.println("CORE still serves a write after the run: " + (afterFound == 1));
+        assertEquals(1, afterFound, "the core no longer serves writes after the interrupted commits");
+        System.out.println("RESULT interrupted commits=" + commits + " returned normally with the interrupt cleared=" + lost + " (of those, own doc not yet searchable=" + returnedBeforeSearchable + ")");
+        assertEquals(0, lost.get(), "interrupted commits that returned normally and cleared the interrupt");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||solr-core||interrupted commits that returned normally with the flag cleared, of 10||of those, own document not searchable yet||core still serves writes||
+|10.1.0|10, 10 (fails)|5, 5|yes|
+|10.1.0 with only the DirectUpdateHandler2 change|5|0|yes|
+|10.1.0 with the SolrCore change restoring the flag inside getSearcher|0|0|yes, but {{ClosedByInterruptException}} on the tlog in 1 of 2 runs|
+|10.1.0 with the candidate below|0, 0 (passes)|0, 0|yes, no {{ClosedByInterruptException}}|
+
+h3. Candidate fix
+
+Restore the flag in {{DirectUpdateHandler2.commit}}, and let {{getSearcher}} record an interrupt it swallows so {{commit}} can re-assert it as its last step (17 and 10 lines):
+
+{noformat}
+--- a/org/apache/solr/core/SolrCore.java
++++ b/org/apache/solr/core/SolrCore.java
+@@ -2504,6 +2504,17 @@
+   // TODO waitSearcher should be an AtomicReference or something that is a more clear API
+   @SuppressWarnings(
+       "ReferenceEquality") // SolrIndexSearcher identity, not equality, is what matters here
++  private static final ThreadLocal<Boolean> interruptedWaitingForSearcher = new ThreadLocal<>();
++
++  /**
++   * Returns, and clears, whether the current thread was interrupted while waiting for searcherLock in getSearcher.
++   */
++  public static boolean takeInterruptedWaitingForSearcher() {
++    boolean interrupted = Boolean.TRUE.equals(interruptedWaitingForSearcher.get());
++    interruptedWaitingForSearcher.remove();
++    return interrupted;
++  }
++
+   public RefCounted<SolrIndexSearcher> getSearcher(
+       boolean forceNew,
+       boolean returnSearcher,
+@@ -2533,6 +2544,9 @@
+             if (log.isInfoEnabled()) {
+               log.info("Interrupted waiting for searcherLock", e);
+             }
++            // not restored here: the commit that called us still writes its transaction log, and an interrupt
++            // flag would close that file channel; DirectUpdateHandler2.commit re-asserts it when it returns
++            interruptedWaitingForSearcher.set(Boolean.TRUE);
+           }
+         }
+ 
+@@ -2564,6 +2578,9 @@
+             if (log.isInfoEnabled()) {
+               log.info("Interrupted waiting for searcherLock", e);
+             }
++            // not restored here: the commit that called us still writes its transaction log, and an interrupt
++            // flag would close that file channel; DirectUpdateHandler2.commit re-asserts it when it returns
++            interruptedWaitingForSearcher.set(Boolean.TRUE);
+           }
+           continue; // go back to the top of the loop and retry
+         } else if (onDeckSearchers > 1) {--- a/org/apache/solr/update/DirectUpdateHandler2.java
++++ b/org/apache/solr/update/DirectUpdateHandler2.java
+@@ -808,6 +808,7 @@
+ 
+   @Override
+   public void commit(CommitUpdateCommand cmd) throws IOException {
++    SolrCore.takeInterruptedWaitingForSearcher(); // drop a mark left by an earlier, non-commit caller
+     TestInjection.injectDirectUpdateLatch();
+     if (cmd.prepareCommit) {
+       prepareCommit(cmd);
+@@ -942,10 +943,18 @@
+     if (waitSearcher != null && waitSearcher[0] != null) {
+       try {
+         waitSearcher[0].get();
+-      } catch (InterruptedException | ExecutionException e) {
++      } catch (InterruptedException e) {
++        log.error("Interrupted waiting for searcher", e);
++        // the caller must learn that the commit returned before its searcher was registered
++        Thread.currentThread().interrupt();
++      } catch (ExecutionException e) {
+         log.error("Exception waiting for searcher", e);
+       }
+     }
++    // an interrupt getSearcher swallowed while this commit waited for it is handed back now that the IO is done
++    if (SolrCore.takeInterruptedWaitingForSearcher()) {
++      Thread.currentThread().interrupt();
++    }
+   }
+ 
+   /**
+{noformat}
+
+Not checked: your test suites; callers of {{getSearcher}} other than commit (they keep today's behaviour; the mark is cleared at the start of each commit); {{DefaultSolrCoreState.lock}} line 172 ("Dangerous interrupt"), which the agent also named; SolrCloud.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

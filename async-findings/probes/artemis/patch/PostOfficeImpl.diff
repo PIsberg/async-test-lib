@@ -1,0 +1,33 @@
+--- a/org/apache/activemq/artemis/core/postoffice/impl/PostOfficeImpl.java
++++ b/org/apache/activemq/artemis/core/postoffice/impl/PostOfficeImpl.java
+@@ -1926,16 +1926,23 @@
+          assert !rejectDuplicates;
+          return DuplicateCheckResult.NoDuplicateNotStartedTX;
+       }
+-      final boolean startedTX;
+       if (context.getTransaction() == null) {
+          // We need to store the duplicate id atomically with the message storage, so we need to create a tx for this
+-         context.setTransaction(new TransactionImpl(storageManager));
+-         startedTX = true;
+-      } else {
+-         startedTX = false;
++         final TransactionImpl tx = new TransactionImpl(storageManager);
++         // check and add under the cache's lock: another sender of the same id may have added it since contains()
++         if (!cache.atomicVerify(duplicateIDBytes, tx)) {
++            if (rejectDuplicates) {
++               ActiveMQServerLogger.LOGGER.duplicateMessageDetected(message);
++               message.usageDown(); // this will cause large message delete
++               return DuplicateCheckResult.DuplicateNotStartedTX;
++            }
++            return DuplicateCheckResult.NoDuplicateNotStartedTX;
++         }
++         context.setTransaction(tx);
++         return DuplicateCheckResult.NoDuplicateStartedTX;
+       }
+-      cache.addToCache(duplicateIDBytes, context.getTransaction(), startedTX);
+-      return startedTX ? DuplicateCheckResult.NoDuplicateStartedTX : DuplicateCheckResult.NoDuplicateNotStartedTX;
++      cache.addToCache(duplicateIDBytes, context.getTransaction(), false);
++      return DuplicateCheckResult.NoDuplicateNotStartedTX;
+    }
+ 
+    private DuplicateCheckResult checkBridgeDuplicateID(final Message message,

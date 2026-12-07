@@ -1,0 +1,101 @@
+Project: GEODE (component: regions)
+Issue type: Bug
+Affects version: 2.0.4
+Summary: Region.remove(key, value) returns true to every caller that races on an entry another thread is removing
+
+---- Description (Jira wiki markup) ----
+
+{{Region.remove(Object key, Object value)}} returns {{true}} when the entry exists but another thread has already removed it (the entry is in the removed state). The caller removed nothing, yet it is told it did, so several threads each believe they claimed the mapping. {{ConcurrentMap.remove(key, value)}} allows exactly one {{true}}. This is the usual "claim this item once" primitive (work queues, leases, de-duplication). LOCAL and REPLICATE regions show it; PARTITION did not in my runs. Listener events are right ({{afterDestroy}} fires once); only the return value is wrong.
+
+h3. Cause
+
+{{LocalRegion.remove(key, value, callbackArg)}} returns {{true}} unless {{EntryNotFoundException}} is thrown. {{LocalRegionDataView.destroyExistingEntry}} (line 56) calls {{ir.mapDestroy(...)}} and discards its boolean. In {{RegionMapDestroy.handleExistingRegionEntry}} the "already removed" branch sets {{abortDestroyAndReturnFalse}} when {{expectedOldValue != null}}, so {{mapDestroy}} returns {{false}} without throwing. A key that is absent altogether takes another path and throws, which is why single-threaded tests pass.
+
+h3. Reproducer
+
+8 threads, 50 rounds, 200 keys each: {{putIfAbsent(k, "a")}} then {{remove(k, "a")}}. A key cannot be removed more often than it was created, so successful removes must never exceed successful creates.
+
+{code:java}
+package com.example;
+
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.geode.cache.Cache;
+import org.apache.geode.cache.Region;
+import org.apache.geode.cache.RegionShortcut;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Eight workers claim keys with putIfAbsent then remove(key, "a"). A key can be claimed (removed) at most as
+ * many times as it was created, so claims must never exceed creates. Region.remove(key, value) breaks that.
+ */
+class RemoveClaimTest {
+    static final int KEYS = 200;
+    static Cache cache; static Region<Integer, String> region;
+    static final AtomicLong creates = new AtomicLong(), claims = new AtomicLong();
+
+    @BeforeAll
+    static void start() {
+        cache = Probe.cache();
+        region = cache.<Integer, String>createRegionFactory(RegionShortcut.LOCAL).create("claim");
+    }
+
+    @AsyncTest(threads = 8, invocations = 50, detectAll = true, timeoutMs = 250_000, useVirtualThreads = false)
+    void claim() {
+        for (int k = 0; k < KEYS; k++) {
+            if (region.putIfAbsent(k, "a") == null) creates.incrementAndGet();
+            if (region.remove(k, "a")) claims.incrementAndGet();
+        }
+    }
+
+    @AfterAll
+    static void report() {
+        System.out.println("RESULT creates=" + creates + " claims=" + claims + " extra=" + (claims.get() - creates.get()));
+        cache.close();
+        if (claims.get() > creates.get()) throw new AssertionError("claims " + claims + " > creates " + creates);
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||geode-core||creates||removes that returned true||extra||
+|2.0.4 run 1|75,576|77,970|2,394 (fails)|
+|2.0.4 run 2|75,747|77,852|2,105 (fails)|
+|2.0.4 with the candidate, run 1|74,945|74,945|0 (passes)|
+|2.0.4 with the candidate, run 2|75,744|75,744|0 (passes)|
+
+A plain program, 8 threads racing {{remove(k, "a")}} on one present key, 1,000 rounds: 998 rounds with more than one {{true}} on LOCAL, 938 on REPLICATE.
+
+h3. Candidate fix
+
+Treat a conditional destroy that destroyed nothing as not found:
+
+{noformat}
+--- a/org/apache/geode/internal/cache/LocalRegionDataView.java
++++ b/org/apache/geode/internal/cache/LocalRegionDataView.java
+@@ -56,8 +56,13 @@
+   public void destroyExistingEntry(EntryEventImpl event, boolean cacheWrite,
+       Object expectedOldValue) {
+     InternalRegion ir = event.getRegion();
+-    ir.mapDestroy(event, cacheWrite, false, // isEviction
++    boolean destroyed = ir.mapDestroy(event, cacheWrite, false, // isEviction
+         expectedOldValue);
++    if (!destroyed && expectedOldValue != null) {
++      // a conditional remove that removed nothing (the entry was already removed by another thread) must not
++      // report success: LocalRegion.remove(key, value) returns true unless this throws
++      throw new org.apache.geode.cache.EntryNotFoundException(String.valueOf(event.getKey()));
++    }
+   }
+ 
+   /*
+{noformat}
+
+Not checked: your test suites; transactional regions ({{TXState}} has its own {{destroyExistingEntry}}); PARTITION regions and client/server; whether {{EntryNotFoundException}} or a separate {{false}} path is the better signal.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

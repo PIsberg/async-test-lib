@@ -1,0 +1,131 @@
+Project: CXF (component: Transports)
+Issue type: Bug
+Affects version: 4.2.4
+Summary: HttpClientHTTPConduit.HttpClientBodyPublisher.contentLength() reads stream twice without the lock close() and subscribe() hold: NullPointerException
+
+---- Description (Jira wiki markup) ----
+
+{{HttpClientBodyPublisher.contentLength()}} tests the plain field {{stream}} and dereferences it again, with no lock, while {{close()}} and {{subscribe()}} (both {{synchronized}}) set it to {{null}}. The JDK {{HttpClient}} calls {{contentLength()}} on its own thread while the CXF caller thread closes the publisher, and the request fails with {{NullPointerException: Cannot read field "contentLen" because "this.stream" is null}}, wrapped in a {{ProcessingException}}. The JIT merges the two reads once the method is compiled, so it shows in cold code: the first requests after start-up, on the async path. CXF-9267 and CXF-9115 are races on the same field in other methods; main still has the unsynchronized {{contentLength()}} (checked 2026-12-06).
+
+h3. Cause
+
+{{HttpClientHTTPConduit.java}} 4.2.4 line 685: {{if (stream != null) { contentLen = stream.contentLen; }}} outside the monitor that {{close()}} holds when it sets {{stream = null}}.
+
+h3. Reproducer
+
+No server: each round makes 1,000 publishers, and two threads meet at each one (a spin rendezvous); one calls {{close()}} while the other calls {{contentLength()}}. 300 rounds, 300,000 calls, run with {{-Xint}} (the surefire argLine) so the method stays interpreted the way it is right after start-up.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.BeforeEachInvocation;
+
+/**
+ * HttpClientHTTPConduit.HttpClientBodyPublisher: the JDK HttpClient calls contentLength() on its own thread while the
+ * CXF caller thread may close() the publisher. contentLength() must never throw. Each round makes 1,000 publishers;
+ * the two threads meet at each one, and one closes it while the other asks it for its content length. Run with -Xint (the JIT merges
+ * the two reads of the field into one, which hides the window once the method is compiled, so the failure shows
+ * in the first calls after start-up).
+ */
+class PublisherRaceProbeTest {
+    static final int PER_ROUND = 1_000;
+    static Constructor<?> ctor;
+    static Method contentLength, close;
+    static Object stream;
+    static final Object[] publishers = new Object[PER_ROUND];
+    static final AtomicInteger slots = new AtomicInteger(), calls = new AtomicInteger(), npe = new AtomicInteger();
+    static final AtomicInteger arrived = new AtomicInteger();
+
+    @BeforeAll
+    static void reflect() throws Exception {
+        Class<?> pub = Class.forName("org.apache.cxf.transport.http.HttpClientHTTPConduit$HttpClientBodyPublisher");
+        Class<?> wos = Class.forName("org.apache.cxf.transport.http.HttpClientHTTPConduit$HttpClientWrappedOutputStream");
+        var uf = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+        uf.setAccessible(true);
+        stream = ((sun.misc.Unsafe) uf.get(null)).allocateInstance(wos); // only its contentLen field is read
+        ctor = pub.getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        contentLength = pub.getDeclaredMethod("contentLength");
+        contentLength.setAccessible(true);
+        close = pub.getDeclaredMethod("close");
+        close.setAccessible(true);
+    }
+
+    @BeforeEachInvocation
+    void newPublishers() throws Exception {
+        for (int i = 0; i < PER_ROUND; i++) publishers[i] = ctor.newInstance(stream, null);
+        arrived.set(0);
+    }
+
+    @AsyncTest(threads = 2, invocations = 300, timeoutMs = 600_000, useVirtualThreads = false)
+    void closeWhileTheClientAsksForTheLength() throws Exception {
+        boolean closer = slots.getAndIncrement() % 2 == 0;
+        for (int i = 0; i < PER_ROUND; i++) {
+            Object p = publishers[i];
+            // both threads meet at every publisher, so close() and contentLength() overlap on the same one
+            arrived.incrementAndGet();
+            while (arrived.get() < 2 * (i + 1)) Thread.onSpinWait();
+            if (closer) {
+                close.invoke(p);
+            } else {
+                calls.incrementAndGet();
+                try {
+                    contentLength.invoke(p);
+                } catch (InvocationTargetException e) {
+                    if (e.getCause() instanceof NullPointerException) npe.incrementAndGet();
+                }
+            }
+        }
+    }
+
+    @AfterAll
+    static void report() {
+        System.out.println("RESULT contentLength calls=" + calls + " that threw NullPointerException=" + npe);
+        assertEquals(0, npe.get(), "contentLength() calls that failed because close() nulled the stream");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||cxf-rt-transports-http, -Xint||contentLength() calls||that threw NullPointerException||
+|4.2.4|300,000 per run|27, 31 (fails)|
+|4.2.4 with the candidate|300,000 per run|0, 0 (passes)|
+
+With the full client: 1 of 4,800 async GETs failed this way, twice, under an instrumenting agent that keeps code from being compiled the same way.
+
+h3. Candidate fix
+
+Make {{contentLength()}} {{synchronized}}, as {{close()}} and {{subscribe()}} already are:
+
+{noformat}
+--- a/org/apache/cxf/transport/http/HttpClientHTTPConduit.java
++++ b/org/apache/cxf/transport/http/HttpClientHTTPConduit.java
+@@ -682,7 +682,8 @@
+         }
+ 
+         @Override
+-        public long contentLength() {
++        public synchronized long contentLength() {
++            // close() and subscribe() set stream to null under this lock
+             if (stream != null) {
+                 contentLen = stream.contentLen;
+             }
+{noformat}
+
+Not checked: your test suite; {{HttpClientSizedBodyPublisher.contentLength()}} (line 737) and {{HttpClientPipedOutputStream.write}} (line 585), which read {{stream}} twice the same way (read, not run).
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
