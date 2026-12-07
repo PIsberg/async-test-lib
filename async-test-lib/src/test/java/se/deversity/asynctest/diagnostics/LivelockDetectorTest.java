@@ -474,4 +474,58 @@ public class LivelockDetectorTest {
             Thread.currentThread().interrupt();
         }
     }
+
+    // ---- RUNNABLE is not burning CPU: a thread in a native select is no livelock (#1960) ----
+
+    @Test
+    void aWorkerBlockedInASelectorIsNotALivelockCandidate() throws Exception {
+        java.nio.channels.Selector selector = java.nio.channels.Selector.open();
+        Thread worker = new Thread(() -> {
+            try {
+                selector.select();
+            } catch (java.io.IOException e) {
+                // closed below
+            }
+        }, "livelock-1960-select");
+        worker.setDaemon(true);
+        worker.start();
+        Thread.sleep(100); // let it enter the kernel wait
+        LivelockDetector detector = new LivelockDetector();
+        detector.workerEnteredBody(worker);
+
+        try {
+            detector.roundTimedOut();
+
+            assertFalse(detector.analyze().livelockCandidates.contains("livelock-1960-select"),
+                    "the thread is RUNNABLE to Java but uses no CPU, so it is not spinning");
+        } finally {
+            selector.close();
+        }
+    }
+
+    @Test
+    void aSpinningWorkerIsStillALivelockCandidate() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread worker = new Thread(() -> {
+            long x = 0;
+            while (!stop.get()) {
+                x++;
+            }
+            if (x == 42) {
+                System.out.print("");
+            }
+        }, "livelock-1960-spin");
+        worker.setDaemon(true);
+        worker.start();
+        LivelockDetector detector = new LivelockDetector();
+        detector.workerEnteredBody(worker);
+
+        try {
+            detector.roundTimedOut();
+
+            assertTrue(detector.analyze().livelockCandidates.contains("livelock-1960-spin"));
+        } finally {
+            stop.set(true);
+        }
+    }
 }

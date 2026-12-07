@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`LivelockDetector` no longer calls a thread waiting in a native select a livelock candidate (#1960).**
+  A worker in `Selector.select()` or a socket read is `RUNNABLE` to Java but uses no CPU. A timed-out worker that was
+  `RUNNABLE` is now a candidate only when its CPU time rose by 2 ms or more over the 50 ms sampling window; one that
+  stood still is reported as no progress. When CPU time cannot be read (a virtual thread) the old rule applies.
+  `LivelockDetectorTest` pins the select case and a spinning twin.
+
 - **`LockLeakDetector` grades a leak on a lock class from outside the JDK as a prompt, not a fact (#1986).**
   Chronicle Map releases its entry locks when the query context closes, which no recorded `unlock()` shows, so the
   report said "released only 0 times" at FACT and HIGH on a correct run. A JDK lock, or any lock the lock itself
