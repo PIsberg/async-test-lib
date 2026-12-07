@@ -555,6 +555,18 @@ class HappensBeforeTest {
         assertFalse(HappensBefore.publishesElements(new java.util.HashMap<>()));
         assertFalse(HappensBefore.publishesElements(null));
     }
+
+    @Test
+    @DisplayName("a commons-pool2 GenericObjectPool, shaded or subclassed, publishes what it lends (#1983)")
+    void genericObjectPoolsPublishTheirObjects() {
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "JedisPool reaches GenericObjectPool through a superclass");
+        assertFalse(HappensBefore.publishesElements(new Object()),
+                "a class that is no pool and no java.util.concurrent type orders nothing");
+    }
     /**
      * A guarded store of {@code mail} into {@code owner}'s field under {@code storeLock}, then on a
      * second thread a load of {@code loadedOwner}'s field under {@code loadLock} returning

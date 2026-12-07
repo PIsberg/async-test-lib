@@ -1,0 +1,34 @@
+package com.example.unwoven.commons.pool2.impl;
+
+import java.util.concurrent.LinkedBlockingDeque;
+
+/**
+ * Stands in for commons-pool2's {@code GenericObjectPool}, which the weaver recognises by the tail
+ * of its name as shaded copies keep it (#1983). Idle objects wait in a {@code LinkedBlockingDeque},
+ * as in the real pool, so a return reaches the next borrower through the deque's lock.
+ *
+ * <p>Outside {@code com.example.agentfixture} on purpose: the agent test weaves only that package,
+ * so the deque calls in here are never seen, and only the woven {@code borrowObject} and
+ * {@code returnObject} call sites in the bean can explain a hand-off.
+ *
+ * @param <T> the pooled type
+ */
+public class GenericObjectPool<T> {
+
+    private final LinkedBlockingDeque<T> idle = new LinkedBlockingDeque<>();
+
+    /** @param object an idle object for the pool to lend */
+    public void addObject(T object) {
+        idle.offerLast(object);
+    }
+
+    /** @return an idle object, or {@code null} when every object is out on loan */
+    public T borrowObject() {
+        return idle.pollFirst();
+    }
+
+    /** @param object an object this pool lent, given back */
+    public void returnObject(T object) {
+        idle.offerFirst(object);
+    }
+}

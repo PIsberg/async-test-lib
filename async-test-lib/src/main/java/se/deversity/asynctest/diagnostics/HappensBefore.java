@@ -1186,7 +1186,9 @@ public final class HappensBefore {
      * collections and atomics, including any implementation of {@code BlockingQueue} or
      * {@code ConcurrentMap}, whose interfaces promise the memory consistency effect, and the
      * synchronized wrappers and legacy synchronized collections. An {@code ArrayDeque} or a
-     * {@code HashMap} promises nothing, and an element passed through one is not ordered.
+     * {@code HashMap} promises nothing, and an element passed through one is not ordered. A
+     * commons-pool2 {@code GenericObjectPool}, or a subclass or shaded copy, hands a returned
+     * object to its next borrower through its idle {@code LinkedBlockingDeque} (#1983).
      *
      * @param container the queue, map or slot the element went through
      */
@@ -1203,8 +1205,29 @@ public final class HappensBefore {
         }
         String type = container.getClass().getName();
         return type.startsWith("java.util.concurrent.")
-                || type.startsWith("java.util.Collections$Synchronized");
+                || type.startsWith("java.util.Collections$Synchronized")
+                || OBJECT_POOLS.get(container.getClass());
     }
+
+    /**
+     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool}, matched by the
+     * tail of the name so a shaded copy counts (#1983).
+     *
+     * <p>The pool keeps its idle objects in a {@code LinkedBlockingDeque}, so a returned object
+     * reaches the next borrower through the deque's lock, which orders the hand-off. The answer is
+     * computed once per class; a lookup after that allocates nothing.
+     */
+    private static final ClassValue<Boolean> OBJECT_POOLS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                if (c.getName().endsWith(".commons.pool2.impl.GenericObjectPool")) {
+                    return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+    };
 
     /**
      * {@return whether the access stamped {@code earlier} on {@code earlierThread} happens before

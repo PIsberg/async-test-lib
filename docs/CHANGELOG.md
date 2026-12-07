@@ -79,6 +79,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An object lent by a commons-pool2 `GenericObjectPool` is no longer reported as raced between
+  its borrowers (#1983).** Jedis's `JedisPool` lends one connection to one thread at a time and
+  takes it back through the pool's idle `LinkedBlockingDeque`, which orders each borrower after
+  the last. That deque sits inside commons-pool2, which a user rarely weaves, so with
+  `fields=true;collections=true` the connection's streams and fields read as written concurrently.
+  The agent now treats a `returnObject` call site as the offer and a no-argument `borrowObject` as
+  the take of a hand-off, on the concrete `GenericObjectPool` or a shaded copy, and the library
+  orders the borrower after the returning thread. The Jedis probe with a pool of 2 went from PROMPT
+  findings on six fields to none (2 of 2 runs). `OwnershipTransferWeavingTest` fails 2 of 2 with
+  the weave off and once with the library edge off (a part reached through the pooled object), and
+  passes 4 of 4 with both. Its twin writes a chunk after giving it back and is reported on every run.
+  The default agent mode has no call-site weaving and still reports a forced hand-off (#2057). Timed
+  and keyed borrows and `ObjectPool` interface calls are not recognised (#2058).
+
 - **`fields=true` costs less under a lock again (part of #2056).** Since #1754 every plain reference
   load gets the guarded hand-off call, and under a held lock that call re-confirmed every revocable
   lock twice per held lock, then compared the field's name against every field released under the
