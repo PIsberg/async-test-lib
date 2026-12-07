@@ -120,8 +120,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
   (Sentinel, JeroMQ, Dubbo); it read as "the code is wrong" because the test happened to load the class first.
   The finding stays, as a prompt that says why. A non-daemon thread, and a daemon a test body starts, remain
-  verdicts. Only the `<clinit>` shape is covered: a lazily built singleton that starts a daemon outside a static
-  initializer (Californium, okio, dnsjava) still reads as a verdict. `ThreadLeakDetectorTest` pins both twins.
+  verdicts. A lazily built singleton that starts a daemon outside a static initializer is a prompt too: the
+  detector now counts rounds, and a creation site that started all its threads in one round of a run of two or
+  more was a first use, where a body leaking a thread per call starts one at the same site in every round. A
+  run of one round cannot tell the two apart and keeps the verdict. Verified with the agent
+  (`fields=true;collections=true`): okio's `Okio Watchdog` (`TimeoutTest`) and Californium's four UDP threads
+  (`LargeTest`) went from VERDICT on 1.15.0 to PROMPT, and a body starting a daemon per call (2 threads x 5
+  invocations) still gives 10 verdicts. `ThreadLeakDetectorTest` pins the twins; the first-use test fails when
+  the round rule is switched off. Not covered: SmallRye's timer, which inherits a non-daemon flag and stays a
+  verdict, and Californium's `AsyncGetTest`, a single round.
 
 - **`fields=true` no longer runs out of heap on a shared object that stays alive (#1987).** `AtomicityValidator`
   kept one `FieldAccessRecord` per distinct access for the whole run: 36 million of them (2.9 GB) on a Chronicle
