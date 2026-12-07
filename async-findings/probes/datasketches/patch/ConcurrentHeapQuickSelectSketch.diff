@@ -1,0 +1,36 @@
+--- a/src/main/java/org/apache/datasketches/theta/ConcurrentHeapQuickSelectSketch.java
++++ b/src/main/java/org/apache/datasketches/theta/ConcurrentHeapQuickSelectSketch.java
+@@ -19,6 +19,9 @@
+ 
+ package org.apache.datasketches.theta;
+ 
++import static org.apache.datasketches.theta.CompactOperations.componentsToCompact;
++
++import java.lang.foreign.MemorySegment;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.atomic.AtomicBoolean;
+@@ -121,6 +124,23 @@
+     return res;
+   }
+ 
++  /**
++   * Compacts a snapshot of the cache and counts its valid entries from that same snapshot: propagation
++   * threads insert into the cache while this runs, so a curCount read before the copy can be smaller than
++   * what the copy holds.
++   */
++  @Override
++  public CompactThetaSketch compact(final boolean dstOrdered, final MemorySegment dstWSeg) {
++    final long thetaLong = getThetaLong();
++    final long[] cache = getCache().clone();
++    int count = 0;
++    for (final long v : cache) {
++      if ((v > 0L) && (v < thetaLong)) { count++; }
++    }
++    return componentsToCompact(thetaLong, count, getSeedHash(), (count == 0) && isEmpty(),
++        false, false, dstOrdered, dstWSeg, cache);
++  }
++
+   //UpdatableThetaSketch overrides
+ 
+   @Override

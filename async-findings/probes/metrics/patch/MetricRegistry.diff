@@ -1,0 +1,32 @@
+--- a/metrics-core/src/main/java/com/codahale/metrics/MetricRegistry.java
++++ b/metrics-core/src/main/java/com/codahale/metrics/MetricRegistry.java
+@@ -513,20 +513,20 @@
+ 
+     @SuppressWarnings("unchecked")
+     private <T extends Metric> T getOrAdd(String name, MetricBuilder<T> builder) {
+-        final Metric metric = metrics.get(name);
+-        if (builder.isInstance(metric)) {
+-            return (T) metric;
+-        } else if (metric == null) {
++        while (true) {
++            final Metric metric = metrics.get(name);
++            if (builder.isInstance(metric)) {
++                return (T) metric;
++            }
++            if (metric != null) {
++                throw new IllegalArgumentException(name + " is already used for a different type of metric");
++            }
+             try {
+                 return register(name, builder.newMetric());
+             } catch (IllegalArgumentException e) {
+-                final Metric added = metrics.get(name);
+-                if (builder.isInstance(added)) {
+-                    return (T) added;
+-                }
++                // another thread registered the name, or removed it again, since the get: look again
+             }
+         }
+-        throw new IllegalArgumentException(name + " is already used for a different type of metric");
+     }
+ 
+     @SuppressWarnings("unchecked")
