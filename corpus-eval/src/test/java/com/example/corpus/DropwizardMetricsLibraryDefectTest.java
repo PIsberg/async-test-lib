@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The same library's reservoir overshoot (report 08, #1875) is not pinned
  * here. It reproduced in none of 300 fresh reservoirs on the 4-core CI runner, nor of 1000 locally
  * pinned to 4 cores, with or without the controlled schedule or cold code; the probe's 4 of 4 ran on
- * 16 cores. Why it needs them is not established.
+ * 16 cores. A bound of n overshoots only when n + 1 updates are inside one {@code put} window at once;
+ * the isolated build {@code async-findings/regressions/dropwizard-metrics/} pins it with a bound of 1.
  */
 class DropwizardMetricsLibraryDefectTest {
 

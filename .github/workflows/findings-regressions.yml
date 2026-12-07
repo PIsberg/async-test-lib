@@ -127,6 +127,24 @@ jobs:
             java-version: '21'
           - build: arrow
             java-version: '21'
+          - build: jedis
+            java-version: '21'
+          - build: neo4j
+            java-version: '21'
+          - build: lmdbjava
+            java-version: '21'
+          - build: coherence
+            java-version: '21'
+          - build: cxf
+            java-version: '21'
+          - build: calcite
+            java-version: '21'
+          - build: solr
+            java-version: '21'
+          - build: ignite
+            java-version: '21'
+          - build: dropwizard-metrics
+            java-version: '21'
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)

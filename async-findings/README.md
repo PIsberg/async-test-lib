@@ -64,6 +64,15 @@ test red, which is the signal to check the report and move the pin.
 | `regressions/geode/` | 21 | #2030 | `Region.remove(key, value)` on a LOCAL region returns true to every racing thread (twin: removes under a lock) |
 | `regressions/opennlp/` | 21 | #2031 | a second caller loading the model while the first downloads it fails, from a loopback server (twin: loads under a lock) |
 | `regressions/arrow/` | 21 | #2035 | a refused allocation makes other threads' fitting allocations fail with `OutOfMemoryException` (twin: allocations under a lock) |
+| `regressions/jedis/` | 21 | #1988 | concurrent `subscribe` calls on one `JedisPubSub` lose channels, so only part of 400 confirmations arrive, against an in-JVM `jedis-mock` server on loopback (twin: subscribes under the subscription's monitor) |
+| `regressions/neo4j/` | 21 | #1990 | an interrupted `beginTx()` waiting for an unavailable database times out with the interrupt flag cleared (twin: the application's own availability wait, which restores the flag) |
+| `regressions/lmdbjava/` | 21 | #1991 | two racing `Env.close()` calls reach the native `mdb_env_close` twice, counted by a proxy that drops the second call; the agent's controlled schedule makes `Env.closed` a scheduling point (twin: closes under the Env's monitor) |
+| `regressions/coherence/` | 21 | #1994 | concurrent `invokeAll(Filter, EntryProcessor)` on a service with worker threads loses increments (twin: the same calls on a service-thread-only cache) |
+| `regressions/cxf/` | 21 | #1995 | `HttpClientBodyPublisher.contentLength()` racing `close()` throws `NullPointerException`; driven directly by reflection as the report's `PublisherRace` was, no HTTP request, and only that method is kept from the JIT, which otherwise merges its two reads (twin: the method under the publisher's monitor) |
+| `regressions/calcite/` | 21 | #2020 | statements created on one shared connection collide on their ids (twin: a connection per worker at a time) |
+| `regressions/solr/` | 21 | #1996 | an interrupted `commit(waitSearcher=true)` returns normally with the flag cleared and the document not yet searchable; a searcher listener holds the warm-up so the interrupt lands in the wait (twin: the commit on an executor, the caller interruptible in `Future.get`) |
+| `regressions/ignite/` | 21 | #2014 | an interrupted ATOMIC `put` of an unregistered `Externalizable` is reported to the failure handler as a corrupted B+Tree (`CRITICAL_ERROR`); a recording handler stands in for the default, which halts the JVM (twin: the class registered by one uninterrupted put first) |
+| `regressions/dropwizard-metrics/` | 21 | #1875 | `ExponentiallyDecayingReservoir` holds more samples than its bound; bound 1 with 4 spin-aligned workers, since a bound of n needs n + 1 workers in the window at once and a starved 4-core runner rarely gives 5, or even 3 (twin: updates under one lock) |
 
 "Linux only" builds need Hadoop's or RocketMQ's local file handling, which fails on Windows before the
 defect can show; their tests carry `@EnabledOnOs(LINUX)` and the CI legs run on Linux. Run one with
