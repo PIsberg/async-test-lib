@@ -79,6 +79,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Armeria's shaded Guava is woven instead of printing `Failed to instrument` on every start (#1985).**
+  Byte Buddy built the full inherited-method graph of each class before the weavers ran, and that
+  resolves every supertype's generic signature. A shaded or minimized library can leave a signature
+  that passes type arguments to a supertype that no longer declares them, and
+  `MapMakerInternalMap$WeakKeyStrongValueEntry` failed with `MalformedParameterizedTypeException`.
+  No weaver overrides or implements a method, so the agent now describes only the methods a class
+  declares, in both attach modes. A hand-built class of that shape failed in both modes before the
+  change and is woven after; the agent's 819 tests pass.
+- **`collections=true` no longer breaks a shrunk method whose frame dropped `this` (#2055).** A
+  queue call in an instance method hands its hook the enclosing monitor, `ALOAD 0`. A shrinker may
+  mark local 0 dead (TOP) in a frame where javac never would, and Armeria's shaded Guava
+  `Splitter.splitToList` then failed with `VerifyError: Bad local variable type` from
+  `Server.builder()`. The weaver now follows the frames, as #1984 does for constructors, and passes
+  no monitor there. The Armeria probe now starts and runs with every agent mode.
+
 - **A buffer filled before publication and then used under another lock is no longer a race (#1966).**
   `SharedByteBufferDetector` gave a VERDICT on Californium's `BlockwiseStatus.buf`: the creator fills the buffer
   under one monitor, publishes it, and goes on reading it under the owner's monitor, which every other thread

@@ -111,6 +111,14 @@ method generically, which fails on the static `-impl` methods kotlinc gives a ge
 ([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
 classes and never had the failure.
 
+In both modes the agent describes only the methods a class declares, not the ones it inherits: no
+weaver overrides or implements a method, so the inherited-method graph was never read, and building
+it resolved every supertype's generic signature. A shaded or minimized library can leave a signature
+that passes type arguments to a supertype that no longer declares them. Armeria's shaded Guava
+(`MapMakerInternalMap$WeakKeyStrongValueEntry`) was left unwoven that way, with
+`Failed to instrument ... MalformedParameterizedTypeException` on every start, before 1.16.0
+([#1985](https://github.com/PIsberg/async-test-lib/issues/1985)).
+
 ### 3.2 Launch flag with arguments
 
 ```

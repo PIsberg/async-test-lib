@@ -816,4 +816,66 @@ class CollectionAccessWeaverTest {
                 "a constructor must not hand this anywhere: before its super call it is not yet an "
                         + "object, and loading it for a hook would not verify");
     }
+
+    @Test
+    @DisplayName("a queue call where the frame in force dropped this still verifies once woven")
+    void aQueueCallWhoseFrameDroppedThisVerifies() throws Exception {
+        // javac keeps this in every frame of an instance method; a shrinker need not. Armeria's
+        // shaded Guava (Splitter.splitToList) has a loop frame of locals=[TOP, TOP, ...], and the
+        // ALOAD 0 the queue hook's monitor probe inserted there failed verification.
+        for (boolean synchronizedMethod : new boolean[] {false, true}) {
+            MONITORS.clear();
+            String name = "com/example/agentfixture/FrameDropsThis" + (synchronizedMethod ? "Synchronized" : "");
+            org.objectweb.asm.ClassWriter cw = new org.objectweb.asm.ClassWriter(0);
+            cw.visit(org.objectweb.asm.Opcodes.V17, org.objectweb.asm.Opcodes.ACC_PUBLIC, name, null,
+                    "java/lang/Object", null);
+            org.objectweb.asm.MethodVisitor init = cw.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC,
+                    "<init>", "()V", null, null);
+            init.visitCode();
+            init.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+            init.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>",
+                    "()V", false);
+            init.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+            init.visitMaxs(1, 1);
+            init.visitEnd();
+            int access = org.objectweb.asm.Opcodes.ACC_PUBLIC
+                    | (synchronizedMethod ? org.objectweb.asm.Opcodes.ACC_SYNCHRONIZED : 0);
+            org.objectweb.asm.MethodVisitor mv = cw.visitMethod(access, "offer",
+                    "(Ljava/util/Queue;Ljava/lang/Object;)Z", null, null);
+            mv.visitCode();
+            mv.visitInsn(org.objectweb.asm.Opcodes.NOP);
+            org.objectweb.asm.Label dropped = new org.objectweb.asm.Label();
+            mv.visitLabel(dropped);
+            mv.visitFrame(org.objectweb.asm.Opcodes.F_FULL, 3,
+                    new Object[] {org.objectweb.asm.Opcodes.TOP, "java/util/Queue", "java/lang/Object"},
+                    0, new Object[0]);
+            mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 1);
+            mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 2);
+            mv.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEINTERFACE, "java/util/Queue", "offer",
+                    "(Ljava/lang/Object;)Z", true);
+            mv.visitInsn(org.objectweb.asm.Opcodes.IRETURN);
+            mv.visitMaxs(2, 3);
+            mv.visitEnd();
+            cw.visitEnd();
+            byte[] bytes = cw.toByteArray();
+            String binary = name.replace('/', '.');
+            net.bytebuddy.dynamic.ClassFileLocator locator = new net.bytebuddy.dynamic.ClassFileLocator.Compound(
+                    net.bytebuddy.dynamic.ClassFileLocator.Simple.of(binary, bytes),
+                    net.bytebuddy.dynamic.ClassFileLocator.ForClassLoader.ofSystemLoader());
+            Class<?> woven = new ByteBuddy()
+                    .redefine(net.bytebuddy.pool.TypePool.Default.of(locator).describe(binary).resolve(), locator)
+                    .visit(CollectionAccessWeaver.substitutions(StubHooks.class).get(0))
+                    .make()
+                    .load(getClass().getClassLoader(), ClassLoadingStrategy.Default.CHILD_FIRST)
+                    .getLoaded();
+            Queue<Object> queue = new ConcurrentLinkedQueue<>();
+            Object element = new Object();
+
+            // Running the method verifies it: a VerifyError here is the defect.
+            assertEquals(Boolean.TRUE, woven.getMethod("offer", Queue.class, Object.class)
+                    .invoke(woven.getDeclaredConstructor().newInstance(), queue, element));
+            assertSame(element, queue.poll(), "the original offer must still happen");
+            assertTrue(MONITORS.isEmpty(), "with this out of the frame there is no monitor to hand over");
+        }
+    }
 }
