@@ -1,5 +1,7 @@
 # Findings reported upstream
 
+The same 75 items, sorted by severity and library, with their state on GitHub: [upstream-issues.md](upstream-issues.md).
+
 Each row is an async-findings defect reported to the project it was found in, as a GitHub issue in
 that project's own tracker. Order of reporting: highest severity first (critical, then high),
 findings not already known upstream first. Security findings are not reported here; they go through
