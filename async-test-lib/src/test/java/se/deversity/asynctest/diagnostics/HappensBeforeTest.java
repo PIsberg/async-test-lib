@@ -627,6 +627,54 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("a lock with many guarded fields still finds each field's release (#1973)")
+    void aLockWithManyGuardedFieldsFindsEachRelease() throws InterruptedException {
+        Object lock = new Object();
+        Object box = new Object();
+        int count = 20;
+        Object[] mail = new Object[count + 1];
+        for (int i = 0; i <= count; i++) {
+            mail[i] = new Object();
+        }
+        Recorded writer = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            for (int i = 0; i < count; i++) {
+                HappensBefore.releaseGuarded(box, "com.example.Box.f" + i, mail[i]);
+            }
+            HeldLocks.released(lock);
+        });
+
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f0", mail[0])),
+                "the oldest field, found at the end of the list");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "Box.f7", mail[7])),
+                "a field named by a shorter suffix, as the walk accepts it");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f19", mail[19])),
+                "the newest field");
+        assertFalse(ordered(writer, guardedLoad(lock, box, "com.example.Box.never", mail[3])),
+                "a field nobody stored publishes nothing");
+
+        Recorded later = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, "com.example.Box.late", mail[count]);
+            HeldLocks.released(lock);
+        });
+        assertTrue(ordered(later, guardedLoad(lock, box, "com.example.Box.late", mail[count])),
+                "a field first stored after the lock's fields were indexed");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f3", mail[3])),
+                "an indexed field, with a newer one in front of the index");
+    }
+
+    /** A new thread's guarded load of {@code field} under {@code lock} returning {@code loaded}. */
+    private static Recorded guardedLoad(Object lock, Object owner, String field, Object loaded)
+            throws InterruptedException {
+        return onNewThread(() -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(owner, field, loaded);
+            HeldLocks.released(lock);
+        }, false, () -> { });
+    }
+
+    @Test
     @DisplayName("a thread that merged a release already still merges a later one (#1973)")
     void aRepeatedGuardedAcquireStillTakesALaterRelease() throws InterruptedException {
         Object box = new Object();

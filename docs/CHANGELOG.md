@@ -103,6 +103,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.4 to 3.5 s instead of 6.1 to 7.1 s (2 runs each). The new `TelemetryRegistryTest` case fails
   without the change. The Wisp probe from the issue, at 3 to 15 ms a round, was not rerun.
 
+- **A lock with many guarded fields finds each one by hash (part of #1973).** Under `fields=true`
+  every plain reference load under a lock looks its field up among the fields stored under that
+  lock, a list walked from the newest. A lock held around a library's work collects every field
+  stored under it: ClassGraph's `ScanTest` put 43 on one and made 4.7 billion lookups in 250 s,
+  walking 11 fields each and hashing the field name again on every one, 38% of the profile
+  samples. A list that a lookup has walked 8 fields of now gets an index by name hash, which later
+  lookups use for every field older than the index, and a thread keeps the hash of the last field
+  name it looked up. Lookups fell to 7% of the samples, and `ScanTest` finished its 200 scans in
+  3 of 3 runs, where the build before timed out at 184 of 200. It finishes with little margin: the
+  rest is worker threads waiting for room in the event ring (36% of samples) and
+  `HeldLocks.dropRevoked` (11%). Draining the ring again at once while it stays busy made that
+  worse (144 and 168 scans), so it is not in this change. The new `HappensBeforeTest` case, 20
+  fields under one lock plus one added after the index, fails when the index finds nothing.
+
 - **`fields=true` no longer re-merges the same lock release on every guarded load (part of #1973).**
   A plain reference load under a lock merges what the lock's last release published into the
   loading thread's clock. A stamp keeps up to 4096 threads, and a ClassGraph scan starts new
