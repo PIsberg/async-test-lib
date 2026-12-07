@@ -128,3 +128,7 @@ mvn test -Dprobe.agent=                           # @AsyncTest, agent off; plain
 - Whether a database that hangs in recovery can be repaired by other means.
 - Whether either patch passes Tupl's own tests.
 - Defect 3 beyond the table: no cause, and no repro that fails every time.
+
+## Upstream
+
+Defect 2 reported upstream on 2026-12-07 as [cojen/TuplDB#127](https://github.com/cojen/TuplDB/issues/127) with `CheckpointDuringRollbackProbeTest`; see [the upstream reports list](../upstream-reports.md).

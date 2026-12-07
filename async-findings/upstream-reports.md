@@ -82,6 +82,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | 63 | 2026-12-07 | SOFAJRaft RheaKV 1.4.1 | fix validation: the maintainer's PR #1285 for row 2 turns `RheaKvProbeTest` green | critical | [sofastack/sofa-jraft#1285 (comment)](https://github.com/sofastack/sofa-jraft/pull/1285#issuecomment-7487577084) | comment | [#1916](https://github.com/PIsberg/async-test-lib/issues/1916) | [79](reports/79-rheakv.md) |
 | 64 | 2026-12-07 | MyBatis 3.6.0 | fix validation: the contributor PR #3961 for row 11 turns `StaleCacheProbeTest` green | high | [mybatis/mybatis-3#3961 (comment)](https://github.com/mybatis/mybatis-3/pull/3961#issuecomment-7487579532) | comment | [#1888](https://github.com/PIsberg/async-test-lib/issues/1888) | [44](reports/44-mybatis-xmlsec.md) |
 | 65 | 2026-12-07 | Agroal 3.3 | fix validation: the maintainer's PR #239 for row 6 turns `AbandonedTransactionProbeTest` green, auto-commit on and off | high | [agroal/agroal#239 (comment)](https://github.com/agroal/agroal/pull/239#issuecomment-7487581605) | comment | [#1895](https://github.com/PIsberg/async-test-lib/issues/1895) | [57](reports/57-agroal-atomikos.md) |
+| 66 | 2026-12-07 | Moquette 0.18.2 | acknowledged QoS 1 and 2 messages beyond 32 per offline session are dropped, logged at INFO; the cap is a compile-time constant | high | [moquette-io/moquette#1037](https://github.com/moquette-io/moquette/issues/1037) | open | [#1910](https://github.com/PIsberg/async-test-lib/issues/1910) | [77](reports/77-moquette.md) |
+| 67 | 2026-12-07 | Moquette 0.18.2 | fix validation: the contributor PR #1014 for #1031 (packet ids reused after a reconnect) turns `PacketIdProbeTest` green | high | [moquette-io/moquette#1014 (comment)](https://github.com/moquette-io/moquette/pull/1014#issuecomment-7490755435) | comment | [#1911](https://github.com/PIsberg/async-test-lib/issues/1911) | [77](reports/77-moquette.md) |
+| 68 | 2026-12-07 | Cojen Tupl 1.9.1 | a checkpoint during a rollback leaves a database whose `open()` never returns (defect 2 of report 89) | high | [cojen/TuplDB#127](https://github.com/cojen/TuplDB/issues/127) | open | [#1934](https://github.com/PIsberg/async-test-lib/issues/1934) | [89](reports/89-tupl.md) |
+| 69 | 2026-12-07 | Spring Integration JDBC 7.2.0 | an interrupted `JdbcLock.tryLock(time, unit)` throws `CannotAcquireLockException` and clears the interrupt flag | medium | [spring-projects/spring-integration#11881](https://github.com/spring-projects/spring-integration/issues/11881) | open | [#1901](https://github.com/PIsberg/async-test-lib/issues/1901) | [61](reports/61-spring-batch-spring-integration.md) |
+| 70 | 2026-12-07 | Flyway 13.13.0 | schema creation and history table creation retries swallow the thread's interrupt | medium | [flyway/flyway#4319](https://github.com/flyway/flyway/issues/4319) | open | [#1891](https://github.com/PIsberg/async-test-lib/issues/1891) | [51](reports/51-fory-flyway.md) |
 
 ## Verification on the day of reporting (2026-12-06), rows 1 to 15
 
@@ -243,6 +248,20 @@ Each upstream fix PR was applied to the latest release and run through the probe
 | agroal#239 (head e8d46e6; the `ConnectionPool` hunk placed by hand, 3.3 lacks the request-boundaries check) | `AbandonedTransactionProbeTest` fails, 400 of 400 never-committed rows kept, twice with auto-commit on, once off | passes, 0 kept (on: 2 runs, off: 1) |
 
 Also green with its fix and not posted yet: spring-integration#11880 (approved upstream already) on `LockCleanupProbeTest`, 4 and 2 double holders on 7.2.0, 0 with the PR; TuplDB f14cb10 (the maintainer's committed fix for row 3) on `TuplProbeTest`, fails on 1.9.1, passes with `Node.java` from that commit.
+
+## Verification on the day of reporting (2026-12-07), rows 66 to 70
+
+Agent off (`-Dprobe.agent=`), JDK 21.0.13 (Tupl: JDK 25.0.5.1), Windows 11. Tests and candidate diffs in f0b6d1b62 (`patch/` of each probe).
+
+| finding | released version | with the candidate or PR |
+|---|---|---|
+| Moquette queue cap (`SessionQueueProbeTest`, `session_message_queue_size=1000`) | 720 of 2,000 acknowledged messages lost, twice | 0, twice (candidate: a setting, default 32, WARN on drop) |
+| Moquette PR #1014 (`PacketIdProbeTest`) | 15 of 15 and 24 of 24 sessions never got the unacknowledged message | 0 of 24, twice |
+| Tupl rollback and checkpoint (`CheckpointDuringRollbackProbeTest`) | `open()` hung in 2 of 40 and 8 of 100 rounds | 0 of 40, 0 of 100 |
+| Spring Integration `tryLock` interrupt (`InterruptedTryLockProbeTest`) | 20 of 20 `CannotAcquireLockException`, flag false, twice | 20 of 20 `InterruptedException`, twice |
+| Flyway retry interrupt (`InterruptedMigrateProbeTest`) | 5 of 5 ran on 7 to 8 s, flag false, twice | 5 of 5 stopped within 2 s, flag true, twice |
+
+Held back: ShardingSphere 5.5.3 concurrent DDL (#2005). `DdlTest` completes 42 of 200 cycles on the release; the `ConcurrentSkipListMap` candidate for `MemoryRepository` gives 12 of 200 with `ArrayIndexOutOfBoundsException` elsewhere, so there is no candidate worth posting yet.
 
 ## Next candidates
 

@@ -56,3 +56,7 @@ No new defect. Neither main finding came from a detector; the probes' own assert
 - One JVM. Spring Batch: two application instances against one PostgreSQL server were not run; threads in one process stand in for them. PostgreSQL ran as the embedded Windows binaries.
 - Spring Batch: MongoDB and the resourceless repository were not run.
 - Spring Integration: H2 only; the Redis and other lock registries were not run.
+
+## Upstream
+
+The `tryLock` interrupt finding was reported upstream on 2026-12-07 as [spring-projects/spring-integration#11881](https://github.com/spring-projects/spring-integration/issues/11881) with `InterruptedTryLockProbeTest`; see [the upstream reports list](../upstream-reports.md).
