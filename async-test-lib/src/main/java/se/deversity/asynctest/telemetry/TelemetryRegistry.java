@@ -7765,11 +7765,21 @@ public final class TelemetryRegistry {
      * drain, and a drain that is rejected, interrupted or slow leaves the pending events for
      * the next periodic cycle rather than failing the test that asked for the flush.
      *
+     * <p>Returns at once when nothing has been published since the last flush settled: every
+     * event was already drained and the callback already told (#2054). The runner flushes before
+     * every round, so with the agent off this was a wait on another thread per round for nothing.
+     *
      * @since 1.7.0
      */
     public static void flush() {
         ScheduledExecutorService executor = drainExecutor;
         if (!RUNNING.get() || executor == null) {
+            return;
+        }
+        // Nothing published since the last settled flush was drained and settled, and nothing
+        // since: the drain thread has nothing to do, and asking it costs a round trip to another
+        // thread, 0.2 to 0.3 ms a round with the agent off on Windows (#2054).
+        if (BUFFER.publishedCount() == settledThrough) {
             return;
         }
         try {
@@ -7845,7 +7855,17 @@ public final class TelemetryRegistry {
         } catch (RuntimeException | StackOverflowError ignored) { // NOPMD EmptyCatchBlock - same containment rule as drainOnce
             // Best-effort like the drain itself: a failing consumer must not fail the flush.
         }
+        // What the drain consumed, not what producers claimed: a slot claimed and not yet written
+        // is not drained, and the next flush must still come for it.
+        settledThrough = BUFFER.drainedCount();
     }
+
+    /**
+     * How many events had been drained when the last requested flush settled, {@code -1} before
+     * the first (#2054). Written on the drain thread after the callback's {@code onFlush}, so a
+     * caller that reads it also sees what that flush did.
+     */
+    private static volatile long settledThrough = -1;
 
     /**
      * Delivers each drained event to the callback installed when that event is drained, not the

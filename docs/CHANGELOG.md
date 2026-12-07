@@ -93,6 +93,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The default agent mode has no call-site weaving and still reports a forced hand-off (#2057). Timed
   and keyed borrows and `ObjectPool` interface calls are not recognised (#2058).
 
+- **A round no longer waits for the telemetry drain when there is nothing to drain (#2054).** The
+  runner flushes telemetry before every round, and a flush handed a task to the drain thread and
+  waited for it even when nothing had been published, as with the agent off. That wait was 0.2 to
+  0.3 ms of every round on Windows, a third to a half of an empty body's round. A flush now returns
+  at once when the drain has already consumed and settled everything published. Measured with
+  two empty-body `@AsyncTest` methods of 8 threads x 5,000 rounds, agent off, Windows 11, JDK 27:
+  the flush took 2,686 ms of 10,000 rounds before and 2 to 5 ms after, and the two methods ran in
+  3.4 to 3.5 s instead of 6.1 to 7.1 s (2 runs each). The new `TelemetryRegistryTest` case fails
+  without the change. The Wisp probe from the issue, at 3 to 15 ms a round, was not rerun.
+
 - **`fields=true` no longer re-merges the same lock release on every guarded load (part of #1973).**
   A plain reference load under a lock merges what the lock's last release published into the
   loading thread's clock. A stamp keeps up to 4096 threads, and a ClassGraph scan starts new
