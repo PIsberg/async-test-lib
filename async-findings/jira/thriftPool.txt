@@ -1,0 +1,81 @@
+Project: THRIFT (component: Java - Library)
+Issue type: Bug
+Affects version: 0.25.0
+Summary: Java TThreadPoolServer: preServe() resets stopped_, so a stop() before serve() is forgotten and serve() spins in accept() forever
+
+---- Description (Jira wiki markup) ----
+
+If {{TThreadPoolServer.stop()}} is called before the serving thread reached {{preServe()}} (a shutdown during startup, or {{stop()}} right after starting {{serve()}} on another thread), {{serve()}} never returns. {{stop()}} has already closed the server socket, so {{execute()}} loops on {{accept()}} failing with "No underlying server socket." and logs a WARN each time: one core at 100% and a log flood (880,621 WARN lines in about 20 s here). Calling {{stop()}} again does not help. {{TThreadedSelectorServer}}, {{TNonblockingServer}} and {{THsHaServer}} did not show this. master (2026-12-06) still has the reset.
+
+h3. Cause
+
+{{TThreadPoolServer.preServe()}} runs {{stopped_ = false;}} unconditionally, after a {{stop()}} may already have set it to true and closed the socket.
+
+h3. Reproducer
+
+Each body creates a {{TThreadPoolServer}}, starts {{serve()}} on a thread, calls {{stop()}} at once, and expects {{serve()}} to return within 2 s. 2 threads, 3 rounds.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+import org.apache.thrift.server.TServer;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * TThreadPoolServer: a stop() that arrives right after serve() was started, before the server is serving, must still
+ * make serve() return. On a release that forgets it, the serve thread spins in accept() until the JVM exits.
+ */
+class PoolServerStopProbeTest {
+  /** stop() right after serve() was started must make serve() return. */
+  @AsyncTest(threads = 2, invocations = 3, detectAll = true, timeoutMs = 120_000, useVirtualThreads = false)
+  void poolServerStopBeforeServingIsHonoured() throws Exception {
+    TServer s = Repro.newServer("pool", Calc.freePort());
+    Thread t = Repro.serveThread(s);
+    s.stop();
+    t.join(2000);
+    boolean alive = t.isAlive();
+    if (alive) {
+      // the thread spins on accept(); nothing can end it, so leave the JVM to the surefire exit
+      System.out.println("DEFECT serve() still running 2 s after stop()");
+    }
+    assertFalse(alive, "serve() did not return after stop()");
+  }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||libthrift||result||
+|0.25.0|fails in both runs: both bodies of the first round left {{serve()}} running 2 s after {{stop()}}, and the run stopped there|
+|0.25.0 with the candidate|passes in both runs: all 6 bodies' {{serve()}} returned|
+
+A plain program, 10 rounds: 10 of 10 stuck on 0.25.0; 0 of 20 with the fix applied as a subclass.
+
+h3. Candidate fix
+
+Do not reset {{stopped_}} in {{preServe}}:
+
+{noformat}
+--- a/org/apache/thrift/server/TThreadPoolServer.java
++++ b/org/apache/thrift/server/TThreadPoolServer.java
+@@ -137,7 +137,8 @@
+     if (eventHandler_ != null) {
+       eventHandler_.preServe();
+     }
+-    stopped_ = false;
++    // stopped_ is not reset here: a stop() that arrived before serve() got this far must still be honoured, or
++    // execute() loops forever on the server socket stop() already closed
+     setServing(true);
+     return true;
+   }
+{noformat}
+
+Not checked: your test suite; restarting a stopped {{TThreadPoolServer}} with a second {{serve()}}, which this candidate no longer allows (if that is supported, reset the flag at the end of {{serve()}} instead).
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

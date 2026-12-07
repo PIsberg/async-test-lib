@@ -1,0 +1,40 @@
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/AbstractTinkerGraph.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/AbstractTinkerGraph.java
+@@ -199,9 +199,7 @@
+ 
+     protected void saveGraph() {
+         final File f = new File(graphLocation);
+-        if (f.exists()) {
+-            f.delete();
+-        } else {
++        if (!f.exists()) {
+             final File parent = f.getParentFile();
+ 
+             // the parent would be null in the case of an relative path if the graphLocation was simply: "f.gryo"
+@@ -210,17 +208,22 @@
+             }
+         }
+ 
++        // write the new graph next to the old file and replace the old file only once the write has succeeded, so a
++        // failed save leaves the previous one intact
++        final String written = graphLocation + ".saving";
+         try {
+             if (graphFormat.equals("graphml")) {
+-                io(IoCore.graphml()).writeGraph(graphLocation);
++                io(IoCore.graphml()).writeGraph(written);
+             } else if (graphFormat.equals("graphson")) {
+-                io(IoCore.graphson()).writeGraph(graphLocation);
++                io(IoCore.graphson()).writeGraph(written);
+             } else if (graphFormat.equals("gryo")) {
+-                io(IoCore.gryo()).writeGraph(graphLocation);
++                io(IoCore.gryo()).writeGraph(written);
+             } else {
+-                io(IoCore.createIoBuilder(graphFormat)).writeGraph(graphLocation);
++                io(IoCore.createIoBuilder(graphFormat)).writeGraph(written);
+             }
++            java.nio.file.Files.move(new File(written).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+         } catch (Exception ex) {
++            new File(written).delete();
+             throw new RuntimeException(String.format("Could not save graph at %s with %s", graphLocation, graphFormat), ex);
+         }
+     }

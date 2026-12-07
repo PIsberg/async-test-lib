@@ -1,0 +1,179 @@
+Project: TINKERPOP (component: tinkergraph)
+Issue type: Bug
+Affects version: 3.8.3 (also 3.7.8)
+Summary: TinkerGraph saveGraph deletes the saved file before writing the new one, so a failed close() loses the whole graph
+
+---- Description (Jira wiki markup) ----
+
+{{AbstractTinkerGraph.saveGraph}} deletes the existing file and then writes the new one. If the write fails, the old file is gone and the new one is empty or cut off. One way to make it fail is the dangling edge filed separately ({{TinkerTransactionGraph}}: {{addEdge}} to a removed vertex): {{close()}} then throws, and all the vertices saved by earlier sessions are lost. In my runs the file was left at 0 bytes (gryo, graphson) or cut off at 8,192 bytes and unparseable (graphml, and graphson under the test below).
+
+h3. Cause
+
+{{AbstractTinkerGraph.saveGraph}} (3.8.3): {{if (f.exists()) f.delete();}} and then {{io(...).writeGraph(graphLocation)}}. Any exception during the write leaves nothing usable.
+
+h3. Reproducer
+
+A first session saves 100 vertices to a graphson file. A second session runs concurrent transactions (half of 8 threads add an edge a->b for each of 100 fresh pairs per round, the other half remove a or b; 40 rounds) and closes the graph. Whatever the second session does, the file must still hold the 100 vertices saved before it.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.commons.configuration2.BaseConfiguration;
+import org.apache.tinkerpop.gremlin.structure.T;
+import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.BeforeEachInvocation;
+
+/**
+ * A TinkerTransactionGraph with a graphLocation. A first session saves 100 vertices. A second session runs concurrent
+ * transactions (half of 8 threads add an edge a->b for each of 100 fresh pairs of vertices, the other half remove a or
+ * b) and closes the graph. Whatever the second session does, the file must still hold the 100 vertices saved before it.
+ */
+class SaveProbeTest {
+    static final int THREADS = 8, PAIRS = 100, SAVED = 100;
+    static final File FILE = new File("target/save-probe.json");
+    static TinkerTransactionGraph graph;
+    static final AtomicInteger slots = new AtomicInteger(), ids = new AtomicInteger(1_000_000);
+    static final int[][] pairs = new int[PAIRS][];
+
+    static TinkerTransactionGraph open() {
+        BaseConfiguration conf = new BaseConfiguration();
+        conf.setProperty("gremlin.tinkergraph.graphLocation", FILE.getPath());
+        conf.setProperty("gremlin.tinkergraph.graphFormat", "graphson");
+        return TinkerTransactionGraph.open(conf);
+    }
+
+    @BeforeAll
+    static void firstSessionSaves() throws Exception {
+        FILE.delete();
+        TinkerTransactionGraph first = open();
+        for (int i = 1; i <= SAVED; i++) first.addVertex(T.id, i, "saved", true);
+        first.tx().commit();
+        first.close();
+        graph = open();
+    }
+
+    @BeforeEachInvocation
+    void freshPairs() {
+        for (int i = 0; i < PAIRS; i++) {
+            pairs[i] = new int[] {ids.incrementAndGet(), ids.incrementAndGet()};
+            graph.addVertex(T.id, pairs[i][0]);
+            graph.addVertex(T.id, pairs[i][1]);
+        }
+        graph.tx().commit();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 40, timeoutMs = 120_000)
+    void addEdgesWhileVerticesAreRemoved() {
+        int me = Math.floorMod(slots.getAndIncrement(), THREADS);
+        for (int i = 0; i < PAIRS; i++) {
+            int[] pair = pairs[i];
+            try {
+                if (me % 2 == 0) {
+                    var a = graph.vertices(pair[0]);
+                    var b = graph.vertices(pair[1]);
+                    if (a.hasNext() && b.hasNext()) a.next().addEdge("knows", b.next());
+                } else {
+                    var v = graph.vertices(pair[(me / 2) % 2]);
+                    if (v.hasNext()) v.next().remove();
+                }
+                graph.tx().commit();
+            } catch (RuntimeException refused) {
+                graph.tx().rollback();
+            }
+        }
+    }
+
+    @AfterAll
+    static void theSavedVerticesSurvive() throws Exception {
+        String closed = "closed";
+        try {
+            graph.close();
+        } catch (RuntimeException e) {
+            closed = "close() threw " + e.getClass().getSimpleName();
+        }
+        long saved;
+        String reopenedAs = "";
+        try {
+            TinkerTransactionGraph reopened = open();
+            saved = reopened.traversal().V().has("saved", true).count().next();
+            reopened.tx().rollback();
+        } catch (RuntimeException e) {
+            saved = 0;
+            reopenedAs = " (the file no longer loads: " + e.getMessage() + ")";
+        }
+        System.out.println("RESULT " + closed + "; file bytes=" + FILE.length() + "; saved vertices after reopening=" + saved + " of " + SAVED + reopenedAs);
+        assertEquals(SAVED, saved, "vertices saved by the first session that the file still holds");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||tinkergraph-gremlin||close()||file afterwards||saved vertices after reopening||
+|3.8.3 run 1|throws|8,192 bytes, does not load|0 of 100 (fails)|
+|3.8.3 run 2|throws|8,192 bytes, does not load|0 of 100 (fails)|
+|3.8.3 with the candidate, runs 1 and 2|throws|13,382 bytes, the previous save|100 of 100 (passes)|
+
+(An earlier run on 3.8.3 left a truncated file that failed with {{JsonEOFException}}.)
+
+h3. Candidate fix
+
+Write the new graph next to the old file and replace the old one only once the write has succeeded. This keeps the previous save when the write fails; the cause of the failure here is the separate {{addEdge}} issue:
+
+{noformat}
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/AbstractTinkerGraph.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/AbstractTinkerGraph.java
+@@ -199,9 +199,7 @@
+ 
+     protected void saveGraph() {
+         final File f = new File(graphLocation);
+-        if (f.exists()) {
+-            f.delete();
+-        } else {
++        if (!f.exists()) {
+             final File parent = f.getParentFile();
+ 
+             // the parent would be null in the case of an relative path if the graphLocation was simply: "f.gryo"
+@@ -210,17 +208,22 @@
+             }
+         }
+ 
++        // write the new graph next to the old file and replace the old file only once the write has succeeded, so a
++        // failed save leaves the previous one intact
++        final String written = graphLocation + ".saving";
+         try {
+             if (graphFormat.equals("graphml")) {
+-                io(IoCore.graphml()).writeGraph(graphLocation);
++                io(IoCore.graphml()).writeGraph(written);
+             } else if (graphFormat.equals("graphson")) {
+-                io(IoCore.graphson()).writeGraph(graphLocation);
++                io(IoCore.graphson()).writeGraph(written);
+             } else if (graphFormat.equals("gryo")) {
+-                io(IoCore.gryo()).writeGraph(graphLocation);
++                io(IoCore.gryo()).writeGraph(written);
+             } else {
+-                io(IoCore.createIoBuilder(graphFormat)).writeGraph(graphLocation);
++                io(IoCore.createIoBuilder(graphFormat)).writeGraph(written);
+             }
++            java.nio.file.Files.move(new File(written).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+         } catch (Exception ex) {
++            new File(written).delete();
+             throw new RuntimeException(String.format("Could not save graph at %s with %s", graphLocation, graphFormat), ex);
+         }
+     }
+{noformat}
+
+Not checked: your test suite; whether {{close()}} should still throw (it does with the candidate, which seems right); filesystems where {{Files.move}} with {{REPLACE_EXISTING}} is not atomic. Gryo saving also needs {{--add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED}} on JDK 21, without which every gryo save leaves a 0-byte file the same way.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

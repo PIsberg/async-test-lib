@@ -1,0 +1,113 @@
+Project: THRIFT (component: Java - Library)
+Issue type: Bug
+Affects version: 0.25.0
+Summary: Java TThreadedSelectorServer: interrupting the thread in serve() returns but leaves the accept and selector threads running
+
+---- Description (Jira wiki markup) ----
+
+When the thread running {{TThreadedSelectorServer.serve()}} is interrupted, {{serve()}} returns and {{isServing()}} is false, but the accept thread and the selector threads keep running until somebody calls {{stop()}}. A caller that treats the return of {{serve()}} as "the server is down" leaks threads and the listening socket. {{THsHaServer}} and {{TNonblockingServer}} show the same shape (a selector thread stays alive; {{TNonblockingServer}} even keeps answering an open connection); the candidate below covers {{TThreadedSelectorServer}} only. This may be considered a limit of an interrupted wait; I'm filing it for completeness, with low priority.
+
+h3. Cause
+
+{{TThreadedSelectorServer.waitForShutdown}} catches the {{InterruptedException}} from {{joinThreads()}}, logs it, and goes on to {{gracefullyShutdownInvokerPool()}} without stopping the IO threads.
+
+h3. Reproducer
+
+Each body starts its own server on a thread in its own {{ThreadGroup}} (which the IO threads inherit), waits until it serves, interrupts the serve thread, and then counts the threads left in that group after up to 1 s. 4 threads, 5 rounds, 20 servers.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.thrift.server.TServer;
+import org.junit.jupiter.api.AfterAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * TThreadedSelectorServer: when the thread running serve() is interrupted, serve() returns, and the accept and selector
+ * threads it started must not outlive it. Each body runs its own server; the serve thread gets its own ThreadGroup,
+ * which the IO threads it starts inherit, so the threads a server leaves behind can be counted.
+ */
+class SelectorInterruptProbeTest {
+    static final AtomicInteger servers = new AtomicInteger(), serversWithThreadsLeft = new AtomicInteger(), threadsLeft = new AtomicInteger();
+
+    @AsyncTest(threads = 4, invocations = 5, timeoutMs = 120_000, useVirtualThreads = false)
+    void interruptServe() throws Exception {
+        ThreadGroup group = new ThreadGroup("server-" + servers.incrementAndGet());
+        TServer server = Repro.newServer("selector", Calc.freePort());
+        Thread serve = new Thread(group, server::serve, "serve");
+        serve.setDaemon(true);
+        serve.start();
+        Repro.awaitServing(server);
+        serve.interrupt();
+        serve.join(10_000);
+        int left = group.activeCount();
+        for (int i = 0; i < 20 && left > 0; i++) {
+            Thread.sleep(50);
+            left = group.activeCount();
+        }
+        if (left > 0) {
+            serversWithThreadsLeft.incrementAndGet();
+            threadsLeft.addAndGet(left);
+        }
+        server.stop(); // clean up whatever is left
+    }
+
+    @AfterAll
+    static void report() {
+        System.out.println("RESULT servers=" + servers + " serversThatLeftIoThreadsRunning=" + serversWithThreadsLeft + " threadsLeft=" + threadsLeft);
+        assertEquals(0, serversWithThreadsLeft.get(), "servers whose accept or selector threads outlived serve() after an interrupt");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||libthrift||servers that left IO threads running, of 20||threads left||
+|0.25.0|20, 20 (fails)|60, 60|
+|0.25.0 with the candidate|0, 0 (passes)|0, 0|
+
+h3. Candidate fix
+
+On interrupt, stop the IO threads and wait for them, then restore the interrupt flag after the invoker pool has shut down (restoring it earlier makes {{gracefullyShutdownInvokerPool}} spin):
+
+{noformat}
+--- a/org/apache/thrift/server/TThreadedSelectorServer.java
++++ b/org/apache/thrift/server/TThreadedSelectorServer.java
+@@ -233,13 +233,25 @@
+   /** Joins the accept and selector threads and shuts down the executor service. */
+   @Override
+   protected void waitForShutdown() {
++    boolean interrupted = false;
+     try {
+       joinThreads();
+     } catch (InterruptedException e) {
+       // Non-graceful shutdown occurred
+       LOGGER.error("Interrupted while joining threads!", e);
++      interrupted = true;
++      // the accept and selector threads are still running: stop them and wait for them before returning
++      stop();
++      try {
++        joinThreads();
++      } catch (InterruptedException again) {
++        // give up waiting
++      }
+     }
+     gracefullyShutdownInvokerPool();
++    if (interrupted) {
++      Thread.currentThread().interrupt();
++    }
+   }
+ 
+   protected void joinThreads() throws InterruptedException {
+{noformat}
+
+Not checked: your test suite; {{THsHaServer}} and {{TNonblockingServer}}, which need the same change in their own wait paths.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

@@ -1,0 +1,154 @@
+Project: TINKERPOP (component: tinkergraph)
+Issue type: Bug
+Affects version: 3.8.3 (also 3.7.8 and 4.0.0-beta.4)
+Summary: TinkerTransactionGraph: addEdge to a vertex another transaction removed commits an edge without that vertex
+
+---- Description (Jira wiki markup) ----
+
+In {{TinkerTransactionGraph}}, when one transaction adds an edge a->b while another removes a or b and commits, both commits return. The graph then holds an edge with a missing end: {{g.E().outV()}} yields {{null}}, and traversals that read the missing end throw {{NullPointerException}}. The documentation promises optimistic locking that throws {{TransactionException}} when two transactions lock the same element. No concurrency is needed: read a and b, remove one in another transaction and commit, then add the edge and commit.
+
+h3. Cause
+
+# {{TinkerTransactionGraph.addEdge}} calls {{addOutEdge}} and {{addInEdge}}, whose {{touch(vertex)}} finds the vertex gone and sets {{vertex.removed = true}} "for the caller's own removed check to reject the write". But {{addEdge}} has no check after that point; the check in {{TinkerVertex.addEdge}} ran before.
+# {{TinkerTransaction.doCommit}} publishes vertices before edges, so a concurrent remover can read a vertex whose edge is not published yet and remove the vertex without it.
+
+h3. Reproducer
+
+8 threads, 200 rounds. Each round adds 100 fresh pairs of vertices; half of the threads add an edge a->b for each pair while the other half remove a or b, each in its own committed transaction. After every round, each edge must have both of its vertices.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.atomic.*;
+import org.apache.tinkerpop.gremlin.structure.Edge;
+import org.apache.tinkerpop.gremlin.structure.T;
+import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import se.deversity.asynctest.AfterEachInvocation;
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.BeforeEachInvocation;
+
+/**
+ * Half of 8 threads add an edge a->b for each of 100 pairs of vertices while the other half remove a or b. After every
+ * round each edge that exists must have both of its vertices.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class EdgeProbeTest {
+    static final int THREADS = 8;
+    static final int PAIRS = 100;
+    static final TinkerTransactionGraph graph = TinkerTransactionGraph.open();
+    static final AtomicInteger slots = new AtomicInteger();
+    static final AtomicInteger ids = new AtomicInteger();
+    static final int[][] pairs = new int[PAIRS][];
+    static long edges, dangling;
+
+    @AfterAll
+    static void close() {
+        graph.close();
+    }
+
+    @BeforeEachInvocation
+    void freshPairs() {
+        for (int i = 0; i < PAIRS; i++) {
+            pairs[i] = new int[] {ids.incrementAndGet(), ids.incrementAndGet()};
+            graph.addVertex(T.id, pairs[i][0]);
+            graph.addVertex(T.id, pairs[i][1]);
+        }
+        graph.tx().commit();
+    }
+
+    @Order(1)
+    @AsyncTest(threads = THREADS, invocations = 200, timeoutMs = 120_000)
+    void addEdgesWhileVerticesAreRemoved() {
+        int me = Math.floorMod(slots.getAndIncrement(), THREADS);
+        for (int i = 0; i < PAIRS; i++) {
+            int[] pair = pairs[i];
+            try {
+                if (me % 2 == 0) {
+                    var a = graph.vertices(pair[0]);
+                    var b = graph.vertices(pair[1]);
+                    if (a.hasNext() && b.hasNext()) a.next().addEdge("knows", b.next());
+                } else {
+                    var v = graph.vertices(pair[(me / 2) % 2]);
+                    if (v.hasNext()) v.next().remove();
+                }
+                graph.tx().commit();
+            } catch (RuntimeException refused) {
+                graph.tx().rollback();
+            }
+        }
+    }
+
+    @AfterEachInvocation
+    void everyEdgeHasBothVertices() {
+        for (var it = graph.edges(); it.hasNext(); ) {
+            Edge e = it.next();
+            edges++;
+            if (e.outVertex() == null || e.inVertex() == null) dangling++;
+        }
+        graph.tx().rollback();
+        // empty the graph for the next round; a dangling edge goes with this
+        graph.edges().forEachRemaining(Edge::remove);
+        graph.vertices().forEachRemaining(v -> v.remove());
+        graph.tx().commit();
+    }
+
+    @Order(2)
+    @Test
+    void noEdgeWasLeftWithoutAVertex() {
+        System.out.println("RESULT edge probe: edges checked=" + edges + " with a missing vertex=" + dangling);
+        assertEquals(0, dangling);
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||tinkergraph-gremlin||edges checked||edges with a missing vertex||
+|3.8.3 run 1|389|136 (fails)|
+|3.8.3 run 2|527|155 (fails)|
+|3.8.3 with the candidate, runs 1 and 2|398, 340|0, 0 (passes)|
+
+h3. Candidate fix
+
+Refuse the edge in {{addEdge}} when {{touch}} found a vertex removed, and publish edges before vertices in {{doCommit}} (both parts were needed: the first alone left 16 and 31 dangling edges in a two-thread program):
+
+{noformat}
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionGraph.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionGraph.java
+@@ -253,6 +253,9 @@
+ 
+         addOutEdge(outVertex, label, edge);
+         addInEdge(inVertex, label, edge);
++        if (outVertex.removed || inVertex.removed)
++            throw new org.apache.tinkerpop.gremlin.structure.util.TransactionException(
++                    "Conflict: a vertex of the new edge was removed in another transaction");
+ 
+         return edge;
+     }--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
+@@ -182,8 +182,8 @@
+             if (edgeIndex != null) edgeIndex.commit(changedEdges);
+ 
+             // commit all changes
+-            changedVertices.forEach(v -> v.commit(txVersion));
+             changedEdges.forEach(e -> e.commit(txVersion));
++            changedVertices.forEach(v -> v.commit(txVersion));
+         } catch (TransactionException ex) {
+             // rollback on error
+             changedVertices.forEach(v -> v.rollback());
+{noformat}
+
+Not checked: your test suite; {{TinkerStorageGraph}} on master (it has the same {{addEdge}} shape, read but not built). The consequence for a graph with a {{graphLocation}} is filed separately (closing such a graph destroys its saved file).
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
