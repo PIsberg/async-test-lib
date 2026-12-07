@@ -1,0 +1,15 @@
+--- a/org/apache/ignite/internal/tx/impl/ReadWriteTransactionImpl.java
++++ b/org/apache/ignite/internal/tx/impl/ReadWriteTransactionImpl.java
+@@ -199,6 +199,13 @@
+         assert !(commit && timeoutExceeded) : "Transaction cannot commit with timeout exceeded.";
+ 
+         if (finishFuture != null) {
++            // Ignite rolled this transaction back for its timeout: a commit must not report the rollback's success
++            if (commit && isRolledBackWithTimeoutExceeded()) {
++                return failedFuture(new TransactionException(
++                        org.apache.ignite.lang.ErrorGroups.Transactions.TX_ALREADY_FINISHED_WITH_TIMEOUT_ERR,
++                        format("Transaction was rolled back because it exceeded its timeout [id={}].", id())));
++            }
++
+             return finishFuture;
+         }

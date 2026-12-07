@@ -1,0 +1,191 @@
+Project: QPID (component: Broker-J)
+Issue type: Bug
+Affects version: Broker-J 10.1.1 with qpid-jms 2.11.0
+Summary: Broker-J: a message rejected inside a local transaction (sent unsettled) does not fail the discharge, so commit() succeeds without it
+
+---- Description (Jira wiki markup) ----
+
+A transacted JMS session with qpid-jms default options. When the broker refuses a message in the transaction (a queue at its {{maximumQueueDepthMessages}} with {{overflowPolicy=REJECT}}, a destination that does not exist via the anonymous relay, or a persistent message to a memory-store virtual host), {{send()}} and {{commit()}} both return, and the refused messages are gone while the rest of the transaction commits. Without an {{ExceptionListener}} nothing is reported. QPIDJMS-349 (open since 2017) describes the anonymous-relay case from the client side; the queue-depth and memory-store cases are not in any issue I found. The same client against ActiveMQ Artemis 2.57.0 with an address that is full ({{FAIL}} policy) gets {{TransactionRolledBackException}} on {{commit()}}.
+
+h3. Cause
+
+{{StandardReceivingLinkEndpoint.receiveDelivery}} answers a message it cannot accept with a {{Rejected}} outcome, but marks the local transaction rollback-only only when the delivery was pre-settled (unroutable message) or when an exception leaves the method. qpid-jms sends transacted messages unsettled, so the later discharge is accepted. (The client also routes the failed async send to the {{ExceptionListener}} and does not fail the transaction; a change on either side would close the gap. I do not know whether AMQP 1.0 obliges the broker to fail the discharge here.)
+
+h3. Reproducer
+
+Embedded broker, memory store. 8 threads, 50 rounds: each transaction posts one message to an unbounded {{debits}} queue and one to a {{credits}} queue that holds 50 and rejects the rest, then commits. A commit that returns must have posted both, so afterwards debits must equal credits. (The first {{@AsyncTest}} in the class is a control on an ordinary queue; {{Broker}} starts the embedded broker, 60 lines, I can attach it.)
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import jakarta.jms.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Qpid Broker-J through async-test-lib, embedded, memory store, qpid-jms default options. First: 8 threads send and
+ * consume committed and rolled back transactions on one queue. Second: each transaction posts one message to an
+ * unbounded queue and one to a queue that holds 50 and rejects the rest; a commit that returns must have posted both.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class QpidProbeTest {
+    static final int THREADS = 8;
+    static final int ROUNDS = 50;
+
+    static Broker broker;
+    static final BlockingQueue<Connection> connections = new LinkedBlockingQueue<>();
+    static final AtomicInteger ids = new AtomicInteger();
+    static final Set<String> committed = ConcurrentHashMap.newKeySet();
+    static final Set<String> consumed = ConcurrentHashMap.newKeySet();
+    static final LongAdder twice = new LongAdder(), commitsReturned = new LongAdder(), commitsThrew = new LongAdder();
+
+    @BeforeAll
+    static void open() throws Exception {
+        broker = new Broker("{'name':'work','type':'standard'},{'name':'debits','type':'standard'},"
+                + "{'name':'credits','type':'standard','overflowPolicy':'REJECT','maximumQueueDepthMessages':50}");
+        for (int i = 0; i < THREADS; i++) connections.add(broker.connect());
+    }
+
+    @AfterAll
+    static void close() throws Exception {
+        for (Connection c : connections) c.close();
+        broker.close();
+    }
+
+    @Order(1)
+    @AsyncTest(threads = THREADS, invocations = ROUNDS, timeoutMs = 120_000)
+    void sendAndConsumeInTransactions() throws Exception {
+        Connection c = connections.take();
+        try {
+            Session s = c.createSession(true, Session.SESSION_TRANSACTED);
+            jakarta.jms.Queue q = s.createQueue("work");
+            MessageProducer p = s.createProducer(q);
+            p.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
+            int id = ids.incrementAndGet();
+            p.send(s.createTextMessage("m" + id));
+            if (id % 5 == 0) {
+                s.rollback();
+            } else {
+                s.commit();
+                committed.add("m" + id);
+            }
+            MessageConsumer in = s.createConsumer(q);
+            var got = (TextMessage) in.receive(200);
+            if (got != null) {
+                s.commit();
+                if (!consumed.add(got.getText())) twice.increment();
+            }
+            s.close();
+        } finally {
+            connections.add(c);
+        }
+    }
+
+    @Order(2)
+    @Test
+    void everyCommittedMessageOnce() throws Exception {
+        for (String left : drain("work")) {
+            if (!consumed.add(left)) twice.increment();
+        }
+        System.out.println("RESULT work queue: committed=" + committed.size() + " consumed=" + consumed.size() + " twice=" + twice);
+        assertEquals(committed, consumed);
+        assertEquals(0, twice.sum());
+    }
+
+    @Order(3)
+    @AsyncTest(threads = THREADS, invocations = ROUNDS, timeoutMs = 120_000)
+    void transferPostsBothOrNeither() throws Exception {
+        Connection c = connections.take();
+        try {
+            Session s = c.createSession(true, Session.SESSION_TRANSACTED);
+            MessageProducer p = s.createProducer(null);
+            p.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
+            int id = ids.incrementAndGet();
+            try {
+                p.send(s.createQueue("debits"), s.createTextMessage("t" + id));
+                p.send(s.createQueue("credits"), s.createTextMessage("t" + id));
+                s.commit();
+                commitsReturned.increment();
+            } catch (JMSException refused) {
+                commitsThrew.increment();
+                s.rollback();
+            }
+            s.close();
+        } finally {
+            connections.add(c);
+        }
+    }
+
+    @Order(4)
+    @Test
+    void debitsEqualCredits() throws Exception {
+        Set<String> debits = new HashSet<>(drain("debits"));
+        Set<String> credits = new HashSet<>(drain("credits"));
+        System.out.println("RESULT transfers: commit returned=" + commitsReturned + " threw=" + commitsThrew + " debits=" + debits.size() + " credits=" + credits.size());
+        assertEquals(debits, credits);
+    }
+
+    static List<String> drain(String queue) throws Exception {
+        Connection c = connections.take();
+        try {
+            Session s = c.createSession(false, Session.AUTO_ACKNOWLEDGE);
+            MessageConsumer in = s.createConsumer(s.createQueue(queue));
+            List<String> got = new ArrayList<>();
+            for (var m = in.receive(1000); m != null; m = in.receive(1000)) got.add(((TextMessage) m).getText());
+            s.close();
+            return got;
+        } finally {
+            connections.add(c);
+        }
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||Broker-J||commits that returned||commits that threw||debits||credits||
+|10.1.1|400, 400|0, 0|400, 400|50, 50 (fails)|
+|10.1.1 with the candidate|50, 50|350, 350|50, 50|50, 50 (passes)|
+
+The control (320 committed messages on one queue, consumed once each) passed in all four runs. A longer conservation run with the candidate (6 producers, 6 consumers, rollbacks and dropped connections, 269,917 messages) lost and duplicated nothing.
+
+h3. Candidate fix
+
+Mark the local transaction rollback-only whenever the outcome is {{Rejected}}:
+
+{noformat}
+--- a/org/apache/qpid/server/protocol/v1_0/StandardReceivingLinkEndpoint.java
++++ b/org/apache/qpid/server/protocol/v1_0/StandardReceivingLinkEndpoint.java
+@@ -328,6 +328,13 @@
+                         }
+                     }
+ 
++                    // a rejected message must fail the local transaction it was posted in, also when it was sent
++                    // unsettled: otherwise the discharge commits the rest of the transaction without it
++                    if (outcome instanceof Rejected && transaction instanceof LocalTransaction)
++                    {
++                        ((LocalTransaction) transaction).setRollbackOnly();
++                    }
++
+                     Outcome sourceDefaultOutcome = getSource().getDefaultOutcome();
+                     boolean defaultOutcome = sourceDefaultOutcome != null &&
+                                              sourceDefaultOutcome.getSymbol().equals(outcome.getSymbol());
+{noformat}
+
+Not checked: your test suite; the Derby and BDB stores with the candidate (the defect itself reproduced on Derby); the client side (QPIDJMS-349); AMQP 0-x.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.

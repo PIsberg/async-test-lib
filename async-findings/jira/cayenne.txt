@@ -1,0 +1,119 @@
+Project: CAY
+Issue type: Bug
+Affects version: 4.2.3
+Summary: 4.2: the shared snapshot cache keeps an old row after a read overlaps a commit (fixed in 5.0 by CAY-3047), please consider a 4.2 fix
+
+---- Description (Jira wiki markup) ----
+
+On 4.2.3, a lookup by primary key ({{Cayenne.objectForPK}}) in a new context can keep returning an old row from the shared snapshot cache after a read overlapped a commit, until a query refreshes it. With optimistic locking the row then cannot be written: every attempt fails with {{OptimisticLockException}}. Without optimistic locking, updates are lost silently (1 writer, 4 readers, 4,000 successful commits: the rows added up to 2,445 to 2,622). With {{cayenne.DataDomain.sharedCache=false}}, or on 5.0-RC1, none of this happens. I could not find an issue for 4.2; CAY-3047 (5.0) gives performance and concurrent loading as its goals, and {{DataRowStore}} on STABLE-4.2 was last changed in 2024. Since 5.0 is still a release candidate, many applications are on 4.2.
+
+h3. Cause
+
+In 4.2.3 {{DataRowStore.snapshotsUpdatedForObjects}} stores a fetched row after a separate "is it cached?" check, with no lock, and {{processUpdatedSnapshots}} drops an entry whose version does not match ("we don't even know which one is newer"). A fetch that read the row before a commit can therefore put the old row back after the commit removed or replaced it; later lookups are served from it. 5.0 keeps the newer row through per-statement versions and an atomic {{merge}} (CAY-3047). The exact interleaving was not traced.
+
+h3. Reproducer
+
+H2, one optimistically locked entity. 8 threads, 100 rounds, 16 accounts: each body adds one to a random account's balance through {{objectForPK}} and {{commitChanges}} (retrying on {{OptimisticLockException}}, giving up after 200 attempts), checks that a lookup after its own commit is not older, looks up 4 other accounts and inserts one. At the end every lookup must match the row. The same test runs on 5.0-RC1 with {{DataObject}} replaced by {{PersistentObject}}. ({{Shop}} builds the runtime and has the JDBC helpers; I can attach it and the map files.)
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.cayenne.Cayenne;
+import org.apache.cayenne.DataObject;
+import org.apache.cayenne.ObjectContext;
+import org.apache.cayenne.access.OptimisticLockException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Eight threads add one to an optimistically locked balance (retrying on a lock failure), look other
+ * accounts up by primary key, and insert accounts. No increment may be lost, a lookup after a
+ * thread's own commit must not show an older balance, and at the end every lookup must match the row.
+ */
+class SnapshotCacheProbeTest {
+    static final int ACCOUNTS = 16;
+    static Shop shop;
+    static final List<Long> ids = new ArrayList<>();
+    static final AtomicInteger committed = new AtomicInteger(), lockFailures = new AtomicInteger(),
+            olderThanOwnCommit = new AtomicInteger(), gaveUp = new AtomicInteger(), inserted = new AtomicInteger();
+
+    @BeforeAll
+    static void start() throws Exception {
+        shop = new Shop("probe");
+        for (int i = 0; i < ACCOUNTS; i++) ids.add(shop.create(0));
+    }
+
+    @AsyncTest(threads = 8, invocations = 100, detectAll = true, timeoutMs = 300000)
+    void incrementAndRead() {
+        long id = ids.get(ThreadLocalRandom.current().nextInt(ACCOUNTS));
+        for (int attempt = 0; ; attempt++) {
+            if (attempt == 200) {
+                gaveUp.incrementAndGet();
+                break;
+            }
+            ObjectContext context = shop.runtime.newContext();
+            DataObject account = (DataObject) Cayenne.objectForPK(context, "Account", id);
+            int next = Shop.balance(account) + 1;
+            account.writeProperty("balance", next);
+            try {
+                context.commitChanges();
+                committed.incrementAndGet();
+                if (shop.find(id) < next) olderThanOwnCommit.incrementAndGet();
+                break;
+            } catch (OptimisticLockException e) {
+                lockFailures.incrementAndGet();
+                context.rollbackChanges();
+            }
+        }
+        for (int i = 0; i < 4; i++) shop.find(ids.get(ThreadLocalRandom.current().nextInt(ACCOUNTS)));
+        shop.create(7);
+        inserted.incrementAndGet();
+    }
+
+    @AfterAll
+    static void verify() throws Exception {
+        int rows = 0, stale = 0;
+        for (long id : ids) {
+            int row = shop.row(id);
+            rows += row;
+            if (shop.find(id) != row) stale++;
+        }
+        String out = "PROBE cayenne committed=" + committed + " sumOfRows=" + rows + " lockFailures=" + lockFailures + " gaveUp=" + gaveUp
+                + " lookupsOlderThanOwnCommit=" + olderThanOwnCommit + " staleAtEnd=" + stale + " inserted=" + inserted;
+        System.out.println(out);
+        assertEquals(committed.get(), rows, out);
+        assertEquals(0, stale, out);
+        assertEquals(0, olderThanOwnCommit.get(), out);
+        assertEquals(0, gaveUp.get(), out);
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||Cayenne||committed||gave up after 200 attempts||lookups older than own commit||accounts stale at the end, of 16||
+|4.2.3 run 1|738|62|3|4 (fails)|
+|4.2.3 run 2|710|90|2|4 (fails)|
+|5.0-RC1 run 1|800|0|0|0 (passes)|
+|5.0-RC1 run 2|800|0|0|0 (passes)|
+
+Lock failures: 12,582 and 18,171 on 4.2.3, 158 and 170 on 5.0-RC1. A plain program (no test library) gave the same picture on H2 and PostgreSQL: 192 to 198 of 200 accounts stale with 1 writer and 4 readers on 4.2.3, 0 on 5.0-RC1.
+
+h3. Fix
+
+No candidate patch for 4.2: the 5.0 fix (CAY-3047) changes how rows are versioned, and I did not try to backport it. The test above is the proof that 5.0-RC1 fixes it; the workaround on 4.2 is {{cayenne.DataDomain.sharedCache=false}}.
+
+Not checked: a minimal 4.2 fix; remote cache notifications between nodes; relationships, prefetches and nested contexts; 4.2.2 and earlier.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on 4.2.3 and green on 5.0-RC1, so it can serve as the regression test for a 4.2 fix. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
