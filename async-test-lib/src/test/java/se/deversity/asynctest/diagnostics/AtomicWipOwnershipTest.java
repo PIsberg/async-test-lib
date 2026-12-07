@@ -1,7 +1,9 @@
 package se.deversity.asynctest.diagnostics;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -119,5 +121,98 @@ class AtomicWipOwnershipTest {
         assertTrue(trace.size() > 1, "the loop ran");
         assertTrue(HappensBefore.everyConflictOrdered(trace, true),
                 "the drain loop's owner is alone in it, so its accesses form one chain");
+    }
+
+    /** rsocket-java's guard, reduced: the work-in-progress count in the low 32 bits of a volatile long. */
+    static final class PackedState {
+        static final long WIP = 0xFFFF_FFFFL;
+        static final AtomicLongFieldUpdater<PackedState> STATE =
+                AtomicLongFieldUpdater.newUpdater(PackedState.class, "state");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(STATE, PackedState.class.getName() + ".state");
+        }
+
+        /** A flag in the high half, so the count's zero is not the field's. */
+        volatile long state = 1L << 32;
+
+        /** {@return whether the caller raised the count from zero and so owns the loop} */
+        boolean enter() {
+            long previous;
+            do {
+                previous = state;
+            } while (!TelemetryRegistry.compareAndSetLongUpdater(STATE, this, previous, previous + 1));
+            return (previous & WIP) == 0;
+        }
+
+        /** Brings the count back to zero, as rsocket's done() does once nothing more came in. */
+        void leave() {
+            long current = state;
+            TelemetryRegistry.compareAndSetLongUpdater(STATE, this, current, current & ~WIP);
+        }
+    }
+
+    @Test
+    @DisplayName("a compare-and-set that raises a packed count from zero is ordered after the one that cleared it")
+    void aPackedCountOnALongUpdaterAlso() throws Exception {
+        PackedState packed = new PackedState();
+        Moment owner = onThread(out -> {
+            assertTrue(packed.enter());
+            out.set(Moment.now());
+            packed.leave();
+        });
+        Moment next = onThread(out -> {
+            assertTrue(packed.enter());
+            out.set(Moment.now());
+        });
+
+        assertTrue(HappensBefore.ordered(owner.thread(), owner.stamp(), next.thread(), next.stamp()),
+                "the earlier owner cleared the count, the later one raised it from zero");
+    }
+
+    @Test
+    @DisplayName("a compare-and-set that raises a packed count somebody holds orders nothing")
+    void raisingAHeldPackedCountOrdersNothing() throws Exception {
+        PackedState packed = new PackedState();
+        Moment holder = onThread(out -> {
+            assertTrue(packed.enter());
+            out.set(Moment.now()); // still inside: the count stays at 1
+        });
+        Moment skipper = onThread(out -> {
+            assertFalse(packed.enter()); // 1 to 2: queued behind the holder
+            out.set(Moment.now());
+        });
+
+        assertFalse(HappensBefore.ordered(holder.thread(), holder.stamp(), skipper.thread(), skipper.stamp()),
+                "the holder has not given the loop up");
+    }
+
+    /** Reactor's guard: a volatile int counted through an updater. */
+    static final class UpdaterWip {
+        static final AtomicIntegerFieldUpdater<UpdaterWip> WIP =
+                AtomicIntegerFieldUpdater.newUpdater(UpdaterWip.class, "wip");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(WIP, UpdaterWip.class.getName() + ".wip");
+        }
+
+        volatile int wip;
+    }
+
+    @Test
+    @DisplayName("the same for a counter on an AtomicIntegerFieldUpdater, Reactor's drain loop")
+    void anIntUpdaterCounterAlso() throws Exception {
+        UpdaterWip guard = new UpdaterWip();
+        Moment owner = onThread(out -> {
+            TelemetryRegistry.getAndIncrementIntUpdater(UpdaterWip.WIP, guard);
+            out.set(Moment.now());
+            TelemetryRegistry.decrementAndGetIntUpdater(UpdaterWip.WIP, guard);
+        });
+        Moment next = onThread(out -> {
+            TelemetryRegistry.getAndIncrementIntUpdater(UpdaterWip.WIP, guard);
+            out.set(Moment.now());
+        });
+
+        assertTrue(HappensBefore.ordered(owner.thread(), owner.stamp(), next.thread(), next.stamp()));
     }
 }

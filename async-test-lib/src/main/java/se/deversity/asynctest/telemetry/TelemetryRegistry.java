@@ -942,9 +942,11 @@ public final class TelemetryRegistry {
             SpinLocks.aboutToAcquire(receiver, updater);
         }
         AtomicIntegerFieldUpdater<Object> target = erased(updater);
+        giveUpSlotAtZero(receiver, SpinLocks.fieldOf(updater), expected, update);
         boolean won = target.compareAndSet(receiver, expected, update);
         if (won) {
             updaterStoring(receiver, SpinLocks.fieldOf(updater), update);
+            takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
         }
         if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(updater);
@@ -1055,9 +1057,11 @@ public final class TelemetryRegistry {
         String field = SpinLocks.longFieldOf(updater);
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
         ControlledSchedule.point();
+        giveUpSlotAtZero(receiver, field, expected, update);
         boolean won = erasedLong(updater).compareAndSet(receiver, expected, update);
         if (won) {
             longUpdaterStoring(receiver, field, update);
+            takeSlotFromZero(receiver, field, expected, update);
         }
         return won;
     }
@@ -1272,8 +1276,10 @@ public final class TelemetryRegistry {
         for (;;) {
             long seen = target.get(receiver);
             long next = seen + delta;
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -1294,8 +1300,10 @@ public final class TelemetryRegistry {
         for (;;) {
             long seen = target.get(receiver);
             long next = function.applyAsLong(seen);
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2714,8 +2722,10 @@ public final class TelemetryRegistry {
         for (;;) {
             int seen = target.get(receiver);
             int next = seen + delta;
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2737,8 +2747,10 @@ public final class TelemetryRegistry {
         for (;;) {
             int seen = target.get(receiver);
             int next = function.applyAsInt(seen);
+            giveUpSlotAtZero(receiver, field, seen, next);
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
+                takeSlotFromZero(receiver, field, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2894,6 +2906,38 @@ public final class TelemetryRegistry {
     private static void takeOwnershipFromZero(Object atomic, long seen, boolean raised) {
         if (seen == 0L && raised) {
             HappensBefore.acquire(atomic);
+        }
+    }
+
+    /**
+     * The low half of a slot an updater counts in: all of an {@code int}, and the count rsocket-java
+     * keeps under flags in the high half of a {@code long} (#1952).
+     */
+    private static final long COUNT_BITS = 0xFFFF_FFFFL;
+
+    /**
+     * {@link #takeOwnershipFromZero} for a field swapped through an updater (#1952): a won swap that
+     * raises the count in the field's low half from zero takes what the swap that cleared it gave up,
+     * through the field's own clock. Reactor counts its drain loop's owner on an
+     * {@code AtomicIntegerFieldUpdater}, and rsocket-java in the low half of a {@code long} whose
+     * high half holds flags, so the count's zero is not the field's. Nothing when the updater's field
+     * could not be resolved.
+     */
+    private static void takeSlotFromZero(@Nullable Object receiver, @Nullable String field, long seen,
+                                         long next) {
+        if (receiver != null && field != null && (seen & COUNT_BITS) == 0L && (next & COUNT_BITS) != 0L) {
+            HappensBefore.acquire(HappensBefore.fieldKey(receiver, field));
+        }
+    }
+
+    /**
+     * The release that pairs with {@link #takeSlotFromZero}, made before the swap that clears the
+     * count, as {@link #giveUpOwnershipAtZero} is.
+     */
+    private static void giveUpSlotAtZero(@Nullable Object receiver, @Nullable String field, long seen,
+                                         long next) {
+        if (receiver != null && field != null && (seen & COUNT_BITS) != 0L && (next & COUNT_BITS) == 0L) {
+            HappensBefore.release(HappensBefore.fieldKey(receiver, field));
         }
     }
 

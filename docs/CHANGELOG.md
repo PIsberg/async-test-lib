@@ -114,7 +114,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it to zero again (Reactor, RxJava). A lowering to zero now releases the counter and a raise from zero acquires
   it, so the owners form one chain and `AtomicityValidator` stops reporting the fields they touch. A thread that
   skips the counter is still reported. Only the zero crossing orders: a bump from a non-zero value acquires nothing
-  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain.
+  (#1317). `AtomicWipOwnershipTest` pins both directions plus a contended 8-thread chain. The same now holds
+  for a count kept through an `AtomicIntegerFieldUpdater` (Reactor's `WIP.getAndIncrement(this)`) or an
+  `AtomicLongFieldUpdater`, including rsocket-java's compare-and-set loop that keeps the count in the low 32 bits
+  of a `long` under flags: a won swap that clears the low half releases the field's own clock, and one that raises
+  it from zero acquires it. Verified with the agent (`fields=true;collections=true`): the rsocket probe's
+  `WipStoreTest` gave an `AtomicityValidator` and a `SharedCollectionDetector` prompt on 1.15.0 and is silent now,
+  while a copy whose `add` writes the deque without the counter every fifth call still gets both.
 
 - **`ThreadLeakDetector` grades a daemon thread a static initializer started as a prompt, not a verdict (#1963).**
   A clock, flusher or I/O thread started when a class loads belongs to the class and lives for the JVM by design
