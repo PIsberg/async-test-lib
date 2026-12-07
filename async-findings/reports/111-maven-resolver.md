@@ -27,6 +27,8 @@ Resolution held; deployment to one `file://` repository does not.
 
 Issue search on apache/maven-resolver for concurrent deploy and metadata loss found only MRESOLVER-114 and MRESOLVER-372 (both closed, other symptoms). Nothing filed from here.
 
+Reported upstream on 2026-12-07 as [apache/maven-resolver#2386](https://github.com/apache/maven-resolver/issues/2386), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `DeployTest`: 8 workers, 120 rounds, a fresh `file://` repository per round, one version per worker; `detectAll = true`; no assertion. Versions listed at the next round: 221 of 952 (off), 225 of 952 (default), 183 of 952 (fields).

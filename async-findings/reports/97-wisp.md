@@ -33,6 +33,8 @@ Picked for severity: a job scheduler, where a lost or doubled job and a shutdown
 
 Searched Coreoz/Wisp issues for each; none found. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [Coreoz/Wisp#37](https://github.com/Coreoz/Wisp/issues/37), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 Two jobs sharing one worker that expires after 1 ms or 10 ms (`Stall`, 60 s each) never stopped running.
