@@ -74,9 +74,11 @@ All with the agent off (`-Dprobe.agent=`), JDK 21.0.13, Windows 11.
 | netty-socketio | `RoomsTest` fails on a lost join 4 s in; plain `Rooms -Dthreads=2` 169,514 of 36,524,681 joins not in the room | passes, 0 of 160,000 |
 | Wisp | `OrphanProbeTest` (new; `OrphanTest` only counted) fails, 8 and 4 of 30,000 rounds lose the new job; plain `Orphan` 73 of 20,000 | passes, 0 of 30,000 with `patch/remove_if_same.py`; also with the lock in `remove` |
 
-The patched Wisp runs took about five times as long as the release runs. The same class recompiled without
-the change ran at the release's speed, and a thread dump of a patched run showed the time going to
-async-test-lib's round-start telemetry flush, not to Wisp, so it is not a cost of the change.
+The patched Wisp runs took longer than the release runs: 10 to 15 ms per round against 3 to 4 ms (the
+release runs themselves varied from 29 s for 10,000 rounds to 130 s for 30,000). The same class recompiled
+without the change ran at the release's speed. Thread samples of both put the test's main thread mostly in
+async-test-lib's round-start telemetry flush (`TelemetryRegistry.flush` from `markRoundStart`; 6 of 8
+samples on the release, 8 of 8 patched); why the patched runs wait there longer was not established. Filed as [#2054](https://github.com/PIsberg/async-test-lib/issues/2054).
 
 ## Next candidates
 
