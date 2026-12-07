@@ -1,0 +1,92 @@
+--- a/spring-modulith-events/spring-modulith-events-core/src/main/java/org/springframework/modulith/events/core/DefaultEventPublicationRegistry.java
++++ b/spring-modulith-events/spring-modulith-events-core/src/main/java/org/springframework/modulith/events/core/DefaultEventPublicationRegistry.java
+@@ -236,7 +236,7 @@
+ 
+ 		LOGGER.debug(getConfirmationMessage(publications) + " found.");
+ 
+-		processPublications(publications, filter, consumer);
++		processPublications(publications, null, filter, consumer);
+ 	}
+ 
+ 	/*
+@@ -262,7 +262,7 @@
+ 				.withPublicationsPublishedBefore(clock.instant().minus(options.getMinAge()))
+ 				.withItemsToRead(itemsToRead);
+ 
+-		processPublications(events.findFailedPublications(criteria), options.getFilter(), consumer);
++		processPublications(events.findFailedPublications(criteria), Status.FAILED, options.getFilter(), consumer);
+ 	}
+ 
+ 	/*
+@@ -359,14 +359,15 @@
+ 		markFailed(publication.getEvent(), publication.getTargetIdentifier());
+ 	}
+ 
+-	private void processPublications(Collection<TargetEventPublication> publications, Predicate<EventPublication> filter,
++	private void processPublications(Collection<TargetEventPublication> publications,
++			@Nullable Status expectedCurrentStatus, Predicate<EventPublication> filter,
+ 			Consumer<TargetEventPublication> consumer) {
+ 
+ 		publications.stream() //
+ 				.filter(filter) //
+ 				.forEach(it -> {
+ 
+-					if (!events.markResubmitted(it.getIdentifier(), clock.instant())) {
++					if (!events.markResubmitted(it.getIdentifier(), clock.instant(), expectedCurrentStatus)) {
+ 						return;
+ 					}
+--- a/spring-modulith-events/spring-modulith-events-core/src/main/java/org/springframework/modulith/events/core/EventPublicationRepository.java
++++ b/spring-modulith-events/spring-modulith-events-core/src/main/java/org/springframework/modulith/events/core/EventPublicationRepository.java
+@@ -101,15 +101,22 @@
+ 	 * Marks the {@link org.springframework.modulith.events.EventPublication} with the given identifier as resubmitted.
+ 	 * Returns {@literal false} in case the update was not successful, which usually means that the instance identified
+ 	 * might have been claimed for re-submission by another application instance.
++	 * <p>
++	 * If {@code expectedCurrentStatus} is given, the publication is only claimed if it currently has that status or no
++	 * status at all. This guards against claiming a publication that a concurrent resubmission has claimed and moved on
++	 * (e.g. to {@link org.springframework.modulith.events.EventPublication.Status#PROCESSING}) since it was read; used
++	 * when resubmitting previously-read {@link org.springframework.modulith.events.EventPublication.Status#FAILED}
++	 * publications. Pass {@literal null} to claim any incomplete publication not currently resubmitted.
+ 	 *
+ 	 * @param identifier must not be {@literal null}.
+ 	 * @param resubmissionDate must not be {@literal null}.
++	 * @param expectedCurrentStatus can be {@literal null}.
+ 	 * @return whether the {@link org.springframework.modulith.events.EventPublication} with the given identifier was
+ 	 *         marked as resubmitted.
+ 	 * @since 2.0
+ 	 * @see org.springframework.modulith.events.EventPublication.Status#RESUBMITTED
+ 	 */
+-	default boolean markResubmitted(UUID identifier, Instant resubmissionDate) {
++	default boolean markResubmitted(UUID identifier, Instant resubmissionDate, @Nullable Status expectedCurrentStatus) {
+ 		return true;
+ 	}
+--- a/spring-modulith-events/spring-modulith-events-jdbc/src/main/java/org/springframework/modulith/events/jdbc/JdbcEventPublicationRepositoryV2.java
++++ b/spring-modulith-events/spring-modulith-events-jdbc/src/main/java/org/springframework/modulith/events/jdbc/JdbcEventPublicationRepositoryV2.java
+@@ -406,10 +406,14 @@
+ 
+ 	/*
+ 	 * (non-Javadoc)
+-	 * @see org.springframework.modulith.events.core.EventPublicationRepository#markResubmitted(java.util.UUID, java.time.Instant)
++	 * @see org.springframework.modulith.events.core.EventPublicationRepository#markResubmitted(java.util.UUID, java.time.Instant, org.springframework.modulith.events.EventPublication.Status)
+ 	 */
+ 	@Override
+-	public boolean markResubmitted(UUID identifier, Instant instant) {
++	public boolean markResubmitted(UUID identifier, Instant instant, @Nullable Status expectedCurrentStatus) {
++
++		var guard = expectedCurrentStatus == null
++				? "STATUS != 'RESUBMITTED'"
++				: "STATUS = '%s'".formatted(expectedCurrentStatus.name());
+ 
+ 		var sql = asOneLine("""
+ 				UPDATE %s
+@@ -420,8 +424,8 @@
+ 				WHERE
+ 						ID = ?
+ 						AND COMPLETION_DATE IS NULL
+-						AND (STATUS IS NULL OR STATUS != 'RESUBMITTED')
+-				""".formatted(settings.getTable()));
++						AND (STATUS IS NULL OR %s)
++				""".formatted(settings.getTable(), guard));
+ 
+ 		var timestamp = Timestamp.from(instant);
+ 		var id = uuidToDatabase(identifier);
