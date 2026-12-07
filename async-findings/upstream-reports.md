@@ -284,14 +284,31 @@ Not posted this round: SmallRye's timeout interrupt (#2018), which the asserting
 
 ## Next candidates
 
-Highest severity first, from [reports/00-index.md](reports/00-index.md). Before posting, check the
-upstream tracker again for a duplicate, the latest release for a fix, and rerun the reproducer.
+State on 2026-12-07 after round 15 (rows 1 to 75). Before posting any of these, check the upstream tracker again for a duplicate and the latest release for a fix, and rerun the reproducer.
 
-- OpenJPA 4.2.0 (report 60, high): with the query cache on, a query can return and keep a value older than the caller's own commit; the window is confirmed by `regressions/openjpa`. OpenJPA takes issues in Apache Jira only (GitHub issues are off), so it needs an ASF Jira account and was skipped in the third round.
-- Apache Cayenne (next by rank): also Jira only, skipped for the same reason.
-- Eclipse RDF4J 6.1.0 (report 84): the `LmdbStore` reopen failure and the Windows hang are fixed in the 6.2.0 milestones, so they need no report unless 6.1.x gets a patch release.
-- Cojen Tupl (report 89), defects 2 and 3: offered in [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126), file only if the maintainer wants them.
-- From the 2026-12 sweep, high and confirmed by a patch, not yet reported: Moquette 0.17 and 0.18.2 (report 77, packet ids reused after a reconnect; sequential, a weaker `@AsyncTest` showcase), JeroMQ 0.6.0 finding 1 (report 95, a refused inproc bind takes the address; sequential), netty-socketio 2.0.14 finding 1 (report 94, the 51st packet of a poll is discarded; sequential), MBassador 1.3.2 (report 98, dormant project). Still offered and not filed on their own: HiveMQ finding 2 (the redelivery loop, in [hivemq-mqtt-client#887](https://github.com/hivemq/hivemq-mqtt-client/issues/887); needs a broker and a cut connection). The other offered findings were filed in round 11 (rows 51 to 55).
-- Checked on 2026-12-07 and not filed: Helidon 27.0.2 (report 138, `Config.onChange` loses listeners): `ConfigListenersProbeTest` (JDK 27) fails on 27.0.2 with 6,849 of 16,000 listeners never called and passes with `-Ppatched`, but `ProviderImpl` on `main` (28. Filed after all in round 12 as a 27.x request (row 59), since 27.0.2 is the current release and the `main` copy still runs outside the lock.x) already adds under a lock and fires on `List.copyOf(listeners)`, so it is fixed there and unreleased; a backport request to 27.x is the only thing left to ask. SmallRye Fault Tolerance 7.1.1 (report 143): an asserting copy of `TimeoutRaceTest` saw 0 of 12,000 calls end in `InterruptedException` today, so it was deleted rather than posted; the plain-program counts (12 to 21 of 12,000) were not rerun. Spring Retry (report 106): the repository is archived. jboss-logmanager (report 115): GitHub issues are off.
-- Still open from the sweep after round 10: lmdbjava 0.9.3 (report 132, double native close, 2 of 90,000; upstream #279 and PR #293 cover close protection, comment rather than file), Netflix Hollow (report 86, known upstream as PR #873), Spring Statemachine (report 68, archived), MBassador (report 98, dormant), JSch and Dubbo close-path interrupt catches (read, not provoked). Apache projects on Jira (Commons JCS, Configuration, Geode, Thrift, OpenNLP, CXF, Ivy, MINA, Qpid, TinkerPop) need an ASF Jira account.
-- Known upstream, comment rather than file: Apache Ignite 3 ([IGNITE-24233](https://issues.apache.org/jira/browse/IGNITE-24233)), Spring Batch ([spring-batch#5397](https://github.com/spring-projects/spring-batch/issues/5397)).
+**On GitHub, not yet postable as a red-then-green test:**
+- Eclipse RDF4J 6.1.0 (report 84): `MemoryStore` SERIALIZABLE double claim (#1923) and `NativeStore` snapshot reads (#1924). Both are high severity, need an asserting `@AsyncTest` and a candidate, and are next in line.
+- Delta Kernel 4.4.1 (report 76, #1909): concurrent commits on a local filesystem table. It needs Linux (WSL2), and Delta documents that storage as possibly unsupported for concurrent writers.
+- JanusGraph 1.2.0 (report 85, #1926): known upstream as janusgraph#2120. Comment there once a candidate turns the test green.
+- ShardingSphere 5.5.3 (#2005), concurrent DDL: 42 of 200 cycles succeed on the release, and the `ConcurrentSkipListMap` candidate gives 12 of 200, so there is no candidate to offer yet.
+- Not postable without a reliable test or a known cause:
+  - SmallRye Fault Tolerance timeout interrupt (#2018): 0 of 12,000 through `@AsyncTest`.
+  - lmdbjava double close (#1991): 2 of 90,000; comment on lmdbjava#279 instead.
+  - Tupl snapshots during compaction (#1935): no cause found.
+  - Moquette SUBSCRIBE after CONNACK (#1912): no cause found.
+
+**Need the owner:**
+- Apache projects whose issues are in Jira only (20 findings): CXF, Thrift, Calcite/Avatica, Solr, Geode, Ignite 3, MINA, Commons Configuration, Commons JCS, TinkerPop, Velocity, Qpid, OpenJPA, Cayenne, Artemis and Camel. These need an ASF Jira account, or ready-to-paste texts.
+- Two security-looking findings (Spring Security #1890, nimbus-jose-jwt #1887): private disclosure or not is the owner's decision.
+- Maintainer requests from earlier rounds:
+  - tinylog#956 asks for a PR with tests and the fix;
+  - californium#2428 wants an ECA-signed PR;
+  - maven-resolver#2386 asks about the use case.
+
+**Known or fixed upstream, nothing to file:**
+- Liquibase 5.0.4: fixed in liquibase#7957, unreleased.
+- ShardingSphere interrupt (#2007): fixed after 5.5.3.
+- Ignite 2: IGNITE-29241.
+- Spring Batch: spring-batch#5397.
+- Spring Statemachine and Spring Retry: archived repositories.
+- jboss-logmanager: GitHub issues are off.
