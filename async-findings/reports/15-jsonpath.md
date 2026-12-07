@@ -1,6 +1,6 @@
 # Jayway JsonPath 3.0.0: the default path cache outgrows its limit under concurrent reads
 
-**Verdict:** confirmed defect (**[P2]**: default `JsonPath.read` cache loses its LRU capacity bound and grows unboundedly under concurrent reads). `com.jayway.jsonpath.spi.cache.LRUCache` is the cache every `JsonPath.read(String, String)` goes through (`CacheProvider`'s default is `new LRUCache(400)`). It changes its map and its recency queue in separate steps. Under concurrent use the two drift apart and the map stops being bounded. An `LRUCache(8)` held **25 to 30 paths without the agent (3 of 3 runs)** and 9 with it (2 of 3 runs). A fix that makes each operation one step under the existing lock passed 5 of 5 runs with the agent and 3 of 3 without. Not submitted upstream. I did not search JsonPath's issue tracker.
+**Verdict:** confirmed defect (**[P2]**: default `JsonPath.read` cache loses its LRU capacity bound and grows unboundedly under concurrent reads). `com.jayway.jsonpath.spi.cache.LRUCache` is the cache every `JsonPath.read(String, String)` goes through (`CacheProvider`'s default is `new LRUCache(400)`). It changes its map and its recency queue in separate steps. Under concurrent use the two drift apart and the map stops being bounded. An `LRUCache(8)` held **25 to 30 paths without the agent (3 of 3 runs)** and 9 with it (2 of 3 runs). A fix that makes each operation one step under the existing lock passed 5 of 5 runs with the agent and 3 of 3 without. Commented upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 

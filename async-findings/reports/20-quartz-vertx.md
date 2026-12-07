@@ -2,7 +2,7 @@
 
 ## Quartz: confirmed defect
 
-**Verdict:** confirmed defect (**[P2]**: `deleteJob` throws false `SchedulerException` when a one-shot trigger completes concurrently). `Scheduler.deleteJob(jobKey)` throws `SchedulerException: Unable to unschedule trigger [...] while deleting job [...]` when the job's trigger completes between `deleteJob` listing the triggers and removing them. A one-shot job that is firing just as the application deletes it is the ordinary case. Without the agent it threw 9, 10 and 5 times in 3 runs of 1200 scheduled jobs. A one-condition fix passed 3 of 3 runs with the agent and 3 of 3 without. Not submitted upstream. I did not search Quartz's issue tracker.
+**Verdict:** confirmed defect (**[P2]**: `deleteJob` throws false `SchedulerException` when a one-shot trigger completes concurrently). `Scheduler.deleteJob(jobKey)` throws `SchedulerException: Unable to unschedule trigger [...] while deleting job [...]` when the job's trigger completes between `deleteJob` listing the triggers and removing them. A one-shot job that is firing just as the application deletes it is the ordinary case. Without the agent it threw 9, 10 and 5 times in 3 runs of 1200 scheduled jobs. A one-condition fix passed 3 of 3 runs with the agent and 3 of 3 without. Reported upstream on 2026-12-07 (see Upstream below).
 
 ### How @AsyncTest was used
 

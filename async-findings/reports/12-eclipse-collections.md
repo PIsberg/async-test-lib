@@ -1,6 +1,6 @@
 # Eclipse Collections 13.0.0: `ConcurrentHashMap` resize swallows the caller's interrupt
 
-**Verdict:** confirmed defect (**[P3]**, low severity: `put` waiting on concurrent table resize drops caller's interrupt status). A thread that calls `put` with its interrupt flag set can come back with the flag cleared, when the put has to wait for other threads finishing a resize. The detector named the exact catch block. A plain JUnit test reproduces it without the agent, failing 3 of 3 runs, and a three-line fix passes 5 of 5. This is the same class of defect as the HdrHistogram finding in [05-hdrhistogram.md](05-hdrhistogram.md). Not submitted upstream.
+**Verdict:** confirmed defect (**[P3]**, low severity: `put` waiting on concurrent table resize drops caller's interrupt status). A thread that calls `put` with its interrupt flag set can come back with the flag cleared, when the put has to wait for other threads finishing a resize. The detector named the exact catch block. A plain JUnit test reproduces it without the agent, failing 3 of 3 runs, and a three-line fix passes 5 of 5. This is the same class of defect as the HdrHistogram finding in [05-hdrhistogram.md](05-hdrhistogram.md). Reported upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 

@@ -1,6 +1,6 @@
 # Netty 4.2.21 `HashedWheelTimer`: the first `newTimeout()` clears the caller's interrupt flag
 
-**Verdict:** confirmed defect (**[P3]**, low severity, deterministic: first `newTimeout()` / `start()` unconditionally clears caller's interrupt flag). A thread whose interrupt flag is set and that schedules the first task on a fresh `HashedWheelTimer` returns from `newTimeout()` with the flag cleared, **in 50 of 50 attempts in each of 3 runs, without the agent**. The detectors named the exact catch block. A three-line fix passes 3 of 3 runs. This is the third swallowed-interrupt defect in this hunt, after HdrHistogram ([05](05-hdrhistogram.md)) and Eclipse Collections ([12](12-eclipse-collections.md)). Not submitted upstream.
+**Verdict:** confirmed defect (**[P3]**, low severity, deterministic: first `newTimeout()` / `start()` unconditionally clears caller's interrupt flag). A thread whose interrupt flag is set and that schedules the first task on a fresh `HashedWheelTimer` returns from `newTimeout()` with the flag cleared, **in 50 of 50 attempts in each of 3 runs, without the agent**. The detectors named the exact catch block. A three-line fix passes 3 of 3 runs. This is the third swallowed-interrupt defect in this hunt, after HdrHistogram ([05](05-hdrhistogram.md)) and Eclipse Collections ([12](12-eclipse-collections.md)). Reported upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 
