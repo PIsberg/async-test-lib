@@ -4,7 +4,7 @@ Build: async-test-lib and async-test-agent **1.15.0** from Maven Central (releas
 
 ## DataSketches: confirmed defect
 
-**Verdict:** confirmed defect (**[P2]**: a documented read operation of the concurrent sketch throws `ArrayIndexOutOfBoundsException` under ordinary use). `ConcurrentSharedThetaSketch` declares `compact()`, and its class comment says the shared sketch "can serve queries at any time". Calling `compact()` while threads update their local buffers threw in 163 of 300 calls under `@AsyncTest` (6 threads, 100 invocations) and, with no agent and no async-test-lib, in 50, 41 and 23 of 4000 calls in 3 of 3 plain-JUnit runs. No detector named it: it was found by the invariant, as with Commons JCS and Quartz. The shared-sketch `getEstimate()`, `getRetainedEntries()` and `getUpperBound(2)` never threw (40000 calls each, 0 failures), and `compact()` after the writers finished and propagation drained passed 1000 of 1000. Not submitted upstream, and I did not find an existing issue: `gh search issues --repo apache/datasketches-java "compact concurrent"` printed nothing.
+**Verdict:** confirmed defect (**[P2]**: a documented read operation of the concurrent sketch throws `ArrayIndexOutOfBoundsException` under ordinary use). `ConcurrentSharedThetaSketch` declares `compact()`, and its class comment says the shared sketch "can serve queries at any time". Calling `compact()` while threads update their local buffers threw in 163 of 300 calls under `@AsyncTest` (6 threads, 100 invocations) and, with no agent and no async-test-lib, in 50, 41 and 23 of 4000 calls in 3 of 3 plain-JUnit runs. No detector named it: it was found by the invariant, as with Commons JCS and Quartz. The shared-sketch `getEstimate()`, `getRetainedEntries()` and `getUpperBound(2)` never threw (40000 calls each, 0 failures), and `compact()` after the writers finished and propagation drained passed 1000 of 1000. Reported upstream on 2026-12-07 (see Upstream below); before that I did not find an existing issue: `gh search issues --repo apache/datasketches-java "compact concurrent"` printed nothing.
 
 ### How @AsyncTest was used
 
@@ -40,7 +40,7 @@ Why it matters: `compact()` is how a concurrent sketch is serialized or handed t
 
 **Workaround (verified only in the sense that the quiescent case passes):** call `compact()` only after the writers have stopped and propagation has drained.
 
-### Draft upstream issue (not filed)
+### Draft upstream issue (superseded on 2026-12-07 by the filed issue, which has a verified candidate fix; see Upstream below)
 
 > `ConcurrentSharedThetaSketch.compact()` throws `ArrayIndexOutOfBoundsException` while local sketches are updating. 9.1.0, JDK 27. `buildShared()`, 4 threads each with `buildLocal(shared)` calling `update`, 2 threads calling `shared.compact()` in a loop: 23 to 50 of 4000 calls throw at `CompactOperations.compactCache(CompactOperations.java:298)`. `getEstimate()` does not. Repro: `async-findings/probes/datasketches-plain/`.
 
