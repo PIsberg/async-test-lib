@@ -296,6 +296,24 @@ public final class HeldLocks {
     }
 
     /**
+     * {@return the lock {@code index} entries below the innermost one when this thread holds it
+     * exclusively, or {@code null} for a shared one or past the end}
+     *
+     * <p>Reads the frame as the last {@link #depth()} on this thread left it, without confirming
+     * revocable locks again: for a caller that walks every held lock right after one
+     * {@code depth()}. Only the holding thread lets one of its locks go, and it is in here, so the
+     * answer cannot change in between. Confirming on every read swept the whole frame twice per
+     * held lock on every guarded load, which was most of a {@code fields=true} run's time (#2056).
+     *
+     * @param index 0 for the most recently acquired lock
+     */
+    static @Nullable Object exclusiveFromTopAsLastConfirmed(int index) {
+        Frame frame = FRAMES.get();
+        int at = frame.depth - 1 - index;
+        return index < 0 || at < 0 || frame.shared[at] ? null : frame.locks[at];
+    }
+
+    /**
      * {@return whether the lock {@code index} entries below the innermost one was taken shared}
      *
      * @param index 0 for the most recently acquired lock

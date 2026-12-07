@@ -578,8 +578,8 @@ public final class HappensBefore {
         }
         long value = guardedValue(owner, stored);
         for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.heldFromTop(i);
-            if (lock != null && !HeldLocks.sharedFromTop(i)) {
+            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
+            if (lock != null) {
                 releaseVolatile(lock, field, value, true, stored, true, true);
             }
         }
@@ -612,8 +612,8 @@ public final class HappensBefore {
         long value = guardedValue(owner, loaded);
         ThreadClock me = CLOCKS.get();
         for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.heldFromTop(i);
-            if (lock == null || HeldLocks.sharedFromTop(i)) {
+            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
+            if (lock == null) {
                 continue;
             }
             FieldClock clock = existingFieldClock(me, lock, field);
@@ -1312,6 +1312,23 @@ public final class HappensBefore {
         return one.length() > other.length() ? endsWithField(one, other) : endsWithField(other, one);
     }
 
+    /**
+     * {@return a hash of the part of {@code field} after its last dot, all of it when it has none}
+     *
+     * <p>Equal for any two names {@link #sameField} accepts, since a dot-separated suffix ends in
+     * the same simple name, so a lock's field list rejects a name whose hash differs without
+     * comparing the strings. Agent names share long package prefixes, and comparing every one
+     * on every guarded load was a third of a {@code fields=true} run's time (#2056).
+     * Allocation-free.
+     */
+    static int simpleNameHash(String field) {
+        int hash = 0;
+        for (int i = field.lastIndexOf('.') + 1; i < field.length(); i++) {
+            hash = 31 * hash + field.charAt(i);
+        }
+        return hash;
+    }
+
     /** {@return whether {@code longer} ends with a dot followed by {@code shorter}} */
     private static boolean endsWithField(String longer, String shorter) {
         int at = longer.length() - shorter.length();
@@ -1395,8 +1412,9 @@ public final class HappensBefore {
         }
 
         private static @Nullable FieldClock find(@Nullable FieldClock from, String field) {
+            int hash = simpleNameHash(field);
             for (FieldClock clock = from; clock != null; clock = clock.next) {
-                if (sameField(clock.field, field)) {
+                if (clock.nameHash == hash && sameField(clock.field, field)) {
                     return clock;
                 }
             }
@@ -1462,6 +1480,9 @@ public final class HappensBefore {
 
         final String field;
 
+        /** {@link #simpleNameHash} of {@link #field}, to reject a lookup without comparing names. */
+        final int nameHash;
+
         /** The field its object had seen before this one, or {@code null}. */
         final @Nullable FieldClock next;
 
@@ -1486,6 +1507,7 @@ public final class HappensBefore {
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
             this.field = field;
+            this.nameHash = simpleNameHash(field);
             this.next = next;
         }
 

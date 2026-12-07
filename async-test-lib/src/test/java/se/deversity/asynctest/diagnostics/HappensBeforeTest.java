@@ -864,4 +864,25 @@ class HappensBeforeTest {
             HappensBefore.unretire(retired);
         }
     }
+
+    @Test
+    @DisplayName("two names of one field share the simple-name hash a lock's field list rejects by (#2056)")
+    void namesOfOneFieldShareTheirSimpleNameHash() {
+        String[][] sameField = {
+            {"com.example.Sub.ready", "com.example.Sub.ready"},
+            {"com.example.Sub.ready", "Sub.ready"},
+            {"com.example.Sub.ready", "ready"},
+            {"ready", "ready"},
+        };
+        for (String[] pair : sameField) {
+            assertTrue(HappensBefore.sameField(pair[0], pair[1]), pair[0] + " and " + pair[1]);
+            assertEquals(HappensBefore.simpleNameHash(pair[0]), HappensBefore.simpleNameHash(pair[1]),
+                    "a differing hash must never reject a name sameField accepts: " + pair[0] + ", " + pair[1]);
+        }
+        assertFalse(HappensBefore.sameField("com.example.Sub.ready", "com.example.Base.ready"),
+                "a shadowed field is another field (#813), whatever its hash");
+        assertTrue(HappensBefore.simpleNameHash("com.example.Sub.ready")
+                        != HappensBefore.simpleNameHash("com.example.Sub.closed"),
+                "and fields of different names reject each other by the hash alone");
+    }
 }

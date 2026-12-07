@@ -95,6 +95,45 @@ class HeldLocksTest {
         }
     }
 
+    /** A revocable lock that counts how often it is asked, and always says it is held. */
+    private static final class CountingLock implements HeldLocks.Revocable {
+        private int asked;
+
+        @Override
+        public boolean stillHeld() {
+            asked++;
+            return true;
+        }
+    }
+
+    @Test
+    @DisplayName("a guarded load or store confirms a revocable lock once, however many locks are held (#2056)")
+    void aGuardedHandOffConfirmsARevocableLockOncePerCall() {
+        // With fields=true every plain reference load under a lock reaches acquireGuarded. Each read
+        // of the held set re-confirmed every revocable lock, twice per held lock, which was most of
+        // an Armeria run's time; the answer cannot change within one call on the holding thread.
+        CountingLock spinLock = new CountingLock();
+        Object outer = new Object();
+        Object inner = new Object();
+        HeldLocks.acquired(outer);
+        HeldLocks.acquired(spinLock);
+        HeldLocks.acquired(inner);
+        Object owner = new Object();
+        Object value = new Object();
+
+        spinLock.asked = 0;
+        HappensBefore.acquireGuarded(owner, "com.example.Pool.slot", value);
+        assertEquals(1, spinLock.asked, "one load, one confirmation of the spinlock");
+
+        spinLock.asked = 0;
+        HappensBefore.releaseGuarded(owner, "com.example.Pool.slot", value);
+        assertEquals(1, spinLock.asked, "one store, one confirmation of the spinlock");
+
+        HeldLocks.released(inner);
+        HeldLocks.released(spinLock);
+        HeldLocks.released(outer);
+    }
+
     @Test
     @DisplayName("a revocable lock released where nothing reports it leaves the set on the next read (#558)")
     void revocableLockLeavesTheSetWhenItNoLongerHolds() {

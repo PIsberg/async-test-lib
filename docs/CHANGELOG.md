@@ -79,6 +79,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fields=true` costs less under a lock again (part of #2056).** Since #1754 every plain reference
+  load gets the guarded hand-off call, and under a held lock that call re-confirmed every revocable
+  lock twice per held lock, then compared the field's name against every field released under the
+  lock. Each call now confirms the locks once, and a name whose last segment hashes differently is
+  rejected without a string comparison. The Armeria probe (`fields=true`, 8 threads x 200 rounds)
+  timed out at 56 of 200 rounds on main and now passes, 1600 of 1600 in 189 s, against 99 s on
+  1.15.0. The rest of the gap is #2056.
+
 - **Armeria's shaded Guava is woven instead of printing `Failed to instrument` on every start (#1985).**
   Byte Buddy built the full inherited-method graph of each class before the weavers ran, and that
   resolves every supertype's generic signature. A shaded or minimized library can leave a signature
