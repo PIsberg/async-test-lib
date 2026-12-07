@@ -1,0 +1,11 @@
+--- a/eventsourcing/src/main/java/org/axonframework/eventsourcing/eventstore/inmemory/InMemoryEventStorageEngine.java
++++ b/eventsourcing/src/main/java/org/axonframework/eventsourcing/eventstore/inmemory/InMemoryEventStorageEngine.java
+@@ -389,6 +389,8 @@
+         @Override
+         public void close() {
+             this.position.set(this.end + 1);
++            // a closed stream gets no more callbacks, so the engine need not keep it
++            openStreams.remove(this);
+         }
+ 
+         Runnable callback() {

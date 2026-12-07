@@ -10,6 +10,8 @@ import java.util.HexFormat;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import opennlp.tools.sentdetect.SentenceDetectorME;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import se.deversity.asynctest.AsyncTest;
@@ -55,5 +57,9 @@ class DownloadTest {
   }
 
   @AfterAll
-  static void report() { srv.stop(0); System.out.println("RESULT ok=" + ok + " failed=" + failed + " first=" + firstFailure); }
+  static void report() {
+    srv.stop(0);
+    System.out.println("RESULT ok=" + ok + " failed=" + failed + " first=" + firstFailure);
+    assertEquals(0, failed.get(), "callers that asked for the model and failed");
+  }
 }
