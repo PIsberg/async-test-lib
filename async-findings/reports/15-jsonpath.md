@@ -55,3 +55,7 @@ Every caller of `JsonPath.read` with a path string uses this cache. A service th
 
 - Verified: 5 of 5 passes with the agent and 3 of 3 without. The original failed 2 of 3 and 3 of 3. The jar is not signed, so the shadow in `target/test-classes` (first on the classpath) is the class that ran.
 - Cost, not measured: every `get` now takes the lock, and it took it before too, for `removeThenAddKey`, so the extra hold is the map lookup. A `Collections.synchronizedMap` over an access-ordered `LinkedHashMap` with `removeEldestEntry` would be shorter and equally correct. Caffeine is the usual answer, but it would add a dependency.
+
+## Upstream
+
+Commented upstream on 2026-12-07 on [json-path/JsonPath#470](https://github.com/json-path/JsonPath/issues/470) (the same `LRUCache` defect, open since 2018) with `PathCacheBoundProbeTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).

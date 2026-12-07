@@ -66,3 +66,7 @@ Probes `grpc/GrpcInProcessProbeTest` and `grpc/GrpcIdleProbeTest`. A generic una
 - No library source was patched, so no fix is claimed for DataSketches.
 - Only JDK 27 and only these versions were run. Each probe ran once under the agent, except the plain DataSketches test (3 runs).
 - The DataSketches mechanism is read from source and consistent with the index equalling the array length; no trace of the interleaving was captured.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [apache/datasketches-java#830](https://github.com/apache/datasketches-java/issues/830), see [the upstream reports list](../upstream-reports.md).

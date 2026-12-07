@@ -73,3 +73,7 @@ while (true) {
 
 - **Logback 1.6.8, reconfigured live** (`probes/logback-reconfig/LogbackResetProbeTest`): one thread at a time does `ctx.reset()` and installs a new appender, as Spring Boot and JMX reconfiguration do. The other threads log and call `getLogger`. Logging never threw, `getLogger(name)` kept one instance per name, and afterwards exactly one appender was attached and received one event once. Clean. AtomicityValidator (PROMPT) on `Logger.effectiveLevelInt`, `COWArrayList.ourCopy` and the `Logger.additive` flag, not investigated.
 - **Commons Configuration 2.15.1 `FileBasedConfigurationBuilder`**: `getConfiguration()` racing `resetResult()`. It never threw and always returned the file's content. Clean. (The `getList` defect in [11](11-commons-configuration2.md) is a different class.)
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [dropwizard/metrics#5500](https://github.com/dropwizard/metrics/issues/5500), see [the upstream reports list](../upstream-reports.md).

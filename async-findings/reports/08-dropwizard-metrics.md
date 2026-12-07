@@ -69,3 +69,7 @@ while (values.size() > size) {
 and the kept priorities. The bound test in `probes/metrics/` is the starting point. This belongs in Dropwizard's own suite and was not submitted.
 
 **In async-test-lib:** nothing needed. The detector's pattern finding is correct about this code. Its line about the bound is the useful part.
+
+## Upstream
+
+Offered upstream on 2026-12-07 in [dropwizard/metrics#5500](https://github.com/dropwizard/metrics/issues/5500) (filed for report 22); not filed on its own yet.

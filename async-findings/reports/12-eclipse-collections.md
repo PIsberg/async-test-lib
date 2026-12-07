@@ -72,3 +72,7 @@ if (interrupted) { Thread.currentThread().interrupt(); }
 - Verified in `probes/eclipse-collections-interrupt-fix/`: `ResizeInterruptReproTest` passed 5 of 5 runs, each through all 200 attempts.
 - Eclipse Collections' jar is signed, so a shadowing class in the same package fails with `SecurityException: signer information does not match`. The fix probe therefore runs against an unsigned copy of the 13.0.0 jar, built with the JDK's `jar` tool, plus the patched `ConcurrentHashMap` in `src/test/java`. That copy is `unsigned/`, referenced with `<scope>system</scope>`. The unsigned jar still holds the original class, so the passing runs show the test-classes copy was the one loaded.
 - `ConcurrentHashMapUnsafe` in the same package likely has the same loop. I did not check it.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [eclipse-collections/eclipse-collections#2010](https://github.com/eclipse-collections/eclipse-collections/issues/2010), see [the upstream reports list](../upstream-reports.md).

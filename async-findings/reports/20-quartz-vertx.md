@@ -75,3 +75,7 @@ Control `E23ConcurrentCyclicIteratorTest` is an `Iterator<String>` whose `next()
 ## Mutiny 3.3.1: clean
 
 `probes/mutiny/MutinyEmitterProbeTest`: one `Multi.createFrom().emitter(...)` subscriber, with `emit` from the six worker threads. Every item was delivered exactly once, and `onItem` never overlapped (Reactive Streams rule 1.3) over 1800 items. No detector output.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [quartz-scheduler/quartz#1564](https://github.com/quartz-scheduler/quartz/issues/1564), see [the upstream reports list](../upstream-reports.md).
