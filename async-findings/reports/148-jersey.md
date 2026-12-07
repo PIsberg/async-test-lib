@@ -30,6 +30,8 @@ Minor: `org.glassfish.jersey.internal.util.collection.Cache.apply` (line 89) cat
 
 Read-only, `gh search issues` and `gh issue view` on eclipse-ee4j/jersey. No issue describes this burst loss. Related: #4551 (open, 2020, "SSE: IllegalArgumentException: Unknown subscriber" while broadcasting at 30 Hz, same `onDrop` path, different symptom and no repro) and #5425 (closed, 2023, the MicroProfile REST client's `SseEventPublisher` was moved to the blocking strategy for the same backpressure reason, so the maintainers know the strategy matters; the server broadcaster still uses `BEST_EFFORT`). Nothing found for the `Cache.apply` interrupt. Open server-side concurrency issues seen and not probed: #6150 (`ChunkedOutput.flushQueue` run by two threads), #3519 (`ChunkedOutput` queue growth), #6068 (`ServerRuntime.AsyncResponder` races).
 
+Reported upstream on 2026-12-07 as [eclipse-ee4j/jersey#6159](https://github.com/eclipse-ee4j/jersey/issues/6159), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `SseBurstTest`: 4 workers x 1 round, each posts a request that broadcasts 100 events to one healthy client; `detectAll = true`. `AsyncRaceTest`: 8 workers, 150 rounds, shared `Client`, echo plus the async race; `detectAll = true`.

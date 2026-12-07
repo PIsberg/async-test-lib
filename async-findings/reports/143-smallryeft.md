@@ -34,6 +34,8 @@ Read, not claimed: `Bulkhead.applySyncWithQueueing` (line 140) consumes an inter
 
 `gh search issues --repo smallrye/smallrye-fault-tolerance` for interrupt, interrupted, InterruptedException, timeout, onStateChange, state change, callback, rolling, standalone, daemon: nothing describes either race. Related but different: #213 (CompletionStageTimeout cancel), #249 (open to half-open asynchronously), #557 (state change listeners, the feature), #233 (intermittent TCK failure, open since 2021, no detail). Not filed upstream.
 
+Checked again on 2026-12-07 and not reported: an asserting copy of `TimeoutRaceTest`, agent off, saw 0 of 12,000 calls end in `InterruptedException`, so the defect was not reproduced through the test that day. See [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `TimeoutRaceTest` (8 workers, 1,500 rounds, `detectAll = true`, shared `Guard` with retry 2 and a 10 ms timeout) and `CircuitBreakerObserverTest` (8 workers, `detectAll = true`, shared breaker with `delay=0`, observer checks arrivals against the legal transition table).

@@ -32,6 +32,8 @@ Picked for severity: circuit breakers and rate limits that protect production se
 
 No report of either was found. [#1638](https://github.com/alibaba/Sentinel/issues/1638) and [#3643](https://github.com/alibaba/Sentinel/pull/3643) concern a breaker stuck in half open and a stale retry time after a blocked probe, which are different paths. Two other races met while reading already have open upstream fixes and were not run here: first-insertion loss in hot-parameter thread counts ([#3653](https://github.com/alibaba/Sentinel/pull/3653)) and a cluster token cleanup that throws after a rule is removed ([#3663](https://github.com/alibaba/Sentinel/issues/3663)). Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [alibaba/Sentinel#3681](https://github.com/alibaba/Sentinel/issues/3681) (finding 2; finding 1 offered there), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 The single-thread and no-earlier-call controls behaved as documented.

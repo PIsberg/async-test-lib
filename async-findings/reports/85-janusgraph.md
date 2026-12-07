@@ -59,6 +59,8 @@ The error names an internal key, so nothing tells the caller that a retry would 
 
 Searched JanusGraph/janusgraph issues, pull requests and discussions on 2026-12-05. Finding 1 is #2120, open since 2020 and reopened by the revert; the BerkeleyJE documentation page of 1.2.0 does not mention interrupts. For finding 2, discussion #3470 shows the same exception from a threaded transaction on 0.6.1, with no answer; no issue was found. Nothing was filed upstream; that is the owner decision.
 
+Reported upstream on 2026-12-07 as [JanusGraph/janusgraph#5151](https://github.com/JanusGraph/janusgraph/issues/5151) (finding 2), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 With the documented `ConsistencyModifier.LOCK` on the constraints, 8 threads:
