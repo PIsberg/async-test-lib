@@ -52,6 +52,11 @@ State is as last checked; `gh issue view <url> --json state` gives the current o
 | 33 | 2026-12-07 | Eclipse Jersey 4.0.3 | `SseBroadcaster` closes a healthy client and drops its buffered events on a burst of more than 256 events (`BEST_EFFORT` strategy) | medium | [eclipse-ee4j/jersey#6159](https://github.com/eclipse-ee4j/jersey/issues/6159) | open | [#2029](https://github.com/PIsberg/async-test-lib/issues/2029) | [148](reports/148-jersey.md) |
 | 34 | 2026-12-07 | async-http-client 3.0.15 | `cancel()` on a completed request calls `onThrowable` after `onCompleted` and returns true (sequential; the race with completion is noted) | medium | [AsyncHttpClient/async-http-client#2428](https://github.com/AsyncHttpClient/async-http-client/issues/2428) | open | none | [102](reports/102-async-http-client.md) |
 | 35 | 2026-12-07 | Alibaba Sentinel 1.8.10 | a newly opened circuit breaker can move to `HALF_OPEN` at once (state published before the retry time); the stale-call finding is offered in the issue | high | [alibaba/Sentinel#3681](https://github.com/alibaba/Sentinel/issues/3681) | open | none | [96](reports/96-sentinel.md) |
+| 36 | 2026-12-07 | Micronaut 5.3.0 | concurrent `registerSingleton` on a running context throws `ConcurrentModificationException` and loses beans (per-type index lists are `ArrayList`) | medium | [micronaut-projects/micronaut-core#14678](https://github.com/micronaut-projects/micronaut-core/issues/14678) | open | [#2000](https://github.com/PIsberg/async-test-lib/issues/2000) | [137](reports/137-micronaut.md) |
+| 37 | 2026-12-07 | ShardingSphere JDBC 5.5.3 | the Snowflake generator issues duplicate keys while concurrent DDL rebuilds the rules (a new generator per rebuild) | high | [apache/shardingsphere#40599](https://github.com/apache/shardingsphere/issues/40599) | open | [#2006](https://github.com/PIsberg/async-test-lib/issues/2006) | [136](reports/136-shardingsphere.md) |
+| 38 | 2026-12-07 | Angus Mail 2.0.5 | `IdleManager.stop()` before the select task starts is lost (`select()` resets `die`) | medium | [eclipse-ee4j/angus-mail#262](https://github.com/eclipse-ee4j/angus-mail/issues/262) | open | [#2027](https://github.com/PIsberg/async-test-lib/issues/2027) | [146](reports/146-jakartamail.md) |
+| 39 | 2026-12-07 | Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws `NullPointerException` or leaves the metric counting into a detached point (#972 fixed only the sequential case) | high | [prometheus/client_java#2751](https://github.com/prometheus/client_java/issues/2751) | open | [#1880](https://github.com/PIsberg/async-test-lib/issues/1880) | [17](reports/17-prometheus-client.md) |
+| 40 | 2026-12-07 | Jedis 8.1.0 | concurrent `subscribe()` on one live `JedisPubSub` silently loses channels (`sendAndFlushCommand` locks only with a pending token) | medium | [redis/jedis#4873](https://github.com/redis/jedis/issues/4873) | open | [#1988](https://github.com/PIsberg/async-test-lib/issues/1988) | [129](reports/129-jedis.md) |
 
 ## Verification on the day of reporting (2026-12-06), rows 1 to 15
 
@@ -135,6 +140,20 @@ All with the agent off (`-Dprobe.agent=`), JDK 21.0.13, Windows 11. Every test b
 | Sentinel | `EarlyHalfOpenProbeTest` fails, 11 of 200 fresh breakers half open inside their 10 s window | passes, 0 with `patch/breaker.py order` |
 
 Not filed this round: Helidon 27.0.2 (report 138) and SmallRye Fault Tolerance 7.1.1 (report 143), see below.
+
+## Verification on the day of reporting (2026-12-07), rows 36 to 40
+
+All with the agent off (`-Dprobe.agent=`), Windows 11; JDK 25.0.5 for Micronaut, 21.0.13 for the rest. Every test below is new in 8b13d1560.
+
+| finding | released version, probe test | with the candidate patch |
+|---|---|---|
+| Micronaut | `RegisterSingletonProbeTest` fails, 7,562 of 16,000 `registerSingleton` calls threw `ConcurrentModificationException`, the same 7,562 beans missing | passes, 0 and 0 with `src/patched` `DefaultBeanDefinitionService` alone (`RefreshScope.java` moved aside for the run) |
+| ShardingSphere | `KeyDupProbeTest` fails, 465 of 24,000 inserts rejected as a duplicate key | passes, 0 with `patch/SnowflakeKeyGenerateAlgorithm.diff` (state in statics, a diagnostic); the separate unsharded-routing errors stay (20 and 12) |
+| Angus Mail | `IdleStopProbeTest` fails, 80 of 80 managers still running after `stop()` | passes, 0 with `IdleManager-stop.patch` |
+| Prometheus | `ClearRaceProbeTest` fails, 36 `NullPointerException` and 2 of 1,000 counters lost every later `inc()` | passes, 0 and 0 with `patch/StatefulMetric.diff` |
+| Jedis | `SubscribeProbeTest` fails, 169 of 400 channels on the server | passes, 400 with `JedisSafeAuthenticator-sendLock.diff` |
+
+Checked and not filed: Quarkus ArC 4.0.1 (report 140). `ShutdownDuringCreationProbeTest` fails on 4.0.1 (39 of 40 rounds leak both beans) but also with the `src/fix` candidate (round 2 in each of 4 runs, a lookup that starts after the contexts are drained and before `running` is cleared), so it waits for a complete candidate.
 
 ## Next candidates
 

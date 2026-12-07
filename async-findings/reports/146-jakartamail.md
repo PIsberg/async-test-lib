@@ -34,6 +34,8 @@ Read, not provoked: every `catch (InterruptedException)` in angus-mail 2.0.5 and
 
 `gh search issues --repo eclipse-ee4j/angus-mail` for IdleManager, stop idle, EventQueue; `jakartaee/mail-api` for IdleManager stop. Nothing about stop-before-start. Related but different, all open: #159 (watch() returns before IDLE is established), #193 (ConnectionPool and IdleManager produce StoreClosedException), #196 (FolderClosedException not propagated in IdleManager), #176 (IMAP idle timeout). Nothing filed upstream and not contacted.
 
+Reported upstream on 2026-12-07 as [eclipse-ee4j/angus-mail#262](https://github.com/eclipse-ee4j/angus-mail/issues/262), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `IdleStopTest`: 8 workers, 10 rounds, each creates an `IdleManager` on an executor that starts the task 50 ms late, calls `stop()`, and checks `isRunning()` 300 ms later; `detectAll = true`; 80 of 80 still running in every configuration.
