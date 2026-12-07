@@ -100,6 +100,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         final String mapLabel;
         final String key;
         final String operation;
+        /** Where the map was first used, rendered once when the site is first seen; empty when unknown (#1993). */
+        final String firstUse;
 
         /** The round in progress, replaced by the first caller of a later round. */
         private final AtomicReference<@Nullable RoundState> current = new AtomicReference<>();
@@ -107,10 +109,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         /** The first round whose callers raced and did not all put one instance; kept for the report. */
         private final AtomicReference<@Nullable RoundState> finding = new AtomicReference<>();
 
-        State(String mapLabel, String key, String operation) {
+        State(String mapLabel, String key, String operation, String firstUse) {
             this.mapLabel = mapLabel;
             this.key = key;
             this.operation = operation;
+            this.firstUse = firstUse;
         }
 
         /**
@@ -505,7 +508,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             final String label = unnamedLabels.of(map, map.getClass().getSimpleName());
             final String keyText = unnamedLabels.textOf(key);
             final String op = (operation != null) ? operation : "check-then-act";
-            s = sites.computeIfAbsent(site, k -> new State(label, keyText, op));
+            final String firstUse = SiteCapture.capture()
+                    .map(at -> " (first used at " + at.render() + ")").orElse("");
+            s = sites.computeIfAbsent(site, k -> new State(label, keyText, op, firstUse));
         }
         RoundState round = s.roundFor(SelfGuard.RoundThreads.roundNow());
         // Probed on the calling thread while it is still inside the compound operation; the
@@ -540,7 +545,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             + "lose updates. Use putIfAbsent/computeIfAbsent/compute/merge"
                             + SelfGuard.REPORT_NOTE + ".",
                     s.operation,
-                    s.mapLabel,
+                    s.mapLabel + s.firstUse,
                     s.key,
                     round.threadCount(),
                     String.join(", ", round.threadNames()));

@@ -50,6 +50,21 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
+    void aFindingNamesWhereTheMapWasFirstUsed() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> map = new ConcurrentHashMap<>();
+        d.recordCheckThenAct(map, "user-1", "cache-fill", Thread.currentThread());
+        Thread t = new Thread(() -> d.recordCheckThenAct(map, "user-1", "cache-fill", Thread.currentThread()));
+        t.start();
+        t.join();
+
+        String msg = d.analyze().violations.get(0);
+
+        assertTrue(msg.contains("first used at") && msg.contains("NonAtomicConcurrentMapUpdateDetectorTest"),
+                "a reader has to be able to find which map this is (#1993): " + msg);
+    }
+
+    @Test
     void differentKeysOnSameMapAreTrackedSeparately() throws Exception {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         ConcurrentMap<String, String> map = new ConcurrentHashMap<>();

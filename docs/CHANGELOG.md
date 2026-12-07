@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `NonAtomicConcurrentMapUpdateDetector` finding says where the map was first used (#1993).**
+  The text named the map as `ConcurrentHashMap@2` and nothing else, so a reader could not tell which of a library's
+  maps it was. It now ends the map's label with `(first used at Class.method(File.java:42))`, the first frame outside
+  the framework when the (map, key) pair was first seen. That is the first use, not the creation site, and it is
+  captured once per pair, off the hot path. `SharedCollectionDetector`, which the issue also names, is not changed.
+
 - **`LivelockDetector` no longer calls a thread waiting in a native select a livelock candidate (#1960).**
   A worker in `Selector.select()` or a socket read is `RUNNABLE` to Java but uses no CPU. A timed-out worker that was
   `RUNNABLE` is now a candidate only when its CPU time rose by 2 ms or more over the 50 ms sampling window; one that
