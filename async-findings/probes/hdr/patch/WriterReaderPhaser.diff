@@ -1,0 +1,28 @@
+--- a/src/main/java/org/HdrHistogram/WriterReaderPhaser.java
++++ b/src/main/java/org/HdrHistogram/WriterReaderPhaser.java
+@@ -238,6 +238,7 @@
+         long startValueAtFlip = startEpochUpdater.getAndSet(this, initialStartValue);
+ 
+         // Now, spin until previous phase end value catches up with start value at flip:
++        boolean interrupted = false;
+         while((nextPhaseIsEven ? oddEndEpoch : evenEndEpoch) != startValueAtFlip)  {
+             if (yieldTimeNsec == 0) {
+                 Thread.yield();
+@@ -245,10 +246,16 @@
+                 try {
+                     TimeUnit.NANOSECONDS.sleep(yieldTimeNsec);
+                 } catch (InterruptedException ex) {
+-                    // nothing to do here, we just woke up earlier that expected.
++                    // we just woke up earlier than expected; keep spinning, and restore the
++                    // interrupt once the flip is done (restoring it here would make every
++                    // later sleep throw at once).
++                    interrupted = true;
+                 }
+             }
+         }
++        if (interrupted) {
++            Thread.currentThread().interrupt();
++        }
+     }
+ 
+     /**

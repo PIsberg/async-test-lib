@@ -1,0 +1,22 @@
+--- a/src/org/jgroups/protocols/pbcast/NAKACK2.java
++++ b/src/org/jgroups/protocols/pbcast/NAKACK2.java
+@@ -139,7 +139,9 @@
+ 
+ 
+     @ManagedAttribute(description="Number of messages sent",type=AttributeType.SCALAR)
+-    protected int     num_messages_sent;
++    protected volatile int num_messages_sent;
++    private static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<NAKACK2> NUM_MESSAGES_SENT=
++      java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(NAKACK2.class, "num_messages_sent");
+ 
+     @ManagedAttribute(description="Number of messages received",type=AttributeType.SCALAR)
+     protected int     num_messages_received;
+@@ -819,7 +821,7 @@
+         if(is_trace)
+             log.trace("%s --> [all]: #%d", local_addr, msg_id);
+         down_prot.down(msg); // if this fails, since msg is in sent_msgs, it can be retransmitted
+-        num_messages_sent++;
++        NUM_MESSAGES_SENT.incrementAndGet(this); // several threads send at once
+ 
+         if(resend_last_seqno && last_seqno_resender != null)
+             last_seqno_resender.skipNext();

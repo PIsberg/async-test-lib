@@ -1,0 +1,11 @@
+--- a/community/kernel/src/main/java/org/neo4j/kernel/availability/DatabaseAvailabilityGuard.java
++++ b/community/kernel/src/main/java/org/neo4j/kernel/availability/DatabaseAvailabilityGuard.java
+@@ -201,7 +201,7 @@
+             try {
+                 Thread.sleep(10);
+             } catch (InterruptedException e) {
+-                Thread.interrupted();
++                Thread.currentThread().interrupt();
+                 break;
+             }
+             availability = availability();
