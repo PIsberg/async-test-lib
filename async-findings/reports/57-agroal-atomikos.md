@@ -45,3 +45,7 @@ No new defect. On Agroal it reported `AtomicityValidator` and `SharedCollectionD
 - JDK 27 on Windows, H2 only. Other drivers may treat `setAutoCommit(true)` the same way, as JDBC requires, but were not run.
 - Agroal: JTA enlistment, XA, pooling-only mode and a build of main were not run.
 - Atomikos: no crash recovery, no resource that fails during prepare or commit, one JVM.
+
+## Upstream
+
+On 2026-12-07 the maintainer opened [agroal#239](https://github.com/agroal/agroal/pull/239); `AbandonedTransactionProbeTest` keeps 400 of 400 never-committed rows on 3.3 and 0 with it, auto-commit on and off (comment posted); see [the upstream reports list](../upstream-reports.md).

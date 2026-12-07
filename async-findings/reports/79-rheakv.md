@@ -94,3 +94,7 @@ The only findings in these runs are FACT/HIGH "InterruptedException ... is neith
 
 - RheaKV does not start on JDK 27 without `--add-opens java.base/java.lang=ALL-UNNAMED`: `StringBuilderHelper` reflects into `AbstractStringBuilder`.
 - Run the plain probes: `mvn compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt`, then `java <add-opens> [-Dstorage=Memory] -cp "target/classes;<cp>" com.example.Replay` (`Direct`, `Replicas`, `Plain`). For the patched runs, clone sofa-jraft at v1.4.1, run the patch script on `RocksRawKVStore.java`, compile the result with `javac -proc:none` and put its output first on the class path.
+
+## Upstream
+
+On 2026-12-07 the maintainer opened [sofa-jraft#1285](https://github.com/sofastack/sofa-jraft/pull/1285); `RheaKvProbeTest` fails on 1.4.1 and passes with it (comment posted); see [the upstream reports list](../upstream-reports.md).

@@ -40,3 +40,7 @@ From the 3.6.0 sources: `TransactionalCache.commit` puts every buffered entry in
 - JDK 27 only, 1.15.0 only, H2 only (read committed). Another database or isolation level was not tried; the buffer-then-put order does not depend on it, but that is read, not run.
 - MyBatis-Spring, a custom `Cache` implementation and `flushInterval` were not tried.
 - Not probed in Santuario: encryption, StAX streaming signatures, and signatures with key resolvers.
+
+## Upstream
+
+On 2026-12-07 `StaleCacheProbeTest` was run against the contributor fix [mybatis-3#3961](https://github.com/mybatis/mybatis-3/pull/3961#issuecomment-7487579532): 36 and 43 of 100 rounds stale on 3.6.0, 0 with the PR; see [the upstream reports list](../upstream-reports.md).
