@@ -64,7 +64,7 @@ public interface SequentialSpec<M> {
      * @param argument  the operation's argument, as recorded
      * @param result    the result the worker saw
      * @return whether the object may return {@code result} here
-     * @since 1.16.0
+     * @since 1.15.1
      */
     default boolean accepts(M state, String operation, @Nullable Object argument, @Nullable Object result) {
         return Objects.equals(apply(state, operation, argument), result);
@@ -84,7 +84,7 @@ public interface SequentialSpec<M> {
      * and is reported. Write a spec with its own {@link #accepts} for it.
      *
      * @param initial the value of a key before its first write
-     * @since 1.16.0
+     * @since 1.15.1
      */
     static SequentialSpec<Map<Object, Object>> latestWrite(Function<Object, ?> initial) {
         Objects.requireNonNull(initial, "initial");
@@ -132,7 +132,7 @@ public interface SequentialSpec<M> {
      * a timeout, does not fit this rule.
      *
      * @param limit the most items that may be out at once, at least 1
-     * @since 1.16.0
+     * @since 1.15.1
      */
     static SequentialSpec<Set<Object>> loans(int limit) {
         if (limit < 1) {

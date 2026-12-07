@@ -650,7 +650,7 @@ public final class TelemetryEventBuffer {
      * {@return how many events {@link #drain} has handed to a callback so far} Read on any thread;
      * the consumer moves it at the end of each drain (#2054).
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public long drainedCount() {
         return consumerCursor + 1;

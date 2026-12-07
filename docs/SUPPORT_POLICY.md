@@ -52,6 +52,12 @@ public overloads on `ScopeConfigurationMisuseDetector`, an `AssertionError` on a
 body started now failing the test, and detectors that now fire on cases they missed, listed under
 Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for 1.14.4 on 2026-11-21.
 
+**The 1.15.1 exception.** 1.15.1 is a patch release carrying minor content again: new public API
+on `SequentialSpec` and `OperationHistory.Partition`, detectors that now report pending futures they
+missed, and a `NonAtomicConcurrentMapUpdateDetector` finding text that per-finding baseline entries
+no longer match, listed under Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for
+1.15.1 on 2026-12-07.
+
 **What is not covered.** Anything in a package containing `internal`,
 the exact text of a report or an assertion message, and the `async-test-agent` and
 `async-test-analysis` artifacts' internals. The agent's `-javaagent` contract and the analysis

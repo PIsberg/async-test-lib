@@ -406,7 +406,7 @@ public final class Baseline {
      * in load order ({@code $Proxy12}, {@code $$Lambda$14}), which follow a letter or {@code $}.
      *
      * @param text one finding, or one line of a report
-     * @since 1.16.0
+     * @since 1.15.1
      */
     @API(status = Status.INTERNAL)
     public static String nameKeepingFingerprint(String text) {

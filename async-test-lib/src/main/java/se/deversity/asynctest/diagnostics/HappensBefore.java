@@ -644,7 +644,7 @@ public final class HappensBefore {
      *               {@code null} is ignored
      * @param field  the field's name, qualified as the agent names it
      * @param loaded the object the load returned
-     * @since 1.16.0
+     * @since 1.15.1
      */
     @API(status = Status.INTERNAL)
     public static void noteGuardedUse(@Nullable Object owner, String field, @Nullable Object loaded) {
@@ -669,7 +669,7 @@ public final class HappensBefore {
      *               {@code null} is ignored
      * @param field  the field's name, qualified as the agent names it
      * @param stored the value stored, {@code null} included
-     * @since 1.16.0
+     * @since 1.15.1
      */
     @API(status = Status.INTERNAL)
     public static void takeGuarded(@Nullable Object owner, String field, @Nullable Object stored) {
@@ -698,7 +698,7 @@ public final class HappensBefore {
      * {@return whether the calling thread holds any lock the library knows of} A guarded hand-off
      * (#1247, #1752) needs one, so a caller can skip wrapping an iterator when it holds none.
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     @API(status = Status.INTERNAL)
     public static boolean holdsAnyLock() {

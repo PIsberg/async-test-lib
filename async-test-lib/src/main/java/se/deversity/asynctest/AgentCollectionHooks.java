@@ -2393,7 +2393,7 @@ public final class AgentCollectionHooks {
      * @param index    where the element goes
      * @param element  the object put in, released under each lock the thread holds when the list
      *                 orders nothing itself
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static void listAddAt(List<Object> receiver, int index, Object element) {
         ControlledSchedule.point();
@@ -2417,7 +2417,7 @@ public final class AgentCollectionHooks {
      * @param receiver the list
      * @param index    the position taken
      * @return the element removed
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static @Nullable Object listRemoveAt(List<Object> receiver, int index) {
         ControlledSchedule.point();

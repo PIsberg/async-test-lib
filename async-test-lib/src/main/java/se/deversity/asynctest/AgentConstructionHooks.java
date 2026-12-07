@@ -120,7 +120,7 @@ public final class AgentConstructionHooks {
      *
      * @param future the future the constructor initialised, never {@code null}
      * @param site   the method that built it: its class's internal name, its name and descriptor
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static void completableFutureConstructedIn(CompletableFuture<?> future, String site) {
         CompletableFutureCompletionLeakDetector leaks =
@@ -137,7 +137,7 @@ public final class AgentConstructionHooks {
      *
      * @param returned what the method returns, possibly {@code null} or not a {@code CompletableFuture}
      * @param site     the returning method, spelled as for {@link #completableFutureConstructedIn}
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static void completableFutureReturned(@Nullable Object returned, String site) {
         if (!(returned instanceof CompletableFuture<?> future)) {

@@ -24,7 +24,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * <p>This class must stay a leaf: it runs inside other classes' static initializers, and if it
  * made a library class initialize there, two initializers waiting on each other would deadlock.
  *
- * @since 1.16.0
+ * @since 1.15.1
  */
 @API(status = Status.INTERNAL)
 @AIContract(reason = "Called from bytecode the agent rewrites: FieldAccessWeaver inserts calls of entered() and exited(), both ()V, at the start of a woven <clinit> and before each of its returns, matched by name at weave time, and AsyncTestAgent requires this class by name before it weaves a class loader's classes. Runs inside other classes' static initializers, so it must touch nothing but the JDK, must not throw, and must cost one volatile read on every field access while no thread is in one.")

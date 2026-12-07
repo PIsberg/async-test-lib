@@ -153,7 +153,7 @@ public final class AgentThreadHooks {
      * without that option. A field access it records then never shows a lock of that kind as
      * held, and a finding that says "no lock" means only that none was seen (#1866).
      *
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public static boolean lockCallsUnseen() {
         return TelemetryRegistry.isRunning() && !threadWeavingInstalled;

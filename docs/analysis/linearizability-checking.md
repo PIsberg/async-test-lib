@@ -218,7 +218,7 @@ named below: the check cannot make a narrow race happen. `corpus-eval`'s
 ## Ready-made specs (#1719)
 
 `SequentialSpec.latestWrite` covers caches and shared loaders, and `SequentialSpec.loans` covers
-pools; [ASYNC_ASSERT.md](../ASYNC_ASSERT.md#ready-made-specs-1160) says how to use them. The loader
+pools; [ASYNC_ASSERT.md](../ASYNC_ASSERT.md#ready-made-specs-1151) says how to use them. The loader
 rule is the cache rule: a waiter that takes an older fetch is a read that misses a finished write.
 `loans` needed `accepts`, since any idle item is a right answer to a `borrow`.
 

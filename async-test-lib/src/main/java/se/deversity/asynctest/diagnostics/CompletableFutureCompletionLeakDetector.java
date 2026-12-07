@@ -148,7 +148,7 @@ public class CompletableFutureCompletionLeakDetector {
      * waits for it, see {@link #recordObservedWait} (#1735).
      *
      * @param future the future the constructor built
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedFutureCreated(CompletableFuture<?> future) {
         if (!enabled || future == null) {
@@ -163,7 +163,7 @@ public class CompletableFutureCompletionLeakDetector {
      *
      * @param future the future the constructor built
      * @param site   the method that built it
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedFutureCreated(CompletableFuture<?> future, String site) {
         if (!enabled || future == null) {
@@ -181,7 +181,7 @@ public class CompletableFutureCompletionLeakDetector {
      *
      * @param future the future returned
      * @param site   the returning method
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedFutureReturned(CompletableFuture<?> future, String site) {
         if (!enabled || future == null) {
@@ -202,7 +202,7 @@ public class CompletableFutureCompletionLeakDetector {
      * @param future the future stored
      * @param map    the map it went into, which must be a JDK map, since the check reads it again
      * @param key    the key it went in under
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedFutureStored(CompletableFuture<?> future, Map<?, ?> map, Object key) {
         if (!enabled || future == null) {
@@ -219,7 +219,7 @@ public class CompletableFutureCompletionLeakDetector {
      * another one, so a return from the method that built it no longer makes it count.
      *
      * @param future the future the map did not take
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedFutureDropped(CompletableFuture<?> future) {
         if (!enabled || future == null) {
@@ -236,7 +236,7 @@ public class CompletableFutureCompletionLeakDetector {
      * (#1735), even if that wait timed out since. A future that was never registered is ignored.
      *
      * @param future the future waited for
-     * @since 1.16.0
+     * @since 1.15.1
      */
     public void recordObservedWait(CompletableFuture<?> future) {
         if (!enabled || future == null) {
