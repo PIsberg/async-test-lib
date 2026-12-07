@@ -1,0 +1,11 @@
+--- a/config/config/src/main/java/io/helidon/config/ProviderImpl.java
++++ b/config/config/src/main/java/io/helidon/config/ProviderImpl.java
+@@ -44,7 +44,7 @@
+ 
+     private static final System.Logger LOGGER = System.getLogger(ConfigFactory.class.getName());
+ 
+-    private final List<Consumer<ConfigDiff>> listeners = new LinkedList<>();
++    private final List<Consumer<ConfigDiff>> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+ 
+     private final ConfigMapperManager configMapperManager;
+     private final ConfigSourcesRuntime configSource;
