@@ -811,11 +811,30 @@ public final class HappensBefore {
         }
     }
 
-    /** Merges {@code theirs} into {@code me}; {@code null} is nothing to merge. */
+    /**
+     * Merges {@code theirs} into {@code me}; {@code null} is nothing to merge.
+     *
+     * <p>A stamp this thread merged recently is skipped by identity (#1973). A thread's clock only
+     * grows between merges, by joins and its own ticks, so a stamp it already merged adds nothing,
+     * and a stamp never changes once made. Without that, a guarded load under a lock whose release
+     * carried thousands of threads walked the whole stamp in {@link Stamp#covers} again on every
+     * load: 41% of the samples of a ClassGraph scan under {@code fields=true}. Past the
+     * {@link #MAX_ENTRIES} cap a merge may drop an entry the skipped one would have put back and
+     * dropped again; a retired worker's entry is left out either way.
+     */
     private static void acquireStamp(ThreadClock me, @Nullable Stamp theirs) {
-        if (theirs != null) {
-            me.current = me.current.join(theirs, me.thread);
+        if (theirs == null) {
+            return;
         }
+        Stamp[] merged = me.merged;
+        for (Stamp seen : merged) {
+            if (seen == theirs) { // NOPMD CompareObjectsWithEquals - the same immutable stamp
+                return;
+            }
+        }
+        me.current = me.current.join(theirs, me.thread);
+        merged[me.nextMerged] = theirs;
+        me.nextMerged = (me.nextMerged + 1) % merged.length;
     }
 
     /**
@@ -1999,6 +2018,15 @@ public final class HappensBefore {
 
         /** Where the next clock goes in {@link #fieldClocks}. */
         int nextFieldClock;
+
+        /**
+         * The stamps {@link HappensBefore#acquireStamp} merged last, which merging again would not
+         * change (#1973). Read and written by the owning thread only.
+         */
+        final @Nullable Stamp[] merged = new Stamp[4];
+
+        /** Where the next stamp goes in {@link #merged}. */
+        int nextMerged;
 
         /**
          * The object this thread is trying to swap into a slot, from {@link HappensBefore#swapping}

@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
@@ -623,6 +624,52 @@ class HappensBeforeTest {
             HeldLocks.released(lock);
         }, false, () -> { });
         return ordered(adder, notifier);
+    }
+
+    @Test
+    @DisplayName("a thread that merged a release already still merges a later one (#1973)")
+    void aRepeatedGuardedAcquireStillTakesALaterRelease() throws InterruptedException {
+        Object box = new Object();
+        Object lock = new Object();
+        Object mail = new Object();
+        String field = "com.example.Box.mail";
+        Step release = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        Step acquire = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        onNewThread(() -> { }, true, release);
+        CountDownLatch merged = new CountDownLatch(1);
+        CountDownLatch releasedAgain = new CountDownLatch(1);
+        AtomicReference<Recorded> afterSecond = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            // The same release twice: the second merge is the one the cache skips.
+            acquire.run();
+            acquire.run();
+            merged.countDown();
+            try {
+                releasedAgain.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            acquire.run();
+            afterSecond.set(stampHere(false));
+        });
+        reader.start();
+        merged.await();
+        Recorded second = onNewThread(() -> { }, true, release);
+        releasedAgain.countDown();
+        reader.join();
+
+        assertTrue(ordered(second, afterSecond.get()),
+                "the second writer's release is a new stamp, which a thread that merged the first "
+                        + "one must still take");
     }
 
     @Test

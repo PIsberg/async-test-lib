@@ -93,6 +93,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The default agent mode has no call-site weaving and still reports a forced hand-off (#2057). Timed
   and keyed borrows and `ObjectPool` interface calls are not recognised (#2058).
 
+- **`fields=true` no longer re-merges the same lock release on every guarded load (part of #1973).**
+  A plain reference load under a lock merges what the lock's last release published into the
+  loading thread's clock. A stamp keeps up to 4096 threads, and a ClassGraph scan starts new
+  threads for every scan, so each load walked a stamp of thousands of entries only to find nothing
+  new: 41% of the profile samples of the issue's `ScanTest` under `fields=true`. A thread now
+  skips a stamp it merged among its last four, which merging again could not change, since a
+  thread's clock only grows. `ScanTest` got through 176 of its 200 scans in its 250 s budget, up
+  from 104 (2 runs each), and still times out; the rest of the cost is the drain thread falling
+  behind (26%) and the per-lock field lookup (#2056). The new `HappensBeforeTest` case, a thread
+  that merged one release still taking a later one, fails when the cache counts any earlier merge
+  as a hit.
+
 - **`fields=true` costs less under a lock again (part of #2056).** Since #1754 every plain reference
   load gets the guarded hand-off call, and under a held lock that call re-confirmed every revocable
   lock twice per held lock, then compared the field's name against every field released under the
