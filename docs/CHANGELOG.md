@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`OperationHistory.sequentialRuns()`: the object under test as its own model (#2043).** Four
+  async-findings defects (a Coherence lost update, Geode's `remove(key, value)` returning true to
+  every racer, an Arrow allocation refused, a Jedis subscription losing commands) were wrong results
+  of a documented-atomic operation that only a hand-written count caught. `sequentialRuns()` is a
+  `SequentialSpec` that needs no model: to learn what an operation may return, it builds a fresh
+  object, replays the operations before it one at a time with the declared actions, then runs it.
+  Use it with `assertLinearizable`, `verifiedAgainst` or `assertLinearizableForAllScenarios`.
+  `LinearizabilitySequentialRunsTest` pins both directions: a counter whose increment reads, meets
+  its peer, then writes is reported in a run, a locked one is not, and Geode's history of two
+  successful removes after one create has no explanation against a `ConcurrentHashMap`. With the
+  replay of earlier operations removed, 4 of its 5 cases fail. On Geode 2.0.4 itself (a LOCAL
+  region as its own model, 8 workers drawing 2 of `putIfAbsent`/`remove(k, v)` per round, agent
+  off) round 1 was already reported: 2 creates and 3 successful removes. The same test over a
+  `ConcurrentHashMap` passed all 50 rounds. Cost there: the Geode check built 5,820 throwaway
+  regions and took 61 s with the shrink attempt; the map check 6.6 s.
+
 ### Fixed
 
 - **A one-shot state flag is no longer taken for a spinlock held forever (#2056).** With

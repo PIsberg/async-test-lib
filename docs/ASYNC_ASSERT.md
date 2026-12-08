@@ -252,6 +252,38 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
+### The object as its own model: `sequentialRuns()` (1.15.2)
+
+When the object is right as long as nothing runs at the same time, it can be its own model:
+`HISTORY.sequentialRuns()` is a spec that, to learn what an operation may return, builds a fresh
+object, replays the operations before it one at a time with the actions declared through
+`operation(...)`, then runs it. No state, copy or step to write.
+
+```java
+private static final OperationHistory<ConcurrentMap<String, String>> HISTORY =
+        OperationHistory.<ConcurrentMap<String, String>>of(MyRegion::new)
+                .operation("putIfAbsent", random -> "a", (map, v) -> map.putIfAbsent("k", (String) v))
+                .operation("remove", random -> "a", (map, v) -> map.remove("k", v));
+
+static {
+    HISTORY.verifiedAgainst(HISTORY.sequentialRuns());
+}
+
+@AsyncTest(threads = 8, invocations = 100)
+void conditionalRemove() {
+    HISTORY.generate(2);
+}
+```
+
+A `remove(k, v)` that returns `true` to two racers after one create, Geode's defect (#2030), has no
+sequential explanation and is reported. Limits: the actions run again on the checking thread outside
+the run, so they must not call `rendezvous()` or depend on their thread; results are compared with
+`equals`, so return values, not fresh objects; the object must behave the same on every sequential
+run (no clock, no randomness, no state shared between instances); and each step replays all the
+operations before it, so keep rounds small. An operation that throws when run alone in some order
+makes that order explain nothing. Recorded operations must be declared, or the check names the
+missing one.
+
 ### Ready-made specs (1.15.1)
 
 | You test | Rule | Spec | Record |
