@@ -111,4 +111,71 @@ class RunOutcomesTest {
         assertThrows(NullPointerException.class, () -> outcomes.record(null));
         assertThrows(NullPointerException.class, () -> outcomes.recordValue(null));
     }
+
+    // --- one callback per call (#1967, #1970)
+
+    @Test
+    void aCallAnsweredTwiceOrNeverIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.expectCallback("a");
+        outcomes.expectCallback("b");
+        outcomes.expectCallback("c");
+        outcomes.recordCallback("a", "response");
+        outcomes.recordCallback("b", "response");
+        outcomes.recordCallback("b", "timeout");
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertCalledBackOnce);
+        assertTrue(e.getMessage().contains("b (response, timeout)"), e.getMessage());
+        assertTrue(e.getMessage().contains("never called back: c"), e.getMessage());
+        assertTrue(!e.getMessage().contains("a ("), e.getMessage());
+    }
+
+    @Test
+    void everyCallAnsweredOncePasses() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.expectCallback(1);
+        outcomes.recordCallback(1, "response");
+        outcomes.recordCallback(2, "response"); // a callback nobody announced still counts once
+        assertDoesNotThrow(outcomes::assertCalledBackOnce);
+        outcomes.recordCallback(2, "timeout");
+        assertThrows(AssertionError.class, outcomes::assertCalledBackOnce);
+    }
+
+    /** Both workers of a round answer one call, a receiver and a timer, guarded racily or not. */
+    private static RunOutcomes answerEachCallFromTwoThreads(boolean guarded) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        Set<Long> answered = ConcurrentHashMap.newKeySet();
+        AtomicLong bodies = new AtomicLong();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(20).useVirtualThreads(false)
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            long call = bodies.getAndIncrement() / 2;
+            outcomes.expectCallback(call);
+            String outcome = Thread.currentThread().getName().endsWith("0") ? "response" : "timeout";
+            if (guarded) {
+                if (answered.add(call)) {
+                    outcomes.recordCallback(call, outcome);
+                }
+                AsyncTestContext.rendezvous();
+            } else {
+                boolean open = !answered.contains(call);
+                AsyncTestContext.rendezvous(); // both have looked before either answers
+                if (open) {
+                    answered.add(call);
+                    outcomes.recordCallback(call, outcome);
+                }
+            }
+        });
+        return outcomes;
+    }
+
+    @Test
+    void aTimerAndAReceiverThatBothAnswerAreReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> answerEachCallFromTwoThreads(false).assertCalledBackOnce());
+        assertTrue(e.getMessage().contains("more than once"), e.getMessage());
+    }
+
+    @Test
+    void oneAnswerPerCallIsNot() throws Throwable {
+        answerEachCallFromTwoThreads(true).assertCalledBackOnce();
+    }
 }

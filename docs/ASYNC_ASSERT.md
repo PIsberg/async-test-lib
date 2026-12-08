@@ -356,8 +356,12 @@ static void check() {
 | `assertAtMostOnce(event)` | it happened zero or one times |
 | `assertCount(event, n)` | it happened exactly `n` times |
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
+| `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
 
 A failure names the count and the first threads that recorded the event, or lists the duplicated
-values. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
+values. A callback failure lists each call answered twice with what it was told, in order
+(`req-7 (response, timeout)`), and each announced call nobody answered. Announce a call with
+`expectCallback` when it is sent, record from the listener, and a timer racing the receiver
+(#1970) or a cancelled request whose handler is never told (#1967) shows up after the run. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
 its own and no detector sees it. An instance field works as well as a static one, because the
 runner drives every round against one test instance; assert in `@AfterEach` then.

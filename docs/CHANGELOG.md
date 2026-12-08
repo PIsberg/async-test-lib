@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RunOutcomes` asserts one callback per call (#1970, #1967).** `expectCallback(call)` when a
+  request is sent, `recordCallback(call, outcome)` from its listener, and `assertCalledBackOnce()`
+  after the run names each call answered twice (SNMP4J 3.13.2 told 53 of 20,000 requests both
+  the response and a timeout; async-http-client 3.0.15 called `onThrowable` after
+  `onCompleted`) and each call never answered (Californium 3.14.0 left 3 of 4 handlers silent).
+  No detector can know which object must be called back; the test says so. `RunOutcomesTest`
+  races a receiver and a timer over one call per round: reported, and the guarded twin is not.
 - **`SequentialSpec.cleanLoans(limit)`: a pool lends only clean items (#1941).** `loans` caught
   an item lent twice, not an item lent dirty: Vibur DBCP 26.0 lent a connection with an abandoned
   transfer's debit still open, and Agroal 3.3 committed that debit on close. Record `borrow`
