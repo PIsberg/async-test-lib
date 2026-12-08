@@ -827,8 +827,9 @@ Three limits worth knowing before switching it on:
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, including a shaded copy or a subclass calling it, and its
   `returnObject` publishes what the returning thread did to the next borrower, through the pool's
-  idle deque (#1983). That weaving needs `fields=true` or `collections=true`; the default mode sees
-  no pool hand-off (#2057), nor a timed or keyed borrow or an `ObjectPool` interface call (#2058). A queue that orders nothing itself, an
+  idle deque (#1983). The queue and slot takes need `fields=true` or `collections=true`; the pool's
+  two call sites are woven in every mode, the default mode included (#2057). No mode sees a timed or
+  keyed borrow or an `ObjectPool` interface call (#2058). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

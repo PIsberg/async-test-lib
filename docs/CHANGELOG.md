@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
   1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
   released-spinlock twin fails when release bookkeeping is broken.
+- **The agent's default mode now sees a commons-pool2 hand-off (#2057).** 1.15.1 taught the agent
+  that an object a `GenericObjectPool` lends goes to one borrower at a time (#1983), but only
+  `FieldAccessWeaver` wove the `returnObject` and `borrowObject()` call sites, and it runs only
+  with `fields=true`, `collections=true` or `arrays=true`. With no option a `JedisPool` of 2
+  still reported `Jedis.dataSource: written by 8 threads with no lock and no order between the
+  stores` at PROMPT. A new `PoolHandOffWeaver` weaves those two call sites, and nothing else, in
+  the default mode. The Jedis probe (`SmallPoolTwinTest`) went from that finding on 1.15.0 to none
+  (4 of 4 runs). `DefaultModePoolHandOffTest` failed before the change; its twin, a connection
+  written after it went back, still fires.
 
 ## [1.15.1] - 2026-12-07
 

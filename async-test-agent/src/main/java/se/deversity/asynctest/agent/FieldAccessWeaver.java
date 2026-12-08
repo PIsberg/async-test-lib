@@ -1640,27 +1640,10 @@ final class FieldAccessWeaver {
                             && "()Ljava/lang/Object;".equals(descriptor);
         }
 
-        /**
-         * {@return whether this is a {@code returnObject} ({@code returning}) or a no-argument
-         * {@code borrowObject} on a commons-pool2 {@code GenericObjectPool}}
-         *
-         * <p>The pool keeps idle objects in a {@code LinkedBlockingDeque}, so a returned object
-         * reaches the next borrower through a lock, and an object out on loan is in no one else's
-         * hands (#1983). Jedis's {@code JedisPool} reaches it through a superclass call, so
-         * {@code INVOKESPECIAL} counts as well as {@code INVOKEVIRTUAL}. Recognised by the tail of
-         * the owner's name, as shaded copies keep it, and only for the concrete class: a call typed
-         * by the {@code ObjectPool} interface may reach an implementation that orders nothing, and
-         * the library confirms the pool's class again before it orders anything.
-         */
+        /** {@return whether this is a commons-pool2 hand-off call; see {@link PoolHandOffWeaver#isPoolCall}} */
         private static boolean isPoolCall(int opcode, String owner, String name,
                                           String descriptor, boolean returning) {
-            if (opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
-                    || !owner.endsWith("commons/pool2/impl/GenericObjectPool")) {
-                return false;
-            }
-            return returning
-                    ? "returnObject".equals(name) && "(Ljava/lang/Object;)V".equals(descriptor)
-                    : "borrowObject".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
+            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning);
         }
 
         /**

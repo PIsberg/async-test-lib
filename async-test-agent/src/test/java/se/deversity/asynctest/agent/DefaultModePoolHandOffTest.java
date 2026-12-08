@@ -1,0 +1,140 @@
+package se.deversity.asynctest.agent;
+
+import com.example.agentfixture.PooledAccessorBean;
+import net.bytebuddy.agent.ByteBuddyAgent;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.AtomicityValidator;
+import se.deversity.asynctest.telemetry.TelemetryBridge;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
+
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * Pins that the agent's default mode, with no option set, sees a commons-pool2 hand-off (#2057).
+ *
+ * <p>{@code OwnershipTransferWeavingTest} pins the same hand-off with {@code fields=true} and
+ * {@code collections=true}, where {@code FieldAccessWeaver} weaves the call sites. The default
+ * mode weaves only accessors, so a {@code JedisPool} connection changing threads was reported as
+ * written by several threads with no order. The twin writes a connection after giving it back,
+ * which must still fire.
+ *
+ * <p>Separate class because {@code selfAttach} is at-most-once per JVM and this one needs the
+ * default mode.
+ */
+@Tag("e2e")
+class DefaultModePoolHandOffTest {
+
+    @BeforeAll
+    static void attachInTheDefaultMode() {
+        boolean supported;
+        try {
+            ByteBuddyAgent.install();
+            supported = true;
+        } catch (Throwable t) { // NOPMD - broad by design: any attach failure means "unsupported"
+            supported = false;
+        }
+        assumeTrue(supported,
+                "self-attach not permitted (run with -Djdk.attach.allowAttachSelf=true)");
+
+        AsyncTestAgent.selfAttach("includes=com.example.agentfixture");
+    }
+
+    @AfterEach
+    void stopRegistry() {
+        TelemetryRegistry.stop();
+    }
+
+    /** Runs {@code work} 200 times on each of two threads with the bridge active, then analyzes. */
+    private static AtomicityValidator.AtomicityReport drive(Runnable work) throws Exception {
+        AtomicityValidator validator = new AtomicityValidator();
+        Set<Long> workerThreadIds = ConcurrentHashMap.newKeySet();
+        CountDownLatch done = new CountDownLatch(2);
+        try (TelemetryBridge bridge =
+                     TelemetryBridge.activateWithFilter(validator, workerThreadIds::contains)) {
+            for (int t = 0; t < 2; t++) {
+                new Thread(() -> {
+                    workerThreadIds.add(Thread.currentThread().threadId());
+                    for (int i = 0; i < 200; i++) {
+                        work.run();
+                    }
+                    done.countDown();
+                }, "pool-worker-" + t).start();
+            }
+            assertTrue(done.await(10, TimeUnit.SECONDS), "worker threads did not finish");
+            TelemetryRegistry.flush();
+        }
+        return validator.analyzeAtomicity();
+    }
+
+    /**
+     * A barrier awaited from this unwoven class lines the two threads up, so the connection
+     * changes hands between them instead of one thread finishing first, and orders nothing the
+     * validator can see.
+     */
+    private static void await(CyclicBarrier step) {
+        try {
+            step.await(10, TimeUnit.SECONDS);
+        } catch (Exception e) { // NOPMD - a broken step fails the run below by timing out
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("a connection borrowed from a pool, used through accessors and returned is not a race")
+    void borrowingFromAPoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "returnObject hands the connection to the next borrowObject through the pool's "
+                        + "idle deque, which the agent does not weave here; the default mode must "
+                        + "still report the return and the borrow (#2057). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to the pool still fires in the default mode")
+    void usingAConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 borrows and gives back; worker 1 borrows; then both write, worker 0 to a
+        // connection it no longer holds.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledAccessorBean.Conn conn = stale ? bean.borrow() : null;
+            if (stale) {
+                bean.giveBack(conn);
+            }
+            await(step);
+            if (!stale) {
+                conn = bean.borrow();
+            }
+            await(step);
+            PooledAccessorBean.use(conn);
+            if (!stale) {
+                bean.giveBack(conn);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the write after returnObject races the next borrower's; the hand-off must not "
+                        + "have quietened it");
+    }
+}
