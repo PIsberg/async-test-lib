@@ -171,6 +171,66 @@ public interface SequentialSpec<M> {
     }
 
     /**
+     * {@return a ready-made spec for a pool that must lend clean items: the {@link #loans} rules,
+     * and every item lent is clean} No open transaction, no lock left held, no half-written buffer
+     * (#1941).
+     *
+     * <p>Whether an item is clean is decided by the test, when it is lent: record {@code borrow}
+     * returning a {@link Lent} with the item and what the test's own probe said about it, such as
+     * {@code new Lent(connection, connection.getAutoCommit())}, or {@code null} when the pool had
+     * none. The probe runs inside the recorded call, so it sees the item as the borrower got it. A
+     * borrow that returns anything else is refused with {@link IllegalArgumentException}. Record
+     * {@code giveBack} with the item, as for {@link #loans}. A dirty item given back is fine: the
+     * pool is expected to clean it before it lends it again.
+     *
+     * @param limit the most items that may be out at once, at least 1
+     * @since 1.15.2
+     */
+    static SequentialSpec<Set<Object>> cleanLoans(int limit) {
+        SequentialSpec<Set<Object>> loans = loans(limit);
+        return new SequentialSpec<>() {
+            @Override
+            public Set<Object> initial() {
+                return loans.initial();
+            }
+
+            @Override
+            public Set<Object> copy(Set<Object> state) {
+                return loans.copy(state);
+            }
+
+            @Override
+            public @Nullable Object apply(Set<Object> state, String operation, @Nullable Object argument) {
+                return loans.apply(state, operation, argument); // a borrow that threw lent nothing
+            }
+
+            @Override
+            public boolean accepts(Set<Object> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                if (!"borrow".equals(operation) || result == null) {
+                    return loans.accepts(state, operation, argument, result);
+                }
+                if (!(result instanceof Lent lent)) {
+                    throw new IllegalArgumentException("cleanLoans needs borrow to return a SequentialSpec.Lent "
+                            + "(the item and whether it was clean when lent), not " + result);
+                }
+                return lent.item() == null || lent.clean() && loans.accepts(state, operation, argument, lent.item());
+            }
+        };
+    }
+
+    /**
+     * One lend, as {@link #cleanLoans} reads a {@code borrow}: the item, and whether the test's probe
+     * found it clean when it was lent.
+     *
+     * @param item  the item lent, or {@code null} when the pool had none
+     * @param clean whether the item was clean when the borrower got it
+     * @since 1.15.2
+     */
+    record Lent(@Nullable Object item, boolean clean) {
+    }
+
+    /**
      * {@return a ready-made spec for a claim: at most {@code limit} callers hold a key at once}
      * Insert-if-absent, a compare-and-swap expecting one value, a deduplication id and a per-user
      * limit all have this shape (#1940).

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SequentialSpec.cleanLoans(limit)`: a pool lends only clean items (#1941).** `loans` caught
+  an item lent twice, not an item lent dirty: Vibur DBCP 26.0 lent a connection with an abandoned
+  transfer's debit still open, and Agroal 3.3 committed that debit on close. Record `borrow`
+  returning `new SequentialSpec.Lent(item, clean)`, with `clean` from the test's own probe at
+  the lend. `ConnectionPoolLibraryDefectTest` now probes whether the balances add up through each
+  borrowed connection and checks `cleanLoans(1)`: Agroal and Vibur are reported, HikariCP 7.1.0
+  (which rolls back) is not. With the clean flag ignored, 2 cases of
+  `LinearizabilityReadyMadeSpecTest` fail.
 - **`SequentialSpec.winners(limit)`: at most `limit` callers hold one key at once (#1940).** An
   insert-if-absent, a compare-and-swap, a dedup id and a per-user limit share this rule, and six
   hunt probes (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each kept a

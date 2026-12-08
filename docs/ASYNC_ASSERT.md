@@ -291,6 +291,7 @@ missing one.
 | A cache | a read that starts after a write has finished sees it, or a newer one | `SequentialSpec.latestWrite(key -> initialValue)` | `write` with `Map.entry(key, value)` around the change of the source; `read` with the key |
 | A loader callers share | a waiter does not accept a fetch that began before the waiter's own request | the same | the same: `write` is the change of the source, `read` the load |
 | A pool | nothing is lent to two callers at once, and at most `limit` items are out | `SequentialSpec.loans(limit)` | `borrow`, returning the item or `null`; `giveBack` with the item |
+| A pool that must lend clean items: a connection, a lock, a buffer (1.15.2) | the `loans` rules, and every item lent is clean | `SequentialSpec.cleanLoans(limit)` | `borrow` returning `new SequentialSpec.Lent(item, clean)`, with `clean` from the test's own probe at the lend, or `null`; `giveBack` with the item |
 | A claim: insert-if-absent, a compare-and-swap, a dedup id, a per-user limit (1.15.2) | at most `limit` callers hold one key at once | `SequentialSpec.winners(limit)` | `claim` with the key, returning `true` or a new id for a win and `false` or `null` for a loss; `release` with the key, if a win can be given back |
 
 ```java

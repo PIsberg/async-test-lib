@@ -231,6 +231,15 @@ over its limit in 20 of 20 runs within 1 round on 16 cores, and in 20 of 20 with
 (2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. No
 broken library pool was at hand, so `loans` has run only on the small pool.
 
+`SequentialSpec.cleanLoans(limit)` (#1941) adds to `loans` that every item lent is clean. The
+model cannot look at an item, and by check time the item has moved on, so the test probes it inside
+the recorded `borrow` and returns `new Lent(item, clean)`. For connection pools one probe covered
+both hunt defects: whether the balances add up as seen through the borrowed connection. Vibur DBCP
+lends the debit of an abandoned transfer still open, Agroal has committed it, and HikariCP has
+rolled it back. `ConnectionPoolLibraryDefectTest` reports the first two and passes the third;
+`LinearizabilityReadyMadeSpecTest` runs a pool that lends what the last borrower left beside one that
+wipes it, and with the clean flag ignored 2 of its cases fail.
+
 `SequentialSpec.winners(limit)` (#1940) covers a claim: at most `limit` callers hold one key at
 once. Six hunt defects (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each
 kept a per-key win count by hand. A loss is always accepted, so the rule is the safety half only,

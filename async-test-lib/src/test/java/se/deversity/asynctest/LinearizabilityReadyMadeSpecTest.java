@@ -449,4 +449,84 @@ class LinearizabilityReadyMadeSpecTest {
     void aPutIfAbsentIsNot() throws Throwable {
         claimOneKey(true).assertNotReported("Linearizability");
     }
+
+    // --- cleanLoans: what is lent is clean (#1941)
+
+    private static final SequentialSpec<?> CLEAN = SequentialSpec.cleanLoans(2);
+
+    private static SequentialSpec.Lent lent(Object item, boolean clean) {
+        return new SequentialSpec.Lent(item, clean);
+    }
+
+    @Test
+    void aDirtyLendIsReportedAndACleanOneIsNot() {
+        Object item = new Object();
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(CLEAN, op("borrow", null, lent(item, false), 1, 2)));
+        assertEquals(Verdict.LINEARIZABLE, check(CLEAN, op("borrow", null, lent(item, true), 1, 2),
+                op("giveBack", item, null, 3, 4), op("borrow", null, lent(item, true), 5, 6)));
+    }
+
+    @Test
+    void cleanLoansKeepsTheLoansRules() {
+        Object item = new Object();
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(CLEAN,
+                op("borrow", null, lent(item, true), 1, 2), op("borrow", null, lent(item, true), 3, 4)));
+        assertEquals(Verdict.LINEARIZABLE, check(CLEAN, op("borrow", null, null, 1, 2),
+                op("borrow", null, lent(null, false), 3, 4)));
+    }
+
+    @Test
+    void aBorrowThatDoesNotSayWhetherItIsCleanIsRefused() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> check(CLEAN,
+                op("borrow", null, new Object(), 1, 2)));
+        assertTrue(e.getMessage().contains("Lent"), e.getMessage());
+    }
+
+    /** A pool of one item that a borrower dirties; the clean one wipes it when it comes back. */
+    private static final class DirtyingPool {
+        private final boolean cleans;
+        private final StringBuilder item = new StringBuilder();
+
+        DirtyingPool(boolean cleans) {
+            this.cleans = cleans;
+        }
+
+        synchronized StringBuilder borrow() {
+            return item;
+        }
+
+        synchronized void giveBack(StringBuilder returned) {
+            if (cleans) {
+                returned.setLength(0);
+            }
+        }
+    }
+
+    private static AsyncFindings lendAfterUse(boolean cleans) throws Throwable {
+        OperationHistory<DirtyingPool> history =
+                OperationHistory.of(() -> new DirtyingPool(cleans)).verifiedAgainst(SequentialSpec.cleanLoans(1));
+        Object turn = new Object();
+        return run(() -> {
+            DirtyingPool pool = history.subject();
+            synchronized (turn) { // one borrower at a time: only the lend's state is under test
+                SequentialSpec.Lent lend = history.call("borrow", null, () -> {
+                    StringBuilder b = pool.borrow();
+                    return lent(b, b.length() == 0);
+                });
+                StringBuilder item = (StringBuilder) Objects.requireNonNull(lend.item());
+                item.append("left behind");
+                history.run("giveBack", item, () -> pool.giveBack(item));
+            }
+        });
+    }
+
+    @Test
+    void aPoolThatLendsWhatTheLastBorrowerLeftIsReported() throws Throwable {
+        assertNotLinearizable(lendAfterUse(false));
+    }
+
+    @Test
+    void aPoolThatCleansWhatComesBackIsNot() throws Throwable {
+        lendAfterUse(true).assertNotReported("Linearizability");
+    }
 }
