@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A one-shot state flag is no longer taken for a spinlock held forever (#2056).** With
+  `fields=true`, a won `compareAndSet(obj, 0, 1)` on an `int` flag declares a spinlock, held while
+  the flag reads 1. Armeria flips `subscribed`, `initializationTriggered` and its request-log
+  `flags` from 0 to 1 once per request and never back, so each event loop collected these
+  "locks" until its lockset held 41 to 64 of them: every plain reference load then searched all of
+  them for a guarded hand-off, every access on the thread looked guarded by them, and past 64 a
+  real lock the thread took was not recorded. A flag field swapped 32 times with no release of it
+  ever observed is now treated as a one-shot flag: its swaps declare nothing, and the holds already
+  declared drop at the next re-check. A field released even once stays a spinlock. The Armeria
+  probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
+  1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
+  released-spinlock twin fails when release bookkeeping is broken.
+
 ## [1.15.1] - 2026-12-07
 
 ### Upgrading

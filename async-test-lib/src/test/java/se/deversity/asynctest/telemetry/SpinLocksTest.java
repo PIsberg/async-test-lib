@@ -68,6 +68,41 @@ class SpinLocksTest {
     }
 
     @Test
+    @DisplayName("a flag each object swaps from 0 to 1 once and never back is not a held lock (#2056)")
+    void aFlagSwappedOnceAndNeverReleasedIsNotAHeldLock() {
+        // Armeria's subscribed and initializationTriggered flags: one compare-and-set per object,
+        // never set back. Taken for spinlocks, they piled up on an event loop's lockset, 41 deep.
+        for (int i = 0; i < 200; i++) {
+            assertTrue(TelemetryRegistry.compareAndSetInt(INT_HANDLE, new HolderBean(), 0, 1));
+        }
+        assertFalse(HeldLocks.anyHeld(),
+                "200 one-shot flags, none ever released, must not stay in the lockset");
+
+        HolderBean last = new HolderBean();
+        assertTrue(TelemetryRegistry.compareAndSetInt(INT_HANDLE, last, 0, 1));
+        SpinLocks.Lock lock = SpinLocks.lockFor(last, SpinLocks.fieldOf(INT_HANDLE));
+        assertFalse(lock != null && HeldLocks.holds(lock),
+                "once the field is known never to be released, a new swap declares nothing");
+    }
+
+    @Test
+    @DisplayName("a spinlock seen released once stays a lock however many holds follow (#2056)")
+    void aSpinlockSeenReleasedStaysALock() {
+        HolderBean first = new HolderBean();
+        assertTrue(TelemetryRegistry.compareAndSetInt(INT_HANDLE, first, 0, 1));
+        TelemetryRegistry.setInt(INT_HANDLE, first, 0);
+        // Then many holds of other objects of the class, each still running when the next starts.
+        HolderBean[] held = new HolderBean[40];
+        for (int i = 0; i < held.length; i++) {
+            held[i] = new HolderBean();
+            assertTrue(TelemetryRegistry.compareAndSetInt(INT_HANDLE, held[i], 0, 1));
+        }
+        SpinLocks.Lock lock = SpinLocks.lockFor(held[held.length - 1], SpinLocks.fieldOf(INT_HANDLE));
+        assertTrue(lock != null && HeldLocks.holds(lock),
+                "a field released once is a spinlock: its newest hold is still declared");
+    }
+
+    @Test
     @DisplayName("stale holder is revoked when another thread swaps before writing holder (#621)")
     void staleHolderIsRevokedWhenAnotherThreadSwapsBeforeWritingHolder() throws Exception {
         AtomicBoolean flag = new AtomicBoolean();
