@@ -51,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A field whose name reads like an accessor keeps its name in findings (#1858).** With
+  `fields=true`, a field called `isDeleted`, `getCount` or `setUp` was reported under the
+  property an accessor of that name would mean (`deleted`), a field that does not exist, and two
+  fields `isDeleted` and `deleted` in one class would have been judged as one. The accessor folding
+  now asks the declaring class first, through the event's receiver: a field of the literal name
+  keeps it, and getter and setter pairs still fold into their field.
+  `TelemetryBridgeFieldIdentifierTest` sends both through the bridge; before the fix the finding
+  named `Element.deleted`.
+
 - **A one-shot state flag is no longer taken for a spinlock held forever (#2056).** With
   `fields=true`, a won `compareAndSet(obj, 0, 1)` on an `int` flag declares a spinlock, held while
   the flag reads 1. Armeria flips `subscribed`, `initializationTriggered` and its request-log
