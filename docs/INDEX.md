@@ -87,6 +87,7 @@ Three paths, depending on why you came.
 | [agent/scope-and-filtering.md](agent/scope-and-filtering.md) | The built-in ignores and how `includes` / `excludes` interact with them |
 | [agent/diagnostics.md](agent/diagnostics.md) | What the runner reports when a detector cannot see, and fixes for common attach failures |
 | [agent/limitations.md](agent/limitations.md) | What the agent does not see, stated plainly |
+| [agent/weaving.md](agent/weaving.md) | The exact instructions each weaver inserts, in which mode, and the module openings: the contract the hooks read |
 | [BENCHMARKING.md](BENCHMARKING.md) | Optional throughput-regression tracking |
 | [../load-tests/README.md](../load-tests/README.md) | The JMH/stress suite — what each benchmark can and cannot measure |
 | [LICENSING.md](LICENSING.md) | Issuing a commercial licence to a customer, the flags they run with, expiry and renewal. Hub for the rows below |
@@ -112,6 +113,7 @@ the order the pieces appear in a run, not alphabetical.
 | [architecture/reporting-pipeline.md](architecture/reporting-pipeline.md) | `Violation` → `Formatter` → report listeners |
 | [architecture/observability.md](architecture/observability.md) | Listener system, seen from the inside |
 | [architecture/logging.md](architecture/logging.md) | The two output channels, the `domain.event key=value` format, and which log events are pinned by tests |
+| [architecture/controlled-schedule.md](architecture/controlled-schedule.md) | The rules that keep a `controlledSchedule` seed replayable: what `grant()` may read, escapes, adopted threads and tasks, rendezvous |
 | [architecture/runtime-guarantees.md](architecture/runtime-guarantees.md) | License guard; the worker `latch.countDown()` guarantee |
 | [architecture/design-patterns.md](architecture/design-patterns.md) | ThreadLocal context, detector recording, barrier synchronization |
 | [architecture/file-structure.md](architecture/file-structure.md) | Where each package and class lives |

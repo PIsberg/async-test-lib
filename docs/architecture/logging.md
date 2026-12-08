@@ -1,8 +1,8 @@
 # Logging conventions
 
-> Part of the [architecture documentation](../ARCHITECTURE.md). The short version — the rules you
-> cannot break without breaking a test — is in the root [CLAUDE.md](../../CLAUDE.md#logging). This
-> page is the reasoning and the full style.
+> Part of the [architecture documentation](../ARCHITECTURE.md). The short version, the rules you
+> cannot break without breaking a test, is invariants 8 and 9 in the root
+> [CLAUDE.md](../../CLAUDE.md#invariants). This page is the reasoning and the full style.
 
 This library runs inside somebody else's test suite, so its output is somebody else's build log.
 That constraint drives everything below.
