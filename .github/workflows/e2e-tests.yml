@@ -231,15 +231,27 @@ jobs:
       # Guards against the matrix quietly testing one version seven times: Maven resolves the
       # nearest declaration, and a mistake in the property plumbing would leave the transitive
       # 6.x in place while every cell still reported green.
+      # Maven's output goes to a file, not into grep: a pipe hid every Maven error here, so the step
+      # failed after about 3.5 minutes with no reason four times (#1774). A failed resolution is
+      # printed and retried twice, since the failures seen alongside were Maven Central 429s.
       - name: Verify the declared Jupiter version is the resolved one
+        env:
+          DECLARED: ${{ matrix.junit-version }}
         run: |
-          set -euo pipefail
-          resolved=$(mvn \
-                         "-Djunit.jupiter.version=${{ matrix.junit-version }}" \
-                         -f consumer-fixture/pom.xml dependency:tree \
-                     | grep -oE 'junit-jupiter-api:jar:[0-9.]+' | head -1 | cut -d: -f3)
-          echo "declared=${{ matrix.junit-version }} resolved=${resolved}"
-          test "${resolved}" = "${{ matrix.junit-version }}"
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            if mvn "-Djunit.jupiter.version=${DECLARED}" \
+                   -f consumer-fixture/pom.xml dependency:tree > tree.log 2>&1; then
+              break
+            fi
+            echo "::warning::dependency:tree failed (attempt ${attempt} of 3); its last lines:"
+            tail -40 tree.log
+            if [ "${attempt}" = 3 ]; then exit 1; fi
+            sleep $((attempt * 30))
+          done
+          resolved=$(grep -oE 'junit-jupiter-api:jar:[0-9.]+' tree.log | head -1 | cut -d: -f3 || true)
+          echo "declared=${DECLARED} resolved=${resolved}"
+          test "${resolved}" = "${DECLARED}"
 
       - name: Run consumer fixture against JUnit ${{ matrix.junit-version }}
         run: |
