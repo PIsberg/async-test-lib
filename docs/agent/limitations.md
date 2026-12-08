@@ -21,6 +21,14 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   requires the directly-mutated field to produce nothing (with a control in the same run proving
   the pipeline was live while that held), and `FieldWeavingEndToEndTest` attaches with it and
   requires the opposite.
+  In practice this means a lost update through a plain field is not reported at default settings:
+  a read, copy and write-back of a stored list (LangChain4j 1.24.1 `MessageWindowChatMemory.add`,
+  #1974), a `statementCount++` (Calcite's `AvaticaConnection`), or two threads writing one
+  buffered stream's `count` (Jedis 8.1.0 `RedisOutputStream`, #1982). All three ran clean with the
+  default agent and were reported by `AtomicityValidator` at PROMPT with
+  `fields=true;collections=true` (async-findings reports 109, 129 and 144). A run that
+  finds nothing with the default agent says so on stderr, once per JVM, and names the two options
+  it ran without (#2045).
 - **Without `collections=true`, the agent does not see `java.util.concurrent` locks.** The lock
   calls (`ReentrantLock.lock()` and the like) are woven by the same option as the collection calls.
   With `fields=true` alone, or with the default options, a field written only while such a lock is
