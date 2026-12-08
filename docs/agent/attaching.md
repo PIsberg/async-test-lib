@@ -208,6 +208,18 @@ Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of st
 does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
 without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
 
+Code that writes many fields from many threads pays most, because every field event is analysed on
+one thread ([#1973](https://github.com/PIsberg/async-test-lib/issues/1973)). Eight workers each
+scanning the classpath with ClassGraph 6.0.3 (`includes=` the test and ClassGraph's packages, 25
+rounds) took 8.6 s with the agent off and 8.0 s at default. With `fields=true` they took 178 s
+(measured 2026-12-08, Windows 11, JDK 27, 16 cores), about 20 times as long. A JFR profile of that
+run put 39,381 of 61,005 samples in worker threads waiting for room in the event buffer (16,384
+slots), while the drain thread that feeds the detectors was busy throughout, spread over many map
+lookups in `AtomicityValidator` with no single hot spot. A budget sized for the plain run then
+ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 20 times its usual
+`timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
+[#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
+
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
