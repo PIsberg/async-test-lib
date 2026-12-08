@@ -47,6 +47,42 @@
 
 ---
 
+## Found in the wild: 95 defects in popular Java libraries
+
+Concurrency bugs get past code review and green unit tests, because they need one particular interleaving before they show.
+`@AsyncTest` forces that interleaving on purpose. We pointed it at widely used open-source Java code, and the results are
+upstream issues, each with a test that fails on the released version.
+
+- **95 defects reported** to the projects they were found in: 75 GitHub issues across 59 projects, and 20 findings filed in
+  Apache Jira. Six are critical and 34 are high.
+- **4 already have a fix** from a maintainer or contributor that passes our reproducer: SOFAJRaft RheaKV, Cojen Tupl, Agroal and MyBatis.
+- **Every report is reproducible.** It contains the `@AsyncTest` that fails on the release and passes with the candidate patch,
+  plus a plain Java program that shows the same bug without a test framework.
+
+Three of the critical ones:
+
+- **Apache RocketMQ**: compacting a topic while it is written loses the newest acknowledged value of some keys, because the file
+  swap runs without the put lock. [apache/rocketmq#11675](https://github.com/apache/rocketmq/issues/11675)
+- **SOFAJRaft RheaKV**: on RocksDB, a batch of `compareAndPut`, `putIfAbsent` and `getAndPut` calls is judged against the value
+  from before the batch. Several callers win one key, and replicas diverge. [sofastack/sofa-jraft#1284](https://github.com/sofastack/sofa-jraft/issues/1284)
+- **Cojen Tupl**: a rolled-back transaction can replace a large value with its fragment descriptor. [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126)
+
+The full list, with the state of each issue, is in [upstream-reports.md](async-findings/upstream-reports.md). The probes and
+regression builds behind them are described in [async-findings/](async-findings/README.md).
+
+Try it on your own code. One annotation is enough to start:
+
+```java
+class CounterTest {
+    private int counter = 0;
+
+    @AsyncTest(threads = 10, invocations = 100, detectAll = true)
+    void increment_mustBeAtomic() {
+        counter++;  // reported: compound read-modify-write, not atomic
+    }
+}
+```
+
 ---
 
 ## Evidence: what has been measured, and on whose code
@@ -348,6 +384,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
 
 ## Table of Contents
 
+- [Found in the wild](#found-in-the-wild-95-defects-in-popular-java-libraries)
 - [Evidence: what has been measured, and on whose code](#evidence-what-has-been-measured-and-on-whose-code)
 - [What is async-test?](#what-is-async-test)
 - [Detectors](#detectors)
