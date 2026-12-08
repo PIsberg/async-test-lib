@@ -632,7 +632,11 @@ itself as it returns: a dry replay of the buffered method finds which waits a ma
 encloses, and the emitting replay puts a `loopWaitReturned()` call right after each (#1555). A method
 that awaits a `Condition` gets the dry replay too (#1732); a loop around a helper that awaits still
 gets no mark. The back-edge marks themselves are unchanged, and a library without that hook is woven without the
-call. A notify that found no waiter counts against an
+call. The same dry replay settles each loop once, at its last jump back, and every jump back to that
+head gets the same answer (#1733). Judged at the first of two, a `continue` before the rest of the
+body, a test after the wait that jumped forward to code still inside the loop looked like one that
+leaves it, so `for (;;) { wait(t); if (!done) { if (more) continue; } work(); }`, which waits again
+after `done` is set, was taken for a correct loop. A notify that found no waiter counts against an
 agent-observed wait only in the round it was made in.
 
 A compiler that rotates loops emits `goto test; body; test: if (...) goto body`, so its `while`

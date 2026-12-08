@@ -122,6 +122,9 @@ class MissedSignalBackEdgeWeavingTest {
             assertEquals(1, returnsByMethod.get(guarded), guarded + " leaves through the predicate test, "
                     + "before the back-edge, so the wait must confirm itself. Returns were " + returnsByMethod);
         }
+        assertEquals(2, marksByMethod.get("continueAfterTheTest"),
+                "both jumps back of a guarded loop whose test after the wait leaves are marked, the "
+                        + "continue and the closing goto (#1733). Marks were " + marksByMethod);
         assertEquals(1, marksByMethod.get("conditionDeadlineLast"),
                 "the same loop around a Condition, guarded under its lock. Marks were " + marksByMethod);
     }
@@ -133,7 +136,7 @@ class MissedSignalBackEdgeWeavingTest {
                 "otherObjectGuardDeadlineLast", "oppositeGuardDeadlineLast", "guardOutsideTheMonitor",
                 "sidesteppedGuard", "sometimesUncheckedWakeup", "ifGuardedInACountingLoop", "interruptSkipsTheTest",
                 "twoWaitsPerRead", "catchSidestepsTheGuard", "waitAheadOfTheLoop", "halfHeartedGuard",
-                "reassignedObject", "guardOutsideTheLock", "relockedAfterTheTest"}) {
+                "reassignedObject", "guardOutsideTheLock", "relockedAfterTheTest", "continueBeforeTheWork"}) {
             assertEquals(0, marksByMethod.get(gap), gap + " can wait without having read its predicate. "
                     + "Marks were " + marksByMethod);
             assertEquals(0, returnsByMethod.get(gap), gap + ": " + returnsByMethod);

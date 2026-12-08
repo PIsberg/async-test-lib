@@ -2944,12 +2944,16 @@ final class CollectionAccessWeaver {
                         // one that awaits a Condition, which is no waiting helper to its callers
                         // (#1732). Going by the name only costs a replay that finds nothing.
                         Set<Integer> enclosed = new HashSet<>();
+                        Map<Label, Boolean> decided = Collections.emptyMap();
                         if ((waitingMethods.contains(bm.methodKey()) || bm.callsAnyOf(trackedNames))
                                 && finalLoopHook.waitReturnedHookName() != null) {
-                            bm.replay(new SubstitutingMethodVisitor(new MethodVisitor(Opcodes.ASM9) { },
+                            SubstitutingMethodVisitor dry = new SubstitutingMethodVisitor(
+                                    new MethodVisitor(Opcodes.ASM9) { },
                                     targets, typePool, assignable, bm.access(), bm.name(), bm.descriptor(),
                                     instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
-                                    .collectingEnclosedCalls(enclosed));
+                                    .collectingEnclosedCalls(enclosed);
+                            bm.replay(dry);
+                            decided = dry.loopDecisions();
                         }
                         MethodVisitor downstream = super.visitMethod(bm.access(), bm.name(),
                                 bm.descriptor(), bm.signature(), bm.exceptions());
@@ -2958,6 +2962,7 @@ final class CollectionAccessWeaver {
                                 bm.descriptor(), instrumentedType.getInternalName(), waitingMethods,
                                 finalLoopHook)
                                 .withEnclosedCalls(enclosed)
+                                .withLoopDecisions(decided)
                                 .withDeclaredMethods(declaredMethods);
                         bm.replay(smv);
                     }
@@ -3165,6 +3170,32 @@ final class CollectionAccessWeaver {
          */
         SubstitutingMethodVisitor collectingEnclosedCalls(Set<Integer> out) {
             this.enclosedOut = out;
+            return this;
+        }
+
+        /**
+         * Each loop head's mark decision as of its latest back-edge. On a dry replay this ends as
+         * the decision at the loop's last back-edge, where every label inside the loop has been
+         * visited; the emitting replay applies it to every back-edge of that head (#1733). Judged
+         * at the first of two jumps back, a test after the wait that jumped forward to code still
+         * inside the loop looked like one that leaves it.
+         */
+        private final Map<Label, Boolean> loopDecisions = new HashMap<>();
+
+        /** On a dry replay, the tracked calls each head that marks encloses, as of its latest back-edge. */
+        private final Map<Label, Set<Integer>> enclosedByHead = new HashMap<>();
+
+        /** What a dry replay decided per loop head; empty when none ran. */
+        private Map<Label, Boolean> settledDecisions = Collections.emptyMap();
+
+        /** {@return the decision a dry replay reached at each loop head's last back-edge} */
+        Map<Label, Boolean> loopDecisions() {
+            return loopDecisions;
+        }
+
+        /** Hands this replay what a dry one decided per loop head. {@return this} */
+        SubstitutingMethodVisitor withLoopDecisions(Map<Label, Boolean> decided) {
+            this.settledDecisions = decided;
             return this;
         }
 
@@ -3951,7 +3982,7 @@ final class CollectionAccessWeaver {
                 // the wait: javac compiles while (!done) { wait(t); if (late) return; } with the
                 // deadline test jumping straight back to the head, no goto (#1551). A do/while
                 // has no such test before it waits; an if in its body jumps within the body.
-                boolean marks = visitedAt != null && visitedAt < loopTrackedAt
+                boolean judged = visitedAt != null && visitedAt < loopTrackedAt
                         && (opcode == Opcodes.GOTO
                                 ? hasConditionalJumpBetween(visitedAt, loopTrackedAt)
                                         || readsItsPredicateAroundTheWait(visitedAt)
@@ -3960,19 +3991,29 @@ final class CollectionAccessWeaver {
                                                 || closesRotatedLoop(visitedAt)
                                                 || guardsItsEntry(visitedAt, opcode)
                                                 || readsItsPredicateAroundTheWait(visitedAt)));
-                if (marks) {
-                    super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
-                            tracked.loopBackEdgeHookName(), "()V", false);
-                    if (enclosedOut != null) {
-                        // Every tracked call between the loop's head and this jump is inside it;
-                        // a mark has a head, so visitedAt is set here.
+                Boolean settled = enclosedOut == null && visitedAt != null ? settledDecisions.get(label) : null;
+                boolean marks = settled != null ? settled : judged;
+                if (visitedAt != null && visitedAt < loopTrackedAt) {
+                    loopDecisions.put(label, judged); // the last back-edge of the head has the final word
+                }
+                if (enclosedOut != null) {
+                    // Every tracked call between the loop's head and this jump is inside it.
+                    Set<Integer> inside = new HashSet<>();
+                    if (judged) {
                         int head = java.util.Objects.requireNonNull(visitedAt);
                         for (int i = 0; i < trackedPositions.size(); i++) {
                             if (trackedPositions.get(i) > head) {
-                                enclosedOut.add(i);
+                                inside.add(i);
                             }
                         }
+                        enclosedByHead.put(label, inside);
+                    } else {
+                        enclosedByHead.remove(label);
                     }
+                }
+                if (marks && enclosedOut == null) {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
+                            tracked.loopBackEdgeHookName(), "()V", false);
                 }
             }
             if (isConditionalJump(opcode)) {
@@ -4096,6 +4137,14 @@ final class CollectionAccessWeaver {
         @Override
         public void visitEnd() {
             justSubstituted = null;
+            if (enclosedOut != null) {
+                // Only the heads whose last back-edge still marks enclose anything (#1733).
+                for (Map.Entry<Label, Set<Integer>> head : enclosedByHead.entrySet()) {
+                    if (Boolean.TRUE.equals(loopDecisions.get(head.getKey()))) {
+                        enclosedOut.addAll(head.getValue());
+                    }
+                }
+            }
             if (sawBackwardJump && enclosedOut == null) {
                 // Only now is it known that this method has a loop at all, which is what makes an
                 // unresolved call worth remembering (#715). A dry replay hands nothing over.

@@ -781,4 +781,51 @@ public class WaitLoopShapesSample {
     private void awaitOnce(long millis) throws InterruptedException {
         monitor.wait(millis);
     }
+
+    /**
+     * Guarded once, then a loop with two jumps back to its head: a {@code continue} in the middle
+     * and the closing one after {@code work()}. A wakeup with {@code ready} set falls through to
+     * {@code work()} and waits again, so the predicate does not cover every wait (#1733). Judged at
+     * the first jump back, the code after it was not yet visited and the test on {@code ready}
+     * looked like one that leaves.
+     */
+    public void continueBeforeTheWork() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (!ready) {
+                    if (bail) {
+                        continue;
+                    }
+                }
+                bail = !bail;
+            }
+        }
+    }
+
+    /**
+     * The twin of {@link #continueBeforeTheWork} that is correct: the test after the wait leaves,
+     * so every wait is covered, and both jumps back (the {@code continue} and the closing one) are
+     * marked (#1733).
+     */
+    public void continueAfterTheTest() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (bail) {
+                    continue;
+                }
+                bail = !bail;
+            }
+        }
+    }
 }

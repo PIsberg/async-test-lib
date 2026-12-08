@@ -51,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wait loop with two jumps back is judged as a whole (#1733).** With `collections=true`, the
+  weaver decided whether a loop around `wait` reads its predicate at the first jump back to the
+  loop's head. With a `continue` before the rest of the body, a test after the wait that jumped
+  forward into that rest looked like a way out, so a loop that waits again after its condition is
+  set was taken for a correct one and its missed signal could go unreported. The dry replay now
+  settles each loop at its last jump back and every jump to that head gets the same answer.
+  `MissedSignalBackEdgeWeavingTest` pins the shape (marked before the fix, unmarked after) and a
+  correct twin with the same two jumps back, which keeps both marks.
 - **A field whose name reads like an accessor keeps its name in findings (#1858).** With
   `fields=true`, a field called `isDeleted`, `getCount` or `setUp` was reported under the
   property an accessor of that name would mean (`deleted`), a field that does not exist, and two
