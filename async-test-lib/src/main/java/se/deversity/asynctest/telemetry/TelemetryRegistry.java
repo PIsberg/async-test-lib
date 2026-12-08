@@ -7689,6 +7689,42 @@ public final class TelemetryRegistry {
         }
     }
 
+    /**
+     * The analysing agent options the attached agent runs without, {@code null} until an agent
+     * installed (#2045).
+     */
+    private static volatile @Nullable Set<String> agentOptionsOff;
+
+    /**
+     * Called by the agent once, after it installed its transformer, with the options that widen
+     * what it weaves (#2045). A clean run then says which were off, since the default mode's
+     * silence was read as "nothing there" in eight libraries where {@code fields=true} or
+     * {@code collections=true} named a defect.
+     *
+     * @param fields      whether field instructions are woven ({@code fields=true})
+     * @param collections whether collection, lock and thread calls are woven ({@code collections=true})
+     * @since 1.15.2
+     */
+    public static void agentInstalled(boolean fields, boolean collections) {
+        List<String> off = new ArrayList<>();
+        if (!fields) {
+            off.add("fields");
+        }
+        if (!collections) {
+            off.add("collections");
+        }
+        agentOptionsOff = Set.copyOf(off);
+    }
+
+    /**
+     * {@return the names of the analysing agent options the attached agent runs without, among
+     * {@code fields} and {@code collections}} Empty when no agent installed, or when both are set.
+     */
+    public static Set<String> agentOptionsNotSet() {
+        Set<String> off = agentOptionsOff;
+        return off == null ? Set.of() : off;
+    }
+
     /** The agent's {@code includes=} prefixes, empty when it was given none (#2044). */
     private static volatile List<String> includePrefixes = List.of();
 

@@ -52,6 +52,14 @@ Read a clean report from any of these as "not observed" rather than "nothing the
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
 
+A run with no findings, with the agent attached without `fields=true` or `collections=true`,
+prints one line to stderr, once per JVM, naming the option that was off and what it would have
+analysed (#2045): `[AsyncTest] No findings, but the agent ran without fields=true (plain field reads
+and writes outside getters and setters) and collections=true (...); those were not analysed.` In eight
+libraries of the async-findings hunt the default mode's silence was read as "nothing there" while
+those options named a defect at FACT. It goes to stderr, beside the reports, so a no-op logger does
+not hide it.
+
 `agent.includes.unmatched test=... include=...` is logged at WARN, once per entry per JVM, at the end
 of the first run after which an `includes=` entry has still woven no class (#2044). A misspelt or
 stale entry (`com.jcraft.cxf` for `org.apache.cxf`) otherwise makes a clean, silent run over the code

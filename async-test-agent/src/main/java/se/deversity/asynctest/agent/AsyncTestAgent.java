@@ -527,6 +527,7 @@ public final class AsyncTestAgent {
         if (!collectionSubstitutions.isEmpty()) {
             announceThreadWeaving();
         }
+        TelemetryRegistry.agentInstalled(weaveFields, options.collections());
         if (!includes.isEmpty()) {
             TelemetryRegistry.includesWoven(includes, prefix -> includeCounts.get(includes.indexOf(prefix)));
         }

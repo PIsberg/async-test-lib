@@ -1,0 +1,42 @@
+package se.deversity.asynctest.runner;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Pins the line a clean run prints when the agent ran without the options that analyse more
+ * (#2045). In eight libraries the default agent reported nothing for a defect that
+ * {@code fields=true} or {@code collections=true} named at FACT, and the silence was read as
+ * "nothing there".
+ */
+class CleanRunModeHintTest {
+
+    @Test
+    @DisplayName("the default mode's clean run names both options and what each would analyse")
+    void theDefaultModeNamesBothOptions() {
+        String hint = RunReporter.cleanRunModeHint(Set.of("fields", "collections"));
+
+        assertTrue(hint.contains("fields=true") && hint.contains("collections=true"), hint);
+        assertTrue(hint.contains("plain field") && hint.contains("interrupt"), hint);
+    }
+
+    @Test
+    @DisplayName("with fields=true only collections=true is named")
+    void onlyTheMissingOptionIsNamed() {
+        String hint = RunReporter.cleanRunModeHint(Set.of("collections"));
+
+        assertTrue(hint.contains("collections=true"), hint);
+        assertTrue(!hint.contains("fields=true"), hint);
+    }
+
+    @Test
+    @DisplayName("with every option set, or no agent, nothing is printed")
+    void nothingWhenEveryOptionIsSet() {
+        assertEquals("", RunReporter.cleanRunModeHint(Set.of()));
+    }
+}

@@ -101,6 +101,14 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("with fields= and collections= set, no option is named as off (#2045)")
+    void everyOptionSetNamesNothing() {
+        assertTrue(TelemetryRegistry.agentOptionsNotSet().isEmpty(),
+                "fields=true and collections=true analyse everything a clean-run hint would name: "
+                        + TelemetryRegistry.agentOptionsNotSet());
+    }
+
+    @Test
     @DisplayName("a chunk polled from a queue, used unlocked and offered back is not a race")
     void pollingFromAQueueTakesOwnership() throws Exception {
         HandOffChunkBean bean = new HandOffChunkBean();

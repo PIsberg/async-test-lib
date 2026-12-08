@@ -147,7 +147,9 @@ includes=com.myapp,debug=true        # include + a flag
 
 An `includes=` entry that has woven no class by the end of a run is named once per JVM in an
 `agent.includes.unmatched` WARN line ([diagnostics](diagnostics.md), #2044): a typo there otherwise
-produces a run that is clean because nothing was looked at.
+produces a run that is clean because nothing was looked at. Likewise, the first run with no findings
+in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
+was therefore not analysed (#2045).
 
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a

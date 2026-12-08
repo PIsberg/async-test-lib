@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
   1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
   released-spinlock twin fails when release bookkeeping is broken.
+- **A clean run says what the agent's mode did not analyse (#2045).** In eight libraries (Solr,
+  Dubbo, Neo4j, Helidon, Feign, Kafka Streams, JSch, Armeria) the default agent reported nothing
+  for a defect that `fields=true` or `collections=true` named at FACT, and the silence read as
+  "nothing there". The agent now tells the library which of the two it runs without, and the first
+  run in a JVM with no findings prints one stderr line naming them and what each would analyse.
+  `AgentFeedsDetectorEndToEndTest` (default mode) fails when the agent does not report its
+  options; the Jedis probe prints the line in the default mode and nothing with both options set.
 - **An agent `includes=` entry that weaves nothing is now named (#2044).** Two async-findings
   probes ran with an entry that did not name the library under test, a sed rename and a copied pom,
   and both runs were clean and silent. The agent now counts the classes it weaves per entry, and at
