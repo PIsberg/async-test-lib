@@ -27,6 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -265,9 +266,24 @@ class ConnectionPoolLibraryDefectTest {
         close(pool, url, failure);
     }
 
+    /**
+     * The closes overlap by chance: a run of 150 rounds missed the race about once in 22 (#2067),
+     * and a miss fails this required corpus check for a bug that simply did not fire. Up to three
+     * runs, stopping at the first that breaks, bring that to about one in 10,000 and cost nothing
+     * when the first run fires, which it almost always does. The serialized twin below still has to
+     * pass every round of its one run.
+     */
     @Test
     void agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose() {
-        Throwable thrown = assertThrows(Throwable.class, () -> doubleCloses(false));
+        Throwable thrown = null;
+        for (int run = 0; run < 3 && thrown == null; run++) {
+            try {
+                doubleCloses(false);
+            } catch (Throwable t) {
+                thrown = t;
+            }
+        }
+        assertNotNull(thrown, "three runs of concurrent closes never broke the Agroal pool");
         String chain = causeChain(thrown);
         assertTrue(chain.contains("two borrowers hold") || chain.contains("lent a closed connection"), chain);
     }
