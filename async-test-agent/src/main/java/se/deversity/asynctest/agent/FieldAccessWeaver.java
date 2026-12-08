@@ -96,9 +96,6 @@ final class FieldAccessWeaver {
     /** Internal name of the hooks bracketing a static initializer (#1616). */
     private static final String CLASS_INIT_HOOKS = "se/deversity/asynctest/telemetry/ClassInitHooks";
 
-    /** Internal name of the library's monitor hooks, for the monitor-field feed (#793). */
-    private static final String MONITOR_HOOKS = "se/deversity/asynctest/AgentMonitorHooks";
-
     /** Internal name of {@link Thread}. */
     private static final String THREAD = "java/lang/Thread";
 
@@ -1018,11 +1015,7 @@ final class FieldAccessWeaver {
             if (opcode == Opcodes.MONITORENTER && monitorFieldStep == 4 && monitorFieldKey != null) {
                 // The monitor, the owner reloaded from the local the shape read it from, and the
                 // field, consumed by a void call: the MONITORENTER still finds its monitor (#793).
-                super.visitInsn(Opcodes.DUP);
-                super.visitVarInsn(Opcodes.ALOAD, monitorOwnerLocal);
-                super.visitLdcInsn(monitorFieldKey);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, MONITOR_HOOKS, "monitorFieldEntered",
-                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V", false);
+                MonitorFieldWeaver.enteringFieldMonitor(mv, monitorOwnerLocal, monitorFieldKey);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
             if (opcode == Opcodes.MONITORENTER) {
@@ -1981,8 +1974,7 @@ final class FieldAccessWeaver {
             String identifier = identifier(declaring, name);
             if (opcode == Opcodes.GETFIELD && monitorFieldStep == 1 && isReference(descriptor)) {
                 monitorFieldStep = 2;
-                String simple = declaring.substring(declaring.lastIndexOf('/') + 1);
-                monitorFieldKey = simple.substring(simple.lastIndexOf('$') + 1) + '.' + name;
+                monitorFieldKey = MonitorFieldWeaver.fieldKey(declaring, name);
             } else {
                 monitorFieldStep = 0;
             }

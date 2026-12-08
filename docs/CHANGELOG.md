@@ -73,6 +73,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the default mode. The Jedis probe (`SmallPoolTwinTest`) went from that finding on 1.15.0 to none
   (4 of 4 runs). `DefaultModePoolHandOffTest` failed before the change; its twin, a connection
   written after it went back, still fires.
+- **The agent's default mode now reports a lock field reassigned under its users (#1976).**
+  `SynchronizedNonFinalDetector` learns which instance a `synchronized (owner.field)` monitor was
+  read from at the woven monitor entry (#793), and only `FieldAccessWeaver` wove it, so with no
+  agent option tinylog 2.8.1's `RollingFileWriter`, which synchronizes on a `writer` field it
+  replaces at every rollover, was reported only with `fields=true`. A new `MonitorFieldWeaver`
+  weaves that entry, and nothing else, in the default mode. The tinylog probe (`RollingTest`,
+  default agent, `includes=com.example;org.tinylog`) went from nothing to `RollingFileWriter.writer:
+  one instance synchronized on at least 16 different objects` at VERDICT.
+  `DefaultModeMonitorFieldTest` failed before the change; its twin, a lock per instance never
+  replaced, stays silent.
 
 ## [1.15.1] - 2026-12-07
 

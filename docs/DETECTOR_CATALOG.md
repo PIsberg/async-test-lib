@@ -413,7 +413,7 @@ record the same monitors, and the second is correct code, so a non-final instanc
 reported. javac compiles `synchronized (owner.lock)` to a load of the owner, a read of the field and
 the monitor entry; the agent reloads the owner from its local before the `MONITORENTER` and hands
 it to the detector with the monitor, so one owner on two monitors is reported and one monitor per
-owner is not. A monitor taken from a local, a method's return or a static field is not fed, and the
+owner is not. Since #1976 the default agent mode weaves that entry too, so no option is needed. A monitor taken from a local, a method's return or a static field is not fed, and the
 feed tracks up to 4,096 owners per run, naming any it dropped in a note.
 
 `NonAtomicConcurrentMapUpdateDetector` joined the agent feed after the 2026-10-11 gap review named

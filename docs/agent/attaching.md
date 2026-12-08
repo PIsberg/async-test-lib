@@ -799,6 +799,8 @@ Three limits worth knowing before switching it on:
   was read from (#793): javac compiles it to a load of the owner into a local, a read of the field
   and the entry, and the weaver reloads the owner from that local, so a lock that one instance
   reassigns is reported with no recording call, and a non-final lock per instance stays silent.
+  This one entry is woven in every mode, the default mode included (#1976): there the field is named
+  by the class the instruction names, which for an inherited field may be the subclass.
 - **Spinlocks and hand-offs are exclusion too (with `fields=true`).** A won
   `VarHandle.compareAndSet(this, 0, 1)` on an `int` field is a spinlock: the weaver replaces the
   call with a hook that performs it and declares a lock on that receiver's flag, released by a
