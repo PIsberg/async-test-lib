@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SequentialSpec.winners(limit)`: at most `limit` callers hold one key at once (#1940).** An
+  insert-if-absent, a compare-and-swap, a dedup id and a per-user limit share this rule, and six
+  hunt probes (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each kept a
+  per-key win count by hand. Record `claim` with the key, returning `true` or a new id for a
+  win and `false` or `null` for a loss, and `release` with the key. A loss is always accepted:
+  the rule checks only that no key has too many winners. `CommonsJcsLibraryDefectTest` and
+  `JGitLibraryDefectTest` now use it in place of their counts and still fail on the library and
+  pass on the locked twin; `LinearizabilityReadyMadeSpecTest` runs a check-then-put map both ways,
+  and with the limit removed 4 of its cases fail.
 - **`OperationHistory.sequentialRuns()`: the object under test as its own model (#2043).** Four
   async-findings defects (a Coherence lost update, Geode's `remove(key, value)` returning true to
   every racer, an Arrow allocation refused, a Jedis subscription losing commands) were wrong results

@@ -171,6 +171,74 @@ public interface SequentialSpec<M> {
     }
 
     /**
+     * {@return a ready-made spec for a claim: at most {@code limit} callers hold a key at once}
+     * Insert-if-absent, a compare-and-swap expecting one value, a deduplication id and a per-user
+     * limit all have this shape (#1940).
+     *
+     * <p>Record {@code claim} with the key as its argument around the call that tries to win it,
+     * returning what tells a win from a loss: {@code true} or any value but {@code false} and
+     * {@code null}, such as a new id, is a win; {@code false} or {@code null} is a loss. Wrap a call
+     * that refuses by throwing so that it returns {@code false} then, since a claim that threw
+     * won nothing. Record {@code release} with the key around the call that gives a win back, if
+     * the object has one. Releasing a key nobody holds is reported. What {@code release} returns is
+     * not checked. Use {@link OperationHistory.Partition#byKey()} to check each key on its own.
+     *
+     * <p>A loss is always accepted, so this checks only that no key has more than {@code limit}
+     * winners at once, not that a caller lost only when the key was taken: a {@code tryLock} that
+     * fails spuriously fits the rule, and so does a {@code putIfAbsent} that wrongly refuses.
+     *
+     * @param limit the most callers that may hold one key at once, at least 1
+     * @since 1.15.2
+     */
+    static SequentialSpec<Map<Object, Integer>> winners(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1, was " + limit);
+        }
+        return new SequentialSpec<>() {
+            @Override
+            public Map<Object, Integer> initial() {
+                return new HashMap<>();
+            }
+
+            @Override
+            public Map<Object, Integer> copy(Map<Object, Integer> state) {
+                return new HashMap<>(state);
+            }
+
+            @Override
+            public @Nullable Object apply(Map<Object, Integer> state, String operation, @Nullable Object argument) {
+                accepts(state, operation, argument, null); // a claim that threw won nothing
+                return null;
+            }
+
+            @Override
+            public boolean accepts(Map<Object, Integer> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                int held = state.getOrDefault(argument, 0);
+                return switch (operation) {
+                    case "claim" -> {
+                        if (result == null || Boolean.FALSE.equals(result)) {
+                            yield true;
+                        }
+                        state.put(argument, held + 1);
+                        yield held < limit;
+                    }
+                    case "release" -> {
+                        if (held <= 1) {
+                            state.remove(argument);
+                        } else {
+                            state.put(argument, held - 1);
+                        }
+                        yield held > 0;
+                    }
+                    default -> throw new IllegalArgumentException(
+                            "winners knows claim(key) and release(key), not " + operation);
+                };
+            }
+        };
+    }
+
+    /**
      * {@return a spec built from three functions}
      *
      * @param <M>     the model's state

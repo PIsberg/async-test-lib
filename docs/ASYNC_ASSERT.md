@@ -291,6 +291,7 @@ missing one.
 | A cache | a read that starts after a write has finished sees it, or a newer one | `SequentialSpec.latestWrite(key -> initialValue)` | `write` with `Map.entry(key, value)` around the change of the source; `read` with the key |
 | A loader callers share | a waiter does not accept a fetch that began before the waiter's own request | the same | the same: `write` is the change of the source, `read` the load |
 | A pool | nothing is lent to two callers at once, and at most `limit` items are out | `SequentialSpec.loans(limit)` | `borrow`, returning the item or `null`; `giveBack` with the item |
+| A claim: insert-if-absent, a compare-and-swap, a dedup id, a per-user limit (1.15.2) | at most `limit` callers hold one key at once | `SequentialSpec.winners(limit)` | `claim` with the key, returning `true` or a new id for a win and `false` or `null` for a loss; `release` with the key, if a win can be given back |
 
 ```java
 private static final OperationHistory<Accounts> HISTORY = OperationHistory.of(Accounts::new)
@@ -308,6 +309,9 @@ void readsSeeWrites() {
 - **A cache's size:** call `AsyncTestContext.rendezvous()` when the workers are done, then assert
   `cache.size() <= limit`. Before that a cache may be over its limit for a moment.
 - **A counter:** it needs no ready-made spec; see the first example in this section.
+- **Claims:** a call that refuses by throwing, such as `putSafe`, is wrapped to return `false`;
+  a claim that threw won nothing. A loss is always accepted, so `winners` checks only that no key
+  has too many winners, not that a caller lost only when the key was taken.
 - **Pools:** items are told apart by identity. A pool that hands out a new wrapper each time
   needs the wrapped object recorded instead. A pool that takes items back by itself does not fit.
 

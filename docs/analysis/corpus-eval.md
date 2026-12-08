@@ -2578,7 +2578,7 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | HdrHistogram 2.2.2 | `WriterReaderPhaser.flipPhase` drops the interrupt | #1874 | `InterruptSwallowingLibraryDefectTest` | InterruptMonitor (FACT) names the method | JDK code doing the same jobs: no interrupt finding |
 | Eclipse Collections 13.0.0 | `ConcurrentHashMap` resize drops the interrupt | #1878 | same | InterruptMonitor (FACT) names `waitForAllResizers` | same |
 | Netty 4.2.21 | `HashedWheelTimer.start` drops the interrupt | #1881 | same | InterruptMonitor (FACT) names the method | same |
-| Commons JCS 3.2.1 | `putSafe` lets two callers win one key | #1876 | `CommonsJcsLibraryDefectTest` | invariant after a rendezvous; no detector (#1615) | a lock around `putSafe` |
+| Commons JCS 3.2.1 | `putSafe` lets two callers win one key | #1876 | `CommonsJcsLibraryDefectTest` | each call a claim, checked against `SequentialSpec.winners(1)` (#1940); no detector (#1615) | a lock around `putSafe` |
 | Commons Configuration 2.15.1 | `getList` throws `ConcurrentModificationException` | #1877 | `CommonsConfigurationLibraryDefectTest` | the body throws | add and read as one locked step |
 | Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws or loses later increments | #1880 | `PrometheusClientLibraryDefectTest` | the body throws, or the after-run increment is missing | calls serialized |
 | Quartz 2.5.2 | `deleteJob` throws when its trigger completes during the call | #1882 | `QuartzLibraryDefectTest` | the body throws | jobs scheduled an hour ahead |
@@ -2592,7 +2592,7 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` after every worker clears the cache under a lock | rendering under a lock: no such finding |
 | Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | AtomicityValidator (PROMPT) names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
 | Spring Security 7.2.0 | simultaneous logins bypass `maximumSessions = 1` | #1890 | `SpringSecurityLibraryDefectTest` | live sessions of the round's user after a rendezvous | the same logins one at a time under a lock |
-| Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | winners per expected tip after a rendezvous | read, commit and update as one locked step |
+| Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | each update a claim on its expected tip, checked against `SequentialSpec.winners(1)` (#1940) | read, commit and update as one locked step |
 | Netflix Hollow 7.17.0 | `HollowSparseIntegerSet` loses ids on every delta that modifies them | #1928 | `HollowLibraryDefectTest` | ids the set holds after 30 deltas | a `HollowPrimaryKeyIndex` on the same deltas keeps all |
 
 Of the first eight, three are named by a detector, all of them lost interrupts; of the second

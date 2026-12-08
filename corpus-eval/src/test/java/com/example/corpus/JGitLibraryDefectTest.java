@@ -15,21 +15,19 @@ import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.util.FileUtils;
 import org.eclipse.jgit.util.SystemReader;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.OperationHistory;
+import se.deversity.asynctest.SequentialSpec;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,9 +39,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * lost (async-findings report 74, #1908; confirmed by a patch, not reported upstream).
  *
  * <p>No detector names it; the invariant does. Every worker of a round reads the branch tip,
- * writes a child commit and updates the branch expecting that tip; after a rendezvous no tip may
- * have been replaced by more than one winner. The twin makes the read, commit and update one step
- * under a lock.
+ * writes a child commit and updates the branch expecting that tip, recorded as a claim on that
+ * tip and checked against {@code SequentialSpec.winners(1)}: no tip may be replaced by more than
+ * one winner (#1940). The twin makes the read, commit and update one step under a lock.
  */
 class JGitLibraryDefectTest {
 
@@ -90,6 +88,15 @@ class JGitLibraryDefectTest {
         };
     }
 
+    /** {@return whether {@code update} moved the branch}, a claim on the tip it expected */
+    private static boolean fastForwarded(RefUpdate update) {
+        try {
+            return update.update() == RefUpdate.Result.FAST_FORWARD;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static void compareAndSwaps(boolean serialized) throws Throwable {
         File dir = Files.createTempDirectory("corpus-jgit").toFile();
         SystemReader previous = SystemReader.getInstance();
@@ -104,7 +111,7 @@ class JGitLibraryDefectTest {
                 RefUpdate first = repository.updateRef(MAIN);
                 first.setNewObjectId(commit(repository, null, "base"));
                 first.update();
-                Map<ObjectId, AtomicInteger> winners = new ConcurrentHashMap<>();
+                OperationHistory<Repository> history = OperationHistory.of(() -> repository);
                 Lock lock = new ReentrantLock();
                 AsyncTestRunner.run(config(4, serialized ? 10 : 50).build(), () -> {
                     if (serialized) {
@@ -115,22 +122,18 @@ class JGitLibraryDefectTest {
                         RefUpdate update = repository.updateRef(MAIN);
                         update.setExpectedOldObjectId(old);
                         update.setNewObjectId(commit(repository, old, Thread.currentThread().getName() + " " + System.nanoTime()));
-                        RefUpdate.Result result = update.update();
-                        if (result == RefUpdate.Result.FAST_FORWARD) {
-                            winners.computeIfAbsent(old, k -> new AtomicInteger()).incrementAndGet();
-                        } else if (serialized) {
+                        boolean won = history.call("claim", old.name(), () -> fastForwarded(update));
+                        if (serialized) {
                             // alone, every update expects the current tip and must succeed
-                            assertEquals(RefUpdate.Result.FAST_FORWARD, result, "a serialized update failed");
+                            assertTrue(won, "a serialized update failed");
                         }
                     } finally {
                         if (serialized) {
                             lock.unlock();
                         }
                     }
-                    AsyncTestContext.rendezvous(); // every update of the round has returned
-                    winners.forEach((old, n) -> assertTrue(n.get() <= 1,
-                            n + " compare-and-swaps expecting " + old.name() + " all succeeded"));
                 });
+                history.assertLinearizable(SequentialSpec.winners(1));
             }
         } finally {
             SystemReader.setInstance(previous);
@@ -141,7 +144,7 @@ class JGitLibraryDefectTest {
     @Test
     void sharedReftableRepositoryLetsTwoUpdatesWinOneTip() {
         Throwable thrown = assertThrows(Throwable.class, () -> compareAndSwaps(false));
-        assertTrue(causeChain(thrown).contains("all succeeded"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
     }
 
     @Test

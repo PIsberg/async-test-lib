@@ -231,6 +231,15 @@ over its limit in 20 of 20 runs within 1 round on 16 cores, and in 20 of 20 with
 (2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. No
 broken library pool was at hand, so `loans` has run only on the small pool.
 
+`SequentialSpec.winners(limit)` (#1940) covers a claim: at most `limit` callers hold one key at
+once. Six hunt defects (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each
+kept a per-key win count by hand. A loss is always accepted, so the rule is the safety half only,
+and a spuriously failing `tryLock` fits it. `CommonsJcsLibraryDefectTest` and
+`JGitLibraryDefectTest` now record each `putSafe` and each reftable compare-and-swap as a claim
+and check `winners(1)` after the run, in place of their hand-kept counts; both fail on the library
+and pass on their locked twins (4 lanes, 2026-12-08). `LinearizabilityReadyMadeSpecTest` runs a
+check-then-put map both ways; with the limit removed, 4 of its cases fail.
+
 ## The object as its own model (#2043)
 
 `OperationHistory.sequentialRuns()` takes the model from the object: its state is the list of
