@@ -1,16 +1,10 @@
 package se.deversity.asynctest.agent;
 
 import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.description.field.FieldList;
-import net.bytebuddy.description.method.MethodList;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.implementation.Implementation;
-import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
-import net.bytebuddy.pool.TypePool;
+import net.bytebuddy.matcher.ElementMatchers;
 
 /**
  * Tells the library when an object goes back into a commons-pool2 {@code GenericObjectPool} and
@@ -28,16 +22,21 @@ import net.bytebuddy.pool.TypePool;
  * {@code DUP}, and after it {@code DUP_X1}, {@code SWAP} and a call of
  * {@code ownershipTaken(Object, Object)}: the sequences {@code FieldAccessWeaver} inserts. Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
- * {@code maxStack} grows. A class with neither call is passed through unchanged.
+ * {@code maxStack} grows. A class with neither call is passed through unchanged. A type
+ * initializer is not visited: a pool is not borrowed from while its class initializes.
  */
-final class PoolHandOffWeaver implements AsmVisitorWrapper {
+final class PoolHandOffWeaver {
 
     /** Internal name of the telemetry sink the woven calls target. */
     private static final String REGISTRY = "se/deversity/asynctest/telemetry/TelemetryRegistry";
 
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/Object;Ljava/lang/Object;)V";
 
-    static final PoolHandOffWeaver INSTANCE = new PoolHandOffWeaver();
+    /** The weaving, for every declared method of a matched type; {@code maxStack} recomputed. */
+    static final AsmVisitorWrapper INSTANCE = new AsmVisitorWrapper.ForDeclaredMethods()
+            .writerFlags(ClassWriter.COMPUTE_MAXS)
+            .invokable(ElementMatchers.any(),
+                    (type, method, delegate, context, pool, writerFlags, readerFlags) -> handOffs(delegate));
 
     private PoolHandOffWeaver() {
     }
@@ -65,57 +64,33 @@ final class PoolHandOffWeaver implements AsmVisitorWrapper {
                 : "borrowObject".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
     }
 
-    @Override
-    public int mergeWriter(int flags) {
-        return flags | ClassWriter.COMPUTE_MAXS;
-    }
-
-    @Override
-    public int mergeReader(int flags) {
-        return flags;
-    }
-
-    @Override
-    public ClassVisitor wrap(TypeDescription instrumentedType,
-                             ClassVisitor classVisitor,
-                             Implementation.Context implementationContext,
-                             TypePool typePool,
-                             FieldList<FieldDescription.InDefinedShape> fields,
-                             MethodList<?> methods,
-                             int writerFlags,
-                             int readerFlags) {
-        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+    /** {@return {@code delegate} with the two pool calls woven} */
+    private static MethodVisitor handOffs(MethodVisitor delegate) {
+        return new MethodVisitor(Opcodes.ASM9, delegate) {
             @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                             String signature, String[] exceptions) {
-                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                return new MethodVisitor(Opcodes.ASM9, delegate) {
-                    @Override
-                    public void visitMethodInsn(int opcode, String owner, String method, String desc,
-                                                boolean isInterface) {
-                        boolean returning = isPoolCall(opcode, owner, method, desc, true);
-                        boolean borrowing = isPoolCall(opcode, owner, method, desc, false);
-                        if (returning) {
-                            // [pool, object] -> [pool, object, object, pool] -> call -> [pool, object]
-                            super.visitInsn(Opcodes.DUP2);
-                            super.visitInsn(Opcodes.SWAP);
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered",
-                                    HOOK_DESCRIPTOR, false);
-                        }
-                        if (borrowing) {
-                            // A copy of the pool waits under the call for the take to name it.
-                            super.visitInsn(Opcodes.DUP);
-                        }
-                        super.visitMethodInsn(opcode, owner, method, desc, isInterface);
-                        if (borrowing) {
-                            // [pool, taken] -> [taken, taken, pool] -> call -> [taken]
-                            super.visitInsn(Opcodes.DUP_X1);
-                            super.visitInsn(Opcodes.SWAP);
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipTaken",
-                                    HOOK_DESCRIPTOR, false);
-                        }
-                    }
-                };
+            public void visitMethodInsn(int opcode, String owner, String name, String desc,
+                                        boolean isInterface) {
+                boolean returning = isPoolCall(opcode, owner, name, desc, true);
+                boolean borrowing = isPoolCall(opcode, owner, name, desc, false);
+                if (returning) {
+                    // [pool, object] -> [pool, object, object, pool] -> call -> [pool, object]
+                    super.visitInsn(Opcodes.DUP2);
+                    super.visitInsn(Opcodes.SWAP);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered",
+                            HOOK_DESCRIPTOR, false);
+                }
+                if (borrowing) {
+                    // A copy of the pool waits under the call for the take to name it.
+                    super.visitInsn(Opcodes.DUP);
+                }
+                super.visitMethodInsn(opcode, owner, name, desc, isInterface);
+                if (borrowing) {
+                    // [pool, taken] -> [taken, taken, pool] -> call -> [taken]
+                    super.visitInsn(Opcodes.DUP_X1);
+                    super.visitInsn(Opcodes.SWAP);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipTaken",
+                            HOOK_DESCRIPTOR, false);
+                }
             }
         };
     }
