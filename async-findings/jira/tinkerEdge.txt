@@ -133,7 +133,8 @@ Refuse the edge in {{addEdge}} when {{touch}} found a vertex removed, and publis
 +                    "Conflict: a vertex of the new edge was removed in another transaction");
  
          return edge;
-     }--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
+     }
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
 +++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
 @@ -182,8 +182,8 @@
              if (edgeIndex != null) edgeIndex.commit(changedEdges);
@@ -151,4 +152,4 @@ Not checked: your test suite; {{TinkerStorageGraph}} on master (it has the same 
 
 h3. About the test
 
-The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

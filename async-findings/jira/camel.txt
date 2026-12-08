@@ -9,7 +9,7 @@ The "filtered" statistic of a {{filter}} ({{FilterProcessor.getFilteredCount()}}
 
 h3. Cause
 
-{{FilterProcessor}}: {{private transient long filtered;}} with {{filtered++}} in {{matches}}. {{ChoiceProcessor}}: {{private transient long notFiltered;}} with {{notFiltered++}}. No lock or atomic.
+{{FilterProcessor}}: {{private transient long filtered;}} with {{filtered\+\+}} in {{matches}}. {{ChoiceProcessor}}: {{private transient long notFiltered;}} with {{notFiltered\+\+}}. No lock or atomic.
 
 h3. Reproducer
 
@@ -126,7 +126,8 @@ Use a {{LongAdder}} for both counters (+8/-8 lines in two files):
 +        filtered.reset();
      }
  
-     @Override--- a/org/apache/camel/processor/ChoiceProcessor.java
+     @Override
+--- a/org/apache/camel/processor/ChoiceProcessor.java
 +++ b/org/apache/camel/processor/ChoiceProcessor.java
 @@ -53,7 +53,7 @@
      private final FilterProcessor[] filters;
@@ -170,4 +171,4 @@ Not checked: your test suite; other processors' statistics counters (I only look
 
 h3. About the test
 
-The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

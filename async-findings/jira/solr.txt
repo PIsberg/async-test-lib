@@ -10,8 +10,8 @@ An interrupt that reaches a thread blocked in {{commit(waitSearcher=true)}} is l
 h3. Cause
 
 Two catch blocks, both in the commit path:
-# {{DirectUpdateHandler2.commit}} (10.1.0 line 945): {{catch (InterruptedException | ExecutionException e) { log.error("Exception waiting for searcher", e); }}}
-# {{SolrCore.getSearcher}} (lines 2532 and 2563): {{searcherLock.wait()}} in a {{catch (InterruptedException e) { log.info(...); }}}, reached by a second committer while the first one's searcher warms.
+# {{DirectUpdateHandler2.commit}} (10.1.0 line 945): {{catch (InterruptedException | ExecutionException e) &#123; log.error("Exception waiting for searcher", e); &#125;}}
+# {{SolrCore.getSearcher}} (lines 2532 and 2563): {{searcherLock.wait()}} in a {{catch (InterruptedException e) &#123; log.info(...); &#125;}}, reached by a second committer while the first one's searcher warms.
 Restoring the flag inside {{getSearcher}} is not safe: the commit then writes its transaction log ({{UpdateLog.postCommit}}), and a set flag makes that {{FileChannel}} write fail with {{ClosedByInterruptException}}, which closes the tlog (I tried it: the core's tlog then failed with {{ClosedChannelException}}). So the candidate remembers the interrupt in {{getSearcher}} and hands it back when {{commit}} returns.
 
 h3. Reproducer
@@ -150,7 +150,8 @@ Restore the flag in {{DirectUpdateHandler2.commit}}, and let {{getSearcher}} rec
 +            interruptedWaitingForSearcher.set(Boolean.TRUE);
            }
            continue; // go back to the top of the loop and retry
-         } else if (onDeckSearchers > 1) {--- a/org/apache/solr/update/DirectUpdateHandler2.java
+         } else if (onDeckSearchers > 1) {
+--- a/org/apache/solr/update/DirectUpdateHandler2.java
 +++ b/org/apache/solr/update/DirectUpdateHandler2.java
 @@ -808,6 +808,7 @@
  
@@ -186,4 +187,4 @@ Not checked: your test suites; callers of {{getSearcher}} other than commit (the
 
 h3. About the test
 
-The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate below, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results below are without its optional bytecode agent.
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

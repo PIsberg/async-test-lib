@@ -300,7 +300,7 @@ State on 2026-12-07 after round 15 (rows 1 to 75). Before posting any of these, 
   - Moquette SUBSCRIBE after CONNACK (#1912): no cause found.
 
 **Need the owner:**
-- Apache projects whose issues are in Jira only (20 findings): CXF, Thrift, Calcite/Avatica, Solr, Geode, Ignite 3, MINA, Commons Configuration, Commons JCS, TinkerPop, Velocity, Qpid, OpenJPA, Cayenne, Artemis and Camel. These need an ASF Jira account, or ready-to-paste texts.
+- Apache projects whose issues are in Jira only (20 findings): CXF, Thrift, Calcite/Avatica, Solr, Geode, Ignite 3, MINA, Commons Configuration, Commons JCS, TinkerPop, Velocity, Qpid, OpenJPA, Cayenne, Artemis and Camel. Done 2026-12-08: 19 new issues and one comment (on IGNITE-24233) filed from the ASF Jira account `pisberg`; the links are in the Filed column of [jira/README.md](jira/README.md). They are not yet rows in the table above or in [upstream-issues.md](upstream-issues.md).
 - Two security-looking findings (Spring Security #1890, nimbus-jose-jwt #1887): private disclosure or not is the owner's decision.
 - Maintainer requests from earlier rounds:
   - tinylog#956 asks for a PR with tests and the fix;
