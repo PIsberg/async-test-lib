@@ -145,6 +145,10 @@ includes=com.myapp;com.other        # two include roots
 includes=com.myapp,debug=true        # include + a flag
 ```
 
+An `includes=` entry that has woven no class by the end of a run is named once per JVM in an
+`agent.includes.unmatched` WARN line ([diagnostics](diagnostics.md), #2044): a typo there otherwise
+produces a run that is clean because nothing was looked at.
+
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a
 method compiles to `GETFIELD` / `PUTFIELD` with no method call to bind to, and that is the most

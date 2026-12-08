@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
   1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
   released-spinlock twin fails when release bookkeeping is broken.
+- **An agent `includes=` entry that weaves nothing is now named (#2044).** Two async-findings
+  probes ran with an entry that did not name the library under test, a sed rename and a copied pom,
+  and both runs were clean and silent. The agent now counts the classes it weaves per entry, and at
+  the end of a run the runner logs `agent.includes.unmatched test=... include=...` at WARN, once
+  per entry per JVM, for each entry still at zero. `IncludesUnmatchedTest` (an agent attached with
+  a misspelt entry) failed before the change; the Jedis probe with `includes=redis.clients.jediss`
+  prints the line, and with the correct entry prints nothing.
 - **A one-shot `AtomicBoolean` or `AtomicInteger` flag no longer crowds real locks out of a
   thread's lockset (#2063).** The #2056 fix judges a flag field by its swaps across objects, but
   every atomic object is keyed under one pooled key, so a `closed.compareAndSet(false, true)` never

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -434,6 +435,10 @@ public final class AsyncTestAgent {
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
                         .or(ElementMatchers.named(CoroutineStepWeaver.BASE_CONTINUATION));
+        // One live counter per includes= entry, handed to the library after install so a run can
+        // name an entry that wove nothing, a typo or a stale package (#2044).
+        List<String> includes = options.includes();
+        AtomicIntegerArray includeCounts = new AtomicIntegerArray(includes.size());
         builder
                 .ignore((typeDescription, classLoader, module, classBeingRedefined, protectionDomain) ->
                         typeIgnore.matches(typeDescription) || bootstrapIgnore.matches(classLoader))
@@ -454,6 +459,7 @@ public final class AsyncTestAgent {
                     if (!libraryVisibleFrom(classLoader, options.collections(), options.debug())) {
                         return b;
                     }
+                    countInclude(includes, includeCounts, typeDescription.getName());
                     // Before any woven call site of this class can run: it resolves updaters (with
                     // field weaving) and lock owners in the library copy its own loader reaches,
                     // which may not be ours (#659, #855), and a named module needs a read edge to
@@ -521,6 +527,9 @@ public final class AsyncTestAgent {
         if (!collectionSubstitutions.isEmpty()) {
             announceThreadWeaving();
         }
+        if (!includes.isEmpty()) {
+            TelemetryRegistry.includesWoven(includes, prefix -> includeCounts.get(includes.indexOf(prefix)));
+        }
 
         // Say which already-loaded classes the transformer was never handed. Nothing above can
         // report them: Byte Buddy calls a listener for a type it wove, ignored or failed on, and
@@ -587,6 +596,15 @@ public final class AsyncTestAgent {
                     + (debug ? "" : " Further such loaders are not reported; debug=true lists them."));
         }
         return missing == null;
+    }
+
+    /** Adds one to the counter of every {@code includes=} entry {@code typeName} starts with (#2044). */
+    private static void countInclude(List<String> includes, AtomicIntegerArray counts, String typeName) {
+        for (int i = 0; i < includes.size(); i++) {
+            if (typeName.startsWith(includes.get(i))) {
+                counts.incrementAndGet(i);
+            }
+        }
     }
 
     /**

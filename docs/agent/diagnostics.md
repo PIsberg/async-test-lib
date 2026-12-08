@@ -52,6 +52,12 @@ Read a clean report from any of these as "not observed" rather than "nothing the
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
 
+`agent.includes.unmatched test=... include=...` is logged at WARN, once per entry per JVM, at the end
+of the first run after which an `includes=` entry has still woven no class (#2044). A misspelt or
+stale entry (`com.jcraft.cxf` for `org.apache.cxf`) otherwise makes a clean, silent run over the code
+it meant to name. "So far": an entry naming a package that only a later test loads is named too, and
+is harmless. The line goes through SLF4J, so a build that binds `slf4j-nop` does not show it.
+
 `runner.carriers.held test=... heldBy=...` is logged at WARN for each run that uses platform threads
 because an earlier test's spinning threads keep every virtual thread from starting (#1786). See
 [troubleshooting](../TROUBLESHOOTING.md).
