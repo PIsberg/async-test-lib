@@ -60,11 +60,12 @@ libraries of the async-findings hunt the default mode's silence was read as "not
 those options named a defect at FACT. It goes to stderr, beside the reports, so a no-op logger does
 not hide it.
 
-`agent.includes.unmatched test=... include=...` is logged at WARN, once per entry per JVM, at the end
-of the first run after which an `includes=` entry has still woven no class (#2044). A misspelt or
-stale entry (`com.jcraft.cxf` for `org.apache.cxf`) otherwise makes a clean, silent run over the code
-it meant to name. "So far": an entry naming a package that only a later test loads is named too, and
-is harmless. The line goes through SLF4J, so a build that binds `slf4j-nop` does not show it.
+A run after which an `includes=` entry has still woven no class prints one stderr line naming it,
+once per entry per JVM (#2044): `[AsyncTest] After <test> the agent has woven no class under
+includes=<entry>, so nothing from it was analysed`. A misspelt or stale entry (`com.jcraft.cxf` for
+`org.apache.cxf`) otherwise makes a clean, silent run over the code it meant to name. "So far": an
+entry naming a package that only a later test loads is named too, and is harmless. It goes to stderr
+beside the reports rather than through SLF4J, so a build that binds `slf4j-nop` still shows it (#2066).
 
 `runner.carriers.held test=... heldBy=...` is logged at WARN for each run that uses platform threads
 because an earlier test's spinning threads keep every virtual thread from starting (#1786). See

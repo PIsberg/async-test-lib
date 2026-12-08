@@ -31,10 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An agent `includes=` entry that weaves nothing is now named (#2044).** Two async-findings
   probes ran with an entry that did not name the library under test, a sed rename and a copied pom,
   and both runs were clean and silent. The agent now counts the classes it weaves per entry, and at
-  the end of a run the runner logs `agent.includes.unmatched test=... include=...` at WARN, once
-  per entry per JVM, for each entry still at zero. `IncludesUnmatchedTest` (an agent attached with
-  a misspelt entry) failed before the change; the Jedis probe with `includes=redis.clients.jediss`
-  prints the line, and with the correct entry prints nothing.
+  the end of a run the runner prints `[AsyncTest] After <test> the agent has woven no class under
+  includes=<entry>` on stderr, once per entry per JVM, for each entry still at zero. On stderr
+  beside the reports, not as a log event: the Jedis probe binds `slf4j-nop`, which hid the first
+  version of the line (#2066). `IncludesUnmatchedTest` (an agent attached with a misspelt entry)
+  failed before the change; the Jedis probe with `includes=redis.clients.jediss` prints the line
+  with `slf4j-nop` bound, and with the correct entry prints nothing.
 - **A one-shot `AtomicBoolean` or `AtomicInteger` flag no longer crowds real locks out of a
   thread's lockset (#2063).** The #2056 fix judges a flag field by its swaps across objects, but
   every atomic object is keyed under one pooled key, so a `closed.compareAndSet(false, true)` never

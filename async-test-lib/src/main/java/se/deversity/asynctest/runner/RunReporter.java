@@ -90,6 +90,26 @@ final class RunReporter {
                 phase2Analysis.messages(), true);
     }
 
+    /**
+     * {@return the line naming the agent {@code includes=} entries that have woven no class so far,
+     * or the empty string when there are none} (#2044, #2066)
+     *
+     * @param testName  the test whose run ended, for the reader to place the line
+     * @param unmatched the entries, each handed out once per JVM by the registry
+     */
+    static String unmatchedIncludesLine(String testName, List<String> unmatched) {
+        if (unmatched.isEmpty()) {
+            return "";
+        }
+        StringBuilder entries = new StringBuilder();
+        for (String include : unmatched) {
+            entries.append(entries.length() == 0 ? "" : ", ").append("includes=").append(include);
+        }
+        return "[AsyncTest] After " + testName + " the agent has woven no class under " + entries
+                + ", so nothing from it was analysed; check the entry against the package of the code"
+                + " under test. Printed once per entry per JVM.";
+    }
+
     /** Whether {@link #announceCleanRunModes} has printed in this JVM. */
     private static final AtomicBoolean CLEAN_RUN_MODES_ANNOUNCED = new AtomicBoolean();
 

@@ -145,8 +145,8 @@ includes=com.myapp;com.other        # two include roots
 includes=com.myapp,debug=true        # include + a flag
 ```
 
-An `includes=` entry that has woven no class by the end of a run is named once per JVM in an
-`agent.includes.unmatched` WARN line ([diagnostics](diagnostics.md), #2044): a typo there otherwise
+An `includes=` entry that has woven no class by the end of a run is named once per JVM in a
+stderr line beside the reports ([diagnostics](diagnostics.md), #2044, #2066): a typo there otherwise
 produces a run that is clean because nothing was looked at. Likewise, the first run with no findings
 in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
 was therefore not analysed (#2045).
