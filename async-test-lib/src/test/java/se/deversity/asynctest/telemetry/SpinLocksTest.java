@@ -86,6 +86,50 @@ class SpinLocksTest {
     }
 
     @Test
+    @DisplayName("atomics won once and never set back do not crowd a real lock out of the lockset (#2063)")
+    void oneShotAtomicFlagsDoNotCrowdOutARealLock() {
+        // closed.compareAndSet(false, true) on 200 objects: each atomic is keyed alone, so no
+        // per-field count can call them flags, and each stayed held by the thread that won it.
+        for (int i = 0; i < 200; i++) {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(new AtomicBoolean(), false, true));
+        }
+        Object monitor = new Object();
+        HeldLocks.acquired(monitor);
+        try {
+            assertTrue(HeldLocks.holds(monitor),
+                    "a lock taken after 200 one-shot atomic flags must still be recorded");
+        } finally {
+            HeldLocks.released(monitor);
+        }
+    }
+
+    @Test
+    @DisplayName("atomic spinlocks held together within the bound all stay held (#2063)")
+    void nestedAtomicSpinlocksStayHeld() {
+        AtomicBoolean[] held = new AtomicBoolean[SpinLocks.MAX_ATOMIC_HOLDS];
+        for (int i = 0; i < held.length; i++) {
+            held[i] = new AtomicBoolean();
+            assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(held[i], false, true));
+        }
+        for (AtomicBoolean flag : held) {
+            SpinLocks.Lock lock = SpinLocks.lockFor(flag);
+            assertTrue(lock != null && HeldLocks.holds(lock),
+                    "every atomic spinlock still held within the bound stays in the lockset");
+        }
+        AtomicBoolean newest = new AtomicBoolean();
+        assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(newest, false, true));
+        SpinLocks.Lock newestLock = SpinLocks.lockFor(newest);
+        SpinLocks.Lock oldestLock = SpinLocks.lockFor(held[0]);
+        assertTrue(newestLock != null && HeldLocks.holds(newestLock), "the newest hold is declared");
+        assertFalse(oldestLock != null && HeldLocks.holds(oldestLock),
+                "past the bound the oldest hold is taken for a one-shot flag and leaves the set");
+        for (AtomicBoolean flag : held) {
+            TelemetryRegistry.setAtomicBoolean(flag, false);
+        }
+        TelemetryRegistry.setAtomicBoolean(newest, false);
+    }
+
+    @Test
     @DisplayName("a spinlock seen released once stays a lock however many holds follow (#2056)")
     void aSpinlockSeenReleasedStaysALock() {
         HolderBean first = new HolderBean();

@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
   1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
   released-spinlock twin fails when release bookkeeping is broken.
+- **A one-shot `AtomicBoolean` or `AtomicInteger` flag no longer crowds real locks out of a
+  thread's lockset (#2063).** The #2056 fix judges a flag field by its swaps across objects, but
+  every atomic object is keyed under one pooled key, so a `closed.compareAndSet(false, true)` never
+  set back still declared a lock its winner held for as long as the object lived. A thread winning
+  200 of them filled its lockset, and a real lock it then took was not recorded at all. A thread
+  now holds at most 16 atomic-object locks at once; past that its oldest hold is taken for a
+  one-shot flag and leaves the set without publishing anything. `SpinLocksTest` pins both
+  directions: the crowded-out lock failed before the change, and 16 atomic spinlocks held together
+  all stay held.
 - **The agent's default mode now sees a commons-pool2 hand-off (#2057).** 1.15.1 taught the agent
   that an object a `GenericObjectPool` lends goes to one borrower at a time (#1983), but only
   `FieldAccessWeaver` wove the `returnObject` and `borrowObject()` call sites, and it runs only

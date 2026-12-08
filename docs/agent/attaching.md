@@ -820,7 +820,9 @@ Three limits worth knowing before switching it on:
   that thread look guarded. A flag field swapped from 0 to 1 32 times with no release of it ever
   observed is a one-shot state flag, a `subscribed` or `initialized` marker, and not a spinlock:
   its swaps declare nothing from then on, and the holds already declared drop at the next re-check
-  (#2056). An `AtomicBoolean` or `AtomicInteger` lock is not judged this way. One narrow window survives for those forms: a release landing between
+  (#2056). An `AtomicBoolean` or `AtomicInteger` lock is pooled under one key, so it is judged per
+  thread instead: a thread holding more than 16 of them at once has its oldest hold taken for a
+  one-shot flag and dropped from its lockset (#2063). One narrow window survives for those forms: a release landing between
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
   the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`

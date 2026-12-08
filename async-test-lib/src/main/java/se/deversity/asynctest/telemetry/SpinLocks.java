@@ -135,6 +135,15 @@ final class SpinLocks {
      */
     static final int ONE_SHOT_AFTER = 32;
 
+    /**
+     * How many {@code AtomicBoolean} or {@code AtomicInteger} locks one thread is taken to hold at
+     * once before the oldest is judged a one-shot flag (#2063); see {@link AtomicHolds}.
+     */
+    static final int MAX_ATOMIC_HOLDS = 16;
+
+    /** Each thread's atomic-object holds, oldest first; see {@link AtomicHolds}. */
+    private static final ThreadLocal<AtomicHolds> ATOMIC_HOLDS = ThreadLocal.withInitial(AtomicHolds::new);
+
     /** What has been seen of each flag field's swaps and releases; see {@link FlagUse}. */
     private static final Map<String, FlagUse> FLAG_USES = new ConcurrentHashMap<>();
 
@@ -148,8 +157,9 @@ final class SpinLocks {
      * not recorded at all. A field whose release has been observed even once is a spinlock for
      * good; one swapped {@link #ONE_SHOT_AFTER} times with none is not, and its holds are dropped
      * at the next re-confirmation. Dropping a hold can only report an access, never hide one.
-     * The atomic-object pseudo-field is not judged: it pools every {@code AtomicBoolean} and
-     * {@code AtomicInteger}, spinlocks and one-shot flags alike.
+     * The atomic-object pseudo-field is not judged here: it pools every {@code AtomicBoolean} and
+     * {@code AtomicInteger}, spinlocks and one-shot flags alike, so {@link AtomicHolds} bounds
+     * those per thread instead (#2063).
      */
     static final class FlagUse {
 
@@ -169,6 +179,51 @@ final class SpinLocks {
 
         void released() {
             released = true;
+        }
+    }
+
+    /**
+     * The atomic-object locks one thread still holds, oldest first, bounded at
+     * {@link #MAX_ATOMIC_HOLDS} (#2063).
+     *
+     * <p>Every {@code AtomicBoolean} and {@code AtomicInteger} is keyed under one pseudo-field, so
+     * {@link FlagUse} cannot tell a {@code closed.compareAndSet(false, true)} that is never set back
+     * from a spinlock. Each such flag stayed held by the thread that won it, and a thread winning
+     * many of them, an event loop or a pool thread, filled its lockset until a real lock it took
+     * past {@code HeldLocks}' 64 entries was not recorded. No real code holds sixteen spinlocks at
+     * once, so a thread's oldest hold beyond that is revoked: it leaves the set at the next
+     * re-confirmation, without the publication a release would make. A spinlock judged wrong
+     * loses its guard, which can only report an access, never hide one; a later release of it is
+     * harmless, and its next acquire declares it again.
+     */
+    private static final class AtomicHolds {
+
+        private final Lock[] locks = new Lock[MAX_ATOMIC_HOLDS];
+        private final Stamp[] stamps = new Stamp[MAX_ATOMIC_HOLDS];
+        private int size;
+
+        void won(Lock lock, Stamp stamp) {
+            int kept = 0;
+            for (int i = 0; i < size; i++) {
+                if (locks[i].holdsWith(stamps[i])) {
+                    locks[kept] = locks[i];
+                    stamps[kept] = stamps[i];
+                    kept++;
+                }
+            }
+            if (kept == MAX_ATOMIC_HOLDS) {
+                locks[0].revoke(stamps[0]);
+                System.arraycopy(locks, 1, locks, 0, kept - 1);
+                System.arraycopy(stamps, 1, stamps, 0, kept - 1);
+                kept--;
+            }
+            for (int i = kept; i < size; i++) {
+                locks[i] = null;
+                stamps[i] = null;
+            }
+            locks[kept] = lock;
+            stamps[kept] = stamp;
+            size = kept + 1;
         }
     }
 
@@ -200,7 +255,7 @@ final class SpinLocks {
      * <p>Never reused: a revoking compare-and-set holds the stamp it read, and the same object
      * written again by a later hold would let that stale read revoke the live one.
      */
-    private static final class Stamp {
+    static final class Stamp {
         final long threadId;
 
         Stamp(long threadId) {
@@ -403,6 +458,7 @@ final class SpinLocks {
     static void resetForTesting() {
         LOCKS.clear();
         FLAG_USES.clear();
+        ATOMIC_HOLDS.remove();
         SPIN_FIELDS.clear();
         HANDLE_FIELDS.clear();
         testHookAfterSwap = null;
@@ -530,9 +586,11 @@ final class SpinLocks {
             // other, so this acquire goes undeclared: its writes report rather than hide.
             return;
         }
-        lock.wonBy(Thread.currentThread().threadId());
+        Stamp stamp = lock.wonBy(Thread.currentThread().threadId());
         if (use != null) {
             use.won();
+        } else if (ATOMIC.equals(field)) {
+            ATOMIC_HOLDS.get().won(lock, stamp);
         }
         if (!HeldLocks.holds(lock)) {
             HeldLocks.acquired(lock);
@@ -613,8 +671,21 @@ final class SpinLocks {
             }
         }
 
-        void wonBy(long threadId) {
-            holder.set(new Stamp(threadId));
+        Stamp wonBy(long threadId) {
+            Stamp stamp = new Stamp(threadId);
+            holder.set(stamp);
+            return stamp;
+        }
+
+        /** {@return whether the hold {@code stamp} names is still the current one} */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"})
+        boolean holdsWith(Stamp stamp) {
+            return holder.get() == stamp;
+        }
+
+        /** Ends the hold {@code stamp} names, if it is still the current one (#2063). */
+        void revoke(Stamp stamp) {
+            holder.compareAndSet(stamp, null);
         }
 
         /**
