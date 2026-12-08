@@ -1,0 +1,158 @@
+Project: DIRMINA (Apache MINA)
+Issue type: Bug
+Affects version: 2.2.10
+Summary: TextLineEncoder shares one CharsetEncoder per session between writer threads; concurrent IoSession.write silently loses lines
+
+---- Description (Jira wiki markup) ----
+
+When several threads call {{IoSession.write}} on one session that uses {{TextLineCodecFactory}}, a few lines never reach the wire. {{write}} returns normally and the {{WriteFuture}} gives no hint; the failure goes only to the session's {{exceptionCaught}}, as {{ProtocolEncoderException: java.lang.IllegalStateException: Current state = RESET, new state = CODING_END}}. Writing to one session from several threads is ordinary use.
+
+h3. Cause
+
+{{TextLineEncoder.encode}} (2.2.10) keeps one {{CharsetEncoder}} per session in a session attribute and encodes in the thread that calls {{write}} ({{ProtocolCodecFilter}} runs the encoder in the writer's thread). {{CharsetEncoder}} has mutable coding state and is not thread-safe; when two threads are inside it at once its state machine throws. (The get-then-set of the attribute can also create two encoders, which is harmless.) DIRMINA-1142 and DIRMINA-778 are related areas but different causes.
+
+h3. Reproducer
+
+One connected session over loopback, written from 8 platform threads: 500 rounds of 75 distinct lines per thread, 300,000 lines. The server must receive every line exactly once. The window inside the encoder is a few instructions wide, so the test needs this volume. With virtual threads (the {{@AsyncTest}} default) I saw no loss in 600,000 lines, so the test sets {{useVirtualThreads = false}}.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.mina.core.future.ConnectFuture;
+import org.apache.mina.core.service.IoHandlerAdapter;
+import org.apache.mina.core.session.IoSession;
+import org.apache.mina.filter.codec.ProtocolCodecFilter;
+import org.apache.mina.filter.codec.textline.TextLineCodecFactory;
+import org.apache.mina.transport.socket.nio.NioSocketAcceptor;
+import org.apache.mina.transport.socket.nio.NioSocketConnector;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import se.deversity.asynctest.AsyncTest;
+
+/** One connected MINA session written from 8 threads over loopback, 300,000 distinct lines: every line arrives once, session counters match. */
+class MinaSessionProbeTest {
+    NioSocketAcceptor acceptor;
+    NioSocketConnector connector;
+    IoSession client;
+    final Set<String> seen = ConcurrentHashMap.newKeySet();
+    final AtomicInteger received = new AtomicInteger();
+    final AtomicInteger dup = new AtomicInteger();
+    final AtomicInteger bodies = new AtomicInteger();
+    final AtomicInteger errors = new AtomicInteger();
+
+    static TextLineCodecFactory codec() {
+        TextLineCodecFactory codec = new TextLineCodecFactory(StandardCharsets.UTF_8);
+        codec.setDecoderMaxLineLength(1 << 16);
+        return codec;
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        acceptor = new NioSocketAcceptor();
+        acceptor.getFilterChain().addLast("codec", new ProtocolCodecFilter(codec()));
+        acceptor.setHandler(new IoHandlerAdapter() {
+            @Override public void messageReceived(IoSession s, Object m) {
+                received.incrementAndGet();
+                if (!seen.add(m.toString())) dup.incrementAndGet();
+            }
+        });
+        acceptor.bind(new InetSocketAddress("127.0.0.1", 0));
+        connector = new NioSocketConnector();
+        connector.getFilterChain().addLast("codec", new ProtocolCodecFilter(codec()));
+        connector.setHandler(new IoHandlerAdapter());
+        ConnectFuture f = connector.connect(new InetSocketAddress("127.0.0.1", acceptor.getLocalAddress().getPort()));
+        f.awaitUninterruptibly();
+        client = f.getSession();
+    }
+
+    @AfterEach
+    void check() throws Exception {
+        int n = bodies.get();
+        for (int i = 0; i < 1200 && received.get() < n; i++) Thread.sleep(50);
+        long written = client.getWrittenMessages();
+        long writtenBytes = client.getWrittenBytes();
+        client.closeNow().awaitUninterruptibly();
+        connector.dispose();
+        acceptor.dispose();
+        System.out.println("RESULT linesWritten=" + n + " received=" + received + " lost=" + (n - received.get()));
+        System.out.println("PROBE bodies=" + n + " received=" + received + " dup=" + dup + " errors=" + errors + " sessionWrittenMessages=" + written + " writtenBytes=" + writtenBytes);
+        assertEquals(0, errors.get(), "write threw");
+        assertEquals(0, dup.get(), "a line arrived twice");
+        assertEquals(n, received.get(), "lines received by the server handler");
+        assertEquals(n, written, "IoSession.getWrittenMessages after " + n + " writes");
+    }
+
+    static final String WIDE = ("" + (char) 233 + (char) 232 + (char) 252 + (char) 0x4e2d + (char) 0x6587);
+
+    @AsyncTest(threads = 8, invocations = 500, detectAll = true, timeoutMs = 600_000, useVirtualThreads = false)
+    void body() {
+        // 75 distinct lines per body, with non-ASCII text; the window inside the shared CharsetEncoder is a few
+        // instructions wide, so the test writes 300,000 lines
+        for (int i = 0; i < 75; i++) {
+            int n = bodies.incrementAndGet();
+            try {
+                client.write("line" + n + WIDE);
+            } catch (Throwable e) {
+                errors.incrementAndGet();
+                if (errors.get() < 3) System.out.println("PROBE error " + e);
+            }
+        }
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||mina-core||lines lost, of 300,000||
+|2.2.10|3, 4 (fails; a third run lost 7)|
+|2.2.10 with the candidate|0, 0 (passes)|
+
+A plain program with no test framework (8 threads x 5,000 lines on one session) also loses lines on 2.2.10: 2 of 40,000, each matching an {{exceptionCaught}}.
+
+h3. Candidate fix
+
+Encode with the session's encoder one thread at a time:
+
+{noformat}
+--- a/org/apache/mina/filter/codec/textline/TextLineEncoder.java
++++ b/org/apache/mina/filter/codec/textline/TextLineEncoder.java
+@@ -155,13 +155,18 @@
+ 
+         String value = message == null ? "" : message.toString();
+         IoBuffer buf = IoBuffer.allocate(value.length()).setAutoExpand(true);
+-        buf.putString(value, encoder);
+ 
+-        if (buf.position() > maxLineLength) {
+-            throw new IllegalArgumentException("Line length: " + buf.position());
+-        }
++        // the session's CharsetEncoder is shared by every thread that writes to the session, and it is not
++        // thread-safe: encode with it one thread at a time
++        synchronized (encoder) {
++            buf.putString(value, encoder);
++
++            if (buf.position() > maxLineLength) {
++                throw new IllegalArgumentException("Line length: " + buf.position());
++            }
+ 
+-        buf.putString(delimiter.getValue(), encoder);
++            buf.putString(delimiter.getValue(), encoder);
++        }
+         buf.flip();
+         out.write(buf);
+     }
+{noformat}
+
+Not checked: your test suite; the other codecs (I only looked at the text line codec); 2.1.x and 3.0.0 milestones. A per-call {{charset.newEncoder()}} would avoid the lock at the cost of an allocation per message.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

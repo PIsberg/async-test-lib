@@ -1,0 +1,60 @@
+--- a/sshd-core/src/main/java/org/apache/sshd/client/channel/AbstractClientChannel.java
++++ b/sshd-core/src/main/java/org/apache/sshd/client/channel/AbstractClientChannel.java
+@@ -233,6 +233,8 @@
+         boolean debugEnabled = log.isDebugEnabled();
+         boolean traceEnabled = log.isTraceEnabled();
+         long startTime = System.currentTimeMillis();
++        boolean sawInterrupt = false;
++        try {
+         /*
+          * NOTE !!! we must use the futureLock since some of the events that we wait on are related to open/close
+          * future(s)
+@@ -291,6 +293,8 @@
+                         log.trace("waitFor({}) lock notified on channel after {} nanos", this, nanoDuration);
+                     }
+                 } catch (InterruptedException e) {
++                    // keep waiting, but give the caller its interrupt back when the wait ends
++                    sawInterrupt = true;
+                     long nanoEnd = System.nanoTime();
+                     long nanoDuration = nanoEnd - nanoStart;
+                     if (traceEnabled) {
+@@ -300,6 +304,11 @@
+                 }
+             }
+         }
++        } finally {
++            if (sawInterrupt) {
++                Thread.currentThread().interrupt();
++            }
++        }
+     }
+ 
+     @Override--- a/sshd-common/src/main/java/org/apache/sshd/common/future/DefaultSshFuture.java
++++ b/sshd-common/src/main/java/org/apache/sshd/common/future/DefaultSshFuture.java
+@@ -64,6 +64,7 @@
+         long endTime = ((Long.MAX_VALUE - timeoutMillis) < curTime) ? Long.MAX_VALUE : (curTime + timeoutMillis);
+ 
+         boolean canceled = false;
++        boolean sawInterrupt = false;
+         try {
+             synchronized (lock) {
+                 if (result != null) {
+@@ -98,6 +99,8 @@
+                             }
+                             throw interrupted;
+                         }
++                        // an uninterruptible wait keeps waiting, but gives the caller its interrupt back at the end
++                        sawInterrupt = true;
+                     }
+ 
+                     if (result != null) {
+@@ -112,6 +115,9 @@
+                 }
+             }
+         } finally {
++            if (sawInterrupt) {
++                Thread.currentThread().interrupt();
++            }
+             // Notify listeners outside the monitor
+             if (canceled) {
+                 notifyListeners();

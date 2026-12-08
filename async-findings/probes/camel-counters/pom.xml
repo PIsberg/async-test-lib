@@ -8,16 +8,22 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- -Dprobe.agent= turns the agent off -->
+    <probe.agent>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;org.apache.camel</probe.agent>
   </properties>
   <dependencies>
     <dependency><groupId>org.apache.camel</groupId><artifactId>camel-core</artifactId><version>4.24.0</version></dependency>
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>2.0.17</version></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-lib</artifactId><version>1.15.0</version><scope>test</scope></dependency>
+    <dependency><groupId>se.deversity.async-test-lib</groupId><artifactId>async-test-agent</artifactId><version>1.15.0</version><scope>test</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>6.1.3</version><scope>test</scope></dependency>
   </dependencies>
   <build>
     <plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.11.0</version><executions><execution><goals><goal>properties</goal></goals></execution></executions></plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>
+        <configuration><argLine>${probe.agent} -Dlicense.mock.mode=true</argLine></configuration>
       </plugin>
     </plugins>
   </build>

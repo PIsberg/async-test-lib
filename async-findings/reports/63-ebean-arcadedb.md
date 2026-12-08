@@ -23,9 +23,9 @@ Picked for severity: an ORM cache that serves a balance older than the committed
 
 Cause, read in the 19.6.0 sources: after a query, `DefaultOrmQueryEngine.findId` stores the bean with `beanCachePutDirect`, which overwrites without comparing versions. The update after a commit (`cacheBeanUpdate`) does compare versions, but does nothing when there is no entry yet. A reader that loaded before the commit and stores after it therefore wins. Main had the same put on 2026-12-03. A miss is needed: expiry, trimming, `clear` or a first load. The refused update does not evict the entry; how long it survives depends on the cache's tuning, and 12 s was the longest measured.
 
-Not reported upstream. Searches of ebean-orm/ebean found no issue for it; [#726](https://github.com/ebean-orm/ebean/issues/726) (closed) concerned propagation delay.
+Not reported upstream at the time. Searches of ebean-orm/ebean found no issue for it; [#726](https://github.com/ebean-orm/ebean/issues/726) (closed) concerned propagation delay. Reported upstream on 2026-12-06 as [ebean-orm/ebean#3910](https://github.com/ebean-orm/ebean/issues/3910), see [the upstream reports list](../upstream-reports.md).
 
-`BeanCacheProbeTest` (8 threads, one updating, one clearing, six reading) **did not catch it**: 0 stale accounts in 8 runs under the agent, in two sizings. The finding rests on the two plain programs.
+`BeanCacheProbeTest` (8 threads, one updating, one clearing, six reading) **did not catch it**: 0 stale accounts in 8 runs under the agent, in two sizings. The finding rested on the two plain programs until 2026-12-06, when `StaleBeanCacheProbeTest` (6 threads, one round per account, shaped like `StaleCache`: one writer saving five times, one clearing, four finding until the writer is done, then a check after `rendezvous()`) caught it with the agent off: 86 of 2000 rounds stale on 19.6.0, 0 with `patch/skip-stale-cache-put.py`.
 
 ## ArcadeDB 26.11.1: held
 

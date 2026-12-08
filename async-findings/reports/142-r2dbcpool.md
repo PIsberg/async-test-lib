@@ -53,6 +53,8 @@ Not verified: which real drivers throw synchronously from `createStatement`, `va
 
 `gh issue list` and `gh search` on r2dbc/r2dbc-pool and reactor/reactor-pool, read-only, 2026-12-06. Neither defect is filed. Known and adjacent: #233 (a transaction survives a failed begin, commit or rollback; PRs #235, #236 open), #211 (a cancelled acquire releases a connection still in use; PR #237 open), #221 (`close()` not idempotent), #232 and #234 (a release or destroy that never completes, PR #238 draft), #224 and #200 (minIdle not kept), #216 (dropped timeout error). PR #237 states the cancel rules for the acquire side only.
 
+Reported upstream on 2026-12-07 as [r2dbc/r2dbc-pool#239](https://github.com/r2dbc/r2dbc-pool/issues/239) and [r2dbc/r2dbc-pool#240](https://github.com/r2dbc/r2dbc-pool/issues/240), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `ExclusiveTest` (8 workers x 100, shared pool of 4), `CancelledCloseTest` and `SyncThrowTest` (4 workers x 5, a pool of one per body), all `detectAll = true`.

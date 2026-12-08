@@ -34,6 +34,8 @@ Read, not claimed: `Bulkhead.applySyncWithQueueing` (line 140) consumes an inter
 
 `gh search issues --repo smallrye/smallrye-fault-tolerance` for interrupt, interrupted, InterruptedException, timeout, onStateChange, state change, callback, rolling, standalone, daemon: nothing describes either race. Related but different: #213 (CompletionStageTimeout cancel), #249 (open to half-open asynchronously), #557 (state change listeners, the feature), #233 (intermittent TCK failure, open since 2021, no detail). Not filed upstream.
 
+Checked again on 2026-12-07 and not reported: an asserting copy of `TimeoutRaceTest`, agent off, saw 0 of 12,000 calls end in `InterruptedException`, so the defect was not reproduced through the test that day. See [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `TimeoutRaceTest` (8 workers, 1,500 rounds, `detectAll = true`, shared `Guard` with retry 2 and a 10 ms timeout) and `CircuitBreakerObserverTest` (8 workers, `detectAll = true`, shared breaker with `delay=0`, observer checks arrivals against the legal transition table).
@@ -66,3 +68,7 @@ Patched controls: compile `patch/timeout` (Timeout, TimeoutExecution) or `patch/
 
 - A `TypedGuard` over `CompletionStage` with the timeout race (only the synchronous path was raced), Mutiny and Kotlin async types, fallback under load, `@Asynchronous` CDI usage, a custom executor passed to `StandaloneFaultTolerance.configure` (a bounded one could starve timeouts), metrics adapters, Linux, async-test-lib main.
 - Whether defect 1 needs the caller to be a pool thread to matter in practice; the repro uses plain threads.
+
+## Upstream
+
+Defect 2 (breaker notifications) reported upstream on 2026-12-07 as [smallrye/smallrye-fault-tolerance#1393](https://github.com/smallrye/smallrye-fault-tolerance/issues/1393) with an asserting `CircuitBreakerObserverTest`. Defect 1 (timeout interrupt) is still not reported: no asserting test reproduces it. See [the upstream reports list](../upstream-reports.md).

@@ -1,0 +1,27 @@
+--- a/common/context/context/src/main/java/io/helidon/common/context/ListContext.java
++++ b/common/context/context/src/main/java/io/helidon/common/context/ListContext.java
+@@ -189,19 +189,22 @@
+ 
+         <T> T get(Class<T> type) {
+             Objects.requireNonNull(type, "Parameter 'type' is null!");
++            RegisteredItem<?> found = null;
+             Lock l = lock.readLock();
++            l.lock();
+             try {
+-                l.lock();
+                 for (int i = content.size() - 1; i >= 0; i--) {
+                     RegisteredItem<?> item = content.get(i);
+                     if (type.isAssignableFrom(item.getType())) {
+-                        return type.cast(item.get());
++                        found = item;
++                        break;
+                     }
+                 }
+             } finally {
+                 l.unlock();
+             }
+-            return null;
++            // run the supplier outside the registry lock: it may register into this context, and it may be slow
++            return found == null ? null : type.cast(found.get());
+         }
+     }

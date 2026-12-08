@@ -20,7 +20,7 @@ Build: async-test-lib and async-test-agent **1.15.0** from Maven Central. JDK 27
 
 **Not verified.** I did not check the neighbouring counters (`num_messages_received` and the other `num_*` fields) for the same pattern, did not read how the managed attribute is consumed, and did not build a patched copy. Directions: make the field a `LongAdder` or `AtomicInteger`, or accept it as a best-effort statistic and say so in its javadoc.
 
-### Draft upstream issue (not filed)
+### Draft upstream issue (superseded on 2026-12-07 by the filed issue, see Upstream below)
 
 > `NAKACK2.num_messages_sent` undercounts when several threads send. `NAKACK2.java:822` does `num_messages_sent++` on a plain `int` outside any lock; `getNumMessagesSent()` returns it. 5.5.8.Final, JDK 27, one `SHARED_LOOPBACK` channel, 8 threads x 5000 `JChannel.send`: the counter reads 38892, 39171 and 39369 of 40000. Repro: `async-findings/probes/jgroups/plain/SentCounterMain.java`.
 
@@ -37,3 +37,7 @@ Build: async-test-lib and async-test-agent **1.15.0** from Maven Central. JDK 27
 
 - Only JDK 27 and 5.5.8.Final; three plain runs.
 - Whether other JGroups statistics share the pattern.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [belaban/JGroups#1080](https://github.com/belaban/JGroups/issues/1080), see [the upstream reports list](../upstream-reports.md).

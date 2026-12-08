@@ -1,0 +1,12 @@
+--- a/org/apache/calcite/jdbc/CalciteConnectionImpl.java
++++ b/org/apache/calcite/jdbc/CalciteConnectionImpl.java
+@@ -369,7 +369,8 @@
+ 
+   /** Implementation of Server. */
+   private static class CalciteServerImpl implements CalciteServer {
+-    final Map<Integer, CalciteServerStatement> statementMap = new HashMap<>();
++    // statements are added and removed by whichever thread creates or closes them
++    final Map<Integer, CalciteServerStatement> statementMap = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+     @Override public void removeStatement(Meta.StatementHandle h) {
+       statementMap.remove(h.id);

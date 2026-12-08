@@ -1,0 +1,55 @@
+--- a/java11/src/main/java/feign/http2client/Http2Client.java
++++ b/java11/src/main/java/feign/http2client/Http2Client.java
+@@ -502,28 +502,37 @@
+       // settings from options
+       final int clientKey = createClientKey(options);
+ 
+-      SoftReference<HttpClient> requestScopedSoftReference = clients.get(clientKey);
+-      HttpClient requestScoped =
+-          requestScopedSoftReference == null ? null : requestScopedSoftReference.get();
+-
++      HttpClient requestScoped = cachedClient(clientKey);
+       if (requestScoped == null) {
+-        java.net.http.HttpClient.Builder builder =
+-            newClientBuilder(options)
+-                .sslContext(client.sslContext())
+-                .sslParameters(client.sslParameters())
+-                .version(client.version());
+-        client.authenticator().ifPresent(builder::authenticator);
+-        client.cookieHandler().ifPresent(builder::cookieHandler);
+-        client.executor().ifPresent(builder::executor);
+-        client.proxy().ifPresent(builder::proxy);
+-        requestScoped = builder.build();
+-        clients.put(clientKey, new SoftReference<>(requestScoped));
++        // one caller builds the client; the others wait and then find it, instead of each
++        // building an HttpClient (and its selector thread) of their own
++        synchronized (clients) {
++          requestScoped = cachedClient(clientKey);
++          if (requestScoped == null) {
++            java.net.http.HttpClient.Builder builder =
++                newClientBuilder(options)
++                    .sslContext(client.sslContext())
++                    .sslParameters(client.sslParameters())
++                    .version(client.version());
++            client.authenticator().ifPresent(builder::authenticator);
++            client.cookieHandler().ifPresent(builder::cookieHandler);
++            client.executor().ifPresent(builder::executor);
++            client.proxy().ifPresent(builder::proxy);
++            requestScoped = builder.build();
++            clients.put(clientKey, new SoftReference<>(requestScoped));
++          }
++        }
+       }
+       return requestScoped;
+     }
+     return client;
+   }
+ 
++  private HttpClient cachedClient(int clientKey) {
++    SoftReference<HttpClient> requestScopedSoftReference = clients.get(clientKey);
++    return requestScopedSoftReference == null ? null : requestScopedSoftReference.get();
++  }
++
+   private boolean doesClientConfigurationDiffer(Options options) {
+     if ((client.followRedirects() == Redirect.ALWAYS) != options.isFollowRedirects()) {
+       return true;

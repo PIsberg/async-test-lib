@@ -1,0 +1,38 @@
+--- a/org/apache/camel/processor/ChoiceProcessor.java
++++ b/org/apache/camel/processor/ChoiceProcessor.java
+@@ -53,7 +53,7 @@
+     private final FilterProcessor[] filters;
+     private final int len;
+     private final AsyncProcessor otherwise;
+-    private transient long notFiltered;
++    private final java.util.concurrent.atomic.LongAdder notFiltered = new java.util.concurrent.atomic.LongAdder();
+ 
+     public ChoiceProcessor(List<FilterProcessor> filters, Processor otherwise) {
+         this.filters = filters.toArray(new FilterProcessor[0]);
+@@ -96,7 +96,7 @@
+ 
+         if (otherwise != null) {
+             // no filter matched then use otherwise
+-            notFiltered++;
++            notFiltered.increment();
+             return otherwise.process(exchange, callback);
+         } else {
+             // when no filter matches and there is no otherwise, then just continue
+@@ -127,7 +127,7 @@
+      * Gets the number of Exchanges that did not match any predicate and are routed using otherwise
+      */
+     public long getNotFilteredCount() {
+-        return notFiltered;
++        return notFiltered.sum();
+     }
+ 
+     /**
+@@ -137,7 +137,7 @@
+         for (int i = 0; i < len; i++) {
+             filters[i].reset();
+         }
+-        notFiltered = 0;
++        notFiltered.reset();
+     }
+ 
+     @Override

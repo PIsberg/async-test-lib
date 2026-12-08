@@ -1,0 +1,22 @@
+--- a/common/src/main/java/io/netty/util/HashedWheelTimer.java
++++ b/common/src/main/java/io/netty/util/HashedWheelTimer.java
+@@ -366,13 +366,18 @@
+         }
+ 
+         // Wait until the startTime is initialized by the worker.
++        boolean interrupted = false;
+         while (startTime == 0) {
+             try {
+                 startTimeInitialized.await();
+             } catch (InterruptedException ignore) {
+-                // Ignore - it will be ready very soon.
++                // It will be ready very soon; keep waiting, and restore the caller's interrupt afterwards.
++                interrupted = true;
+             }
+         }
++        if (interrupted) {
++            Thread.currentThread().interrupt();
++        }
+     }
+ 
+     @Override

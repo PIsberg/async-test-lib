@@ -1,6 +1,6 @@
 # Dropwizard Metrics 4.2.40: `MetricRegistry.counter(name)` throws "already used for a different type of metric" while the name is being removed
 
-**Verdict:** confirmed defect (**[P3]**, low severity: `counter(name)` racing `remove(name)` throws false type-mismatch `IllegalArgumentException`). The get-or-create methods (`counter`, `meter`, `histogram`, `timer`, `gauge`) throw `IllegalArgumentException: <name> is already used for a different type of metric` when another thread removes the same name at the wrong moment, although only one metric type is ever registered under it. With the agent: 3 of 3 runs failed (3 to 5 exceptions each). Without it: 2 of 9 runs failed. A retry-loop fix passed 5 of 5 with the agent and 6 of 6 without. This is the second Dropwizard finding after [08-dropwizard-metrics.md](08-dropwizard-metrics.md). Not submitted upstream.
+**Verdict:** confirmed defect (**[P3]**, low severity: `counter(name)` racing `remove(name)` throws false type-mismatch `IllegalArgumentException`). The get-or-create methods (`counter`, `meter`, `histogram`, `timer`, `gauge`) throw `IllegalArgumentException: <name> is already used for a different type of metric` when another thread removes the same name at the wrong moment, although only one metric type is ever registered under it. With the agent: 3 of 3 runs failed (3 to 5 exceptions each). Without it: 2 of 9 runs failed. A retry-loop fix passed 5 of 5 with the agent and 6 of 6 without. This is the second Dropwizard finding after [08-dropwizard-metrics.md](08-dropwizard-metrics.md). Reported upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 
@@ -73,3 +73,7 @@ while (true) {
 
 - **Logback 1.6.8, reconfigured live** (`probes/logback-reconfig/LogbackResetProbeTest`): one thread at a time does `ctx.reset()` and installs a new appender, as Spring Boot and JMX reconfiguration do. The other threads log and call `getLogger`. Logging never threw, `getLogger(name)` kept one instance per name, and afterwards exactly one appender was attached and received one event once. Clean. AtomicityValidator (PROMPT) on `Logger.effectiveLevelInt`, `COWArrayList.ourCopy` and the `Logger.additive` flag, not investigated.
 - **Commons Configuration 2.15.1 `FileBasedConfigurationBuilder`**: `getConfiguration()` racing `resetResult()`. It never threw and always returned the file's content. Clean. (The `getList` defect in [11](11-commons-configuration2.md) is a different class.)
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [dropwizard/metrics#5500](https://github.com/dropwizard/metrics/issues/5500), see [the upstream reports list](../upstream-reports.md).

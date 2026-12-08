@@ -7,6 +7,8 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- -Dprobe.agent= turns the agent off -->
+    <probe.agent>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;org.apache.cayenne</probe.agent>
   </properties>
   <dependencies>
     <dependency><groupId>org.apache.cayenne</groupId><artifactId>cayenne-server</artifactId><version>4.2.3</version></dependency><dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>2.5.252</version></dependency><dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.15</version></dependency><dependency><groupId>io.zonky.test</groupId><artifactId>embedded-postgres</artifactId><version>2.2.3</version></dependency><dependency><groupId>io.zonky.test.postgres</groupId><artifactId>embedded-postgres-binaries-windows-amd64</artifactId><version>19.0.0</version></dependency><dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>2.0.20</version></dependency>
@@ -23,7 +25,7 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>
         <configuration>
-          <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;org.apache.cayenne -Dlicense.mock.mode=true -Dasync-test.report.full=true</argLine>
+          <argLine>${probe.agent} -Dlicense.mock.mode=true -Dasync-test.report.full=true</argLine>
         </configuration>
       </plugin>
     </plugins>

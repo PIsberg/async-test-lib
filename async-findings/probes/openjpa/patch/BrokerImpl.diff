@@ -1,0 +1,26 @@
+--- a/org/apache/openjpa/kernel/BrokerImpl.java
++++ b/org/apache/openjpa/kernel/BrokerImpl.java
+@@ -1548,6 +1548,7 @@
+                     // and notify the query cache.  notify in one batch to reduce synch
+                     QueryCache queryCache = getConfiguration().
+                     getDataCacheManagerInstance().getSystemQueryCache();
++                    Collection<Class<?>> changedTypes = null;
+                     if (queryCache != null) {
+                         Collection<Class<?>> pers = getPersistedTypes();
+                         Collection<Class<?>> del = getDeletedTypes();
+@@ -1559,9 +1560,15 @@
+                             types.addAll(del);
+                             types.addAll(up);
+                             queryCache.onTypesChanged(new TypesChangedEvent(this, types));
++                            changedTypes = types;
+                         }
+                     }
+                     _store.commit();
++                    // a query that missed the cache between the notification above and the commit read the old
++                    // rows and may have cached them: notify again now that the new rows are visible
++                    if (changedTypes != null) {
++                        queryCache.onTypesChanged(new TypesChangedEvent(this, changedTypes));
++                    }
+                 }
+             } else {
+                 releaseConn = _connRetainMode == CONN_RETAIN_TRANS;

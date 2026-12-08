@@ -1,0 +1,159 @@
+Project: THRIFT (component: Java - Library)
+Issue type: Bug
+Affects version: 0.25.0
+Summary: Java TAsyncClientManager.stop() drops pending and in-flight calls without calling onComplete or onError
+
+---- Description (Jira wiki markup) ----
+
+{{TAsyncClientManager.stop()}} ends the select loop and closes the selector without calling back the calls it still holds: pending calls, calls in flight, and calls waiting for their timeout. {{call()}} also checks {{isRunning()}} and then enqueues, so a call that races the manager's exit is accepted and never run. Anything waiting for the callback (a latch, a {{CompletableFuture}} adapter, a generated async client wrapper) waits forever. master still has the same loop exit. Related but different: THRIFT-2108, THRIFT-836.
+
+h3. Cause
+
+{{TAsyncClientManager.SelectThread.run()}} (0.25.0) leaves its loop on {{running == false}}, closes the selector, and never calls {{onError}} on {{pendingCalls}}, {{timeoutWatchSet}} or the calls attached to registered keys. {{call()}} has a check-then-add window against that exit.
+
+h3. Reproducer
+
+Each body creates its own manager and async client against a running server, starts one {{add(1, 2)}} call, and calls {{mgr.stop()}} at once. Every call that {{call()}} accepted must get {{onComplete}} or {{onError}} within 2 s. 4 threads, 25 rounds. ({{Calc}} is a hand-written calculator service in the shape the Thrift compiler generates; I can attach it.)
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.apache.thrift.async.AsyncMethodCallback;
+import org.apache.thrift.async.TAsyncClientManager;
+import org.apache.thrift.server.TServer;
+import org.apache.thrift.transport.TNonblockingSocket;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * A call that TAsyncClientManager.call() accepted must end in onComplete or onError, even when the manager's stop()
+ * races it. 4 threads, 25 rounds, each body with its own manager and a server that answers.
+ */
+class AsyncManagerStopProbeTest {
+  static TServer server;
+  static int port;
+
+  @BeforeAll
+  static void start() throws Exception {
+    port = Calc.freePort();
+    server = Repro.newServer("selector", port);
+    Repro.serveThread(server);
+    Repro.awaitServing(server);
+  }
+
+  @AfterAll
+  static void stop() {
+    server.stop();
+  }
+
+  /** A call that TAsyncClientManager.call() accepted must end in onComplete or onError, even when stop() races it. */
+  @AsyncTest(threads = 4, invocations = 25, detectAll = true, timeoutMs = 120_000, useVirtualThreads = false)
+  void asyncCallAcceptedBeforeStopGetsACallback() throws Exception {
+    TAsyncClientManager mgr = new TAsyncClientManager();
+    Calc.AsyncClient c = new Calc.AsyncClient(mgr, new TNonblockingSocket("localhost", port), 0);
+    CountDownLatch done = new CountDownLatch(1);
+    boolean accepted;
+    try {
+      c.add(1, 2, new AsyncMethodCallback<Integer>() {
+        public void onComplete(Integer r) { done.countDown(); }
+        public void onError(Exception e) { done.countDown(); }
+      });
+      accepted = true;
+    } catch (Exception e) {
+      accepted = false;
+    } finally {
+      mgr.stop();
+    }
+    if (accepted) {
+      ACCEPTED.incrementAndGet();
+      if (!done.await(2, TimeUnit.SECONDS)) {
+        LOST.incrementAndGet();
+      }
+    }
+  }
+
+  static final java.util.concurrent.atomic.AtomicInteger ACCEPTED = new java.util.concurrent.atomic.AtomicInteger(), LOST = new java.util.concurrent.atomic.AtomicInteger();
+
+  @AfterAll
+  static void report() {
+    System.out.println("RESULT calls accepted by call()=" + ACCEPTED + " that never got onComplete or onError=" + LOST);
+    org.junit.jupiter.api.Assertions.assertEquals(0, LOST.get(), "accepted calls that never got a callback after stop()");
+  }
+
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||libthrift||accepted calls||that never got a callback||
+|0.25.0|100, 100|100, 100 (fails)|
+|0.25.0 with the candidate|100, 100|0, 0 (passes)|
+
+h3. Candidate fix
+
+When the loop ends, fail every outstanding call exactly once, and have {{call()}} take back a call it added after the thread closed:
+
+{noformat}
+--- a/org/apache/thrift/async/TAsyncClientManager.java
++++ b/org/apache/thrift/async/TAsyncClientManager.java
+@@ -52,6 +52,10 @@
+     }
+     method.prepareMethodCall();
+     pendingCalls.add(method);
++    // the select thread may have ended between isRunning() and add(): then nobody will run the call
++    if (selectThread.closed && pendingCalls.remove(method)) {
++      throw new TException("SelectThread is not running");
++    }
+     selectThread.getSelector().wakeup();
+   }
+ 
+@@ -66,6 +70,7 @@
+   private class SelectThread extends Thread {
+     private final Selector selector;
+     private volatile boolean running;
++    private volatile boolean closed;
+     private final TreeSet<TAsyncMethodCall<?>> timeoutWatchSet =
+         new TreeSet<>(new TAsyncMethodCallTimeoutComparator());
+ 
+@@ -118,6 +123,27 @@
+         }
+       }
+ 
++      // every call still pending, in flight or waiting for its timeout gets onError exactly once, so no caller waits
++      // for a callback that can no longer come
++      closed = true;
++      java.util.Set<TAsyncMethodCall<?>> outstanding =
++          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++      TAsyncMethodCall<?> pending;
++      while ((pending = pendingCalls.poll()) != null) {
++        outstanding.add(pending);
++      }
++      outstanding.addAll(timeoutWatchSet);
++      timeoutWatchSet.clear();
++      for (SelectionKey key : selector.keys()) {
++        if (key.attachment() instanceof TAsyncMethodCall) {
++          outstanding.add((TAsyncMethodCall<?>) key.attachment());
++          key.attach(null);
++        }
++      }
++      for (TAsyncMethodCall<?> call : outstanding) {
++        call.onError(new TException("TAsyncClientManager stopped"));
++      }
++
+       try {
+         selector.close();
+       } catch (IOException ex) {
+{noformat}
+
+Not checked: your test suite; whether {{onError}} should be called on the select thread (it is with the candidate) or handed elsewhere.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

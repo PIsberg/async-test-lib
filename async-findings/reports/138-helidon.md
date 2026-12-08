@@ -39,6 +39,10 @@ Observed, not claimed: `onChange` deliveries can arrive out of order (the defaul
 
 `gh search issues` and `gh search prs` on helidon-io/helidon for `ListContext`, `ProviderImpl`, config `onChange` threading and ordering, context supplier deadlock, `whenComplete`: nothing matching. Nearest: #11904 / #11907 (closed, `ListContext` unregister identity), a different bug in the same class. Nothing filed from here.
 
+Checked again on 2026-12-07 and not reported: `ProviderImpl` on Helidon `main` (28.x) already adds listeners under a lock and fires on a copy, so defect 1 is fixed there but not in a 27.x release. `ConfigListenersProbeTest` fails on 27.0.2 (6,849 of 16,000 listeners never called) and passes with `-Ppatched`. See [the upstream reports list](../upstream-reports.md).
+
+Reported upstream on 2026-12-07 as [helidon-io/helidon#13275](https://github.com/helidon-io/helidon/issues/13275) (defect 2), [#13276](https://github.com/helidon-io/helidon/issues/13276) (defect 3) and [#13277](https://github.com/helidon-io/helidon/issues/13277) (defect 1, for 27.x), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 | Test | Agent off | default | `fields=true;collections=true` (and `collections=true` alone) |

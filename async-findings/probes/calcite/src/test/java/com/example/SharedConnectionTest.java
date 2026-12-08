@@ -6,7 +6,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import se.deversity.asynctest.AsyncTest;
 
-/** Eight workers create and close statements on ONE shared Calcite connection; counts the SQL or driver failures. */
+/** Eight workers create, run and close statements on ONE shared Calcite connection; every query must answer 100. */
 class SharedConnectionTest {
     static Connection c;
     static final AtomicLong ok = new AtomicLong(), wrong = new AtomicLong(), failed = new AtomicLong();
@@ -20,5 +20,9 @@ class SharedConnectionTest {
         } catch (Throwable e) { failed.incrementAndGet(); }
     }
 
-    @AfterAll static void report() throws Exception { c.close(); System.out.println("RESULT right=" + ok + " wrong=" + wrong + " failed=" + failed); }
+    @AfterAll static void report() throws Exception {
+        c.close();
+        System.out.println("RESULT right=" + ok + " wrong=" + wrong + " failed=" + failed);
+        org.junit.jupiter.api.Assertions.assertEquals(0, wrong.get() + failed.get(), "statements on the shared connection that failed or answered wrong");
+    }
 }

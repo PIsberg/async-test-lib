@@ -1,0 +1,40 @@
+--- a/org/apache/solr/core/SolrCore.java
++++ b/org/apache/solr/core/SolrCore.java
+@@ -2504,6 +2504,17 @@
+   // TODO waitSearcher should be an AtomicReference or something that is a more clear API
+   @SuppressWarnings(
+       "ReferenceEquality") // SolrIndexSearcher identity, not equality, is what matters here
++  private static final ThreadLocal<Boolean> interruptedWaitingForSearcher = new ThreadLocal<>();
++
++  /**
++   * Returns, and clears, whether the current thread was interrupted while waiting for searcherLock in getSearcher.
++   */
++  public static boolean takeInterruptedWaitingForSearcher() {
++    boolean interrupted = Boolean.TRUE.equals(interruptedWaitingForSearcher.get());
++    interruptedWaitingForSearcher.remove();
++    return interrupted;
++  }
++
+   public RefCounted<SolrIndexSearcher> getSearcher(
+       boolean forceNew,
+       boolean returnSearcher,
+@@ -2533,6 +2544,9 @@
+             if (log.isInfoEnabled()) {
+               log.info("Interrupted waiting for searcherLock", e);
+             }
++            // not restored here: the commit that called us still writes its transaction log, and an interrupt
++            // flag would close that file channel; DirectUpdateHandler2.commit re-asserts it when it returns
++            interruptedWaitingForSearcher.set(Boolean.TRUE);
+           }
+         }
+ 
+@@ -2564,6 +2578,9 @@
+             if (log.isInfoEnabled()) {
+               log.info("Interrupted waiting for searcherLock", e);
+             }
++            // not restored here: the commit that called us still writes its transaction log, and an interrupt
++            // flag would close that file channel; DirectUpdateHandler2.commit re-asserts it when it returns
++            interruptedWaitingForSearcher.set(Boolean.TRUE);
+           }
+           continue; // go back to the top of the loop and retry
+         } else if (onDeckSearchers > 1) {

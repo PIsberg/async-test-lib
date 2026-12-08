@@ -1,0 +1,37 @@
+--- a/org/apache/camel/processor/FilterProcessor.java
++++ b/org/apache/camel/processor/FilterProcessor.java
+@@ -42,7 +42,7 @@
+     private String routeId;
+     private String stepId;
+     private final Predicate predicate;
+-    private transient long filtered;
++    private final java.util.concurrent.atomic.LongAdder filtered = new java.util.concurrent.atomic.LongAdder();
+     private String statusPropertyName;
+ 
+     public FilterProcessor(CamelContext context, Predicate predicate, Processor processor) {
+@@ -92,7 +92,7 @@
+         LOG.debug("Filter matches: {} for exchange: {}", matches, exchange);
+ 
+         if (matches) {
+-            filtered++;
++            filtered.increment();
+         }
+ 
+         return matches;
+@@ -146,14 +146,14 @@
+      * Gets the number of Exchanges that matched the filter predicate and therefore as filtered.
+      */
+     public long getFilteredCount() {
+-        return filtered;
++        return filtered.sum();
+     }
+ 
+     /**
+      * Reset counters.
+      */
+     public void reset() {
+-        filtered = 0;
++        filtered.reset();
+     }
+ 
+     @Override

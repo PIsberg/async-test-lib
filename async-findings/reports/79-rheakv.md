@@ -60,7 +60,7 @@ The restarted node holds `second`, a value the cluster told the only client it h
 
 Age: the `multiGet` form is in the source at tags 1.2.6 and 1.3.0 (read, not run). `compareAndPut` batching came with commit fcd642b (2019-07-05), `putIfAbsent` batching with 991b943 (2019-07-07). The storage package on `master` (30fc568, 2026-11-20) does not differ from v1.4.1.
 
-Upstream search: no open or closed issue or pull request found for `batchCompareAndPut`, concurrent `compareAndPut` or `putIfAbsent` results, or diverging RheaKV replicas (GitHub issue search, 2026-12-04). Nothing was filed upstream from this iteration.
+Upstream search: no open or closed issue or pull request found for `batchCompareAndPut`, concurrent `compareAndPut` or `putIfAbsent` results, or diverging RheaKV replicas (GitHub issue search, 2026-12-04). Nothing was filed upstream from this iteration. Reported upstream on 2026-12-06 as [sofastack/sofa-jraft#1284](https://github.com/sofastack/sofa-jraft/issues/1284), see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 
@@ -94,3 +94,7 @@ The only findings in these runs are FACT/HIGH "InterruptedException ... is neith
 
 - RheaKV does not start on JDK 27 without `--add-opens java.base/java.lang=ALL-UNNAMED`: `StringBuilderHelper` reflects into `AbstractStringBuilder`.
 - Run the plain probes: `mvn compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt`, then `java <add-opens> [-Dstorage=Memory] -cp "target/classes;<cp>" com.example.Replay` (`Direct`, `Replicas`, `Plain`). For the patched runs, clone sofa-jraft at v1.4.1, run the patch script on `RocksRawKVStore.java`, compile the result with `javac -proc:none` and put its output first on the class path.
+
+## Upstream
+
+On 2026-12-07 the maintainer opened [sofa-jraft#1285](https://github.com/sofastack/sofa-jraft/pull/1285); `RheaKvProbeTest` fails on 1.4.1 and passes with it (comment posted); see [the upstream reports list](../upstream-reports.md).

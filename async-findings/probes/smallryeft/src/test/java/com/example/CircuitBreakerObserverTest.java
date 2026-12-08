@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import org.junit.jupiter.api.AfterAll;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
 
@@ -46,5 +48,6 @@ class CircuitBreakerObserverTest {
     static void report() throws Exception {
         io.smallrye.faulttolerance.standalone.StandaloneFaultTolerance.shutdown();
         System.out.println("RESULT notifications=" + transitions + " outOfOrder=" + illegal);
+        assertEquals(0, illegal.sum(), "state change notifications the breaker's own state machine cannot produce");
     }
 }

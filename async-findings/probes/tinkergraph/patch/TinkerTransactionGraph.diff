@@ -1,0 +1,12 @@
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionGraph.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionGraph.java
+@@ -253,6 +253,9 @@
+ 
+         addOutEdge(outVertex, label, edge);
+         addInEdge(inVertex, label, edge);
++        if (outVertex.removed || inVertex.removed)
++            throw new org.apache.tinkerpop.gremlin.structure.util.TransactionException(
++                    "Conflict: a vertex of the new edge was removed in another transaction");
+ 
+         return edge;
+     }

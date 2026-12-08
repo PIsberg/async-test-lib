@@ -17,7 +17,7 @@ Both were picked for severity: on these paths a concurrency defect would mean on
 
 From the 3.6.0 sources: `TransactionalCache.commit` puts every buffered entry into the shared cache without asking whether the namespace was cleared since the value was read. Nothing removes the entry afterwards until another write or flush in that namespace; a default `@CacheNamespace` sets no flush interval. `@CacheNamespace(blocking = true)` gave the same stale result (1 run).
 
-**Impact: high where the value matters** (a balance, a permission, a disabled flag): every caller of the application gets the old value, for as long as the namespace is not written again. **Preconditions:** the second-level cache is off by default per mapper, and the window is a read that overlaps a write. The MyBatis reference calls the cache transactional and, in the passage read, does not warn about this order. I searched mybatis-3 issues for "cache stale", "second level cache concurrent" and "TransactionalCache" and saw no issue title describing it; I did not read the bodies, so it may well be known. Not reported upstream.
+**Impact: high where the value matters** (a balance, a permission, a disabled flag): every caller of the application gets the old value, for as long as the namespace is not written again. **Preconditions:** the second-level cache is off by default per mapper, and the window is a read that overlaps a write. The MyBatis reference calls the cache transactional and, in the passage read, does not warn about this order. I searched mybatis-3 issues for "cache stale", "second level cache concurrent" and "TransactionalCache" and saw no issue title describing it; I did not read the bodies, so it may well be known. Not reported upstream at the time. Reported upstream on 2026-12-06 as [mybatis/mybatis-3#3960](https://github.com/mybatis/mybatis-3/issues/3960), see [the upstream reports list](../upstream-reports.md).
 
 **What found it:** the probe's invariant. No detector reported the stale entry; the order is legal at every shared access.
 
@@ -40,3 +40,7 @@ From the 3.6.0 sources: `TransactionalCache.commit` puts every buffered entry in
 - JDK 27 only, 1.15.0 only, H2 only (read committed). Another database or isolation level was not tried; the buffer-then-put order does not depend on it, but that is read, not run.
 - MyBatis-Spring, a custom `Cache` implementation and `flushInterval` were not tried.
 - Not probed in Santuario: encryption, StAX streaming signatures, and signatures with key resolvers.
+
+## Upstream
+
+On 2026-12-07 `StaleCacheProbeTest` was run against the contributor fix [mybatis-3#3961](https://github.com/mybatis/mybatis-3/pull/3961#issuecomment-7487579532): 36 and 43 of 100 rounds stale on 3.6.0, 0 with the PR; see [the upstream reports list](../upstream-reports.md).

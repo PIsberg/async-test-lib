@@ -1,0 +1,12 @@
+--- a/org/apache/thrift/server/TThreadPoolServer.java
++++ b/org/apache/thrift/server/TThreadPoolServer.java
+@@ -137,7 +137,8 @@
+     if (eventHandler_ != null) {
+       eventHandler_.preServe();
+     }
+-    stopped_ = false;
++    // stopped_ is not reset here: a stop() that arrived before serve() got this far must still be honoured, or
++    // execute() loops forever on the server socket stop() already closed
+     setServing(true);
+     return true;
+   }

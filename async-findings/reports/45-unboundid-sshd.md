@@ -55,3 +55,7 @@ The probes' invariants all held. The interrupt defect came from two FACT detecto
 
 - JDK 27 only.
 - SSHD public key authentication, SFTP, port forwarding and rekeying were not probed. UnboundID over TLS, SASL binds and referrals were not probed.
+
+## Upstream
+
+The interrupt finding was reported upstream on 2026-12-07 as [apache/mina-sshd#963](https://github.com/apache/mina-sshd/issues/963) with `InterruptedWaitProbeTest`; see [the upstream reports list](../upstream-reports.md).

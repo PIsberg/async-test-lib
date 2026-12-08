@@ -1,0 +1,15 @@
+--- a/dubbo-rpc/dubbo-rpc-api/src/main/java/org/apache/dubbo/rpc/filter/ActiveLimitFilter.java
++++ b/dubbo-rpc/dubbo-rpc-api/src/main/java/org/apache/dubbo/rpc/filter/ActiveLimitFilter.java
+@@ -62,7 +62,11 @@
+                     try {
+                         rpcStatus.wait(remain);
+                     } catch (InterruptedException e) {
+-                        // ignore
++                        Thread.currentThread().interrupt();
++                        throw new RpcException(
++                                "Interrupted while waiting for a free concurrent invoke slot, service: "
++                                        + invoker.getInterface().getName() + ", method: " + methodName,
++                                e);
+                     }
+                     long elapsed = System.currentTimeMillis() - start;
+                     remain = timeout - elapsed;

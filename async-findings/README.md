@@ -6,6 +6,8 @@ detectors. The issues it filed (#1576 onwards) cite these reports.
 
 - [reports/00-index.md](reports/00-index.md): the results table, one row per library, and the
   numbered reports behind each signal.
+- [upstream-reports.md](upstream-reports.md): the findings reported to the projects they were found in,
+  with a link to each upstream issue and its state.
 - `probes/<name>/`: one standalone Maven build per probe, with its own `pom.xml` and
   `src/test/java/com/example/` sources. A `-noagent` probe runs the same test without the agent
   attached to the library under test, and a `-fix` probe the same test against a candidate fix.

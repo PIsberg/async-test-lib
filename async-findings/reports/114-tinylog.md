@@ -27,6 +27,8 @@ Configuration: `tinylog.writer=rolling file`, `format={message}`, `policies=size
 
 Issue search on tinylog-org/tinylog for the rolling writer, buffered loss and duplicates found only #342 (closed, file descriptors). Nothing filed from here.
 
+Reported upstream on 2026-12-07 as [tinylog-org/tinylog#956](https://github.com/tinylog-org/tinylog/issues/956), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 Single-file writer (buffered or not), `writingthread=true`, one thread.

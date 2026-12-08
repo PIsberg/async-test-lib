@@ -1,0 +1,16 @@
+--- a/org/apache/qpid/server/protocol/v1_0/StandardReceivingLinkEndpoint.java
++++ b/org/apache/qpid/server/protocol/v1_0/StandardReceivingLinkEndpoint.java
+@@ -328,6 +328,13 @@
+                         }
+                     }
+ 
++                    // a rejected message must fail the local transaction it was posted in, also when it was sent
++                    // unsettled: otherwise the discharge commits the rest of the transaction without it
++                    if (outcome instanceof Rejected && transaction instanceof LocalTransaction)
++                    {
++                        ((LocalTransaction) transaction).setRollbackOnly();
++                    }
++
+                     Outcome sourceDefaultOutcome = getSource().getDefaultOutcome();
+                     boolean defaultOutcome = sourceDefaultOutcome != null &&
+                                              sourceDefaultOutcome.getSymbol().equals(outcome.getSymbol());

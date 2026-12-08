@@ -43,6 +43,8 @@ An `@AsyncTest` (`DdlTest`, 8 workers x 25, one datasource, create, insert, drop
 - The interrupt defect is known: [apache/shardingsphere#39399](https://github.com/apache/shardingsphere/issues/39399), "ExecutorEngine silently returns partial results when the executing thread is interrupted", opened 2026-08-10, closed 2026-08-11 by PR 39400. 5.5.3 (2026-02-28) predates it, so the fix is unreleased; I did not check master. The write-up there names the same lines and the 2023 Sonar sweep that split the catch.
 - The concurrent DDL findings: no matching issue found. Old `ConcurrentModificationException` issues (#12514, #12806, #17767) are about proxy startup and concurrent `CREATE DATABASE`, all closed. This is not a statement that none exists.
 
+Reported upstream on 2026-12-07 as [apache/shardingsphere#40599](https://github.com/apache/shardingsphere/issues/40599) (the Snowflake duplicates; the other DDL findings offered there), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 | Agent | `ShardTest` (no defect) | `DdlTest` (defect) | `InterruptTest` (defect) |

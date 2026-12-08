@@ -1,0 +1,96 @@
+Project: CALCITE (components: avatica, core)
+Issue type: Bug
+Affects version: calcite-core 1.42.0 with avatica-core 1.28.0 (the same line in avatica-core 1.29.0)
+Summary: Statements created concurrently on one embedded connection get the same id: AssertionError in addStatement, NoSuchStatementException
+
+---- Description (Jira wiki markup) ----
+
+Threads that create, run and close statements on one shared {{jdbc:calcite:}} connection fail with {{AssertionError}} from {{CalciteServerImpl.addStatement}} (two statements with one id) or {{AssertionError: no statement}} caused by {{NoSuchStatementException}} from {{getCancelFlag}} (another statement's close removed the entry). The results that do come back are right. I found no statement in the javadoc that a {{CalciteConnection}} must not be shared, so I'm filing it as a bug; please close it if sharing is unsupported. CALCITE-4489 and CALCITE-906 fixed the same class of problem in the remote server's {{JdbcMeta}}.
+
+h3. Cause
+
+# {{avatica MetaImpl.createStatement}} (1.28.0 line 200, unchanged in 1.29.0): {{new StatementHandle(ch.id, connection.statementCount++, null)}} on a plain {{int}}, so two threads get the same id.
+# {{CalciteConnectionImpl.CalciteServerImpl.statementMap}} (calcite-core 1.42.0 line 372) is a plain {{HashMap}}, changed by whichever thread creates or closes a statement.
+Each fix alone leaves failures (59 and 8 of 4,800 in a plain program); both are needed.
+
+h3. Reproducer
+
+8 threads, 300 rounds, one shared connection ({{lex=JAVA}}, a {{ReflectiveSchema}} over 1,000 employees, built by a 20-line helper I can attach). Every query must answer 100.
+
+{code:java}
+package com.example;
+
+import java.sql.*;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AsyncTest;
+
+/** Eight workers create, run and close statements on ONE shared Calcite connection; every query must answer 100. */
+class SharedConnectionTest {
+    static Connection c;
+    static final AtomicLong ok = new AtomicLong(), wrong = new AtomicLong(), failed = new AtomicLong();
+
+    @BeforeAll static void start() throws Exception { c = Cal.open(new Cal.Hr(1000)); }
+
+    @AsyncTest(threads = 8, invocations = 300, detectAll = true, timeoutMs = 250_000, useVirtualThreads = false)
+    void query() {
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("select count(*) from hr.emps where dept = 3")) {
+            rs.next(); if (rs.getLong(1) == 100) ok.incrementAndGet(); else wrong.incrementAndGet();
+        } catch (Throwable e) { failed.incrementAndGet(); }
+    }
+
+    @AfterAll static void report() throws Exception {
+        c.close();
+        System.out.println("RESULT right=" + ok + " wrong=" + wrong + " failed=" + failed);
+        org.junit.jupiter.api.Assertions.assertEquals(0, wrong.get() + failed.get(), "statements on the shared connection that failed or answered wrong");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||calcite-core 1.42.0, avatica-core 1.28.0||statements that answered 100, of 2,400||that failed||
+|release|2,363, 2,367|37, 33 (fails)|
+|with both candidate changes|2,400, 2,400|0, 0 (passes)|
+
+h3. Candidate fix
+
+Take the id under the connection's monitor in Avatica, and make the statement map concurrent in Calcite:
+
+{noformat}
+--- a/org/apache/calcite/avatica/MetaImpl.java
++++ b/org/apache/calcite/avatica/MetaImpl.java
+@@ -197,7 +197,10 @@
+   }
+ 
+   public StatementHandle createStatement(ConnectionHandle ch) {
+-    return new StatementHandle(ch.id, connection.statementCount++, null);
++    // statements may be created on one connection from several threads: the id must be unique
++    synchronized (connection) {
++      return new StatementHandle(ch.id, connection.statementCount++, null);
++    }
+   }
+ 
+   /** Creates an empty result set. Useful for JDBC metadata methods that are
+--- a/org/apache/calcite/jdbc/CalciteConnectionImpl.java
++++ b/org/apache/calcite/jdbc/CalciteConnectionImpl.java
+@@ -369,7 +369,8 @@
+ 
+   /** Implementation of Server. */
+   private static class CalciteServerImpl implements CalciteServer {
+-    final Map<Integer, CalciteServerStatement> statementMap = new HashMap<>();
++    // statements are added and removed by whichever thread creates or closes them
++    final Map<Integer, CalciteServerStatement> statementMap = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+     @Override public void removeStatement(Meta.StatementHandle h) {
+       statementMap.remove(h.id);
+{noformat}
+
+Not checked: your test suites; other per-connection state a shared connection may touch (a schema changed while queries run threw {{ConcurrentModificationException}} from {{CachingCalciteSchema.snapshot}}, which I did not count as a defect); whether to file the Avatica half separately (happy to split it).
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

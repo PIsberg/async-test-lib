@@ -62,23 +62,33 @@ class Ignite3ProbeTest {
         assertEquals(increments.get(), node.number(null, "SELECT v FROM counter WHERE id = 0"));
     }
 
-    /** Each execution writes its own row in a transaction that takes longer than its timeout. No contention. */
+    /**
+     * Each execution writes its own row in a transaction that takes longer than its timeout. No contention. Every write
+     * the caller was told succeeded must be stored; a write the caller was told failed must not be.
+     */
     @Order(3)
     @AsyncTest(threads = 8, invocations = 4, timeoutMs = 600_000)
     void slowTransaction() {
         int id = tickets.getAndIncrement();
-        node.ignite.transactions().runInTransaction(tx -> {
-            node.kv("slow").put(tx, key(id), value(1));
-            Plain.pause(1_500);
-        }, new TransactionOptions().timeoutMillis(500));
-        acknowledged.incrementAndGet();
+        try {
+            node.ignite.transactions().runInTransaction(tx -> {
+                node.kv("slow").put(tx, key(id), value(1));
+                Plain.pause(1_500);
+            }, new TransactionOptions().timeoutMillis(500));
+            acknowledged.incrementAndGet();
+        } catch (RuntimeException e) {
+            // the caller is told the write did not happen: that is a correct answer
+            refused.merge(e.getClass().getSimpleName(), 1, Integer::sum);
+        }
     }
+
+    static final java.util.Map<String, Integer> refused = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Order(4)
     @Test
     void everyAcknowledgedWriteIsStored() {
         long stored = node.number(null, "SELECT SUM(v) FROM slow");
-        System.out.println("acknowledged=" + acknowledged.get() + " stored=" + stored);
+        System.out.println("acknowledged=" + acknowledged.get() + " stored=" + stored + " refused=" + refused);
         assertEquals(acknowledged.get(), stored);
     }
 }

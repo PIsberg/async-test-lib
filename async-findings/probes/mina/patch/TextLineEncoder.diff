@@ -1,0 +1,26 @@
+--- a/org/apache/mina/filter/codec/textline/TextLineEncoder.java
++++ b/org/apache/mina/filter/codec/textline/TextLineEncoder.java
+@@ -155,13 +155,18 @@
+ 
+         String value = message == null ? "" : message.toString();
+         IoBuffer buf = IoBuffer.allocate(value.length()).setAutoExpand(true);
+-        buf.putString(value, encoder);
+ 
+-        if (buf.position() > maxLineLength) {
+-            throw new IllegalArgumentException("Line length: " + buf.position());
+-        }
++        // the session's CharsetEncoder is shared by every thread that writes to the session, and it is not
++        // thread-safe: encode with it one thread at a time
++        synchronized (encoder) {
++            buf.putString(value, encoder);
++
++            if (buf.position() > maxLineLength) {
++                throw new IllegalArgumentException("Line length: " + buf.position());
++            }
+ 
+-        buf.putString(delimiter.getValue(), encoder);
++            buf.putString(delimiter.getValue(), encoder);
++        }
+         buf.flip();
+         out.write(buf);
+     }

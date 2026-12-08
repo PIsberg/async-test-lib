@@ -25,6 +25,8 @@ The patch (`probes/arrow/patch/org/apache/arrow/memory/Accountant.java`) checks 
 
 `gh search issues` on apache/arrow-java for allocator, OutOfMemoryException, race, Accountant, spurious, transient and getAndAdd, and on apache/arrow for Accountant (read-only, 2026-12-06): nothing about a refused request being visible to peers. Related: #1544 (retain overflows the count, open), #906 (retain on a closed buffer revives it, closed), apache/arrow #35960 (accounted size negative on overflow, closed). Not known upstream as far as these searches show.
 
+Reported upstream on 2026-12-07 as [apache/arrow-java#1568](https://github.com/apache/arrow-java/issues/1568), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `AllocatorTest.limitRace`: 4 workers, 4000 rounds, `detectAll = true`, every fourth call asks for 1000, the rest 64. `sharedRefcount` (8 workers, 2000 rounds, retain then release on one buffer) passed silently in every configuration.

@@ -32,6 +32,8 @@ Thread dump during a stalled trial:
 
 GitHub issue search in `hierynomus/sshj` for rekey deadlock, rekey timeout, `checkWindow` and `ChannelInputStream` deadlock found no match. #952 ("timeout expired in download file", 0.38.0) reports a 30 s `TransportException` after `useCompression()`, which calls `rekey()`; I did not check whether it is the same cause. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [hierynomus/sshj#1090](https://github.com/hierynomus/sshj/issues/1090), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 Server-initiated rekeys under 8 concurrent SFTP writers (above), and `Transport.write` ordering around a key exchange: 150 writers waited for a key exchange in one run, the longest 19 ms, and every file arrived intact.

@@ -1,0 +1,118 @@
+Project: CONFIGURATION (Apache Commons Configuration)
+Issue type: Bug
+Affects version: 2.15.1
+Summary: getList throws ConcurrentModificationException under a ReadWriteSynchronizer while another thread adds a value
+
+---- Description (Jira wiki markup) ----
+
+A {{BaseConfiguration}} made thread-safe the documented way, with {{setSynchronizer(new ReadWriteSynchronizer())}}, throws {{ConcurrentModificationException}} from {{getList(key)}} while another thread calls {{addProperty}} for the same key.
+
+h3. Cause
+
+{{AbstractConfiguration.getList(String, List)}} (2.15.1) calls {{getProperty(key)}}, which holds the read lock only while it looks the value up and returns the stored {{List}} itself. {{getList}} then copies that list after the lock is released, while a writer appends to it under the write lock.
+
+h3. Reproducer
+
+6 threads, 300 rounds: each body adds a value to one of 8 keys, then calls {{getList}} and walks {{getKeys()}}. Every add must land, and no read may throw.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.commons.configuration2.BaseConfiguration;
+import org.apache.commons.configuration2.sync.ReadWriteSynchronizer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import se.deversity.asynctest.AsyncTest;
+
+/**
+ * Invariant: with a ReadWriteSynchronizer (the documented way to make a configuration thread-safe),
+ * every addProperty lands, and reads never fail.
+ */
+class ConfigurationSynchronizerProbeTest {
+    private BaseConfiguration config;
+    private final AtomicInteger adds = new AtomicInteger();
+    private final AtomicInteger readErrors = new AtomicInteger();
+    private final AtomicInteger listErrors = new AtomicInteger();
+    private final java.util.Map<String, StackTraceElement[]> firstByType = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        config = new BaseConfiguration();
+        config.setSynchronizer(new ReadWriteSynchronizer());
+    }
+
+    @AfterEach
+    void tearDown() {
+        int total = 0;
+        for (int k = 0; k < 8; k++) {
+            total += config.getList("key" + k).size();
+        }
+        assertEquals(adds.get(), total, "values added vs values stored");
+        firstByType.forEach((k, st) -> System.out.println("PROBE-EXC " + k + "\n  at " + String.join("\n  at ", java.util.Arrays.stream(st).limit(8).map(String::valueOf).toList())));
+        assertEquals(0, listErrors.get(), "getList calls that threw");
+        assertEquals(0, readErrors.get(), "getKeys iterations that threw");
+    }
+
+    @AsyncTest(threads = 6, invocations = 300, detectAll = true)
+    void addsLandAndReadsWork() {
+        int k = ThreadLocalRandom.current().nextInt(8);
+        config.addProperty("key" + k, Thread.currentThread().getName());
+        adds.incrementAndGet();
+        try {
+            config.getList("key" + ThreadLocalRandom.current().nextInt(8));
+        } catch (RuntimeException e) {
+            listErrors.incrementAndGet();
+            firstByType.putIfAbsent("getList " + e, e.getStackTrace());
+        }
+        try {
+            config.getKeys().forEachRemaining(x -> { });
+        } catch (RuntimeException e) {
+            readErrors.incrementAndGet();
+            firstByType.putIfAbsent("getKeys " + e, e.getStackTrace());
+        }
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||commons-configuration2||getList calls that threw, per run||
+|2.15.1|53, 41 (fails)|
+|2.15.1 with the candidate|0, 0 (passes)|
+
+h3. Candidate fix
+
+Copy the stored list under the same read lock that found it. {{ReadWriteSynchronizer}} uses a {{ReentrantReadWriteLock}}, so the nested read lock taken by {{getProperty}} is reentrant:
+
+{noformat}
+--- a/org/apache/commons/configuration2/AbstractConfiguration.java
++++ b/org/apache/commons/configuration2/AbstractConfiguration.java
+@@ -960,6 +960,16 @@
+ 
+     @Override
+     public List<Object> getList(final String key, final List<?> defaultValue) {
++        // copy the stored list under the same read lock that found it, or a concurrent add changes it mid-copy
++        beginRead(false);
++        try {
++            return getListUnderRead(key, defaultValue);
++        } finally {
++            endRead();
++        }
++    }
++
++    private List<Object> getListUnderRead(final String key, final List<?> defaultValue) {
+         final Object value = getProperty(key);
+         final List<Object> list;
+{noformat}
+
+Not checked: your test suite; other accessors that copy a stored collection after {{getProperty}} returns, such as {{getStringArray}} and {{getCollection}}, very likely have the same window. A cleaner fix may be for {{getProperty}} to return a snapshot of list values, or for every {{get*}} conversion to run between {{beginRead}} and {{endRead}}.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

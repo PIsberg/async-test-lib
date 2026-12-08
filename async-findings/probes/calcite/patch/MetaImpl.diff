@@ -1,0 +1,14 @@
+--- a/org/apache/calcite/avatica/MetaImpl.java
++++ b/org/apache/calcite/avatica/MetaImpl.java
+@@ -197,7 +197,10 @@
+   }
+ 
+   public StatementHandle createStatement(ConnectionHandle ch) {
+-    return new StatementHandle(ch.id, connection.statementCount++, null);
++    // statements may be created on one connection from several threads: the id must be unique
++    synchronized (connection) {
++      return new StatementHandle(ch.id, connection.statementCount++, null);
++    }
+   }
+ 
+   /** Creates an empty result set. Useful for JDBC metadata methods that are

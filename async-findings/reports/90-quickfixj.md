@@ -63,6 +63,8 @@ The file stores keep a message under the wrong number; the memory store loses it
 
 Nothing found that reports a wrong message stored under a number, or a lost order, from a concurrent reset. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [quickfix-j/quickfixj#1402](https://github.com/quickfix-j/quickfixj/issues/1402), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 `Reconnect`, no reset: 4 threads sending, the acceptor dropping the connection every 1.5 s for 20 s, 7 drops each.

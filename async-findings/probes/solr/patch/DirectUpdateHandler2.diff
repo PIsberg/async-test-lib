@@ -1,0 +1,30 @@
+--- a/org/apache/solr/update/DirectUpdateHandler2.java
++++ b/org/apache/solr/update/DirectUpdateHandler2.java
+@@ -808,6 +808,7 @@
+ 
+   @Override
+   public void commit(CommitUpdateCommand cmd) throws IOException {
++    SolrCore.takeInterruptedWaitingForSearcher(); // drop a mark left by an earlier, non-commit caller
+     TestInjection.injectDirectUpdateLatch();
+     if (cmd.prepareCommit) {
+       prepareCommit(cmd);
+@@ -942,10 +943,18 @@
+     if (waitSearcher != null && waitSearcher[0] != null) {
+       try {
+         waitSearcher[0].get();
+-      } catch (InterruptedException | ExecutionException e) {
++      } catch (InterruptedException e) {
++        log.error("Interrupted waiting for searcher", e);
++        // the caller must learn that the commit returned before its searcher was registered
++        Thread.currentThread().interrupt();
++      } catch (ExecutionException e) {
+         log.error("Exception waiting for searcher", e);
+       }
+     }
++    // an interrupt getSearcher swallowed while this commit waited for it is handed back now that the IO is done
++    if (SolrCore.takeInterruptedWaitingForSearcher()) {
++      Thread.currentThread().interrupt();
++    }
+   }
+ 
+   /**
