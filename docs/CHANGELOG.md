@@ -90,6 +90,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ConcurrentHashMap` passed all 50 rounds. Cost there: the Geode check built 5,820 throwaway
   regions and took 61 s with the shrink attempt; the map check 6.6 s.
 
+- **Detector precision on real libraries is measured (#1942).** `docs/analysis/async-findings-precision.md`
+  has one row for each of the 98 `VERDICT` and `FACT` reports the async-findings write-ups judged, with the
+  issue behind each wrong one, and reruns the controls on this build: a `VERDICT` was right in 16 of 54
+  settled reports on 1.15.0 and 16 of 34 now, a `FACT` in 22 of 30 and 23 of 24.
+  `AsyncFindingsPrecisionTableTest` derives the summary from the rows. The rerun found one false `VERDICT`
+  still on this build, a thread a class-scoped fixture stops in `@AfterAll` (#2080).
+
 ### Changed
 
 - **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog

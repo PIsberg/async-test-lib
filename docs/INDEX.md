@@ -171,6 +171,7 @@ document says so rather than being edited in place.
 | Document | Purpose |
 |----------|---------|
 | [../async-findings/README.md](../async-findings/README.md) | The famous-OSS probe hunt of 2026-11-28: 104 probe builds over widely used Java libraries, the results index and one report per signal, which the issues from #1576 on cite. The probes are outside the reactor and CI and pin the library versions their reports name; the isolated regression builds under `regressions/` run in `findings-regressions.yml` |
+| [analysis/async-findings-precision.md](analysis/async-findings-precision.md) | How often a `VERDICT` or `FACT` report on the async-findings probes was right: one row per report with the issue that fixed each wrong one, rerun on the current build, summary derived by `AsyncFindingsPrecisionTableTest` (#1942) |
 | [analysis/agent-feed-audit.md](analysis/agent-feed-audit.md) | Which agent-fed detector already reports five recording-only bug classes on unmodified code (none fully does), measured and pinned by `AgentFeedOverlapAuditTest`, and the seam for each port |
 | [analysis/detector-accuracy-eval.md](analysis/detector-accuracy-eval.md) | Measured detector behavior on buggy code vs its synchronized twin, enforced by `DetectorAccuracyEvalTest` |
 | [analysis/corpus-eval.md](analysis/corpus-eval.md) | Measured detector behavior on 139 subjects with a documented thread-safety contract, with the exposure denominator every rate is over, produced by the standalone `corpus-eval` module and its own `corpus.yml` workflow |
