@@ -3,6 +3,7 @@ package se.deversity.asynctest.runner;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import se.deversity.asynctest.AsyncTest;
@@ -98,6 +99,26 @@ class ExecutorClosedInTeardownTest {
         }
     }
 
+    /** The enclosing class shuts the pool down in its {@code @AfterEach}, which runs for a {@code @Nested} test too. */
+    public static class OuterClosesInAfterEach {
+        static volatile ExecutorService pool;
+
+        @AfterEach
+        void closeThePool() throws InterruptedException {
+            pool.shutdown();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+
+        @Nested
+        class Inner {
+            @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                       failOn = FailOn.MEDIUM)
+            void body() {
+                pool = openAPool();
+            }
+        }
+    }
+
     /** Has an {@code @AfterAll}, but it leaves the body's pool open (#2080). */
     public static class NeverClosedDespiteAnAfterAll {
         static volatile ExecutorService pool;
@@ -158,6 +179,25 @@ class ExecutorClosedInTeardownTest {
         assertFalse(REPORTS.containsKey(DETECTOR),
                 "the test class shut the pool down in @AfterEach, which JUnit runs after the test "
                         + "method and so after analysis. Report: " + REPORTS.get(DETECTOR));
+    }
+
+    @Test
+    @DisplayName("a pool the enclosing class's @AfterEach shuts down is not reported for a @Nested test (#2080)")
+    void closedInTheEnclosingAfterEachIsSilent() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events events;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(OuterClosesInAfterEach.class))
+                    .execute().allEvents();
+        }
+        assertFalse(REPORTS.containsKey(DETECTOR), "the enclosing @AfterEach shut the pool down: " + REPORTS.get(DETECTOR));
+        assertTrue(events.failed().count() == 0, "a correct enclosing teardown failed: " + events.list());
     }
 
     @Test

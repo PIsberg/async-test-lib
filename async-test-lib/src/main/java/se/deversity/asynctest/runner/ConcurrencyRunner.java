@@ -1064,12 +1064,25 @@ public class ConcurrencyRunner {
             return null;
         }
         boolean alive;
+        AssertionError held = null;
         try {
             alive = judgeHeld(pending, true);
-        } catch (AssertionError listenerFailure) { // NOPMD - only a strict listener throws here; the judgement after @AfterAll decides
+        } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, decided below
             alive = true;
+            held = failure;
         }
-        return alive ? () -> judgeHeld(pending, false) : null;
+        if (!alive) {
+            return null;
+        }
+        AssertionError onThePrompt = held;
+        // The judgement after @AfterAll repeats both while anything is still alive. A strict listener
+        // unregistered in @AfterAll is gone by then, so what it threw on the prompt is thrown instead,
+        // unless that judgement threw on its own or found everything stopped.
+        return () -> {
+            if (judgeHeld(pending, false) && onThePrompt != null) {
+                throw onThePrompt;
+            }
+        };
     }
 
     /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
@@ -1128,7 +1141,7 @@ public class ConcurrencyRunner {
     /**
      * The grades of a report made before {@code @AfterAll}: each finding at PROMPT. A graded
      * detector keeps its own summaries; an ungraded one gets the report line that names each
-     * finding, so a baseline recorded from the report after {@code @AfterAll}, which is fingerprinted
+     * finding, the one equal to the message's first line (a message may go on to name its site), so a baseline recorded from the report after {@code @AfterAll}, which is fingerprinted
      * by its lines, covers the prompt as well (#2080).
      */
     static List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> promptGrades(
@@ -1139,8 +1152,12 @@ public class ConcurrencyRunner {
             return own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
                     g.severity(), prompt, g.summary())).toList();
         }
-        return messages.stream().map(m -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, prompt,
-                report.lines().filter(line -> line.contains(m)).findFirst().orElse(m).strip())).toList();
+        return messages.stream().map(m -> {
+            String first = m.lines().findFirst().orElse(m).strip();
+            String line = report.lines().map(String::strip).filter(l -> l.equals("- " + first) || l.equals(first))
+                    .findFirst().orElse(first);
+            return new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, prompt, line);
+        }).toList();
     }
 
     /**

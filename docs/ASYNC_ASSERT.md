@@ -126,12 +126,13 @@ Because the registry is JVM-wide, close the collector (try-with-resources or `@A
 keeps recording findings from every later test in the same JVM. `clear()` resets one collector
 between tests.
 
-In a class that declares `@AfterAll`, or encloses a `@Nested` class, `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and
+In a class that declares `@AfterAll`, or a `@Nested` class inside one that does, `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and
 `ExecutorShutdownDetector` report a thread or pool still alive after `@AfterEach` as a `PROMPT`
 before `@AfterAll` runs, since `@AfterAll` may still stop it, and judge it again once the class
 has finished (#2080). The judgement waits for the nearest class that declares `@AfterAll`, so an `@AfterAll` in that
 class sees the prompt, not the final judgement; an enclosing class's `@AfterAll`, around a
-`@Nested` class that declares its own, sees both.
+`@Nested` class that declares its own, sees both. That nested class's `@AfterAll` is the last one
+waited for, so a thread only the enclosing class's `@AfterAll` stops is then judged still alive (#2086).
 
 The same data is available to any listener through
 [`AsyncTestListener.onViolation(Violation)`](OBSERVABILITY.md).

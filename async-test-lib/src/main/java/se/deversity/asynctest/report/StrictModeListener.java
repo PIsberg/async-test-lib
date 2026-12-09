@@ -30,6 +30,11 @@ import se.deversity.asynctest.AsyncTestListener;
  * suppressed (#1579). A direct call of {@code AsyncTestListenerRegistry.fireDetectorReport}
  * outside a run still throws it at once.
  *
+ * <p>A thread or pool alive after {@code @AfterEach} in a class that declares {@code @AfterAll} is
+ * reported first as a prompt, which this listener does not fail on, and judged again after
+ * {@code @AfterAll}; it fails the class then if still alive, even when the class unregistered this
+ * listener in that {@code @AfterAll} (#2080).
+ *
  * @see JUnitXmlReportListener
  */
 @API(status = Status.STABLE)

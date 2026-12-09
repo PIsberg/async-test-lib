@@ -110,6 +110,48 @@ class DaemonThreadStoppedInTeardownTest {
 
     }
 
+    /** Starts a class-scoped worker in the body and stops it in {@code @AfterAll} (#2080). */
+    public static class StoppedInAfterAll {
+        static final CountDownLatch STOP = new CountDownLatch(1);
+        static final List<Thread> WORKERS = new CopyOnWriteArrayList<>();
+
+        @AsyncTest(threads = 2, invocations = 1, includes = DetectorType.DAEMON_THREAD_HYGIENE,
+                failOn = FailOn.MEDIUM)
+        void body() {
+            WORKERS.add(startWorker(STOP, "class-fixture-worker"));
+        }
+
+        @AfterAll
+        static void stopTheWorkers() throws InterruptedException {
+            STOP.countDown();
+            for (Thread worker : WORKERS) {
+                worker.join(2_000);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a non-daemon thread stopped in @AfterAll is only a prompt, and fails nothing (#2080)")
+    void stoppedInAfterAllIsAPrompt() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events events;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(StoppedInAfterAll.class))
+                    .execute().allEvents();
+        }
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "alive after @AfterEach, the worker is a prompt that @AfterAll may stop; the last report"
+                        + " must be that prompt, never a judgement after @AfterAll: " + report);
+        assertEquals(0, events.failed().count(), "a correct class teardown failed: " + events.list());
+    }
+
     @Test
     @DisplayName("a non-daemon thread stopped in @AfterEach is not reported, and does not fail failOn = MEDIUM")
     void stoppedInAfterEachIsSilent() {

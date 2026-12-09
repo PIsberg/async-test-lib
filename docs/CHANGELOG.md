@@ -134,7 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@Nested` test, on an enclosing class (the nearest that declares one), including a class
   template such as `@ParameterizedClass`, what is alive
   after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
-  `StrictModeListener` either, so an `@AfterAll` that asserts on `AsyncFindings` still sees it.
+  `StrictModeListener` either (which fails the class on the judgement after `@AfterAll` instead,
+  even if the class unregistered it there), so an `@AfterAll` that asserts on `AsyncFindings` still sees it.
   It is judged again after those `@AfterAll` methods, when JUnit closes that class's extension
   store: only what is alive then is reported at the detector's tier and gated, failing the class,
   so a real leak reaches listeners twice, as the prompt and at the detector's tier. The three

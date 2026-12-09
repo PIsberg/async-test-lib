@@ -184,7 +184,7 @@ class ThreadStoppedInTeardownTest {
         }
     }
 
-    /** One invocation of a class template, so its {@code @AfterAll} runs after the invocation's own context closes. */
+    /** Two invocations of a class template; its {@code @AfterAll} runs after both invocations' contexts close. */
     static final class OneInvocation implements ClassTemplateInvocationContextProvider {
         @Override
         public boolean supportsClassTemplate(ExtensionContext context) {
@@ -193,7 +193,7 @@ class ThreadStoppedInTeardownTest {
 
         @Override
         public Stream<ClassTemplateInvocationContext> provideClassTemplateInvocationContexts(ExtensionContext context) {
-            return Stream.of(new ClassTemplateInvocationContext() { });
+            return Stream.of(new ClassTemplateInvocationContext() { }, new ClassTemplateInvocationContext() { });
         }
     }
 
@@ -220,6 +220,84 @@ class ThreadStoppedInTeardownTest {
             STOP.countDown();
             for (Thread worker : WORKERS) {
                 worker.join(2_000);
+            }
+        }
+    }
+
+    /** Leaves its worker running past an {@code @AfterAll}, with no gate: only a strict listener fails it (#2080). */
+    public static class NeverStoppedUngated {
+        static volatile CountDownLatch STOP = new CountDownLatch(1);
+
+        @BeforeAll
+        static void arm() {
+            STOP = new CountDownLatch(1);
+        }
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.NONE)
+        void body() {
+            startWorker(STOP, "ungated-class-worker");
+        }
+
+        @AfterAll
+        static void closeSomethingElse() {
+            // A class teardown that forgets the worker.
+        }
+    }
+
+    /** Registers a strict listener for the class and unregisters it in {@code @AfterAll}, leaving its worker running. */
+    public static class StrictUntilAfterAll {
+        static volatile CountDownLatch STOP = new CountDownLatch(1);
+        static volatile AsyncTestListenerRegistry.Registration strict;
+
+        @BeforeAll
+        static void arm() {
+            STOP = new CountDownLatch(1);
+            strict = AsyncTestListenerRegistry.registerScoped(new StrictModeListener());
+        }
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.NONE)
+        void body() {
+            startWorker(STOP, "strict-class-worker");
+        }
+
+        @AfterAll
+        static void unregister() {
+            strict.close();
+        }
+    }
+
+    /**
+     * The nested class stops its own fixture in its {@code @AfterAll}; the enclosing class's
+     * {@code @AfterAll} reads what was reported by then (the consumer shape, #2080).
+     */
+    public static class NestedStopsItsOwn {
+        static volatile CountDownLatch STOP = new CountDownLatch(1);
+        static final CountDownLatch LEFTOVER = new CountDownLatch(1);
+        static final List<Violation> SEEN_BY_THE_ENCLOSING_AFTER_ALL = new CopyOnWriteArrayList<>();
+
+        @BeforeAll
+        static void arm() {
+            STOP = new CountDownLatch(1);
+            SEEN_BY_THE_ENCLOSING_AFTER_ALL.clear();
+        }
+
+        @AfterAll
+        static void readTheReports() {
+            SEEN_BY_THE_ENCLOSING_AFTER_ALL.addAll(VIOLATIONS);
+        }
+
+        @Nested
+        class Inner {
+            @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.NONE)
+            void body() {
+                startWorker(STOP, "nested-fixture-worker");
+                startWorker(LEFTOVER, "nested-leftover-worker");
+            }
+
+            @AfterAll
+            static void stopTheFixture() throws InterruptedException {
+                STOP.countDown();
+                Thread.sleep(50);
             }
         }
     }
@@ -328,6 +406,67 @@ class ThreadStoppedInTeardownTest {
     }
 
     @Test
+    @DisplayName("with no gate, strict mode alone fails the class on what @AfterAll leaves running (#2080)")
+    void strictModeAloneFailsTheLeak() {
+        org.junit.platform.testkit.engine.Events leaked;
+        try (AsyncTestListenerRegistry.Registration s = AsyncTestListenerRegistry.registerScoped(new StrictModeListener())) {
+            leaked = runAll(NeverStoppedUngated.class);
+        } finally {
+            NeverStoppedUngated.STOP.countDown();
+        }
+        assertStrictFailure(leaked);
+    }
+
+    @Test
+    @DisplayName("a strict listener the class unregisters in @AfterAll still fails it on the leak (#2080)")
+    void aStrictListenerGoneByTheJudgementStillFailsTheLeak() {
+        org.junit.platform.testkit.engine.Events leaked;
+        try {
+            leaked = runAll(StrictUntilAfterAll.class);
+        } finally {
+            StrictUntilAfterAll.STOP.countDown();
+        }
+        assertStrictFailure(leaked);
+    }
+
+    @Test
+    @DisplayName("a @Nested class's own @AfterAll is waited for, before the enclosing one runs (#2080)")
+    void aNestedClassIsJudgedBeforeTheEnclosingAfterAll() {
+        try {
+            runAll(NestedStopsItsOwn.class);
+        } finally {
+            NestedStopsItsOwn.LEFTOVER.countDown();
+        }
+        List<String> verdicts = NestedStopsItsOwn.SEEN_BY_THE_ENCLOSING_AFTER_ALL.stream()
+                .filter(v -> DETECTOR.equals(v.detector())
+                        && !String.valueOf(v.attributes().get("report")).contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP))
+                .map(String::valueOf).toList();
+        assertTrue(verdicts.stream().anyMatch(v -> v.contains("nested-leftover-worker")),
+                "the enclosing @AfterAll must see the leftover judged at the detector's tier: " + verdicts);
+        assertTrue(verdicts.stream().noneMatch(v -> v.contains("nested-fixture-worker")),
+                "the nested @AfterAll stopped the fixture, so it is never more than a prompt: " + verdicts);
+    }
+
+    /**
+     * Whether a finding is the prompt made before {@code @AfterAll}: every finding graded PROMPT, and
+     * the note. The detector's own tier is PROMPT on both reports, so it cannot tell them apart.
+     */
+    private static boolean isPrompt(Violation v) {
+        return String.valueOf(v.attributes().get("report")).contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP)
+                && String.valueOf(v.attributes().get("findingTiers")).matches("PROMPT(,PROMPT)*");
+    }
+
+    /** The class failed once, on the strict listener's error, not on a gate. */
+    private static void assertStrictFailure(org.junit.platform.testkit.engine.Events events) {
+        assertEquals(1, events.failed().count(), "strict mode must fail on the leak @AfterAll left: " + events.list());
+        Throwable failure = events.failed().stream().findFirst()
+                .flatMap(e -> e.getPayload(org.junit.platform.engine.TestExecutionResult.class))
+                .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
+        assertTrue(String.valueOf(failure.getMessage()).contains("[async-test strict mode]"),
+                "the failure is the strict listener's: " + failure);
+    }
+
+    @Test
     @DisplayName("a thread still alive after @AfterAll is reported, and fails the class at failOn (#2080)")
     void neverStoppedDespiteAnAfterAllIsReportedAndGated() {
         org.junit.platform.testkit.engine.Events results;
@@ -344,7 +483,7 @@ class ThreadStoppedInTeardownTest {
                 + " finished: " + results.list());
         assertTrue(results.failed().stream().allMatch(e -> e.getTestDescriptor().isContainer()),
                 "the judgement after @AfterAll fails the class, not the test, which had passed: " + results.list());
-        assertTrue(VIOLATIONS.stream().anyMatch(v -> "PROMPT".equals(v.attributes().get("trustTier"))),
+        assertTrue(VIOLATIONS.stream().anyMatch(ThreadStoppedInTeardownTest::isPrompt),
                 "before @AfterAll the same thread was a prompt: " + VIOLATIONS);
         Throwable failure = results.failed().stream().findFirst()
                 .flatMap(e -> e.getPayload(org.junit.platform.engine.TestExecutionResult.class))
@@ -366,8 +505,7 @@ class ThreadStoppedInTeardownTest {
     private static void assertOnlyPrompts(String why) {
         List<Violation> leaks = VIOLATIONS.stream().filter(v -> DETECTOR.equals(v.detector())).toList();
         assertFalse(leaks.isEmpty(), why + ", but before @AfterAll the thread was alive and must be a prompt");
-        assertTrue(leaks.stream().allMatch(v -> "PROMPT".equals(v.attributes().get("trustTier"))
-                        && String.valueOf(v.attributes().get("report")).contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP)),
+        assertTrue(leaks.stream().allMatch(ThreadStoppedInTeardownTest::isPrompt),
                 why + ", so the only finding is the prompt made before it ran: " + leaks);
     }
 
