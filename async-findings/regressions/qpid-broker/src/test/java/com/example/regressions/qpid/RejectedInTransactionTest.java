@@ -6,9 +6,11 @@ import jakarta.jms.JMSException;
 import jakarta.jms.MessageConsumer;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
+import jakarta.jms.TextMessage;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,8 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>8 workers per round, each on its own connection, post a transfer in one transaction: a debit
  * to an unbounded queue and a credit to a queue that holds 4 messages and rejects the rest
  * ({@code overflowPolicy} {@code REJECT}). After a rendezvous one worker drains both queues. The
- * invariant is that a transaction is all or nothing: the debits and the credits delivered both equal
- * the number of commits that returned. On the buggy versions, with the client's default options, all
+ * invariant is that a transaction is all or nothing: a commit that returned delivers its debit and
+ * its credit, and a rolled back one neither, which {@link RunOutcomes#assertAcknowledgedApplied}
+ * checks with each transaction's two messages as its effects and the drained messages as the
+ * final state (#1938). On the buggy versions, with the client's default options, all
  * 8 commits return and 8 debits arrive with 4 credits. The twin is the same workload with
  * {@code jms.forceSyncSend=true}, under which the rejected {@code send()} throws a
  * {@code JMSException} and the application rolls back: each round must deliver as many debits and
@@ -62,6 +66,7 @@ class RejectedInTransactionTest {
     private static Totals run(String clientOptions, int rounds, boolean refusedAtSend) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, AtomicInteger> committedInRound = new ConcurrentHashMap<>();
+        Map<Integer, RunOutcomes> ledgers = new ConcurrentHashMap<>();
         LongAdder committed = new LongAdder();
         LongAdder refused = new LongAdder();
         BlockingQueue<Connection> connections = new LinkedBlockingQueue<>();
@@ -73,6 +78,7 @@ class RejectedInTransactionTest {
                 AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
                     int body = bodies.getAndIncrement();
                     int round = body / THREADS;
+                    RunOutcomes ledger = ledgers.computeIfAbsent(round, r -> new RunOutcomes());
                     Connection c = connections.take();
                     try {
                         Session s = c.createSession(true, Session.SESSION_TRANSACTED);
@@ -85,6 +91,8 @@ class RejectedInTransactionTest {
                             p.send(s.createQueue("credits"), s.createTextMessage("t" + body));
                             sent = 2;
                             s.commit();
+                            ledger.recordAck("debit t" + body, RunOutcomes.Ack.ACKED);
+                            ledger.recordAck("credit t" + body, RunOutcomes.Ack.ACKED);
                             committed.increment();
                             committedInRound.computeIfAbsent(round, r -> new AtomicInteger()).incrementAndGet();
                         } catch (JMSException rejected) {
@@ -93,16 +101,20 @@ class RejectedInTransactionTest {
                             }
                             refused.increment();
                             s.rollback();
+                            ledger.recordAck("debit t" + body, RunOutcomes.Ack.FAILED);
+                            ledger.recordAck("credit t" + body, RunOutcomes.Ack.FAILED);
                         }
                         s.close();
                         AsyncTestContext.rendezvous(); // every transaction of the round has committed or rolled back
                         if (body % THREADS == 0) {
                             int returned = committedInRound.getOrDefault(round, new AtomicInteger()).get();
-                            int debits = drain(c, "debits", returned);
-                            int credits = drain(c, "credits", returned);
-                            if (debits != returned || credits != returned) {
-                                throw new AssertionError(returned + " commits returned, but " + debits
-                                        + " debits and " + credits + " credits were delivered in round " + round);
+                            List<String> delivered = new ArrayList<>(drain(c, "debits", "debit ", returned));
+                            delivered.addAll(drain(c, "credits", "credit ", returned));
+                            try {
+                                ledger.assertAcknowledgedApplied(delivered);
+                            } catch (AssertionError e) {
+                                throw new AssertionError(returned + " commits returned in round " + round + ": "
+                                        + e.getMessage(), e);
                             }
                         }
                     } finally {
@@ -120,24 +132,25 @@ class RejectedInTransactionTest {
 
     /**
      * Receives what {@code queue} holds: up to {@code expected} messages, waiting up to 5 s for each,
-     * then one more short wait for any message beyond it.
+     * then one more short wait for any message beyond it. Returns each message's text after
+     * {@code prefix}.
      */
-    private static int drain(Connection c, String queue, int expected) throws JMSException {
+    private static List<String> drain(Connection c, String queue, String prefix, int expected) throws JMSException {
         Session s = c.createSession(false, Session.AUTO_ACKNOWLEDGE);
         try {
             MessageConsumer in = s.createConsumer(s.createQueue(queue));
-            List<Object> got = new ArrayList<>();
+            List<String> got = new ArrayList<>();
             while (got.size() < expected) {
-                Object m = in.receive(5_000);
+                TextMessage m = (TextMessage) in.receive(5_000);
                 if (m == null) {
                     break;
                 }
-                got.add(m);
+                got.add(prefix + m.getText());
             }
-            for (Object m = in.receive(200); m != null; m = in.receive(200)) {
-                got.add(m);
+            for (TextMessage m = (TextMessage) in.receive(200); m != null; m = (TextMessage) in.receive(200)) {
+                got.add(prefix + m.getText());
             }
-            return got.size();
+            return got;
         } finally {
             s.close();
         }
@@ -149,8 +162,8 @@ class RejectedInTransactionTest {
         // every commit returned and every debit arrived, yet credits are missing: usually CAPACITY of
         // them, but the queue can take one more before it starts rejecting (5 seen on a CI runner)
         String chain = causeChain(thrown);
-        assertTrue(chain.matches("(?s).*" + THREADS + " commits returned, but " + THREADS + " debits and [0-"
-                + (THREADS - 1) + "] credits were delivered.*"), chain);
+        assertTrue(chain.matches("(?s).*" + THREADS + " commits returned in round \\d+: [1-" + THREADS + "] of "
+                + 2 * THREADS + " acknowledged effects are missing: credit t\\d++(, credit t\\d++)*+(?!, ).*"), chain);
     }
 
     @Test

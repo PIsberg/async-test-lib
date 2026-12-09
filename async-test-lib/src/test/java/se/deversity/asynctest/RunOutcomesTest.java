@@ -1,5 +1,8 @@
 package se.deversity.asynctest;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -299,5 +302,106 @@ class RunOutcomesTest {
     @Test
     void anExecutorThatRefusesTheDuplicateIsNot() throws Throwable {
         submitEachJobFromTwoThreads(true).assertRunAtMostOnce();
+    }
+
+    // --- acknowledged means applied (#1938)
+
+    @Test
+    void everyAcknowledgementMatchedByTheFinalStatePasses() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("a", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("b", RunOutcomes.Ack.FAILED);
+        outcomes.recordAck("c", RunOutcomes.Ack.UNKNOWN);
+        outcomes.recordAck("d", RunOutcomes.Ack.UNKNOWN);
+        assertDoesNotThrow(() -> outcomes.assertAcknowledgedApplied(List.of("a", "c", "seeded")));
+    }
+
+    @Test
+    void anAcknowledgedEffectMissingFromTheFinalStateIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("credit 1", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("credit 2", RunOutcomes.Ack.ACKED);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("credit 1")));
+        assertTrue(e.getMessage().contains("1 of 2 acknowledged effects are missing: credit 2"), e.getMessage());
+    }
+
+    @Test
+    void aFailedEffectPresentInTheFinalStateIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("log 3", RunOutcomes.Ack.FAILED);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("log 3")));
+        assertTrue(e.getMessage().contains("1 of 1 failed effects are present: log 3"), e.getMessage());
+    }
+
+    @Test
+    void anEffectPresentTwiceIsNamedWhateverItWasTold() {
+        // A failed attempt that was kept, then a retry told success: the rows are there twice.
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("job 1", RunOutcomes.Ack.FAILED);
+        outcomes.recordAck("job 1", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("job 2", RunOutcomes.Ack.UNKNOWN);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("job 1", "job 1", "job 2", "job 2")));
+        assertTrue(e.getMessage().contains("2 effects are present more than once: job 1 (FAILED, ACKED; found 2 times),"
+                + " job 2 (UNKNOWN; found 2 times)"), e.getMessage());
+    }
+
+    @Test
+    void nullEffectsAndAcksAreRefused() {
+        RunOutcomes outcomes = new RunOutcomes();
+        assertThrows(NullPointerException.class, () -> outcomes.recordAck(null, RunOutcomes.Ack.ACKED));
+        assertThrows(NullPointerException.class, () -> outcomes.recordAck("a", null));
+        assertThrows(NullPointerException.class, () -> outcomes.assertAcknowledgedApplied(null));
+    }
+
+    /**
+     * Both workers of a round append their own entry to one list and are told it was stored. The
+     * unguarded store reads the list, waits for the other worker, and writes back its copy, so one
+     * acknowledged entry is lost; the guarded one appends under a lock.
+     */
+    private static void appendAndAcknowledge(boolean guarded) throws Throwable {
+        Map<Long, List<String>> store = new ConcurrentHashMap<>();
+        AtomicLong bodies = new AtomicLong();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(20).useVirtualThreads(false)
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            long body = bodies.getAndIncrement();
+            long round = body / 2;
+            String entry = "entry " + body;
+            RunOutcomes outcomes = ROUND_LEDGERS.computeIfAbsent(guarded + " " + round, k -> new RunOutcomes());
+            if (guarded) {
+                synchronized (store) {
+                    List<String> copy = new ArrayList<>(store.getOrDefault(round, List.of()));
+                    copy.add(entry);
+                    store.put(round, copy);
+                }
+                AsyncTestContext.rendezvous();
+            } else {
+                List<String> copy = new ArrayList<>(store.getOrDefault(round, List.of()));
+                AsyncTestContext.rendezvous(); // both have read before either writes back
+                copy.add(entry);
+                store.put(round, copy);
+            }
+            outcomes.recordAck(entry, RunOutcomes.Ack.ACKED);
+            AsyncTestContext.rendezvous(); // both have been told their entry is stored
+            if (body % 2 == 0) {
+                outcomes.assertAcknowledgedApplied(store.get(round));
+            }
+        });
+    }
+
+    private static final Map<String, RunOutcomes> ROUND_LEDGERS = new ConcurrentHashMap<>();
+
+    @Test
+    void aStoreThatLosesAnAcknowledgedWriteIsReported() {
+        Throwable e = assertThrows(Throwable.class, () -> appendAndAcknowledge(false));
+        assertTrue(String.valueOf(e.getMessage()).contains("acknowledged effects are missing")
+                || String.valueOf(e.getCause()).contains("acknowledged effects are missing"), String.valueOf(e));
+    }
+
+    @Test
+    void aStoreThatAppliesEveryAcknowledgedWriteIsNot() throws Throwable {
+        appendAndAcknowledge(true);
     }
 }

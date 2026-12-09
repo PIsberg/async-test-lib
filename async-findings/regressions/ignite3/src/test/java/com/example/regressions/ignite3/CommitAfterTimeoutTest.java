@@ -7,8 +7,12 @@ import org.apache.ignite.tx.TransactionOptions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.example.regressions.ignite3.EmbeddedNode.key;
@@ -31,8 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * counter 8 threads updated.
  *
  * <p>Each of 4 workers per round writes 1 over 0 in a row of its own, in a transaction with a
- * 1000 ms timeout whose work takes 3000 ms, then commits and reads the row back. The invariant: a
- * commit that returns normally has stored its write, so the row holds 1. Nothing races, so a
+ * 1000 ms timeout whose work takes 3000 ms, then commits. After a rendezvous one worker reads every
+ * row back. The invariant: a commit that returns normally has stored its write, so the row holds
+ * 1, which {@link RunOutcomes#assertAcknowledgedApplied} checks with each returned commit recorded
+ * as {@code ACKED} and the rows holding 1 as the final state (#1938). Nothing races, so a
  * single round shows it; 3 rounds of 4 (12 executions) leave room for a slow expiration check. The
  * twin runs the same work under a 60000 ms timeout, which the documentation names as the way to
  * give a transaction the time it needs, and asserts that all 12 commits stored their row.
@@ -70,29 +76,44 @@ class CommitAfterTimeoutTest {
         }
         KeyValueView<Tuple, Tuple> kv = node.kv(table);
         AtomicInteger tickets = new AtomicInteger();
-        AtomicInteger stored = new AtomicInteger();
+        RunOutcomes outcomes = new RunOutcomes();
         AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
             int id = tickets.getAndIncrement();
             Transaction tx = node.ignite.transactions().begin(new TransactionOptions().timeoutMillis(timeoutMs));
             kv.put(tx, key(id), value(1));
             Thread.sleep(WORK_MS);
             tx.commit();
-            long v = kv.get(null, key(id)).longValue("v");
-            if (v != 1) {
-                throw new AssertionError("commit() returned normally for a transaction with a " + timeoutMs
-                        + " ms timeout and " + WORK_MS + " ms of work, but row " + id + " holds " + v + ", not 1");
+            outcomes.recordAck("row " + id, RunOutcomes.Ack.ACKED);
+            AsyncTestContext.rendezvous(); // every commit of the round has returned
+            if (id % THREADS == 0) {
+                try {
+                    outcomes.assertAcknowledgedApplied(storedRows(kv));
+                } catch (AssertionError e) {
+                    throw new AssertionError("commit() returned normally for transactions with a " + timeoutMs
+                            + " ms timeout and " + WORK_MS + " ms of work, but their rows hold 0, not 1: " + e.getMessage(), e);
+                }
             }
-            stored.incrementAndGet();
         });
-        return stored.get();
+        return storedRows(kv).size();
+    }
+
+    /** {@return "row i" for every row that holds 1} */
+    private static List<String> storedRows(KeyValueView<Tuple, Tuple> kv) {
+        List<String> rows = new ArrayList<>();
+        for (int i = 0; i < EXECUTIONS; i++) {
+            if (kv.get(null, key(i)).longValue("v") == 1) {
+                rows.add("row " + i);
+            }
+        }
+        return rows;
     }
 
     @Test
     void commitAfterTheTimeoutReportsSuccessForAWriteIgniteRolledBack() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("late", 1_000));
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("commit() returned normally for a transaction with a 1000 ms timeout")
-                && chain.contains("holds 0, not 1"), chain);
+        assertTrue(chain.contains("commit() returned normally for transactions with a 1000 ms timeout")
+                && chain.contains("acknowledged effects are missing: row "), chain);
     }
 
     @Test

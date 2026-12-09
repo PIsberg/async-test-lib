@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
+  what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
+  with what a final read returned, names each acknowledged effect that is missing, each failed
+  effect that is present, and each effect present more than once. Eleven async-findings defects
+  break this contract and each probe kept its own ledger; three regression tests now use the
+  check: Apache Ignite 3.1.0 (a commit after the timeout returns, the write is gone), Qpid Broker-J
+  10.1.1 (a commit returns, the rejected credit is lost; the twin's rolled back transfers deliver
+  nothing) and OrientDB 3.2.58 (a committed update of a deleted record is discarded).
+  `RunOutcomesTest` races a store whose read-copy-write loses an acknowledged append: reported,
+  and the locked twin is not.
 - **`RunOutcomes` asserts at most once per submission (#1939).** `recordSubmission(id, accepted)`
   where a job, listener call or event is submitted, `recordRun(id)` wherever it runs, on any
   thread, and `assertRunAtMostOnce()` names each id that ran twice, each accepted id that never

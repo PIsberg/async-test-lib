@@ -1,7 +1,9 @@
 package se.deversity.asynctest;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +14,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.stream.Collectors;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -21,7 +24,7 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
  * handed out a different id, that every call's callback ran exactly once, that a submitted job ran
- * at most once.
+ * at most once, that what each caller was told matches what a final read finds.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -50,7 +53,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
         + " sit in a ConcurrentHashMap merge, each call's callbacks in its own"
-        + " ConcurrentLinkedQueue and each submitted id's counts in LongAdders, so concurrent recorders never lose an update; the"
+        + " ConcurrentLinkedQueue, each submitted id's counts in LongAdders and each effect's"
+        + " acknowledgements in a ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
 public final class RunOutcomes {
@@ -65,6 +69,7 @@ public final class RunOutcomes {
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Submissions> submissions = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Queue<Ack>> acks = new ConcurrentHashMap<>();
 
     /** One event's count and the first threads that recorded it. */
     private static final class Event {
@@ -322,6 +327,98 @@ public final class RunOutcomes {
                     + listed(ranRefused));
         }
         throw new AssertionError(String.join("; ", parts));
+    }
+
+    /**
+     * What a caller was told about one operation, for {@link #recordAck}: the contract that what
+     * the caller was told matches what happened (#1938).
+     *
+     * @since 1.15.2
+     */
+    public enum Ack {
+        /** Told the operation succeeded: its effect must be in the final state, exactly once. */
+        ACKED,
+        /** Told the operation failed or was rolled back: its effect must not be in the final state. */
+        FAILED,
+        /** Told nothing definite, such as a timeout: its effect may be there once, or not at all. */
+        UNKNOWN
+    }
+
+    /**
+     * Records what a caller was told about one operation whose effect a final read can find: a row,
+     * a message, a log entry (#1938). Record it where the call returned or threw. A retry of the
+     * same effect records again under the same name; the effect is then held to the strongest
+     * answer, {@code ACKED} over {@code UNKNOWN} over {@code FAILED}.
+     *
+     * @param effect what the operation leaves behind, compared with {@code equals} against what
+     *               {@link #assertAcknowledgedApplied} is given
+     * @param ack    what the caller was told
+     * @since 1.15.2
+     */
+    public void recordAck(Object effect, Ack ack) {
+        Objects.requireNonNull(ack, "ack");
+        acks.computeIfAbsent(Objects.requireNonNull(effect, "effect"), k -> new ConcurrentLinkedQueue<>()).add(ack);
+    }
+
+    /**
+     * Fails unless {@code found}, the effects a final read of the object under test returned,
+     * matches what every caller was told (#1938): each {@link Ack#ACKED} effect is in it exactly
+     * once, no effect told only {@link Ack#FAILED} is in it, and an {@link Ack#UNKNOWN} one is in it
+     * at most once. An effect in {@code found} that nobody recorded, such as seeded data, is not
+     * judged.
+     *
+     * <p>Read the final state once every operation has returned: after the run, or from the body
+     * after a rendezvous. To check each round against a store of its own, keep one
+     * {@code RunOutcomes} per round.
+     *
+     * @param found every effect the final read found, one element per occurrence
+     * @throws AssertionError listing the acknowledged effects that are missing, the failed effects
+     *                        that are present, and every recorded effect present more than once,
+     *                        each with what its callers were told
+     * @since 1.15.2
+     */
+    public void assertAcknowledgedApplied(Collection<?> found) {
+        Map<Object, Integer> occurrences = new HashMap<>();
+        for (Object effect : Objects.requireNonNull(found, "found")) {
+            occurrences.merge(effect, 1, Integer::sum);
+        }
+        Map<String, String> repeated = new TreeMap<>();
+        List<String> missing = new ArrayList<>();
+        List<String> kept = new ArrayList<>();
+        int acked = 0;
+        int failed = 0;
+        for (Map.Entry<Object, Queue<Ack>> e : acks.entrySet()) {
+            List<Ack> told = List.copyOf(e.getValue());
+            int times = occurrences.getOrDefault(e.getKey(), 0);
+            boolean ack = told.contains(Ack.ACKED);
+            boolean onlyFailed = !ack && !told.contains(Ack.UNKNOWN);
+            acked += ack ? 1 : 0;
+            failed += onlyFailed ? 1 : 0;
+            if (times > 1) {
+                repeated.put(String.valueOf(e.getKey()), told.stream().map(Ack::name)
+                        .collect(Collectors.joining(", ")) + "; found " + times + " times");
+            } else if (ack && times == 0) {
+                missing.add(String.valueOf(e.getKey()));
+            } else if (onlyFailed && times == 1) {
+                kept.add(String.valueOf(e.getKey()));
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!missing.isEmpty()) {
+            Collections.sort(missing);
+            parts.add(missing.size() + " of " + acked + " acknowledged effects are missing: " + listed(missing));
+        }
+        if (!kept.isEmpty()) {
+            Collections.sort(kept);
+            parts.add(kept.size() + " of " + failed + " failed effects are present: " + listed(kept));
+        }
+        if (!repeated.isEmpty()) {
+            parts.add(repeated.size() + " effects are present more than once: "
+                    + listed(repeated.entrySet().stream().map(r -> r.getKey() + " (" + r.getValue() + ")").toList()));
+        }
+        if (!parts.isEmpty()) {
+            throw new AssertionError(String.join("; ", parts));
+        }
     }
 
     /** {@return the first {@value #DUPLICATES_LISTED} of {@code items}, comma-separated} */

@@ -358,6 +358,7 @@ static void check() {
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
 | `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
 | `recordSubmission(id, accepted)` / `recordRun(id)` / `assertRunAtMostOnce()` (1.15.2) | a job, listener or event ran at most once per id, once when a submission of it was accepted, and not when every submission was refused |
+| `recordAck(effect, Ack.ACKED / FAILED / UNKNOWN)` / `assertAcknowledgedApplied(found)` (1.15.2) | what each caller was told matches a final read: an acknowledged effect is there exactly once, a failed one is not, an unknown one at most once |
 
 A failure names the count and the first threads that recorded the event, or lists the duplicated
 values. A callback failure lists each call answered twice with what it was told, in order
@@ -368,6 +369,12 @@ For at most once (#1939), record each competing submission with what the caller 
 each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
 both told "accepted" for one run pass, since an idempotent submit may answer that way; a check
 that the second caller must be refused stays the test's own. Call `assertRunAtMostOnce()` after
-the run, or from the body after a rendezvous that waits for the round's work. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
+the run, or from the body after a rendezvous that waits for the round's work.
+For acknowledged means applied (#1938), record what each caller was told about an operation whose
+effect a final read can find (a row, a message), then pass that read to
+`assertAcknowledgedApplied`, one element per occurrence. A failed commit that kept its rows, a
+returned commit whose write is gone, and a rolled back message that was delivered all show up as
+named effects. Data the test seeded and never recorded is not judged. When each round has a store
+of its own, keep one `RunOutcomes` per round. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
 its own and no detector sees it. An instance field works as well as a static one, because the
 runner drives every round against one test instance; assert in `@AfterEach` then.
