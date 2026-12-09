@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RunOutcomes` asserts at most once per submission (#1939).** `recordSubmission(id, accepted)`
+  where a job, listener call or event is submitted, `recordRun(id)` wherever it runs, on any
+  thread, and `assertRunAtMostOnce()` names each id that ran twice, each accepted id that never
+  ran, and each id that ran although every submission was refused. Four async-findings regression
+  tests kept these counts by hand and now use it: Spring Batch 6.1.0 and JBeret 3.2.0.Final
+  (concurrent restarts both run the job), Spring Modulith 2.2.0 (an overlapping resubmission
+  handles a publication twice) and Spring Statemachine 4.0.2 (both callers told `ACCEPTED`, one
+  event dropped). `RunOutcomesTest` races a deduplicating executor whose jobs run on a thread of
+  their own: the check-then-claim one is reported, the atomic one is not.
 - **`RunOutcomes` asserts one callback per call (#1970, #1967).** `expectCallback(call)` when a
   request is sent, `recordCallback(call, outcome)` from its listener, and `assertCalledBackOnce()`
   after the run names each call answered twice (SNMP4J 3.13.2 told 53 of 20,000 requests both

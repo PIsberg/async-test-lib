@@ -20,7 +20,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 /**
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
- * handed out a different id, that every call's callback ran exactly once.
+ * handed out a different id, that every call's callback ran exactly once, that a submitted job ran
+ * at most once.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -48,8 +49,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  * @since 1.13.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
-        + " sit in a ConcurrentHashMap merge, and each call's callbacks in its own"
-        + " ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
+        + " sit in a ConcurrentHashMap merge, each call's callbacks in its own"
+        + " ConcurrentLinkedQueue and each submitted id's counts in LongAdders, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
 public final class RunOutcomes {
@@ -63,12 +64,20 @@ public final class RunOutcomes {
     private final ConcurrentMap<String, Event> events = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Submissions> submissions = new ConcurrentHashMap<>();
 
     /** One event's count and the first threads that recorded it. */
     private static final class Event {
         final LongAdder count = new LongAdder();
         final AtomicInteger named = new AtomicInteger();
         final Queue<String> threads = new ConcurrentLinkedQueue<>();
+    }
+
+    /** One id's submissions, accepted and refused, and how often its work ran (#1939). */
+    private static final class Submissions {
+        final LongAdder accepted = new LongAdder();
+        final LongAdder refused = new LongAdder();
+        final LongAdder runs = new LongAdder();
     }
 
     /**
@@ -231,6 +240,86 @@ public final class RunOutcomes {
         if (!unanswered.isEmpty()) {
             parts.add(unanswered.size() + " of " + callbacks.size() + " calls were never called back: "
                     + listed(unanswered));
+        }
+        throw new AssertionError(String.join("; ", parts));
+    }
+
+    /**
+     * Records one submission of a job, listener call or event, and whether the caller was told it
+     * was accepted (#1939). Record it on the thread that submitted, with what the submit call
+     * returned; a submit refused by an exception is a refusal.
+     *
+     * <p>Record only the submissions that compete for one run. A first attempt that failed and is
+     * meant to be retried is not one of them.
+     *
+     * @param id       what must run at most once, compared with {@code equals}: a job instance, an
+     *                 event, a publication
+     * @param accepted whether the caller was told the work would run
+     * @since 1.15.2
+     */
+    public void recordSubmission(Object id, boolean accepted) {
+        Submissions s = submissions.computeIfAbsent(Objects.requireNonNull(id, "id"), k -> new Submissions());
+        (accepted ? s.accepted : s.refused).increment();
+    }
+
+    /**
+     * Records that the work submitted under {@code id} ran, from whichever thread runs it: the job's
+     * step, the listener, the event handler (#1939).
+     *
+     * @param id the id its submissions were recorded under
+     * @since 1.15.2
+     */
+    public void recordRun(Object id) {
+        submissions.computeIfAbsent(Objects.requireNonNull(id, "id"), k -> new Submissions()).runs.increment();
+    }
+
+    /**
+     * Fails unless every id passed to {@link #recordSubmission} or {@link #recordRun} ran at most
+     * once, ran once when a submission of it was accepted, and did not run when every submission of
+     * it was refused (#1939). Two callers both told "accepted" for one run pass: an idempotent
+     * submit may answer that way.
+     *
+     * <p>The counts are read when this is called, so call it once every run has finished: after the
+     * run, or from the body after a rendezvous that waits for the round's work.
+     *
+     * @throws AssertionError listing the ids that ran more than once, those accepted and never run,
+     *                        and those that ran although every submission was refused
+     * @since 1.15.2
+     */
+    public void assertRunAtMostOnce() {
+        Map<String, String> twice = new TreeMap<>();
+        List<String> neverRan = new ArrayList<>();
+        List<String> ranRefused = new ArrayList<>();
+        submissions.forEach((id, s) -> {
+            long runs = s.runs.sum();
+            long accepted = s.accepted.sum();
+            long submitted = accepted + s.refused.sum();
+            if (runs > 1) {
+                twice.put(String.valueOf(id), "ran " + runs + " times, " + accepted + " of " + submitted
+                        + " submissions accepted");
+            } else if (runs == 0 && accepted > 0) {
+                neverRan.add(String.valueOf(id));
+            } else if (runs == 1 && submitted > 0 && accepted == 0) {
+                ranRefused.add(String.valueOf(id));
+            }
+        });
+        if (twice.isEmpty() && neverRan.isEmpty() && ranRefused.isEmpty()) {
+            return;
+        }
+        int ids = submissions.size();
+        List<String> parts = new ArrayList<>();
+        if (!twice.isEmpty()) {
+            parts.add(twice.size() + " of " + ids + " ids ran more than once: "
+                    + listed(twice.entrySet().stream().map(t -> t.getKey() + " (" + t.getValue() + ")").toList()));
+        }
+        if (!neverRan.isEmpty()) {
+            Collections.sort(neverRan);
+            parts.add(neverRan.size() + " of " + ids + " ids were accepted and never ran: " + listed(neverRan));
+        }
+        if (!ranRefused.isEmpty()) {
+            Collections.sort(ranRefused);
+            parts.add(ranRefused.size() + " of " + ids + " ids ran although every submission was refused: "
+                    + listed(ranRefused));
         }
         throw new AssertionError(String.join("; ", parts));
     }

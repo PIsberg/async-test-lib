@@ -23,6 +23,7 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.io.File;
 import java.util.Map;
@@ -46,9 +47,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Two workers per round on a job instance of their own: its first run fails, then both start it
  * again with the same identifying parameter after a rendezvous. The invariant is that one restart
- * is refused and the step runs to completion exactly once; the test fails on a round where both
- * restarts are accepted, which usually also runs the step twice (a restart reaching the step after
- * the other completed it skips the step, so the completion count alone would miss that round). The twin is the same
+ * is refused and the step runs to completion exactly once. {@link RunOutcomes#assertRunAtMostOnce()}
+ * checks the runs, with each restart as a submission and each completed step as a run (#1939); it
+ * reports the usual failing round, where both restarts are accepted and both run the step. A
+ * restart that reaches the step after the other completed it skips the step, so the step ran once
+ * and that check passes; the test also fails that round, because 5.2.6 refused the second restart. The twin is the same
  * workload with the two restarts serialized by a lock in the application, as a single launcher
  * would: one completes, the other is refused with {@code JobInstanceAlreadyCompleteException}.
  *
@@ -101,11 +104,12 @@ class ConcurrentRestartTest {
         }
     }
 
-    /** One job; its step fails the first time it runs for a key and counts every completion. */
+    /** One job; its step fails the first time it runs for a key and records every completion as a run. */
     private static final class Settlement {
         final Set<Long> failedOnce = ConcurrentHashMap.newKeySet();
-        final Map<Long, AtomicInteger> completed = new ConcurrentHashMap<>();
-        final Map<Long, AtomicInteger> refused = new ConcurrentHashMap<>();
+        final RunOutcomes outcomes = new RunOutcomes();
+        final Set<Long> accepted = ConcurrentHashMap.newKeySet();
+        final Set<Long> acceptedTwice = ConcurrentHashMap.newKeySet();
         final Job job;
 
         Settlement(String name) {
@@ -115,7 +119,7 @@ class ConcurrentRestartTest {
                     throw new IllegalStateException("first attempt fails");
                 }
                 Thread.sleep(20);
-                completed.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+                outcomes.recordRun(key);
                 return RepeatStatus.FINISHED;
             }, transactions).build()).build();
         }
@@ -146,13 +150,17 @@ class ConcurrentRestartTest {
             }
             try {
                 operator.start(settlement.job, Settlement.parameters(key));
+                settlement.outcomes.recordSubmission(key, true);
+                if (!settlement.accepted.add(key)) {
+                    settlement.acceptedTwice.add(key);
+                }
             } catch (JobInstanceAlreadyCompleteException refused) {
-                settlement.refused.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+                settlement.outcomes.recordSubmission(key, false);
             } catch (JobExecutionException | DataAccessException refused) {
                 if (serializer != null) {
                     throw refused; // serialized, the only documented refusal is the completed instance
                 }
-                settlement.refused.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+                settlement.outcomes.recordSubmission(key, false);
             } finally {
                 if (serializer != null) {
                     serializer.unlock();
@@ -160,18 +168,13 @@ class ConcurrentRestartTest {
             }
             AsyncTestContext.rendezvous(); // both restarts have returned
             if (body % 2 == 0) {
-                int times = settlement.completed.getOrDefault(key, new AtomicInteger()).get();
-                int refusals = settlement.refused.getOrDefault(key, new AtomicInteger()).get();
-                // Both restarts accepted is the defect. Usually both then run the step (2 completions),
-                // but a restart that reaches the step after the other completed it skips it, so the
-                // completion count alone would miss that round.
-                if (refusals == 0) {
+                // Usually both accepted restarts run the step, which this reports.
+                settlement.outcomes.assertRunAtMostOnce();
+                // A restart that reaches the step after the other completed it skips it, so the step
+                // ran once and the check above passes; 5.2.6 refused that restart instead.
+                if (settlement.acceptedTwice.contains(key)) {
                     throw new AssertionError("both concurrent restarts of failed job instance " + key
-                            + " were accepted; its step ran to completion " + times + " times");
-                }
-                if (times != 1 || refusals != 1) {
-                    throw new AssertionError("job instance " + key + " completed " + times + " times with "
-                            + refusals + " refusals, expected 1 and 1");
+                            + " were accepted; its step ran to completion once");
                 }
             }
         });
@@ -180,7 +183,8 @@ class ConcurrentRestartTest {
     @Test
     void twoConcurrentRestartsOfAFailedJobBothRunIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("settle", null));
-        assertTrue(causeChain(thrown).contains("were accepted"), causeChain(thrown));
+        String chain = causeChain(thrown);
+        assertTrue(chain.contains("ids ran more than once") || chain.contains("were accepted"), chain);
     }
 
     @Test

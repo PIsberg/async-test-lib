@@ -2,6 +2,8 @@ package se.deversity.asynctest;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterAll;
@@ -177,5 +179,125 @@ class RunOutcomesTest {
     @Test
     void oneAnswerPerCallIsNot() throws Throwable {
         answerEachCallFromTwoThreads(true).assertCalledBackOnce();
+    }
+
+    // --- at most once per submission (#1939)
+
+    @Test
+    void anAcceptedSubmissionThatRanOncePasses() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", false);
+        outcomes.recordRun("job-1");
+        outcomes.recordSubmission("job-2", false); // refused, and nothing ran: fine
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void anIdThatRanTwiceIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordRun("job-1");
+        outcomes.recordRun("job-1");
+        outcomes.recordSubmission("job-2", true);
+        outcomes.recordRun("job-2");
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 2 ids ran more than once: job-1 (ran 2 times, 2 of 2 submissions accepted)"),
+                e.getMessage());
+        assertTrue(!e.getMessage().contains("job-2"), "an id that ran once is not listed: " + e.getMessage());
+    }
+
+    @Test
+    void anAcceptedSubmissionThatNeverRanIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("event-7", true);
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 1 ids were accepted and never ran: event-7"), e.getMessage());
+    }
+
+    @Test
+    void anIdThatRanAlthoughEverySubmissionWasRefusedIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-3", false);
+        outcomes.recordSubmission("job-3", false);
+        outcomes.recordRun("job-3");
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 1 ids ran although every submission was refused: job-3"),
+                e.getMessage());
+    }
+
+    @Test
+    void twoAcceptedSubmissionsAnsweredByOneRunPass() {
+        // An idempotent submit may tell both callers "accepted" for the one run it makes.
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordRun("job-1");
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void aRunWithNoRecordedSubmissionMayHappenOnce() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordRun(42);
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+        outcomes.recordRun(42);
+        assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void nullIdsAreRefused() {
+        RunOutcomes outcomes = new RunOutcomes();
+        assertThrows(NullPointerException.class, () -> outcomes.recordSubmission(null, true));
+        assertThrows(NullPointerException.class, () -> outcomes.recordRun(null));
+    }
+
+    /**
+     * Both workers of a round submit the same job id to a deduplicating executor, whose job runs on a
+     * thread of its own: the guarded executor claims the id in one step, the unguarded one looks,
+     * and only after both workers have looked does it claim and run.
+     */
+    private static RunOutcomes submitEachJobFromTwoThreads(boolean guarded) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        Set<Long> claimed = ConcurrentHashMap.newKeySet();
+        AtomicLong bodies = new AtomicLong();
+        ExecutorService jobs = Executors.newSingleThreadExecutor();
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(20).useVirtualThreads(false)
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                long job = bodies.getAndIncrement() / 2;
+                boolean accepted;
+                if (guarded) {
+                    accepted = claimed.add(job);
+                    AsyncTestContext.rendezvous();
+                } else {
+                    accepted = !claimed.contains(job);
+                    AsyncTestContext.rendezvous(); // both have looked before either claims
+                    if (accepted) {
+                        claimed.add(job);
+                    }
+                }
+                outcomes.recordSubmission(job, accepted);
+                if (accepted) {
+                    jobs.submit(() -> outcomes.recordRun(job)).get();
+                }
+            });
+        } finally {
+            jobs.shutdownNow();
+        }
+        return outcomes;
+    }
+
+    @Test
+    void anExecutorThatRunsADuplicateSubmissionIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> submitEachJobFromTwoThreads(false).assertRunAtMostOnce());
+        assertTrue(e.getMessage().contains("ran more than once"), e.getMessage());
+    }
+
+    @Test
+    void anExecutorThatRefusesTheDuplicateIsNot() throws Throwable {
+        submitEachJobFromTwoThreads(true).assertRunAtMostOnce();
     }
 }
