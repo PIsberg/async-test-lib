@@ -266,7 +266,7 @@ class ThreadLeakDetectorTest {
 
             assertEquals(1, report.getLeaks().size(), report.toString());
             assertEquals("never-stopped", report.getLeaks().get(0).threadName);
-            assertTrue(report.getLeaks().get(0).reason.contains("@AfterEach"), report.toString());
+            assertTrue(report.getLeaks().get(0).reason.contains("after the test's teardown"), report.toString());
             assertEquals(TrustTier.VERDICT, report.grades().get(0).tier(), "an observed live thread stays a verdict");
             assertTrue(detector.analyzeLeaks().hasIssues(), "the hold is released: the next analysis judges at once");
         } finally {

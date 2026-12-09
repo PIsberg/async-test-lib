@@ -1049,9 +1049,12 @@ public class ConcurrencyRunner {
      * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts on
      * {@code AsyncFindings} still sees it; the returned action, which the extension runs after the
      * class's {@code @AfterAll} methods, judges again what is alive then, and reports and gates that
-     * as {@link #afterTeardown} would.
+     * as {@link #afterTeardown} would. A listener that fails on any report ({@code StrictModeListener})
+     * does not fail on the prompt: it fails on the judgement after {@code @AfterAll}, if that still
+     * finds the thread or pool.
      *
-     * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is held
+     * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is alive
+     *         now, so nothing of the run is kept until the class ends
      * @since 1.15.2
      */
     public static @Nullable Runnable deferTeardown() {
@@ -1060,8 +1063,13 @@ public class ConcurrencyRunner {
         if (pending == null) {
             return null;
         }
-        judgeHeld(pending, true);
-        return () -> judgeHeld(pending, false);
+        boolean alive;
+        try {
+            alive = judgeHeld(pending, true);
+        } catch (AssertionError listenerFailure) { // NOPMD - only a strict listener throws here; the judgement after @AfterAll decides
+            alive = true;
+        }
+        return alive ? () -> judgeHeld(pending, false) : null;
     }
 
     /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
@@ -1072,7 +1080,8 @@ public class ConcurrencyRunner {
         judgeHeld(pending, false);
     }
 
-    private static void judgeHeld(PendingTeardown pending, boolean beforeAfterAll) {
+    /** {@return whether anything was still alive}, after reporting it as {@link #afterTeardown} does */
+    private static boolean judgeHeld(PendingTeardown pending, boolean beforeAfterAll) {
         Map<String, String> reports = new LinkedHashMap<>();
         Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
         Map<String, IssueSeverity> severities = new LinkedHashMap<>();
@@ -1102,22 +1111,36 @@ public class ConcurrencyRunner {
             }
         }
         if (reports.isEmpty()) {
-            return;
+            return false;
         }
         if (beforeAfterAll) {
-            reports.replaceAll((name, report) -> report + "\n" + AFTER_ALL_MAY_STOP);
             for (Map.Entry<String, List<String>> e : messages.entrySet()) {
-                IssueSeverity severity = severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM);
-                List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own = grades.get(e.getKey());
-                grades.put(e.getKey(), own != null
-                        ? own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
-                                g.severity(), se.deversity.asynctest.diagnostics.TrustTier.PROMPT, g.summary())).toList()
-                        : e.getValue().stream().map(m -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
-                                severity, se.deversity.asynctest.diagnostics.TrustTier.PROMPT, m)).toList());
+                grades.put(e.getKey(), promptGrades(reports.getOrDefault(e.getKey(), ""), grades.get(e.getKey()), e.getValue(),
+                        severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM)));
             }
+            reports.replaceAll((name, report) -> report + "\n" + AFTER_ALL_MAY_STOP);
         }
         RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
                 messages, pending.gate() && !beforeAfterAll);
+        return true;
+    }
+
+    /**
+     * The grades of a report made before {@code @AfterAll}: each finding at PROMPT. A graded
+     * detector keeps its own summaries; an ungraded one gets the report line that names each
+     * finding, so a baseline recorded from the report after {@code @AfterAll}, which is fingerprinted
+     * by its lines, covers the prompt as well (#2080).
+     */
+    static List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> promptGrades(
+            String report, @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own,
+            List<String> messages, IssueSeverity severity) {
+        se.deversity.asynctest.diagnostics.TrustTier prompt = se.deversity.asynctest.diagnostics.TrustTier.PROMPT;
+        if (own != null) {
+            return own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
+                    g.severity(), prompt, g.summary())).toList();
+        }
+        return messages.stream().map(m -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, prompt,
+                report.lines().filter(line -> line.contains(m)).findFirst().orElse(m).strip())).toList();
     }
 
     /**

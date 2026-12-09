@@ -208,7 +208,7 @@ public class ThreadLeakDetector implements RoundScoped {
             }
             stillAlive.add(state);
             leaks.add(new ThreadLeakEvent(state.name, trackedThread, state.startTime, state.creationStack,
-                    "Thread started but never terminated (still alive after the test's @AfterEach)",
+                    "Thread started but never terminated (still alive after the test's teardown)",
                     startedInOneRound(state, oneRound)));
         }
         heldUntilTeardown.retainAll(stillAlive);

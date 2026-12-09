@@ -15,6 +15,8 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.Queue;
@@ -81,10 +83,10 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         invocation.skip();
         AsyncTestConfig config = AsyncTestConfig.from(asyncTest, threadCount);
         // Only a class with an @AfterEach can close a pool after analysis; elsewhere the verdict
-        // is reported inline, as before (#996).
-        // The same goes for an @AfterAll, which may stop a class-scoped fixture's threads (#2080).
-        Class<?> testClass = invocationContext.getTargetClass();
-        if (!declares(testClass, AfterEach.class) && !declares(testClass, AfterAll.class)) {
+        // is reported inline, as before (#996). The same goes for an @AfterAll, which may stop a
+        // class-scoped fixture's threads (#2080). Either may sit on an enclosing class of a @Nested one.
+        if (outermostDeclaring(extensionContext, AfterEach.class) == null
+                && outermostDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
             ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
@@ -101,24 +103,26 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        if (!declares(context.getRequiredTestClass(), AfterAll.class)) {
+        ExtensionContext owner = outermostDeclaring(context, AfterAll.class);
+        if (owner == null) {
             ConcurrencyRunner.afterTeardown();
             return;
         }
         // A class-scoped server or client started from the body and stopped in @AfterAll is still
-        // alive here; judge it once the class's store closes, after those methods (#2080).
+        // alive here; judge it once that class's store closes, after those methods (#2080).
         Runnable held = ConcurrencyRunner.deferTeardown();
         if (held != null) {
-            heldUntilAfterAll(classContext(context)).add(held);
+            heldUntilAfterAll(owner).add(held);
         }
     }
 
     // getOrComputeIfAbsent is deprecated from Jupiter 6.0, but its replacement computeIfAbsent does not
-    // exist before 6.0, and the supported range starts at 5.9.3 (docs/BUILDING.md).
+    // exist before 6.0, and the supported range starts at 5.9.3 (docs/BUILDING.md). The key names the
+    // context, because a store lookup also finds a parent's value, which closes at another time.
     @SuppressWarnings("deprecation")
-    private static HeldUntilAfterAll heldUntilAfterAll(ExtensionContext classContext) {
-        return java.util.Objects.requireNonNull(classContext.getStore(NAMESPACE)
-                .getOrComputeIfAbsent(HeldUntilAfterAll.class, k -> new HeldUntilAfterAll(), HeldUntilAfterAll.class));
+    private static HeldUntilAfterAll heldUntilAfterAll(ExtensionContext owner) {
+        return java.util.Objects.requireNonNull(owner.getStore(NAMESPACE)
+                .getOrComputeIfAbsent(owner.getUniqueId(), k -> new HeldUntilAfterAll(), HeldUntilAfterAll.class));
     }
 
     private static final ExtensionContext.Namespace NAMESPACE =
@@ -128,13 +132,23 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();
     }
 
-    /** The test class's own context, whose store JUnit closes after the class's {@code @AfterAll} methods. */
-    private static ExtensionContext classContext(ExtensionContext context) {
-        ExtensionContext c = context;
-        while (c.getTestMethod().isPresent() && c.getParent().isPresent()) {
-            c = c.getParent().get();
+    /**
+     * The outermost class-level context around {@code context} whose class declares a
+     * {@code lifecycle} method, or {@code null}: an enclosing class's methods run for a
+     * {@code @Nested} test too, and a class template's {@code @AfterAll} runs in the template's own
+     * context, outside the invocation's, so the outermost one is the context whose store JUnit closes
+     * after every such method (#2080).
+     */
+    private static @Nullable ExtensionContext outermostDeclaring(ExtensionContext context,
+                                                                 Class<? extends Annotation> lifecycle) {
+        ExtensionContext found = null;
+        for (ExtensionContext c = context; c != null; c = c.getParent().orElse(null)) {
+            if (c.getTestMethod().isEmpty() && c.getTestClass().isPresent()
+                    && declares(c.getRequiredTestClass(), lifecycle)) {
+                found = c;
+            }
         }
-        return c;
+        return found;
     }
 
     /**

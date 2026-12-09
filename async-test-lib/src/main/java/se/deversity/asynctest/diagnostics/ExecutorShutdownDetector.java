@@ -160,7 +160,8 @@ public class ExecutorShutdownDetector {
 
     /**
      * Executors whose "never shut down" verdict {@link #analyze()} held back, for
-     * {@link #analyzeAfterTeardown()}. Set and read on the runner's thread only.
+     * {@link #analyzeAfterTeardown()}. Filled on the runner's thread; later read and trimmed by the
+     * teardown checks, which JUnit runs one after the other, after @AfterEach and after @AfterAll (#2080).
      */
     private final List<ExecutorState> heldUntilTeardown = new ArrayList<>();
 
@@ -202,7 +203,7 @@ public class ExecutorShutdownDetector {
         for (ExecutorState state : heldUntilTeardown) {
             if (!state.executor.isShutdown()) {
                 report.add(report.notShutDown, neverShutDown(state)
-                        + ", not in the test's @AfterEach either", state.createdAt);
+                        + ", not in the test's teardown either", state.createdAt);
             } else if (!state.executor.isTerminated()) {
                 report.add(report.stillRunning, String.format(
                     "%s: shut down in teardown but still running when it ended — "

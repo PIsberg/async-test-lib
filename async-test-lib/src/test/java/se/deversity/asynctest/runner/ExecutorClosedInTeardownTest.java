@@ -98,6 +98,22 @@ class ExecutorClosedInTeardownTest {
         }
     }
 
+    /** Has an {@code @AfterAll}, but it leaves the body's pool open (#2080). */
+    public static class NeverClosedDespiteAnAfterAll {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        void body() {
+            pool = openAPool();
+        }
+
+        @AfterAll
+        static void closeSomethingElse() {
+            // A class teardown that forgets the pool.
+        }
+    }
+
     /** Opens a class-scoped pool in the body and shuts it down in {@code @AfterAll} (#2080). */
     public static class ClosedInAfterAll {
         static volatile ExecutorService pool;
@@ -177,6 +193,31 @@ class ExecutorClosedInTeardownTest {
                 "the class shut its pool down in @AfterAll, so only the prompt before it may be reported: "
                         + report);
         assertTrue(events.failed().count() == 0, "a correct class teardown failed: " + events.list());
+    }
+
+    @Test
+    @DisplayName("a pool still open after @AfterAll is reported, and fails the class at failOn (#2080)")
+    void neverClosedDespiteAnAfterAllIsReportedAndGated() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events events;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedDespiteAnAfterAll.class))
+                    .execute().allEvents();
+        } finally {
+            NeverClosedDespiteAnAfterAll.pool.shutdownNow();
+        }
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains("teardown-pool")
+                        && !report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "nothing closed the pool, so it is judged again after the class: " + REPORTS);
+        assertTrue(events.failed().count() == 1 && events.failed().stream().allMatch(e -> e.getTestDescriptor().isContainer()),
+                "the leak must fail the class at failOn = MEDIUM: " + events.list());
     }
 
     private static void run(Class<?> fixture) {

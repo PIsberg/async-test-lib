@@ -130,11 +130,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged
   what the body started once the test's `@AfterEach` had run, so a server or client started once
   per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
-  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, what is alive after
-  `@AfterEach` is now reported then as a `PROMPT` that never gates, so an `@AfterAll` that
-  asserts on `AsyncFindings` still sees it, and judged again after the class's `@AfterAll`
-  methods, when JUnit closes the class's extension store: only what is alive then is reported at
-  the detector's tier and gated, failing the class. On this build the jeromq, UnboundID LDAP SDK,
+  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself, on a class
+  enclosing a `@Nested` one, or as a class template such as `@ParameterizedClass`, what is alive
+  after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
+  `StrictModeListener` either, so an `@AfterAll` that asserts on `AsyncFindings` still sees it.
+  It is judged again after those `@AfterAll` methods, when JUnit closes that class's extension
+  store: only what is alive then is reported at the detector's tier and gated, failing the class,
+  so a real leak reaches listeners twice, as the prompt and at the detector's tier. The three
+  detectors' messages now say "after the test's teardown", which holds for both checks, and an
+  `@AfterEach` on an enclosing class now also holds the judgement, as the class's own does. On this build the jeromq, UnboundID LDAP SDK,
   Apache Ratis and Zipkin Reporter probes behind four of the five wrong rows in the precision table
   report `PROMPT` instead of `VERDICT`; the Kafka Streams probe timed out under fields mode
   without reporting the detector at all, so its row is not determined. The store value implements

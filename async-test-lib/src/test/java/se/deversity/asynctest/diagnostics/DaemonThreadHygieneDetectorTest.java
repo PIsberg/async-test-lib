@@ -303,7 +303,7 @@ class DaemonThreadHygieneDetectorTest {
             var afterTeardown = d.analyzeAfterTeardown();
             assertEquals(1, afterTeardown.violations.size(), afterTeardown.toString());
             assertTrue(afterTeardown.violations.get(0).contains("forgotten")
-                    && afterTeardown.violations.get(0).contains("after the test's @AfterEach"),
+                    && afterTeardown.violations.get(0).contains("after the test's teardown"),
                     afterTeardown.violations.get(0));
             assertTrue(d.analyze().hasIssues(), "the hold ends with the teardown check");
         } finally {
