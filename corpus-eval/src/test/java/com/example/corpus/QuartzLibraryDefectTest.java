@@ -2,6 +2,7 @@ package com.example.corpus;
 
 // caught-by #1882: EXCEPTION deleteJob throws
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.quartz.Job;
 import org.quartz.JobBuilder;
@@ -10,7 +11,6 @@ import org.quartz.JobKey;
 import org.quartz.Scheduler;
 import org.quartz.TriggerBuilder;
 import org.quartz.impl.StdSchedulerFactory;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Date;
 import java.util.Properties;
@@ -48,7 +48,7 @@ class QuartzLibraryDefectTest {
         scheduler.start();
         AtomicInteger next = new AtomicInteger();
         try {
-            AsyncTestRunner.run(config(6, later ? 50 : 400).build(), () -> {
+            LibraryDefectRuns.run(config(6, later ? 50 : 400).build(), () -> {
                 String id = "j" + next.incrementAndGet();
                 TriggerBuilder<?> trigger = TriggerBuilder.newTrigger().withIdentity(id);
                 scheduler.scheduleJob(JobBuilder.newJob(NoOpJob.class).withIdentity(id).build(),
@@ -62,6 +62,7 @@ class QuartzLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1882")
     void deleteJobThrowsWhenItsTriggerCompletesDuringTheCall() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("Unable to unschedule trigger"), causeChain(thrown));

@@ -16,8 +16,8 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.util.FileUtils;
 import org.eclipse.jgit.util.SystemReader;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.OperationHistory;
 import se.deversity.asynctest.SequentialSpec;
 
@@ -115,7 +115,7 @@ class JGitLibraryDefectTest {
                 first.update();
                 OperationHistory<Repository> history = OperationHistory.of(() -> repository);
                 Lock lock = new ReentrantLock();
-                AsyncTestRunner.run(config(4, serialized ? 10 : 50).build(), () -> {
+                LibraryDefectRuns.run(config(4, serialized ? 10 : 50).build(), () -> {
                     if (serialized) {
                         lock.lock();
                     }
@@ -144,6 +144,7 @@ class JGitLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1908")
     void sharedReftableRepositoryLetsTwoUpdatesWinOneTip() {
         Throwable thrown = assertThrows(Throwable.class, () -> compareAndSwaps(false));
         assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));

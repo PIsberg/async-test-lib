@@ -9,8 +9,8 @@ import com.netflix.hollow.api.producer.fs.HollowFilesystemPublisher;
 import com.netflix.hollow.core.index.HollowPrimaryKeyIndex;
 import com.netflix.hollow.core.index.HollowSparseIntegerSet;
 import com.netflix.hollow.core.write.objectmapper.HollowPrimaryKey;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -117,7 +117,7 @@ class HollowLibraryDefectTest {
     /** Runs the deltas beside readers of {@code contains}, then counts the ids it still holds. */
     private static int heldAfterDeltas(Feed feed, IntPredicate contains) throws Throwable {
         AtomicInteger slots = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, 30).build(), () -> {
+        LibraryDefectRuns.run(config(THREADS, 30).build(), () -> {
             if (slots.getAndIncrement() % THREADS == 0) {
                 feed.advance(); // one worker per round publishes and applies a delta
                 return;
@@ -140,6 +140,7 @@ class HollowLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1928")
     void sparseSetLosesIdsThatWereNeverRemoved() throws Throwable {
         Path dir = Files.createTempDirectory("corpus-hollow");
         Throwable failure = null;

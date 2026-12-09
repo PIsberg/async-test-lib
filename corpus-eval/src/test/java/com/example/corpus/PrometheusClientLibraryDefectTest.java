@@ -3,8 +3,8 @@ package com.example.corpus;
 // caught-by #1880: EXCEPTION inc() racing clear() throws, or a later increment is missing
 
 import io.prometheus.metrics.core.metrics.Counter;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -25,7 +25,7 @@ class PrometheusClientLibraryDefectTest {
     private static void run(boolean locked) throws Throwable {
         Counter counter = Counter.builder().name("corpus_clear_total").build();
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
+        LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
             // ten calls a body: one per body missed the race in 1 of 3 runs pinned to 4 cores
             for (int i = 0; i < 10; i++) {
                 boolean clear = ThreadLocalRandom.current().nextInt(8) == 0;
@@ -53,6 +53,7 @@ class PrometheusClientLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1880")
     void incRacingClearThrowsOrLosesLaterIncrements() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

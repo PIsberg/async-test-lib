@@ -8,11 +8,10 @@ import org.apache.velocity.app.VelocityEngine;
 import org.apache.velocity.runtime.resource.loader.StringResourceLoader;
 import org.apache.velocity.runtime.resource.util.StringResourceRepository;
 import org.apache.velocity.util.DuckType;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.report.Violation;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.StringWriter;
 import java.util.List;
@@ -66,7 +65,7 @@ class VelocityLibraryDefectTest {
             templates.putStringResource("t" + t, "#if($b)[" + t + "]$b.name:$b.n#end");
         }
         Lock lock = new ReentrantLock();
-        return AsyncTestRunner.run(config(6, 40).build(), () -> {
+        return LibraryDefectRuns.run(config(6, 40).build(), () -> {
             int i = ThreadLocalRandom.current().nextInt(1 << 20);
             lock.lock();
             try {
@@ -74,7 +73,7 @@ class VelocityLibraryDefectTest {
             } finally {
                 lock.unlock();
             }
-            AsyncTestContext.rendezvous(); // every worker has cleared; the renders start together
+            LibraryDefectRuns.meet(); // every worker has cleared; the renders start together
             if (locked) {
                 lock.lock();
             }
@@ -101,6 +100,7 @@ class VelocityLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1913")
     void duckTypeCacheIsReported() throws Throwable {
         AsyncFindings findings = render(false);
         assertFalse(duckTypeFindings(findings).isEmpty(),

@@ -81,6 +81,13 @@ interrupts), a ready-made check such as `SequentialSpec.winners` or `RunOutcomes
 65 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
+Against a threaded test written without the library, measured so far on the 22 defects pinned in corpus-eval (each
+run 10 times under 5 runners): a fixed pool with a start latch catches 7 in every run and 1 in some, `@AsyncTest`
+with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 22. For the 7 that plain
+threads catch every time (a thrown exception or the author's own invariant), the library adds only the harness.
+[The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are not
+in it yet (#2083).
+
 Try it on your own code. One annotation is enough to start:
 
 ```java

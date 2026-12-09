@@ -8,9 +8,9 @@ import org.apache.camel.builder.RouteBuilder;
 import org.apache.camel.impl.DefaultCamelContext;
 import org.apache.camel.processor.ChoiceProcessor;
 import org.apache.camel.processor.FilterProcessor;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -51,7 +51,7 @@ class CamelLibraryDefectTest {
             Lock lock = new ReentrantLock();
             int threads = 6;
             int invocations = 30;
-            AsyncFindings findings = AsyncTestRunner.run(config(threads, invocations).build(), () -> {
+            AsyncFindings findings = LibraryDefectRuns.run(config(threads, invocations).build(), () -> {
                 for (int i = 0; i < SENDS; i++) {
                     if (locked) {
                         lock.lock();
@@ -80,6 +80,7 @@ class CamelLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1914")
     void routeCountersAreReported() throws Throwable {
         AsyncFindings findings = route(false).findings();
         assertFalse(atomicityFindingsNaming(findings, "FilterProcessor.filtered").isEmpty(),

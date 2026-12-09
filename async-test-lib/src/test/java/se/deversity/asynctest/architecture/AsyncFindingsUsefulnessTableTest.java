@@ -1,0 +1,177 @@
+package se.deversity.asynctest.architecture;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * Holds {@code docs/analysis/async-findings-usefulness.md} (#1936) to the corpus-eval tests it
+ * measures, and to its own rows.
+ *
+ * <p><strong>The failure this prevents.</strong> The page compares each pinned defect under five
+ * runners, from runs too long for CI ({@code async-findings/usefulness-compare.sh}, about 40
+ * minutes). What CI can check is that the page still measures the tests that exist: a defect test
+ * added without its {@code @Tag("async-finding-N")} would run as a twin and turn a catch into a
+ * false alarm, a finding the page lacks would read as never measured, and a summary edited by hand
+ * would disagree with the rows below it.
+ */
+class AsyncFindingsUsefulnessTableTest {
+
+    private static final Path PAGE = Path.of("docs", "analysis", "async-findings-usefulness.md");
+    private static final Path CORPUS = Path.of("corpus-eval", "src", "test", "java", "com", "example", "corpus");
+    private static final Pattern MARK = Pattern.compile("(?m)^// caught-by #(\\d+): ([A-Z]+)");
+    private static final Pattern TAG = Pattern.compile("@Tag\\(\"async-finding-(\\d+)\"\\)");
+    private static final Pattern TEST = Pattern.compile("(?m)^    @Test$");
+    private static final String CELL = "(\\d+/\\d+|no check)";
+    private static final Pattern ROW = Pattern.compile("^\\| #(\\d+) \\| ([A-Za-z]+\\.[A-Za-z]+) \\| ([A-Z]+) \\|"
+            + "( " + CELL + " \\|){5}$");
+    private static final Pattern TWIN = Pattern.compile("^\\| ([A-Za-z]+\\.[A-Za-z]+) \\|( " + CELL + " \\|){5}$");
+    private static final List<String> MODES = List.of("1 thread", "Plain threads", "@AsyncTest defaults",
+            "Defaults + agent", "As pinned");
+
+    @Test
+    @DisplayName("every corpus-eval defect test tags its finding, and keeps a twin")
+    void everyDefectMethodIsTagged() throws IOException {
+        List<String> problems = new ArrayList<>();
+        Map<String, String> kinds = tagged(problems);
+        assertTrue(kinds.size() >= 20, "expected the corpus-eval defects, found " + kinds.size());
+        if (!problems.isEmpty()) {
+            fail(String.join("\n", problems));
+        }
+    }
+
+    @Test
+    @DisplayName("the usefulness page has one row per tagged finding, and its summary is its rows")
+    void pageMatchesTheTestsAndItsRows() throws IOException {
+        Map<String, String> kinds = tagged(new ArrayList<>());
+        List<String> lines = Files.readAllLines(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
+        Map<String, String[]> rows = new TreeMap<>();
+        List<String[]> twins = new ArrayList<>();
+        String section = "";
+        for (String line : lines) {
+            if (line.startsWith("## ")) {
+                section = line;
+                continue;
+            }
+            Matcher row = ROW.matcher(line);
+            if (section.equals("## Every finding") && row.matches()) {
+                assertEquals(kinds.get(row.group(1)), row.group(3), "#" + row.group(1) + "'s kind on the page");
+                rows.put(row.group(1), cells(line, 4));
+            }
+            Matcher twin = TWIN.matcher(line);
+            if (section.equals("## Twins") && twin.matches()) {
+                twins.add(cells(line, 2));
+            }
+        }
+        assertEquals(kinds.keySet(), rows.keySet(), PAGE + " must have one row per tagged corpus-eval finding;"
+                + " rerun async-findings/usefulness-compare.sh");
+        assertTrue(!twins.isEmpty(), PAGE + " lists no twins");
+        for (int m = 0; m < MODES.size(); m++) {
+            int every = 0;
+            int some = 0;
+            int never = 0;
+            for (String[] cells : rows.values()) {
+                String c = cells[m];
+                if (c.equals("no check") || c.startsWith("0/")) {
+                    never++;
+                } else if (c.split("/")[0].equals(c.split("/")[1])) {
+                    every++;
+                } else {
+                    some++;
+                }
+            }
+            int fails = 0;
+            int runs = 0;
+            for (String[] cells : twins) {
+                if (!cells[m].equals("no check")) {
+                    String[] c = cells[m].split("/");
+                    fails += Integer.parseInt(c[1]) - Integer.parseInt(c[0]);
+                    runs += Integer.parseInt(c[1]);
+                }
+            }
+            String summary = "| " + MODES.get(m) + " | " + every + " | " + some + " | " + never + " | "
+                    + fails + " of " + runs + " |";
+            assertTrue(lines.contains(summary), PAGE + "'s summary must be its rows: expected " + summary);
+        }
+    }
+
+    private static String[] cells(String line, int from) {
+        String[] parts = line.split(" \\| ");
+        String[] cells = new String[MODES.size()];
+        for (int i = 0; i < cells.length; i++) {
+            cells[i] = parts[from - 1 + i].replace("|", "").trim();
+        }
+        return cells;
+    }
+
+    /** Finding number to its caught-by kind, for every tagged defect method; problems collects the gaps. */
+    private static Map<String, String> tagged(List<String> problems) throws IOException {
+        Map<String, String> kinds = new TreeMap<>();
+        try (Stream<Path> files = Files.list(repoRoot().resolve(CORPUS))) {
+            for (Path f : files.filter(p -> p.getFileName().toString().matches(".*LibraryDefect.*Test\\.java")).sorted().toList()) {
+                String src = Files.readString(f, StandardCharsets.UTF_8);
+                String name = f.getFileName().toString();
+                Map<String, String> marks = new TreeMap<>();
+                Matcher m = MARK.matcher(src);
+                while (m.find()) {
+                    marks.put(m.group(1), m.group(2));
+                }
+                List<String> tags = new ArrayList<>();
+                Matcher t = TAG.matcher(src);
+                while (t.find()) {
+                    tags.add(t.group(1));
+                }
+                for (Map.Entry<String, String> mark : marks.entrySet()) {
+                    boolean miss = mark.getValue().equals("MISS");
+                    long count = tags.stream().filter(mark.getKey()::equals).count();
+                    if (!miss && count != 1) {
+                        problems.add(name + ": #" + mark.getKey() + " needs exactly one @Tag(\"async-finding-"
+                                + mark.getKey() + "\") on the method that pins it, found " + count);
+                    }
+                    if (!miss) {
+                        kinds.put(mark.getKey(), mark.getValue());
+                    }
+                }
+                for (String tag : tags) {
+                    if (!marks.containsKey(tag)) {
+                        problems.add(name + ": @Tag(\"async-finding-" + tag + "\") has no caught-by line");
+                    }
+                }
+                long tests = TEST.matcher(src).results().count();
+                if (!marks.containsValue("MISS") && tests <= tags.size()) {
+                    problems.add(name + ": every @Test is a tagged defect; keep the twin that must stay green");
+                }
+            }
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+        return kinds;
+    }
+
+    private static Path repoRoot() {
+        Path dir = Path.of("").toAbsolutePath();
+        for (int i = 0; i < 6 && dir != null; i++) {
+            if (Files.isRegularFile(dir.resolve("pom.xml")) && Files.isDirectory(dir.resolve("docs"))) {
+                return dir;
+            }
+            dir = dir.getParent();
+        }
+        throw new IllegalStateException("Could not find the reactor root above " + Path.of("").toAbsolutePath());
+    }
+}

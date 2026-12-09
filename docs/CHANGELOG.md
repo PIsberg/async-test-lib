@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A measured comparison against a test written without the library (#1936).** Each corpus-eval
+  test that pins an async-findings defect now runs its body through `LibraryDefectRuns.run` and
+  meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
+  run the same body on one thread, under a 39-line fixed-pool test with no library, under
+  `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
+  for the 22 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
+  pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on their
+  peers. `docs/analysis/async-findings-usefulness.md` is generated, and
+  `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
+  `@Tag("async-finding-N")`, a finding the page lacks, and a summary that disagrees with the rows.
+  The regression builds, the agent pairs and bodies to the first failure are #2083.
+
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
   code after a seeded delay, and fails the round when the body returns normally with the

@@ -23,11 +23,10 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTestConfig;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.OperationHistory;
 import se.deversity.asynctest.SequentialSpec;
 
@@ -66,7 +65,7 @@ class LinearizabilityLibraryDefectTest {
     private static final int WAIT_SECONDS = 20;
 
     private static AsyncFindings run(Runnable body) throws Throwable {
-        return AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1)
+        return LibraryDefectRuns.run(AsyncTestConfig.builder().threads(2).invocations(1)
                 .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true).build(), body::run);
     }
 
@@ -162,20 +161,21 @@ class LinearizabilityLibraryDefectTest {
             Bank bank = history.subject();
             if (roles.getAndIncrement() == 0) {
                 history.call("read", ID, () -> bank.read(() -> {
-                    AsyncTestContext.rendezvous(); // the row is read
-                    AsyncTestContext.rendezvous(); // the write is committed
+                    LibraryDefectRuns.meet(); // the row is read
+                    LibraryDefectRuns.meet(); // the write is committed
                 }));
             } else {
-                AsyncTestContext.rendezvous();
+                LibraryDefectRuns.meet();
                 history.run("write", Map.entry(ID, 1), bank::bump);
-                AsyncTestContext.rendezvous();
+                LibraryDefectRuns.meet();
             }
-            AsyncTestContext.rendezvous();
+            LibraryDefectRuns.meet();
             history.call("read", ID, () -> bank.read(() -> { }));
         });
     }
 
     @Test
+    @Tag("async-finding-1888")
     void mybatisSecondLevelCacheIsNotLinearizable() throws Throwable {
         assertNotLinearizable(readAcrossAWrite(CachedAccounts.class));
     }
@@ -305,6 +305,7 @@ class LinearizabilityLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1887")
     void nimbusCachedKeysAreNotLinearizable() throws Throwable {
         assertNotLinearizable(lookupBehindAnOlderFetch(true));
     }

@@ -3,8 +3,8 @@ package com.example.corpus;
 // caught-by #1883: EXCEPTION counter racing remove throws a false type error
 
 import com.codahale.metrics.MetricRegistry;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -30,7 +30,7 @@ class DropwizardMetricsLibraryDefectTest {
     private static void registry(boolean locked) throws Throwable {
         MetricRegistry registry = new MetricRegistry();
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 3000).build(), () -> {
+        LibraryDefectRuns.run(config(6, locked ? 50 : 3000).build(), () -> {
             // One name for every call, 100 calls a body: the false error needs a register that
             // loses to another thread and a remove before the loser reads the name again. With
             // four names and one call a body it missed in 1 of 5 local runs, with four names and
@@ -60,6 +60,7 @@ class DropwizardMetricsLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1883")
     void counterRacingRemoveThrowsAFalseTypeError() {
         Throwable thrown = assertThrows(Throwable.class, () -> registry(false));
         assertTrue(causeChain(thrown).contains("already used for a different type of metric"), causeChain(thrown));
