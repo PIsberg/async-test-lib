@@ -998,8 +998,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="WeakHashMapSharedDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5857.4" y="5873.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5532.0 4428.7 Q5837.2 5417.1 6212.0 6381.2" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5854.6" y="5405.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 179.0 Q1785.2 250.8 3368.0 247.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1785.6" y="225.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
+<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 209.0 Q1785.5 265.8 3368.0 247.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1785.8" y="240.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
 <path class="edge-line" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" d="M3548.0 419.0 Q4834.4 475.6 6122.0 457.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" x="4834.7" y="450.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">severities</text>
 <path class="edge-line" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" d="M3548.0 794.0 Q3568.6 768.1 3568.0 735.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1334,7 +1334,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+254 more)</text>
+  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+255 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -4443,14 +4443,18 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AsyncTestInvocationInterceptor">
   <title>AsyncTestInvocationInterceptor [CLASS]</title>
-  <rect class="node-rect" x="24.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="24.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="114.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="9.0" font-weight="bold" fill="#1f2937">AsyncTestInvocationInterceptor</text>
   <line x1="24.0" y1="158.0" x2="204.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="32.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">asyncTest: AsyncTest</text>
   <text x="32.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadCount: int</text>
-  <line x1="24.0" y1="200.0" x2="204.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="32.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">interceptTestTemplateMetho…</text>
-  <text x="32.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">afterEach(ExtensionContext…</text>
+  <text x="32.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NAMESPACE: ExtensionContex…</text>
+  <line x1="24.0" y1="215.0" x2="204.0" y2="215.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="32.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">interceptTestTemplateMetho…</text>
+  <text x="32.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">afterEach(ExtensionContext…</text>
+  <text x="32.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldUntilAfterAll(Extensio…</text>
+  <text x="32.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">declares(Class&lt;?&gt;, Class&lt;?…</text>
+  <text x="32.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">classContext(ExtensionCont…</text>
 </g>
 <g id="InvalidAsyncTestListener">
   <title>InvalidAsyncTestListener [CLASS]</title>
@@ -4740,7 +4744,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="2128.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DISPLAY_NAME: ThreadLocal&lt;…</text>
   <text x="2128.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PENDING_TEARDOWN: ThreadLo…</text>
   <text x="2128.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_ABSENCE_LOGGED: java…</text>
-  <text x="2128.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+16 more)</text>
+  <text x="2128.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
   <line x1="2120.0" y1="185.0" x2="2300.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="2128.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">displayNameOf(Method): Str…</text>
   <text x="2128.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">execute(ReflectiveInvocati…</text>
@@ -4748,7 +4752,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="2128.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">carriersAreFree(Method, in…</text>
   <text x="2128.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutNotes(boolean, long…</text>
   <text x="2128.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newBenchmarkRecorder(Refle…</text>
-  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+44 more)</text>
+  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+47 more)</text>
 </g>
 <g id="InterruptInjection">
   <title>InterruptInjection [CLASS]</title>
