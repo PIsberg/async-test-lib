@@ -1,5 +1,7 @@
 package se.deversity.asynctest;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -9,6 +11,7 @@ import org.junit.platform.testkit.engine.Event;
 import org.junit.platform.testkit.engine.Events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
@@ -49,6 +52,43 @@ class RendezvousFailureE2eTest {
         assertTrue(failure.contains("rendezvous"), "the failure must name the rendezvous: " + failure);
         assertTrue(failure.contains("of 3 workers"),
                 "the failure must say how many workers the rendezvous waited for: " + failure);
+    }
+
+    /**
+     * A worker that throws after a rendezvous it completed must not fail the peers that rendezvous
+     * released: breaking it ends only meetings still waiting. On PR #2070's Gradle (21) run a peer
+     * released from the rendezvous had not yet returned from its park when the thrower broke it, read
+     * the terminated phase and failed "the rendezvous was broken" in a round that should have passed
+     * ({@code injectInterrupts}, where a body passing the interrupt on by throwing breaks it).
+     */
+    @Test
+    void aPeerThatThrowsAfterTheRendezvousDoesNotBreakTheOneItReleased() {
+        for (int run = 0; run < 30; run++) {
+            AtomicInteger role = new AtomicInteger();
+            Throwable failure = null;
+            try {
+                AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1).useVirtualThreads(false)
+                        .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                    if (role.getAndIncrement() == 0) {
+                        long until = System.nanoTime() + 20_000_000L; // the peer parks at the rendezvous first
+                        while (System.nanoTime() < until) {
+                            Thread.onSpinWait();
+                        }
+                        AsyncTestContext.rendezvous();
+                        throw new IllegalStateException("thrown after the rendezvous");
+                    }
+                    AsyncTestContext.rendezvous();
+                });
+            } catch (Throwable t) { // NOPMD - the run is expected to fail; what it reports is the test
+                failure = t;
+            }
+            assertTrue(failure != null, "the worker that threw must fail run " + run);
+            StringWriter text = new StringWriter();
+            failure.printStackTrace(new PrintWriter(text));
+            assertTrue(text.toString().contains("thrown after the rendezvous"), text.toString());
+            assertFalse(text.toString().contains("rendezvous was broken"),
+                    "run " + run + ": a peer the rendezvous had released was failed by the break: " + text);
+        }
     }
 
     private static Events run(Class<?> dummy) {

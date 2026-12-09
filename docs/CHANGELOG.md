@@ -114,6 +114,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
+  threw immediately after a rendezvous broke it while a worker the meeting had already released
+  could still be waking from its park; that worker read the terminated phase and failed "the
+  rendezvous was broken". With `injectInterrupts = true` this failed a round whose body passed the
+  interrupt on correctly (seen once on PR #2070's Gradle JDK 21 run); otherwise it added a false
+  second failure to a round that was failing anyway. `awaitRendezvous` now accepts a terminated
+  phase past its own as a completed meeting. `RendezvousFailureE2eTest` reproduced it on the first
+  of 30 runs before the fix.
+
 - **A wait loop with two jumps back is judged as a whole (#1733).** With `collections=true`, the
   weaver decided whether a loop around `wait` reads its predicate at the first jump back to the
   loop's head. With a `continue` before the rest of the body, a test after the wait that jumped

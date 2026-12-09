@@ -151,7 +151,7 @@ out the timeout:
 
 | What happened | What the waiting workers report |
 |---|---|
-| a peer threw before reaching it | "The rendezvous was broken", reported next to the peer's own exception |
+| a peer threw before reaching it | "The rendezvous was broken", reported next to the peer's own exception; a worker the rendezvous had already released is not failed when a peer throws right after it |
 | a peer returned, or is blocked, before calling it | "The rendezvous timed out after N ms with K of M workers arrived" |
 | the round was cancelled | "Interrupted while waiting at the rendezvous" |
 

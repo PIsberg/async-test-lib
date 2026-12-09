@@ -1441,6 +1441,19 @@ public final class AsyncTestContext {
         ControlledSchedule.point();
     }
 
+    /**
+     * Whether the rendezvous a worker arrived at in {@code arrivedPhase} completed, given what
+     * {@link Phaser#awaitAdvanceInterruptibly(int, long, TimeUnit)} returned. A negative result means
+     * it was terminated, and its low 31 bits are the phase it was in then: a phase past the worker's
+     * own means every peer had arrived before the break, so this meeting completed. A peer that throws
+     * just after a rendezvous breaks it while a worker the rendezvous released may still be waking from
+     * its park; without this that worker failed "the rendezvous was broken" for a meeting that had
+     * already happened (seen on PR #2070 with {@code injectInterrupts}).
+     */
+    private static boolean metAt(int arrivedPhase, int afterAwait) {
+        return afterAwait >= 0 || (afterAwait & Integer.MAX_VALUE) != arrivedPhase;
+    }
+
     private static void awaitRendezvous(@Nullable Duration timeout) {
         AsyncTestContext ctx = CURRENT.get();
         if (ctx == null) {
@@ -1460,7 +1473,7 @@ public final class AsyncTestContext {
         boolean outside = ControlledSchedule.stepOutside();
         int phase = rendezvous.arrive();
         try {
-            if (phase < 0 || rendezvous.awaitAdvanceInterruptibly(phase, timeoutNanos, TimeUnit.NANOSECONDS) < 0) {
+            if (phase < 0 || !metAt(phase, rendezvous.awaitAdvanceInterruptibly(phase, timeoutNanos, TimeUnit.NANOSECONDS))) {
                 throw new AssertionError("The rendezvous was broken: a peer failed or gave up before every"
                     + " worker of the round reached it. The peer's own failure is reported with this one.");
             }

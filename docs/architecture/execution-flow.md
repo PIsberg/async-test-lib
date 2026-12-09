@@ -155,7 +155,7 @@ worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK fr
 runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE state machine
 makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
 cleanup, or waits for DELIVERED. It then judges the body, clears the flag, and joins the injector.
-A body that threw after the interrupt breaks the rendezvous for its peers. After the last round a
+A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
 run that delivered no interrupt fails (#2041).
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
