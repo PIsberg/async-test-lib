@@ -594,7 +594,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                         storedIdentity, receiver, stamp, round);
                 return;
             }
-            if (marker || !isWrite || heldReadOf(threadId, qualifiedName, identity)) {
+            if (marker || !isWrite || heldReadOf(threadId, qualifiedName, identity, receiver)) {
                 endSpeculations(threadId);
             }
         }
@@ -697,12 +697,13 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      * {@return whether one of this thread's open speculations holds a read of the field
      * {@code qualifiedName} names, on the object {@code identity} names}
      */
-    private boolean heldReadOf(long threadId, String qualifiedName, int identity) {
+    private boolean heldReadOf(long threadId, String qualifiedName, int identity,
+                               @Nullable Object receiver) {
         java.util.Deque<Speculation> open = speculations.get(threadId);
         if (open == null) {
             return false;
         }
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         for (Speculation speculation : open) {
             for (HeldRead read : speculation.reads) {
                 if (read.identity() == identity && read.field().equals(field)) {
@@ -881,7 +882,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                           int identity, boolean afterVolatileRead, int ownMonitor,
                           int methodMonitor, int storedIdentity, @Nullable Object receiver,
                           HappensBefore.@Nullable Stamp stamp, long round) {
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         if (TelemetryRegistry.isAtomicallyManaged(qualifiedName)
                 || TelemetryRegistry.isAtomicallyManaged(field)) {
             atomicityValidator.forgetField(field);
@@ -981,7 +982,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                              int identity, boolean afterVolatileRead, int ownMonitor,
                              int methodMonitor, int storedIdentity, @Nullable Object receiver,
                              HappensBefore.@Nullable Stamp stamp, long round) {
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         // A field under a lock-free protocol is not something a lockset can judge. Dropping the
         // event rather than passing it on keeps that honest: the detectors say nothing about the
         // field instead of saying the wrong thing about every access to it.
@@ -1101,13 +1102,55 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
         return property == null ? qualifiedName : qualifiedName.substring(0, dot + 1) + property;
     }
 
-    /** {@link #fieldIdentifier}, remembered per run up to {@link #MAX_MEMOIZED_IDENTIFIERS} names. */
-    private String memoizedFieldIdentifier(String qualifiedName) {
+    /**
+     * {@link #fieldIdentifier}, unless the declaring class has a field of the accessor-like name
+     * itself, remembered per run up to {@link #MAX_MEMOIZED_IDENTIFIERS} names.
+     *
+     * <p>A woven field instruction and a woven accessor send the same {@code Type.name} form, so
+     * only the class can tell them apart. A field called {@code isDeleted} keeps its name, where
+     * folding it reported a field {@code deleted} that does not exist (#1858). The class is asked
+     * through the event's receiver, once per name that looks like an accessor; without a receiver
+     * the name is folded as before and the answer is not remembered, so a later event that has one
+     * still decides it. An accessor of a field with its own name, {@code isDeleted()} returning
+     * {@code isDeleted}, lands in the same bucket as the field, which is the field it reads.
+     */
+    private String memoizedFieldIdentifier(String qualifiedName, @Nullable Object receiver) {
         String known = fieldIdentifiers.get(qualifiedName);
         if (known != null) {
             return known;
         }
-        String field = fieldIdentifier(qualifiedName);
+        String folded = fieldIdentifier(qualifiedName);
+        if (folded.equals(qualifiedName)) {
+            return remember(qualifiedName, folded);
+        }
+        if (receiver == null) {
+            return folded;
+        }
+        return remember(qualifiedName, declaresField(receiver, qualifiedName) ? qualifiedName : folded);
+    }
+
+    /**
+     * {@return whether the class {@code qualifiedName} names, found among {@code receiver}'s class
+     * and its superclasses (or {@code receiver} itself for a static field), declares a field of the
+     * name after the last dot}
+     */
+    private static boolean declaresField(Object receiver, String qualifiedName) {
+        int dot = qualifiedName.lastIndexOf('.');
+        String type = qualifiedName.substring(0, dot);
+        String name = qualifiedName.substring(dot + 1);
+        for (Class<?> k = receiver instanceof Class<?> c ? c : receiver.getClass(); k != null; k = k.getSuperclass()) {
+            if (k.getName().equals(type)) {
+                try {
+                    return k.getDeclaredField(name).getDeclaringClass() == k;
+                } catch (NoSuchFieldException | SecurityException | LinkageError absent) {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String remember(String qualifiedName, String field) {
         // A racing put stores the same value, so this needs no atomicity; the size check is only
         // approximate under contention, which a soft cap can afford.
         if (fieldIdentifiers.size() < MAX_MEMOIZED_IDENTIFIERS) {

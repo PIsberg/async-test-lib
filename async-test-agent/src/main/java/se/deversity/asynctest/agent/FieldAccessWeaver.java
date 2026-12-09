@@ -96,9 +96,6 @@ final class FieldAccessWeaver {
     /** Internal name of the hooks bracketing a static initializer (#1616). */
     private static final String CLASS_INIT_HOOKS = "se/deversity/asynctest/telemetry/ClassInitHooks";
 
-    /** Internal name of the library's monitor hooks, for the monitor-field feed (#793). */
-    private static final String MONITOR_HOOKS = "se/deversity/asynctest/AgentMonitorHooks";
-
     /** Internal name of {@link Thread}. */
     private static final String THREAD = "java/lang/Thread";
 
@@ -1018,11 +1015,7 @@ final class FieldAccessWeaver {
             if (opcode == Opcodes.MONITORENTER && monitorFieldStep == 4 && monitorFieldKey != null) {
                 // The monitor, the owner reloaded from the local the shape read it from, and the
                 // field, consumed by a void call: the MONITORENTER still finds its monitor (#793).
-                super.visitInsn(Opcodes.DUP);
-                super.visitVarInsn(Opcodes.ALOAD, monitorOwnerLocal);
-                super.visitLdcInsn(monitorFieldKey);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, MONITOR_HOOKS, "monitorFieldEntered",
-                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V", false);
+                MonitorFieldWeaver.enteringFieldMonitor(mv, monitorOwnerLocal, monitorFieldKey);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
             if (opcode == Opcodes.MONITORENTER) {
@@ -1640,27 +1633,10 @@ final class FieldAccessWeaver {
                             && "()Ljava/lang/Object;".equals(descriptor);
         }
 
-        /**
-         * {@return whether this is a {@code returnObject} ({@code returning}) or a no-argument
-         * {@code borrowObject} on a commons-pool2 {@code GenericObjectPool}}
-         *
-         * <p>The pool keeps idle objects in a {@code LinkedBlockingDeque}, so a returned object
-         * reaches the next borrower through a lock, and an object out on loan is in no one else's
-         * hands (#1983). Jedis's {@code JedisPool} reaches it through a superclass call, so
-         * {@code INVOKESPECIAL} counts as well as {@code INVOKEVIRTUAL}. Recognised by the tail of
-         * the owner's name, as shaded copies keep it, and only for the concrete class: a call typed
-         * by the {@code ObjectPool} interface may reach an implementation that orders nothing, and
-         * the library confirms the pool's class again before it orders anything.
-         */
+        /** {@return whether this is a commons-pool2 hand-off call; see {@link PoolHandOffWeaver#isPoolCall}} */
         private static boolean isPoolCall(int opcode, String owner, String name,
                                           String descriptor, boolean returning) {
-            if (opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
-                    || !owner.endsWith("commons/pool2/impl/GenericObjectPool")) {
-                return false;
-            }
-            return returning
-                    ? "returnObject".equals(name) && "(Ljava/lang/Object;)V".equals(descriptor)
-                    : "borrowObject".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
+            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning);
         }
 
         /**
@@ -1998,8 +1974,7 @@ final class FieldAccessWeaver {
             String identifier = identifier(declaring, name);
             if (opcode == Opcodes.GETFIELD && monitorFieldStep == 1 && isReference(descriptor)) {
                 monitorFieldStep = 2;
-                String simple = declaring.substring(declaring.lastIndexOf('/') + 1);
-                monitorFieldKey = simple.substring(simple.lastIndexOf('$') + 1) + '.' + name;
+                monitorFieldKey = MonitorFieldWeaver.fieldKey(declaring, name);
             } else {
                 monitorFieldStep = 0;
             }

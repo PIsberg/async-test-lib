@@ -68,6 +68,14 @@ class AgentFeedsDetectorEndToEndTest {
     }
 
     @Test
+    @DisplayName("the default mode tells the library that fields= and collections= are off (#2045)")
+    void theDefaultModeSaysWhichOptionsAreOff() {
+        assertTrue(TelemetryRegistry.agentOptionsNotSet().equals(Set.of("fields", "collections")),
+                "a clean run names what the default mode did not analyse, so the library must know: "
+                        + TelemetryRegistry.agentOptionsNotSet());
+    }
+
+    @Test
     @DisplayName("a field one thread reads and another writes is reported, via the real weaver")
     void weavedAccessorsFromTwoThreadsProduceAnAtomicityFinding() throws Exception {
         AtomicityValidator validator = new AtomicityValidator();

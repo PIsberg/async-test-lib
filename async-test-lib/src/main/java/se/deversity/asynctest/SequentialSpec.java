@@ -171,6 +171,134 @@ public interface SequentialSpec<M> {
     }
 
     /**
+     * {@return a ready-made spec for a pool that must lend clean items: the {@link #loans} rules,
+     * and every item lent is clean} No open transaction, no lock left held, no half-written buffer
+     * (#1941).
+     *
+     * <p>Whether an item is clean is decided by the test, when it is lent: record {@code borrow}
+     * returning a {@link Lent} with the item and what the test's own probe said about it, such as
+     * {@code new Lent(connection, connection.getAutoCommit())}, or {@code null} when the pool had
+     * none. The probe runs inside the recorded call, so it sees the item as the borrower got it. A
+     * borrow that returns anything else is refused with {@link IllegalArgumentException}. Record
+     * {@code giveBack} with the item, as for {@link #loans}. A dirty item given back is fine: the
+     * pool is expected to clean it before it lends it again.
+     *
+     * @param limit the most items that may be out at once, at least 1
+     * @since 1.15.2
+     */
+    static SequentialSpec<Set<Object>> cleanLoans(int limit) {
+        SequentialSpec<Set<Object>> loans = loans(limit);
+        return new SequentialSpec<>() {
+            @Override
+            public Set<Object> initial() {
+                return loans.initial();
+            }
+
+            @Override
+            public Set<Object> copy(Set<Object> state) {
+                return loans.copy(state);
+            }
+
+            @Override
+            public @Nullable Object apply(Set<Object> state, String operation, @Nullable Object argument) {
+                return loans.apply(state, operation, argument); // a borrow that threw lent nothing
+            }
+
+            @Override
+            public boolean accepts(Set<Object> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                if (!"borrow".equals(operation) || result == null) {
+                    return loans.accepts(state, operation, argument, result);
+                }
+                if (!(result instanceof Lent lent)) {
+                    throw new IllegalArgumentException("cleanLoans needs borrow to return a SequentialSpec.Lent "
+                            + "(the item and whether it was clean when lent), not " + result);
+                }
+                return lent.item() == null || lent.clean() && loans.accepts(state, operation, argument, lent.item());
+            }
+        };
+    }
+
+    /**
+     * One lend, as {@link #cleanLoans} reads a {@code borrow}: the item, and whether the test's probe
+     * found it clean when it was lent.
+     *
+     * @param item  the item lent, or {@code null} when the pool had none
+     * @param clean whether the item was clean when the borrower got it
+     * @since 1.15.2
+     */
+    record Lent(@Nullable Object item, boolean clean) {
+    }
+
+    /**
+     * {@return a ready-made spec for a claim: at most {@code limit} callers hold a key at once}
+     * Insert-if-absent, a compare-and-swap expecting one value, a deduplication id and a per-user
+     * limit all have this shape (#1940).
+     *
+     * <p>Record {@code claim} with the key as its argument around the call that tries to win it,
+     * returning what tells a win from a loss: {@code true} or any value but {@code false} and
+     * {@code null}, such as a new id, is a win; {@code false} or {@code null} is a loss. Wrap a call
+     * that refuses by throwing so that it returns {@code false} then, since a claim that threw
+     * won nothing. Record {@code release} with the key around the call that gives a win back, if
+     * the object has one. Releasing a key nobody holds is reported. What {@code release} returns is
+     * not checked. Use {@link OperationHistory.Partition#byKey()} to check each key on its own.
+     *
+     * <p>A loss is always accepted, so this checks only that no key has more than {@code limit}
+     * winners at once, not that a caller lost only when the key was taken: a {@code tryLock} that
+     * fails spuriously fits the rule, and so does a {@code putIfAbsent} that wrongly refuses.
+     *
+     * @param limit the most callers that may hold one key at once, at least 1
+     * @since 1.15.2
+     */
+    static SequentialSpec<Map<Object, Integer>> winners(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be at least 1, was " + limit);
+        }
+        return new SequentialSpec<>() {
+            @Override
+            public Map<Object, Integer> initial() {
+                return new HashMap<>();
+            }
+
+            @Override
+            public Map<Object, Integer> copy(Map<Object, Integer> state) {
+                return new HashMap<>(state);
+            }
+
+            @Override
+            public @Nullable Object apply(Map<Object, Integer> state, String operation, @Nullable Object argument) {
+                accepts(state, operation, argument, null); // a claim that threw won nothing
+                return null;
+            }
+
+            @Override
+            public boolean accepts(Map<Object, Integer> state, String operation, @Nullable Object argument,
+                                   @Nullable Object result) {
+                int held = state.getOrDefault(argument, 0);
+                return switch (operation) {
+                    case "claim" -> {
+                        if (result == null || Boolean.FALSE.equals(result)) {
+                            yield true;
+                        }
+                        state.put(argument, held + 1);
+                        yield held < limit;
+                    }
+                    case "release" -> {
+                        if (held <= 1) {
+                            state.remove(argument);
+                        } else {
+                            state.put(argument, held - 1);
+                        }
+                        yield held > 0;
+                    }
+                    default -> throw new IllegalArgumentException(
+                            "winners knows claim(key) and release(key), not " + operation);
+                };
+            }
+        };
+    }
+
+    /**
      * {@return a spec built from three functions}
      *
      * @param <M>     the model's state

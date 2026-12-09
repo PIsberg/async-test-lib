@@ -119,4 +119,48 @@ class TelemetryBridgeFieldIdentifierTest {
                         + "and setter land in separate buckets and the finding never fires. Got: "
                         + report.unsafeFieldAccesses);
     }
+
+    /** Declares a field whose own name reads like an accessor, as TinkerGraph's element does. */
+    static final class Element {
+        boolean isDeleted;
+    }
+
+    /** Declares the property its accessors name, and no field called getBalance or setBalance. */
+    static final class Account {
+        long balance;
+    }
+
+    private static void access(TelemetryBridge bridge, long thread, String name, boolean write, Object receiver) {
+        bridge.onEvent(thread, name, write, 0L, false, Integer.MIN_VALUE, System.identityHashCode(receiver),
+                false, 0, 0, 0, receiver, null, 0L);
+    }
+
+    @Test
+    @DisplayName("a field named like an accessor keeps its own name (#1858)")
+    void aFieldNamedLikeAnAccessorIsNotFolded() {
+        AtomicityValidator validator = new AtomicityValidator();
+        Element element = new Element();
+        Account account = new Account();
+        String elementType = Element.class.getName();
+        String accountType = Account.class.getName();
+        try (TelemetryBridge bridge = TelemetryBridge.activate(validator, Set.of(1L, 2L))) {
+            for (int n = 0; n < 3; n++) {
+                // A field instruction on isDeleted, read on one thread and written on another.
+                access(bridge, 1L, elementType + ".isDeleted", false, element);
+                access(bridge, 2L, elementType + ".isDeleted", true, element);
+                // Accessor advice on Account: still folded into the field it names.
+                access(bridge, 1L, accountType + ".getBalance", false, account);
+                access(bridge, 2L, accountType + ".setBalance", true, account);
+            }
+        }
+
+        AtomicityValidator.AtomicityReport report = validator.analyzeAtomicity();
+
+        assertTrue(report.unsafeFieldAccesses.stream().anyMatch(f -> f.startsWith(elementType + ".isDeleted")),
+                "the finding must name the field that exists. Got: " + report.unsafeFieldAccesses);
+        assertFalse(report.unsafeFieldAccesses.stream().anyMatch(f -> f.startsWith(elementType + ".deleted")),
+                "Element has no field called deleted. Got: " + report.unsafeFieldAccesses);
+        assertTrue(report.unsafeFieldAccesses.stream().anyMatch(f -> f.startsWith(accountType + ".balance")),
+                "accessors of a field named otherwise must still fold. Got: " + report.unsafeFieldAccesses);
+    }
 }

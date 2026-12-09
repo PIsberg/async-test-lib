@@ -4,12 +4,11 @@ import org.apache.commons.jcs3.JCS;
 import org.apache.commons.jcs3.access.CacheAccess;
 import org.apache.commons.jcs3.access.exception.ObjectExistsException;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.OperationHistory;
+import se.deversity.asynctest.SequentialSpec;
 
-import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -25,8 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * second silently overwrites the first (async-findings report 10, #1876).
  *
  * <p>No detector names it: the check-then-act runs through the cache's own API (#1615). What
- * async-test-lib contributes is the contention: every worker of a round aims at one key, and the
- * rendezvous lets the invariant be checked inside the run. The twin takes a lock around the call.
+ * async-test-lib contributes is the contention, every worker of a round aiming at one key, and the
+ * check: each call is recorded as a claim and checked against {@code SequentialSpec.winners(1)}, at
+ * most one winner per key (#1940). The twin takes a lock around the call.
  */
 class CommonsJcsLibraryDefectTest {
 
@@ -40,28 +40,29 @@ class CommonsJcsLibraryDefectTest {
         p.setProperty("jcs.default.elementattributes.IsEternal", "true");
         JCS.setConfigProperties(p);
         CacheAccess<Integer, String> cache = JCS.getInstance("corpus" + System.nanoTime());
-        Map<Integer, AtomicInteger> wins = new ConcurrentHashMap<>();
+        OperationHistory<CacheAccess<Integer, String>> history = OperationHistory.of(() -> cache);
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
         try {
             AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
                 int key = bodies.getAndIncrement() / 6; // the workers of one round share a key
-                if (locked) {
-                    lock.lock();
-                }
-                try {
-                    cache.putSafe(key, Thread.currentThread().getName());
-                    wins.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
-                } catch (ObjectExistsException lost) {
-                    // the documented outcome for every caller but one
-                } finally {
+                history.call("claim", key, () -> {
                     if (locked) {
-                        lock.unlock();
+                        lock.lock();
                     }
-                }
-                AsyncTestContext.rendezvous(); // every worker of the round has called putSafe
-                wins.forEach((k, n) -> assertTrue(n.get() <= 1, "putSafe won key " + k + " " + n + " times"));
+                    try {
+                        cache.putSafe(key, Thread.currentThread().getName());
+                        return true;
+                    } catch (ObjectExistsException lost) {
+                        return false; // the documented outcome for every caller but one
+                    } finally {
+                        if (locked) {
+                            lock.unlock();
+                        }
+                    }
+                });
             });
+            history.assertLinearizable(SequentialSpec.winners(1));
         } finally {
             JCS.shutdown();
         }
@@ -70,7 +71,7 @@ class CommonsJcsLibraryDefectTest {
     @Test
     void putSafeLetsTwoCallersWinOneKey() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
-        assertTrue(causeChain(thrown).contains("putSafe won key"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
     }
 
     @Test

@@ -218,6 +218,7 @@ class ControlledScheduleEscapeTest {
     void aWorkerInterruptedWhileWaitingForItsTurnEscapes() throws Throwable {
         AtomicBoolean first = new AtomicBoolean(true);
         AtomicInteger sawInterrupt = new AtomicInteger();
+        AtomicInteger secondRan = new AtomicInteger();
 
         AsyncTestRunner.run(controlled(2), () -> {
             if (first.getAndSet(false)) {
@@ -236,12 +237,17 @@ class ControlledScheduleEscapeTest {
                     Thread.onSpinWait();
                 }
                 AsyncTestContext.schedulePoint();
-            } else if (Thread.interrupted()) {
-                sawInterrupt.incrementAndGet();
+            } else {
+                secondRan.incrementAndGet();
+                if (Thread.interrupted()) {
+                    sawInterrupt.incrementAndGet();
+                }
             }
         });
 
-        assertEquals(1, sawInterrupt.get(), "the interrupt must reach the body it was meant for");
+        assertEquals(1, sawInterrupt.get(), "the interrupt must reach the body it was meant for; the other worker's body ran "
+                + secondRan.get() + " times (0: it never got there in 5 s; 1: its interrupt was cleared "
+                + "on the way, #1860)");
         String round = theRound();
         assertTrue(round.contains("escapes=1"), "the interrupted worker ran uncontrolled: " + round);
     }

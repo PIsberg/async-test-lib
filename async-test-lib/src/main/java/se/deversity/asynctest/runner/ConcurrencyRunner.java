@@ -1901,6 +1901,14 @@ public class ConcurrencyRunner {
         } catch (RuntimeException e) {
             log.warn("Telemetry flush failed: {}", e.toString(), e);
         }
+        // An includes= entry that has woven nothing by the end of a run is most often a typo or a
+        // stale package, and the run over the code it meant to name was silently clean (#2044).
+        // Once per entry per JVM; "so far", since a package a later test loads is woven then. On
+        // stderr beside the reports: a no-op logger hid it as a log event (#2066).
+        String unmatched = RunReporter.unmatchedIncludesLine(testName, TelemetryRegistry.claimUnmatchedIncludes());
+        if (!unmatched.isEmpty()) {
+            System.err.println(unmatched);
+        }
         try {
             telemetryBridge.close();
         } catch (RuntimeException e) {

@@ -145,6 +145,12 @@ includes=com.myapp;com.other        # two include roots
 includes=com.myapp,debug=true        # include + a flag
 ```
 
+An `includes=` entry that has woven no class by the end of a run is named once per JVM in a
+stderr line beside the reports ([diagnostics](diagnostics.md), #2044, #2066): a typo there otherwise
+produces a run that is clean because nothing was looked at. Likewise, the first run with no findings
+in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
+was therefore not analysed (#2045).
+
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a
 method compiles to `GETFIELD` / `PUTFIELD` with no method call to bind to, and that is the most
@@ -201,6 +207,18 @@ read to the detectors again, because they would drop it
 Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of strength 6, which
 does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
 without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
+
+Code that writes many fields from many threads pays most, because every field event is analysed on
+one thread ([#1973](https://github.com/PIsberg/async-test-lib/issues/1973)). Eight workers each
+scanning the classpath with ClassGraph 6.0.3 (`includes=` the test and ClassGraph's packages, 25
+rounds) took 8.6 s with the agent off and 8.0 s at default. With `fields=true` they took 178 s
+(measured 2026-12-08, Windows 11, JDK 27, 16 cores), about 20 times as long. A JFR profile of that
+run put 39,381 of 61,005 samples in worker threads waiting for room in the event buffer (16,384
+slots), while the drain thread that feeds the detectors was busy throughout, spread over many map
+lookups in `AtomicityValidator` with no single hot spot. A budget sized for the plain run then
+ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 20 times its usual
+`timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
+[#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
 
 With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
@@ -614,7 +632,11 @@ itself as it returns: a dry replay of the buffered method finds which waits a ma
 encloses, and the emitting replay puts a `loopWaitReturned()` call right after each (#1555). A method
 that awaits a `Condition` gets the dry replay too (#1732); a loop around a helper that awaits still
 gets no mark. The back-edge marks themselves are unchanged, and a library without that hook is woven without the
-call. A notify that found no waiter counts against an
+call. The same dry replay settles each loop once, at its last jump back, and every jump back to that
+head gets the same answer (#1733). Judged at the first of two, a `continue` before the rest of the
+body, a test after the wait that jumped forward to code still inside the loop looked like one that
+leaves it, so `for (;;) { wait(t); if (!done) { if (more) continue; } work(); }`, which waits again
+after `done` is set, was taken for a correct loop. A notify that found no waiter counts against an
 agent-observed wait only in the round it was made in.
 
 A compiler that rotates loops emits `goto test; body; test: if (...) goto body`, so its `while`
@@ -793,6 +815,8 @@ Three limits worth knowing before switching it on:
   was read from (#793): javac compiles it to a load of the owner into a local, a read of the field
   and the entry, and the weaver reloads the owner from that local, so a lock that one instance
   reassigns is reported with no recording call, and a non-final lock per instance stays silent.
+  This one entry is woven in every mode, the default mode included (#1976): there the field is named
+  by the class the instruction names, which for an inherited field may be the subclass.
 - **Spinlocks and hand-offs are exclusion too (with `fields=true`).** A won
   `VarHandle.compareAndSet(this, 0, 1)` on an `int` field is a spinlock: the weaver replaces the
   call with a hook that performs it and declares a lock on that receiver's flag, released by a
@@ -817,15 +841,21 @@ Three limits worth knowing before switching it on:
   is read. A release through a call the weaver does not substitute (`Unsafe`, JNI, reflection, a
   `VarHandle` call site with an `Object` or `long` result, unwoven code) therefore drops the lock before the
   next access is recorded instead of leaving it declared, which would make every later write on
-  that thread look guarded. One narrow window survives for those forms: a release landing between
+  that thread look guarded. A flag field swapped from 0 to 1 32 times with no release of it ever
+  observed is a one-shot state flag, a `subscribed` or `initialized` marker, and not a spinlock:
+  its swaps declare nothing from then on, and the holds already declared drop at the next re-check
+  (#2056). An `AtomicBoolean` or `AtomicInteger` lock is pooled under one key, so it is judged per
+  thread instead: a thread holding more than 16 of them at once has its oldest hold taken for a
+  one-shot flag and dropped from its lockset (#2063). One narrow window survives for those forms: a release landing between
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
   the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, including a shaded copy or a subclass calling it, and its
   `returnObject` publishes what the returning thread did to the next borrower, through the pool's
-  idle deque (#1983). That weaving needs `fields=true` or `collections=true`; the default mode sees
-  no pool hand-off (#2057), nor a timed or keyed borrow or an `ObjectPool` interface call (#2058). A queue that orders nothing itself, an
+  idle deque (#1983). The queue and slot takes need `fields=true` or `collections=true`; the pool's
+  two call sites are woven in every mode, the default mode included (#2057). No mode sees a timed or
+  keyed borrow or an `ObjectPool` interface call (#2058). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

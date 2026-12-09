@@ -231,6 +231,41 @@ over its limit in 20 of 20 runs within 1 round on 16 cores, and in 20 of 20 with
 (2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. No
 broken library pool was at hand, so `loans` has run only on the small pool.
 
+`SequentialSpec.cleanLoans(limit)` (#1941) adds to `loans` that every item lent is clean. The
+model cannot look at an item, and by check time the item has moved on, so the test probes it inside
+the recorded `borrow` and returns `new Lent(item, clean)`. For connection pools one probe covered
+both hunt defects: whether the balances add up as seen through the borrowed connection. Vibur DBCP
+lends the debit of an abandoned transfer still open, Agroal has committed it, and HikariCP has
+rolled it back. `ConnectionPoolLibraryDefectTest` reports the first two and passes the third;
+`LinearizabilityReadyMadeSpecTest` runs a pool that lends what the last borrower left beside one that
+wipes it, and with the clean flag ignored 2 of its cases fail.
+
+`SequentialSpec.winners(limit)` (#1940) covers a claim: at most `limit` callers hold one key at
+once. Six hunt defects (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each
+kept a per-key win count by hand. A loss is always accepted, so the rule is the safety half only,
+and a spuriously failing `tryLock` fits it. `CommonsJcsLibraryDefectTest` and
+`JGitLibraryDefectTest` now record each `putSafe` and each reftable compare-and-swap as a claim
+and check `winners(1)` after the run, in place of their hand-kept counts; both fail on the library
+and pass on their locked twins (4 lanes, 2026-12-08). `LinearizabilityReadyMadeSpecTest` runs a
+check-then-put map both ways; with the limit removed, 4 of its cases fail.
+
+## The object as its own model (#2043)
+
+`OperationHistory.sequentialRuns()` takes the model from the object: its state is the list of
+operations applied so far, and `apply` builds a fresh object from the history's supplier, replays
+that list with the declared actions, runs the new operation and returns its result. It is exact for
+an object that is correct sequentially and deterministic, and that is all it assumes. The cost is a
+replay per search step, quadratic in a key's operations; the 64-operation cap per search bounds it.
+Memoization still works, since the state is a list of (name, argument) pairs compared by value, but
+two orders that reach the same object state are not merged, so the search prunes less than a
+hand-written model would. `LinearizabilitySequentialRunsTest` covers a racing counter in a run, its
+locked twin, and Geode's double-successful `remove(key, value)` history (#2030) against a
+`ConcurrentHashMap`. On Geode 2.0.4 itself (2026-12-08, JDK 27, agent off, a LOCAL region as its own
+model, 8 workers drawing 2 of `putIfAbsent`/`remove(k, v)` per round, 50 rounds) round 1 was
+reported, with 2 creates and 3 successful removes; the run built 5,820 throwaway regions and took 61 s
+with the shrink attempt. The same test over a `ConcurrentHashMap` passed all 50 rounds in 6.6 s. The
+probe test lived in a scratch copy of `async-findings/probes/geode`, which pins the published 1.15.0.
+
 ### The smallest failing scenario (#1025)
 
 The prefix shrinks what was observed. For a round whose operations were drawn with `generate`,

@@ -1,5 +1,8 @@
 package se.deversity.asynctest;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
@@ -17,7 +20,7 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 /**
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
- * handed out a different id.
+ * handed out a different id, that every call's callback ran exactly once.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -45,7 +48,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  * @since 1.13.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
-        + " sit in a ConcurrentHashMap merge, so concurrent recorders never lose an update; the"
+        + " sit in a ConcurrentHashMap merge, and each call's callbacks in its own"
+        + " ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
 public final class RunOutcomes {
@@ -58,6 +62,7 @@ public final class RunOutcomes {
 
     private final ConcurrentMap<String, Event> events = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
 
     /** One event's count and the first threads that recorded it. */
     private static final class Event {
@@ -168,6 +173,72 @@ public final class RunOutcomes {
             }
             throw new AssertionError(message.toString());
         }
+    }
+
+    /**
+     * Announces a call whose callback must run exactly once, such as a request sent with a
+     * completion listener, so {@link #assertCalledBackOnce()} can name it if it is never answered
+     * (#1967). Announcing the same call again changes nothing.
+     *
+     * @param call the call, compared with {@code equals}: the request, or its id
+     * @since 1.15.2
+     */
+    public void expectCallback(Object call) {
+        callbacks.computeIfAbsent(Objects.requireNonNull(call, "call"), k -> new ConcurrentLinkedQueue<>());
+    }
+
+    /**
+     * Records that {@code call}'s callback ran, with what it was told, such as {@code "response"}
+     * or {@code "timeout"}. A call nobody announced with {@link #expectCallback} counts from here on.
+     *
+     * @param call    the call, compared with {@code equals}
+     * @param outcome what the callback was told, named in a failure
+     * @since 1.15.2
+     */
+    public void recordCallback(Object call, String outcome) {
+        Objects.requireNonNull(outcome, "outcome");
+        callbacks.computeIfAbsent(Objects.requireNonNull(call, "call"), k -> new ConcurrentLinkedQueue<>())
+                .add(outcome);
+    }
+
+    /**
+     * Fails if a call's callback ran more than once, such as a response and a timeout for one
+     * request (#1970), or if an announced call was never called back (#1967).
+     *
+     * @throws AssertionError listing the calls answered more than once, with what each callback was
+     *                        told in the order recorded, and the calls never answered
+     * @since 1.15.2
+     */
+    public void assertCalledBackOnce() {
+        Map<String, String> repeated = new TreeMap<>();
+        List<String> unanswered = new ArrayList<>();
+        callbacks.forEach((call, answers) -> {
+            if (answers.isEmpty()) {
+                unanswered.add(String.valueOf(call));
+            } else if (answers.size() > 1) {
+                repeated.put(String.valueOf(call), String.join(", ", answers));
+            }
+        });
+        if (repeated.isEmpty() && unanswered.isEmpty()) {
+            return;
+        }
+        Collections.sort(unanswered);
+        List<String> parts = new ArrayList<>();
+        if (!repeated.isEmpty()) {
+            parts.add(repeated.size() + " of " + callbacks.size() + " calls were called back more than once: "
+                    + listed(repeated.entrySet().stream().map(c -> c.getKey() + " (" + c.getValue() + ")").toList()));
+        }
+        if (!unanswered.isEmpty()) {
+            parts.add(unanswered.size() + " of " + callbacks.size() + " calls were never called back: "
+                    + listed(unanswered));
+        }
+        throw new AssertionError(String.join("; ", parts));
+    }
+
+    /** {@return the first {@value #DUPLICATES_LISTED} of {@code items}, comma-separated} */
+    private static String listed(List<String> items) {
+        String shown = String.join(", ", items.subList(0, Math.min(items.size(), DUPLICATES_LISTED)));
+        return items.size() > DUPLICATES_LISTED ? shown + ", ..." : shown;
     }
 
     private static String describe(String event, long count) {

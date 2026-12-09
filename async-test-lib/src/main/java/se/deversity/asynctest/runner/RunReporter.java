@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * What a run says about itself: the detector reports and their trust banner, the {@code failOn}
@@ -81,11 +82,69 @@ final class RunReporter {
             reports.putIfAbsent(finding.getKey(), "\n" + finding.getValue());
         }
         if (reports.isEmpty()) {
+            announceCleanRunModes();
             return;
         }
 
         reportAndGate(config, testMethod, reports, phase2Analysis.grades(), phase2Analysis.severities(),
                 phase2Analysis.messages(), true);
+    }
+
+    /**
+     * {@return the line naming the agent {@code includes=} entries that have woven no class so far,
+     * or the empty string when there are none} (#2044, #2066)
+     *
+     * @param testName  the test whose run ended, for the reader to place the line
+     * @param unmatched the entries, each handed out once per JVM by the registry
+     */
+    static String unmatchedIncludesLine(String testName, List<String> unmatched) {
+        if (unmatched.isEmpty()) {
+            return "";
+        }
+        StringBuilder entries = new StringBuilder();
+        for (String include : unmatched) {
+            entries.append(entries.length() == 0 ? "" : ", ").append("includes=").append(include);
+        }
+        return "[AsyncTest] After " + testName + " the agent has woven no class under " + entries
+                + ", so nothing from it was analysed; check the entry against the package of the code"
+                + " under test. Printed once per entry per JVM.";
+    }
+
+    /** Whether {@link #announceCleanRunModes} has printed in this JVM. */
+    private static final AtomicBoolean CLEAN_RUN_MODES_ANNOUNCED = new AtomicBoolean();
+
+    /**
+     * Prints, once per JVM, which analysing agent options a clean run went without (#2045).
+     *
+     * <p>On {@code System.err} beside the reports, not through the logger, so a build that binds a
+     * no-op logger still sees it, and only for a clean run: a run with findings already says what
+     * the mode missed in each finding's note.
+     */
+    private static void announceCleanRunModes() {
+        String hint = cleanRunModeHint(TelemetryRegistry.agentOptionsNotSet());
+        if (!hint.isEmpty() && CLEAN_RUN_MODES_ANNOUNCED.compareAndSet(false, true)) {
+            System.err.println(hint);
+        }
+    }
+
+    /**
+     * {@return the clean-run line naming what {@code off}, the agent options a run went without,
+     * leave unanalysed, or the empty string when none is off}
+     */
+    static String cleanRunModeHint(Set<String> off) {
+        List<String> missed = new ArrayList<>();
+        if (off.contains("fields")) {
+            missed.add("fields=true (plain field reads and writes outside getters and setters)");
+        }
+        if (off.contains("collections")) {
+            missed.add("collections=true (collection calls, lock calls and swallowed interrupts)");
+        }
+        if (missed.isEmpty()) {
+            return "";
+        }
+        return "[AsyncTest] No findings, but the agent ran without " + String.join(" and ", missed)
+                + "; those were not analysed. Add them to the -javaagent arguments to check."
+                + " Printed once per JVM.";
     }
 
     /**

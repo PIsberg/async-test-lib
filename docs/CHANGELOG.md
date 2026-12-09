@@ -7,6 +7,124 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`RunOutcomes` asserts one callback per call (#1970, #1967).** `expectCallback(call)` when a
+  request is sent, `recordCallback(call, outcome)` from its listener, and `assertCalledBackOnce()`
+  after the run names each call answered twice (SNMP4J 3.13.2 told 53 of 20,000 requests both
+  the response and a timeout; async-http-client 3.0.15 called `onThrowable` after
+  `onCompleted`) and each call never answered (Californium 3.14.0 left 3 of 4 handlers silent).
+  No detector can know which object must be called back; the test says so. `RunOutcomesTest`
+  races a receiver and a timer over one call per round: reported, and the guarded twin is not.
+- **`SequentialSpec.cleanLoans(limit)`: a pool lends only clean items (#1941).** `loans` caught
+  an item lent twice, not an item lent dirty: Vibur DBCP 26.0 lent a connection with an abandoned
+  transfer's debit still open, and Agroal 3.3 committed that debit on close. Record `borrow`
+  returning `new SequentialSpec.Lent(item, clean)`, with `clean` from the test's own probe at
+  the lend. `ConnectionPoolLibraryDefectTest` now probes whether the balances add up through each
+  borrowed connection and checks `cleanLoans(1)`: Agroal and Vibur are reported, HikariCP 7.1.0
+  (which rolls back) is not. With the clean flag ignored, 2 cases of
+  `LinearizabilityReadyMadeSpecTest` fail.
+- **`SequentialSpec.winners(limit)`: at most `limit` callers hold one key at once (#1940).** An
+  insert-if-absent, a compare-and-swap, a dedup id and a per-user limit share this rule, and six
+  hunt probes (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each kept a
+  per-key win count by hand. Record `claim` with the key, returning `true` or a new id for a
+  win and `false` or `null` for a loss, and `release` with the key. A loss is always accepted:
+  the rule checks only that no key has too many winners. `CommonsJcsLibraryDefectTest` and
+  `JGitLibraryDefectTest` now use it in place of their counts and still fail on the library and
+  pass on the locked twin; `LinearizabilityReadyMadeSpecTest` runs a check-then-put map both ways,
+  and with the limit removed 4 of its cases fail.
+- **`OperationHistory.sequentialRuns()`: the object under test as its own model (#2043).** Four
+  async-findings defects (a Coherence lost update, Geode's `remove(key, value)` returning true to
+  every racer, an Arrow allocation refused, a Jedis subscription losing commands) were wrong results
+  of a documented-atomic operation that only a hand-written count caught. `sequentialRuns()` is a
+  `SequentialSpec` that needs no model: to learn what an operation may return, it builds a fresh
+  object, replays the operations before it one at a time with the declared actions, then runs it.
+  Use it with `assertLinearizable`, `verifiedAgainst` or `assertLinearizableForAllScenarios`.
+  `LinearizabilitySequentialRunsTest` pins both directions: a counter whose increment reads, meets
+  its peer, then writes is reported in a run, a locked one is not, and Geode's history of two
+  successful removes after one create has no explanation against a `ConcurrentHashMap`. With the
+  replay of earlier operations removed, 4 of its 5 cases fail. On Geode 2.0.4 itself (a LOCAL
+  region as its own model, 8 workers drawing 2 of `putIfAbsent`/`remove(k, v)` per round, agent
+  off) round 1 was already reported: 2 creates and 3 successful removes. The same test over a
+  `ConcurrentHashMap` passed all 50 rounds. Cost there: the Geode check built 5,820 throwaway
+  regions and took 61 s with the shrink attempt; the map check 6.6 s.
+
+### Fixed
+
+- **A wait loop with two jumps back is judged as a whole (#1733).** With `collections=true`, the
+  weaver decided whether a loop around `wait` reads its predicate at the first jump back to the
+  loop's head. With a `continue` before the rest of the body, a test after the wait that jumped
+  forward into that rest looked like a way out, so a loop that waits again after its condition is
+  set was taken for a correct one and its missed signal could go unreported. The dry replay now
+  settles each loop at its last jump back and every jump to that head gets the same answer.
+  `MissedSignalBackEdgeWeavingTest` pins the shape (marked before the fix, unmarked after) and a
+  correct twin with the same two jumps back, which keeps both marks.
+- **A field whose name reads like an accessor keeps its name in findings (#1858).** With
+  `fields=true`, a field called `isDeleted`, `getCount` or `setUp` was reported under the
+  property an accessor of that name would mean (`deleted`), a field that does not exist, and two
+  fields `isDeleted` and `deleted` in one class would have been judged as one. The accessor folding
+  now asks the declaring class first, through the event's receiver: a field of the literal name
+  keeps it, and getter and setter pairs still fold into their field.
+  `TelemetryBridgeFieldIdentifierTest` sends both through the bridge; before the fix the finding
+  named `Element.deleted`.
+
+- **A one-shot state flag is no longer taken for a spinlock held forever (#2056).** With
+  `fields=true`, a won `compareAndSet(obj, 0, 1)` on an `int` flag declares a spinlock, held while
+  the flag reads 1. Armeria flips `subscribed`, `initializationTriggered` and its request-log
+  `flags` from 0 to 1 once per request and never back, so each event loop collected these
+  "locks" until its lockset held 41 to 64 of them: every plain reference load then searched all of
+  them for a guarded hand-off, every access on the thread looked guarded by them, and past 64 a
+  real lock the thread took was not recorded. A flag field swapped 32 times with no release of it
+  ever observed is now treated as a one-shot flag: its swaps declare nothing, and the holds already
+  declared drop at the next re-check. A field released even once stays a spinlock. The Armeria
+  probe (8 workers x 200 rounds, `fields=true`) went from 110 s to 70 to 72 s, against 85 s on
+  1.15.0. `SpinLocksTest` pins both directions: the one-shot case failed before the fix, and the
+  released-spinlock twin fails when release bookkeeping is broken.
+- **A clean run says what the agent's mode did not analyse (#2045).** In eight libraries (Solr,
+  Dubbo, Neo4j, Helidon, Feign, Kafka Streams, JSch, Armeria) the default agent reported nothing
+  for a defect that `fields=true` or `collections=true` named at FACT, and the silence read as
+  "nothing there". The agent now tells the library which of the two it runs without, and the first
+  run in a JVM with no findings prints one stderr line naming them and what each would analyse.
+  `AgentFeedsDetectorEndToEndTest` (default mode) fails when the agent does not report its
+  options; the Jedis probe prints the line in the default mode and nothing with both options set.
+- **An agent `includes=` entry that weaves nothing is now named (#2044).** Two async-findings
+  probes ran with an entry that did not name the library under test, a sed rename and a copied pom,
+  and both runs were clean and silent. The agent now counts the classes it weaves per entry, and at
+  the end of a run the runner prints `[AsyncTest] After <test> the agent has woven no class under
+  includes=<entry>` on stderr, once per entry per JVM, for each entry still at zero. On stderr
+  beside the reports, not as a log event: the Jedis probe binds `slf4j-nop`, which hid the first
+  version of the line (#2066). `IncludesUnmatchedTest` (an agent attached with a misspelt entry)
+  failed before the change; the Jedis probe with `includes=redis.clients.jediss` prints the line
+  with `slf4j-nop` bound, and with the correct entry prints nothing.
+- **A one-shot `AtomicBoolean` or `AtomicInteger` flag no longer crowds real locks out of a
+  thread's lockset (#2063).** The #2056 fix judges a flag field by its swaps across objects, but
+  every atomic object is keyed under one pooled key, so a `closed.compareAndSet(false, true)` never
+  set back still declared a lock its winner held for as long as the object lived. A thread winning
+  200 of them filled its lockset, and a real lock it then took was not recorded at all. A thread
+  now holds at most 16 atomic-object locks at once; past that its oldest hold is taken for a
+  one-shot flag and leaves the set without publishing anything. `SpinLocksTest` pins both
+  directions: the crowded-out lock failed before the change, and 16 atomic spinlocks held together
+  all stay held.
+- **The agent's default mode now sees a commons-pool2 hand-off (#2057).** 1.15.1 taught the agent
+  that an object a `GenericObjectPool` lends goes to one borrower at a time (#1983), but only
+  `FieldAccessWeaver` wove the `returnObject` and `borrowObject()` call sites, and it runs only
+  with `fields=true`, `collections=true` or `arrays=true`. With no option a `JedisPool` of 2
+  still reported `Jedis.dataSource: written by 8 threads with no lock and no order between the
+  stores` at PROMPT. A new `PoolHandOffWeaver` weaves those two call sites, and nothing else, in
+  the default mode. The Jedis probe (`SmallPoolTwinTest`) went from that finding on 1.15.0 to none
+  (4 of 4 runs). `DefaultModePoolHandOffTest` failed before the change; its twin, a connection
+  written after it went back, still fires.
+- **The agent's default mode now reports a lock field reassigned under its users (#1976).**
+  `SynchronizedNonFinalDetector` learns which instance a `synchronized (owner.field)` monitor was
+  read from at the woven monitor entry (#793), and only `FieldAccessWeaver` wove it, so with no
+  agent option tinylog 2.8.1's `RollingFileWriter`, which synchronizes on a `writer` field it
+  replaces at every rollover, was reported only with `fields=true`. A new `MonitorFieldWeaver`
+  weaves that entry, and nothing else, in the default mode. The tinylog probe (`RollingTest`,
+  default agent, `includes=com.example;org.tinylog`) went from nothing to `RollingFileWriter.writer:
+  one instance synchronized on at least 16 different objects` at VERDICT.
+  `DefaultModeMonitorFieldTest` failed before the change; its twin, a lock per instance never
+  replaced, stays silent.
+
 ## [1.15.1] - 2026-12-07
 
 ### Upgrading

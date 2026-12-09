@@ -252,6 +252,38 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
+### The object as its own model: `sequentialRuns()` (1.15.2)
+
+When the object is right as long as nothing runs at the same time, it can be its own model:
+`HISTORY.sequentialRuns()` is a spec that, to learn what an operation may return, builds a fresh
+object, replays the operations before it one at a time with the actions declared through
+`operation(...)`, then runs it. No state, copy or step to write.
+
+```java
+private static final OperationHistory<ConcurrentMap<String, String>> HISTORY =
+        OperationHistory.<ConcurrentMap<String, String>>of(MyRegion::new)
+                .operation("putIfAbsent", random -> "a", (map, v) -> map.putIfAbsent("k", (String) v))
+                .operation("remove", random -> "a", (map, v) -> map.remove("k", v));
+
+static {
+    HISTORY.verifiedAgainst(HISTORY.sequentialRuns());
+}
+
+@AsyncTest(threads = 8, invocations = 100)
+void conditionalRemove() {
+    HISTORY.generate(2);
+}
+```
+
+A `remove(k, v)` that returns `true` to two racers after one create, Geode's defect (#2030), has no
+sequential explanation and is reported. Limits: the actions run again on the checking thread outside
+the run, so they must not call `rendezvous()` or depend on their thread; results are compared with
+`equals`, so return values, not fresh objects; the object must behave the same on every sequential
+run (no clock, no randomness, no state shared between instances); and each step replays all the
+operations before it, so keep rounds small. An operation that throws when run alone in some order
+makes that order explain nothing. Recorded operations must be declared, or the check names the
+missing one.
+
 ### Ready-made specs (1.15.1)
 
 | You test | Rule | Spec | Record |
@@ -259,6 +291,8 @@ denial) or that the search cannot decide. A scenario one worker runs alone is ch
 | A cache | a read that starts after a write has finished sees it, or a newer one | `SequentialSpec.latestWrite(key -> initialValue)` | `write` with `Map.entry(key, value)` around the change of the source; `read` with the key |
 | A loader callers share | a waiter does not accept a fetch that began before the waiter's own request | the same | the same: `write` is the change of the source, `read` the load |
 | A pool | nothing is lent to two callers at once, and at most `limit` items are out | `SequentialSpec.loans(limit)` | `borrow`, returning the item or `null`; `giveBack` with the item |
+| A pool that must lend clean items: a connection, a lock, a buffer (1.15.2) | the `loans` rules, and every item lent is clean | `SequentialSpec.cleanLoans(limit)` | `borrow` returning `new SequentialSpec.Lent(item, clean)`, with `clean` from the test's own probe at the lend, or `null`; `giveBack` with the item |
+| A claim: insert-if-absent, a compare-and-swap, a dedup id, a per-user limit (1.15.2) | at most `limit` callers hold one key at once | `SequentialSpec.winners(limit)` | `claim` with the key, returning `true` or a new id for a win and `false` or `null` for a loss; `release` with the key, if a win can be given back |
 
 ```java
 private static final OperationHistory<Accounts> HISTORY = OperationHistory.of(Accounts::new)
@@ -276,6 +310,9 @@ void readsSeeWrites() {
 - **A cache's size:** call `AsyncTestContext.rendezvous()` when the workers are done, then assert
   `cache.size() <= limit`. Before that a cache may be over its limit for a moment.
 - **A counter:** it needs no ready-made spec; see the first example in this section.
+- **Claims:** a call that refuses by throwing, such as `putSafe`, is wrapped to return `false`;
+  a claim that threw won nothing. A loss is always accepted, so `winners` checks only that no key
+  has too many winners, not that a caller lost only when the key was taken.
 - **Pools:** items are told apart by identity. A pool that hands out a new wrapper each time
   needs the wrapped object recorded instead. A pool that takes items back by itself does not fit.
 
@@ -319,8 +356,12 @@ static void check() {
 | `assertAtMostOnce(event)` | it happened zero or one times |
 | `assertCount(event, n)` | it happened exactly `n` times |
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
+| `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
 
 A failure names the count and the first threads that recorded the event, or lists the duplicated
-values. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
+values. A callback failure lists each call answered twice with what it was told, in order
+(`req-7 (response, timeout)`), and each announced call nobody answered. Announce a call with
+`expectCallback` when it is sent, record from the listener, and a timer racing the receiver
+(#1970) or a cancelled request whose handler is never told (#1967) shows up after the run. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
 its own and no detector sees it. An instance field works as well as a static one, because the
 runner drives every round against one test instance; assert in `@AfterEach` then.

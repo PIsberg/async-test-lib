@@ -52,6 +52,21 @@ Read a clean report from any of these as "not observed" rather than "nothing the
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
 
+A run with no findings, with the agent attached without `fields=true` or `collections=true`,
+prints one line to stderr, once per JVM, naming the option that was off and what it would have
+analysed (#2045): `[AsyncTest] No findings, but the agent ran without fields=true (plain field reads
+and writes outside getters and setters) and collections=true (...); those were not analysed.` In eight
+libraries of the async-findings hunt the default mode's silence was read as "nothing there" while
+those options named a defect at FACT. It goes to stderr, beside the reports, so a no-op logger does
+not hide it.
+
+A run after which an `includes=` entry has still woven no class prints one stderr line naming it,
+once per entry per JVM (#2044): `[AsyncTest] After <test> the agent has woven no class under
+includes=<entry>, so nothing from it was analysed`. A misspelt or stale entry (`com.jcraft.cxf` for
+`org.apache.cxf`) otherwise makes a clean, silent run over the code it meant to name. "So far": an
+entry naming a package that only a later test loads is named too, and is harmless. It goes to stderr
+beside the reports rather than through SLF4J, so a build that binds `slf4j-nop` still shows it (#2066).
+
 `runner.carriers.held test=... heldBy=...` is logged at WARN for each run that uses platform threads
 because an earlier test's spinning threads keep every virtual thread from starting (#1786). See
 [troubleshooting](../TROUBLESHOOTING.md).

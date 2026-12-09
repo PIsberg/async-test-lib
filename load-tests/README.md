@@ -12,6 +12,7 @@ artefact, and it can point at any released version for a comparison.
 ./gradlew -p load-tests test -PasyncTestVersion=1.6.0    # compare against a release
 ./gradlew -p load-tests test -PloadTestFast=true         # CI subset
 ./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark   # one class while iterating
+./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark,AsyncTestBenchmark   # several, joined into one A|B pattern
 ```
 
 Results land in `results/<version>/` (`jmh.json`, `throughput.csv`, `memory.csv`, `env.txt`) and
