@@ -137,6 +137,16 @@ only a round without an escape replays exactly, and the failure line says which 
 rounds run on platform workers: on JDK 21 a virtual worker parked by the schedule inside
 `synchronized` pins its carrier, and enough of them leave the next worker nowhere to run.
 
+**Perturbation.** With `perturb = true` the runner opens a `telemetry.Perturbation` per round
+beside where a controlled schedule would open, seeded with the round's replay seed, and closes it in
+the same finally; `build()` refuses both together. Each worker draws up to 3 window indices after
+the start barrier and records how many windows it met in a finally around the body, in one per-slot
+record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
+same worker read that field of that object (tracked in an 8-entry ring per body), or
+`AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+worker has left its body, counted by leaving rather than by being inside, since a worker still
+waking from the barrier has not entered yet (#2042).
+
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
 `failOn` gate runs only on the success path — see

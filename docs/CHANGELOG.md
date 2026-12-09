@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
+  woven write to a field of an object whose same field the worker read earlier in its body, or an
+  `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the
+  round's seed over the windows bodies met in the previous round, one worker at a time, ending
+  early once the other workers have finished. Several async-findings defects reproduced only after
+  a probe widened the window by hand. A woven `count = count + 1` that one worker reaches 5 to
+  100 µs after the other lost an update in 3 to 11 of 100 rounds plain and 99 to 100 perturbed
+  (`PerturbationWeavingTest`); a `schedulePoint()` check-then-act 2 plain, 99 perturbed
+  (`PerturbationTest`). The seed does not replay an interleaving; `controlledSchedule` does, and
+  the two cannot be combined. `runner.config` logs `schedule=perturbed`.
 - **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
   what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
   with what a final read returned, names each acknowledged effect that is missing, each failed

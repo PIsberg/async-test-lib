@@ -219,6 +219,7 @@ public final class TelemetryRegistry {
                                     boolean afterVolatileRead) {
         // Before the access is recorded, and before the stop check: a woven access is a point
         // of the controlled schedule whether or not anything is draining the ring.
+        Perturbation.field(identity, qualifiedName, isWrite);
         ControlledSchedule.point();
         if (STOPPED.get()) {
             return;
@@ -276,6 +277,8 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
+        // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
+        Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {
@@ -494,6 +497,8 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
+        // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
+        Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {

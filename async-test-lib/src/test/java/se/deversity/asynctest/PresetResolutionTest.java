@@ -132,6 +132,7 @@ class PresetResolutionTest {
         @Override public Preset preset() { return preset; }
         @Override public long replaySeed() { return def("replaySeed"); }
         @Override public boolean controlledSchedule() { return def("controlledSchedule"); }
+        @Override public boolean perturb() { return def("perturb"); }
         @Override public DetectorType[] excludes() { return excludes; }
         @Override public DetectorType[] includes() { return def("includes"); }
         @Override public String[] excludeIds() { return def("excludeIds"); }

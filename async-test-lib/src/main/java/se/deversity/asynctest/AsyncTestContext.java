@@ -166,6 +166,7 @@ import se.deversity.vibetags.annotations.AIPublicAPI;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 import se.deversity.asynctest.report.Violation;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
@@ -1429,10 +1430,14 @@ public final class AsyncTestContext {
      * woven {@code Thread.start} it is a point of the round like any other (#1024); on any other
      * thread it does nothing.
      *
+     * <p>Under {@link AsyncTest#perturb() perturb} it marks a race window: the worker may pause
+     * here while the others run on (#2042).
+     *
      * @since 1.13.2
      */
     @API(status = Status.EXPERIMENTAL, since = "1.13.2")
     public static void schedulePoint() {
+        Perturbation.window();
         ControlledSchedule.point();
     }
 

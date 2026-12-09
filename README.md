@@ -499,7 +499,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     excludes     = { DetectorType.FALSE_SHARING },  // prune even from a preset/includes
     failOn       = FailOn.HIGH,              // findings at/above this severity fail the test
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
-    controlledSchedule = false               // true: the seed decides the interleaving too
+    controlledSchedule = false,              // true: the seed decides the interleaving too
+    perturb      = false                     // true: pause a worker inside read-then-write windows
 )
 ```
 
@@ -518,6 +519,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `failOn` | `FailOn.NONE` | Severity gate: findings at/above this level (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`) fail the test; `NONE` = report-only |
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
+| `perturb` | false | Pause a worker for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable
@@ -713,6 +715,15 @@ Workers run one at a time, so a controlled round explores interleavings, not mem
 reorderings. A worker that blocks without reaching a point (a lock its paused peer holds, a sleep,
 a `get`) leaves the schedule until its next point; the failure line says when that happened, since
 only a round without such an escape is guaranteed to replay exactly.
+
+`perturb = true` is the parallel alternative. Workers keep running at the same time, and a worker
+pauses inside a race window, between a read of a field and its own later write of it, or at a
+`schedulePoint()`, while the others run on. A one-window check-then-act that two workers reach a
+few microseconds apart is split in most rounds: a woven `count = count + 1` lost an update in 3 to
+11 of 100 rounds plain and 99 to 100 perturbed (`PerturbationWeavingTest`, Windows, 2 workers).
+The seed decides where each worker pauses, not what the others do meanwhile, so it does not replay
+an interleaving. Each body pauses in at most 3 windows, so the more windows a body has, the less
+likely any one of them pauses.
 
 ### Scoped listener (no JVM-wide leak)
 

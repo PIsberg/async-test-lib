@@ -238,6 +238,33 @@ public @interface AsyncTest {
     boolean controlledSchedule() default false;
 
     /**
+     * Pauses a worker inside a race window while the others run on, so a check and its act a few
+     * instructions apart, too close for the OS scheduler to split, are split in most rounds (#2042).
+     *
+     * <p>A window is a woven write to a field of an object whose same field the worker read earlier
+     * in its body (the read-modify-write of {@code count = count + 1}, with the agent's
+     * {@code fields=true}), or an {@link AsyncTestContext#schedulePoint()} the test places itself.
+     * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
+     * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
+     * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
+     * and the more windows a body has, the less likely any one of them pauses. Measured on Windows
+     * with 2 workers and 100 rounds (2026-12-09): a one-window check-then-act marked with
+     * {@code schedulePoint()} was split in 2 rounds plain and 99 perturbed ({@code PerturbationTest}),
+     * and a woven {@code count = count + 1} that one worker reaches 5 to 100 µs after the other lost
+     * an update in 3 to 11 rounds plain and 99 to 100 perturbed ({@code PerturbationWeavingTest}).
+     *
+     * <p>The round's {@link #replaySeed()} decides where each worker pauses and for how long, but
+     * not what the other workers do meanwhile, so a seed does not replay an interleaving: use
+     * {@link #controlledSchedule()} for that. The two cannot be combined. Threads the body starts
+     * do not pause, and map keys are not windows yet.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to pause workers in race windows
+     */
+    boolean perturb() default false;
+
+    /**
      * Specific detectors to exclude from whatever {@link #includes()}, {@link #preset()} or
      * {@link #detectAll()} selected. Use {@link DetectorType} to specify which detectors to skip.
      * <p>Example: {@code @AsyncTest(detectAll = true, excludes = {DetectorType.BUSY_WAITING})}

@@ -32,6 +32,7 @@ import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadStressConfig;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
@@ -383,6 +384,10 @@ public class ConcurrencyRunner {
         // The last controlled round's schedule, read by the failure report: whether the printed
         // seed replays the round's interleaving depends on whether any worker escaped it.
         ControlledSchedule.@Nullable Summary lastSchedule = null;
+        // How many race windows each worker slot met in its last body, so each perturbed round
+        // spreads its pauses over the windows a body actually has (#2042).
+        java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
+            config.perturb ? Perturbation.newWindows(actualThreads) : null;
         boolean unpointedLogged = false;
 
         RoundRunner rounds = new RoundRunner(invocationContext, testMethod, actualThreads, executor,
@@ -485,13 +490,20 @@ public class ConcurrencyRunner {
                 @Nullable ControlledSchedule schedule = config.controlledSchedule && roundFailure == null
                     ? ControlledSchedule.open(actualThreads, currentSeed)
                     : null;
+                @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
+                    ? Perturbation.open(currentSeed, perturbWindows)
+                    : null;
                 try {
                     if (roundFailure == null) {
-                        rounds.run(remainingMs, schedule);
+                        rounds.run(remainingMs, schedule, perturbation);
                     }
                 } catch (Throwable t) { // NOPMD - rethrown below; caught only to order teardown
                     roundFailure = t;
                 } finally {
+                    // A paused worker of a failed round stops pausing at its next point.
+                    if (perturbation != null) {
+                        perturbation.close();
+                    }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
@@ -844,7 +856,8 @@ public class ConcurrencyRunner {
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
                 config.virtualThreadStressMode, config.replaySeed,
-                config.controlledSchedule ? "controlled" : "os", config.enableBenchmarking,
+                config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
+                config.enableBenchmarking,
                 config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
         }
         if (!PARTIAL_SELECTION_LOGGED.get()
@@ -1185,16 +1198,18 @@ public class ConcurrencyRunner {
          *
          * @param roundTimeoutMs what is left of the run's budget for this round
          * @param schedule       the round's controlled schedule, or {@code null} for the OS's
+         * @param perturbation   the round's pauses ({@code perturb = true}), or {@code null}
          * @throws RoundTimeoutError when a worker is still running at the deadline, with the
          *                           failures of the workers that did finish attached as suppressed
          * @throws AssertionError    the workers' failures combined, when any failed
          */
-        void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule) throws InterruptedException {
+        void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule,
+                 @Nullable Perturbation perturbation) throws InterruptedException {
             java.util.function.IntFunction<ContentionBarrier> forTest = BARRIER_FOR_TEST.get();
             ContentionBarrier barrier = forTest != null ? forTest.apply(threads)
                     : createBarrier(threads, roundTimeoutMs, useVirtualThreads);
-            Round round = new Round(barrier, threads,
-                    roundTimeoutMs, schedule, context.getTarget().orElse(null), context.getArguments().toArray());
+            Round round = new Round(barrier, threads, roundTimeoutMs, schedule, perturbation,
+                    context.getTarget().orElse(null), context.getArguments().toArray());
             inBody = round.inBody;
             // Futures are retained (not ignored) so a round timeout can cancel(true) any worker
             // still stuck, instead of leaving it to linger until execute()'s outer
@@ -1274,6 +1289,9 @@ public class ConcurrencyRunner {
                 if (round.schedule != null) {
                     round.schedule.enter(workerSlot);
                 }
+                if (round.perturbation != null) {
+                    round.perturbation.enter(workerSlot);
+                }
                 if (phase1.livelock != null) {
                     phase1.livelock.workerEnteredBody(Thread.currentThread());
                 }
@@ -1281,6 +1299,9 @@ public class ConcurrencyRunner {
                 try {
                     invokeBody(round);
                 } finally {
+                    if (round.perturbation != null) {
+                        round.perturbation.leave();
+                    }
                     round.inBody.remove(Thread.currentThread());
                     if (phase1.livelock != null) {
                         phase1.livelock.workerLeftBody(Thread.currentThread());
@@ -1383,6 +1404,7 @@ public class ConcurrencyRunner {
         final ContentionBarrier barrier;
         final long timeoutMs;
         final @Nullable ControlledSchedule schedule;
+        final @Nullable Perturbation perturbation;
         final @Nullable Object target;
         final Object[] args;
         final List<Throwable> failures = new CopyOnWriteArrayList<>();
@@ -1399,11 +1421,12 @@ public class ConcurrencyRunner {
         final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
 
         Round(ContentionBarrier barrier, int threads, long timeoutMs, @Nullable ControlledSchedule schedule,
-              @Nullable Object target, Object[] args) {
+              @Nullable Perturbation perturbation, @Nullable Object target, Object[] args) {
             this.barrier = barrier;
             this.latch = new CountDownLatch(threads);
             this.timeoutMs = timeoutMs;
             this.schedule = schedule;
+            this.perturbation = perturbation;
             this.target = target;
             this.args = args;
         }
