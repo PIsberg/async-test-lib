@@ -2,14 +2,12 @@ package se.deversity.asynctest.runner;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.report.Baseline;
 import se.deversity.asynctest.report.Violation;
 
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -54,36 +52,19 @@ class DeferredTeardownPromptGradesTest {
 
     @Test
     @DisplayName("a message that goes on to name its site is matched by its first line")
-    void aMultiLineMessageIsCoveredToo() throws Exception {
-        DaemonThreadHygieneDetector detector = new DaemonThreadHygieneDetector();
-        detector.holdAliveUntilTeardown();
-        CountDownLatch release = new CountDownLatch(1);
-        Thread worker = new Thread(() -> {
-            try {
-                release.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }, "class-worker");
-        worker.setDaemon(false);
-        try {
-            detector.recordThread(worker, "class-worker");
-            worker.start();
-            detector.analyze();
-            DaemonThreadHygieneDetector.Report report = detector.analyzeAfterTeardown();
-            String text = "\n" + report;
-            List<String> messages = report.structuredViolations.stream().map(Violation::message).toList();
-            assertTrue(messages.size() == 1 && messages.get(0).lines().count() > 1,
-                    "the case under test is a message with its site on a second line: " + messages);
-            Baseline baseline = Baseline.fromSystemProperties();
-            List<String> afterAll = baseline.fingerprintsOf(text, List.of());
-            List<String> prompt = baseline.fingerprintsOf(text,
-                    ConcurrencyRunner.promptGrades(text, null, messages, IssueSeverity.MEDIUM));
-            assertTrue(afterAll.containsAll(prompt), "prompt " + prompt + " not among " + afterAll);
-        } finally {
-            release.countDown();
-            worker.join(5_000);
-        }
+    void aMultiLineMessageIsCoveredToo() {
+        // DaemonThreadHygieneDetector's shape when it captured a creation site; whether it captures one
+        // depends on the stack the test runs on (Gradle's worker gives none), so the shape is built here.
+        String first = "'class-worker' (thread name='class-worker', id=27) is non-daemon and still alive after"
+                + " the test's teardown";
+        String site = "    First recorded at: com.example.Fixture.start(Fixture.java:12)";
+        String message = first + "\n" + site;
+        String text = "\nDaemonThreadHygieneReport:\n  - " + message + "\n";
+        Baseline baseline = Baseline.fromSystemProperties();
+        List<String> afterAll = baseline.fingerprintsOf(text, List.of());
+        List<String> prompt = baseline.fingerprintsOf(text,
+                ConcurrencyRunner.promptGrades(text, null, List.of(message), IssueSeverity.MEDIUM));
+        assertTrue(prompt.size() == 1 && afterAll.containsAll(prompt), "prompt " + prompt + " not among " + afterAll);
     }
 
     @Test
