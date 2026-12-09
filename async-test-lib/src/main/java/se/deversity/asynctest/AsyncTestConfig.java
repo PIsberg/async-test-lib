@@ -70,6 +70,13 @@ public final class AsyncTestConfig {
     public final boolean perturb;
 
     /**
+     * Resolved value of {@link AsyncTest#injectInterrupts()}: whether each round interrupts a
+     * waiting worker and checks that its body passes the interrupt on (#2041).
+     * @since 1.15.2
+     */
+    public final boolean injectInterrupts;
+
+    /**
      * Severity threshold at or above which detector findings fail the test.
      * {@link FailOn#NONE} (default) keeps the legacy report-only behavior.
      * @since 1.7.0
@@ -469,6 +476,7 @@ public final class AsyncTestConfig {
         replaySeed                     = b.replaySeed;
         controlledSchedule             = b.controlledSchedule;
         perturb                        = b.perturb;
+        injectInterrupts               = b.injectInterrupts;
         failOn                         = b.failOn;
         minTrust                       = b.minTrust;
         detectDeadlocks                = enabled.contains(DetectorType.DEADLOCKS);
@@ -765,6 +773,7 @@ public final class AsyncTestConfig {
             .replaySeed(ann.replaySeed())
             .controlledSchedule(ann.controlledSchedule())
             .perturb(ann.perturb())
+            .injectInterrupts(ann.injectInterrupts())
             .failOn(ann.failOn())
             .minTrust(ann.minTrust())
             .enableBenchmarking(ann.enableBenchmarking() || globalBenchmarkingEnabled)
@@ -798,6 +807,7 @@ public final class AsyncTestConfig {
         private long    replaySeed                 = 0L;
         private boolean controlledSchedule         = false;
         private boolean perturb                    = false;
+        private boolean injectInterrupts           = false;
         private FailOn  failOn                     = FailOn.NONE;
         private TrustTier minTrust                 = TrustTier.ADVISORY;
         private boolean enableBenchmarking = false;
@@ -892,6 +902,14 @@ public final class AsyncTestConfig {
          * @since 1.15.2
          */
         public Builder perturb(boolean v)                    { perturb = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#injectInterrupts}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.15.2
+         */
+        public Builder injectInterrupts(boolean v)           { injectInterrupts = v; return this; }
         /**
          * Sets {@link AsyncTestConfig#failOn}.
          * @param v the value to use
@@ -1929,6 +1947,13 @@ public final class AsyncTestConfig {
             }
             if (threads < 1) {
                 throw new IllegalArgumentException("threads must be >= 1, was " + threads);
+            }
+            if (injectInterrupts && (controlledSchedule || perturb)) {
+                // Both park workers in the runner's own code; an injected interrupt would land there.
+                throw new IllegalArgumentException("injectInterrupts cannot be combined with "
+                        + (controlledSchedule ? "controlledSchedule" : "perturb")
+                        + ": it parks workers itself, and the injected interrupt would land in that park"
+                        + " instead of in the body");
             }
             if (perturb && controlledSchedule) {
                 // A controlled schedule runs one worker at a time, so a pause widens no window there.

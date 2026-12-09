@@ -1,0 +1,223 @@
+package se.deversity.asynctest.runner;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.InterruptedIOException;
+import java.nio.channels.ClosedByInterruptException;
+import java.util.SplittableRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.locks.LockSupport;
+
+/**
+ * {@code @AsyncTest(injectInterrupts = true)} (#2041): in each round, interrupts one worker while it
+ * waits inside its body, and judges what the body did with the interrupt.
+ *
+ * <p>The round's replay seed picks the worker and a delay within the time that worker's slot took
+ * in the previous round. From then on a short-lived injector thread interrupts the worker the first
+ * time it finds it {@code WAITING} or {@code TIMED_WAITING} in the body's own code: the first
+ * frame outside the JDK must not be the runner's or {@code AsyncTestContext}'s, so a rendezvous or
+ * the wait for an async body's stage is never interrupted. A worker that never waits after the
+ * delay is not interrupted that round.
+ *
+ * <p>When the body ends, an interrupted worker passes when its body threw an exception (a library
+ * may wrap the interrupt in its own), or an error carrying an {@link InterruptedException},
+ * {@link InterruptedIOException} or {@link ClosedByInterruptException} in its cause chain, or
+ * returned with the interrupt flag still set: each way its caller learns of the interrupt. A body that returned normally with
+ * the flag cleared lost it, and fails the round naming where the worker waited. The flag is cleared
+ * before the worker runs another round. A run in which no worker was interrupted fails, since it
+ * checked nothing.
+ */
+final class InterruptInjection {
+
+    private static final int ARMED = 0;
+    private static final int FIRING = 1;
+    private static final int DELIVERED = 2;
+    private static final int DONE = 3;
+
+    /** How often the injector looks at the worker. */
+    private static final long POLL_NANOS = 50_000L;
+
+    /** Per worker slot, how long its last body took, so the next draw spans the body. */
+    private final AtomicLongArray bodyNanos;
+    private final AtomicInteger delivered = new AtomicInteger();
+
+    InterruptInjection(int workers) {
+        this.bodyNanos = new AtomicLongArray(workers);
+    }
+
+    /** {@return how many interrupts the run delivered} */
+    int delivered() {
+        return delivered.get();
+    }
+
+    /** {@return the error for a run that delivered none} */
+    AssertionError noneDelivered(int rounds) {
+        return new AssertionError("injectInterrupts = true delivered no interrupt in " + rounds + " rounds: no worker"
+                + " waited inside its body (a sleep, wait, park, blocking queue or lock) after the drawn delay, so"
+                + " nothing checked that the body passes an interrupt on (#2041)");
+    }
+
+    /** {@return the injection for one round} Close it in a {@code finally}. */
+    RoundInjection open(long seed, int round) {
+        SplittableRandom random = new SplittableRandom(seed);
+        int target = random.nextInt(bodyNanos.length());
+        long last = bodyNanos.get(target);
+        return new RoundInjection(target, last > 0 ? random.nextLong(last) : 0L, round);
+    }
+
+    /** One round's injection: one target worker, one interrupt at most. */
+    final class RoundInjection {
+        private final int target;
+        private final long delayNanos;
+        private final int round;
+        private final AtomicInteger state = new AtomicInteger(ARMED);
+        private volatile @Nullable Thread injector;
+        private volatile String site = "an unknown call";
+
+        RoundInjection(int target, long delayNanos, int round) {
+            this.target = target;
+            this.delayNanos = delayNanos;
+            this.round = round;
+        }
+
+        /**
+         * Called by a worker right before its body.
+         *
+         * @param slot       the worker's slot
+         * @param startNanos when its body starts
+         */
+        void enter(int slot, long startNanos) {
+            if (slot != target) {
+                return;
+            }
+            Thread worker = Thread.currentThread();
+            long due = startNanos + delayNanos;
+            Thread t = new Thread(() -> inject(worker, due), "asynctest-interrupt-injector");
+            t.setDaemon(true);
+            injector = t;
+            t.start();
+        }
+
+        private void inject(Thread worker, long due) {
+            while (state.get() == ARMED) {
+                if (System.nanoTime() - due >= 0) {
+                    Thread.State s = worker.getState();
+                    if (s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING) {
+                        String where = bodyWait(worker.getStackTrace());
+                        if (where != null && state.compareAndSet(ARMED, FIRING)) {
+                            site = where;
+                            worker.interrupt();
+                            delivered.incrementAndGet();
+                            state.set(DELIVERED);
+                            return;
+                        }
+                    }
+                }
+                LockSupport.parkNanos(POLL_NANOS);
+            }
+        }
+
+        /**
+         * Called by a worker right after its body, on every path.
+         *
+         * @param slot       the worker's slot
+         * @param startNanos when its body started
+         * @param thrown     what the body threw, or {@code null}
+         * @return what the round should record for this body: {@code thrown}, nothing when it was
+         *         the interrupt passed on, or the lost-interrupt error
+         */
+        @Nullable Throwable leave(int slot, long startNanos, @Nullable Throwable thrown) {
+            // A body that threw an exception, or an error carrying the interruption, passed it on.
+            bodyNanos.set(slot, System.nanoTime() - startNanos);
+            if (slot != target) {
+                return thrown;
+            }
+            boolean interrupted = !state.compareAndSet(ARMED, DONE);
+            if (interrupted) {
+                while (state.get() != DELIVERED) {
+                    Thread.onSpinWait();
+                }
+                state.set(DONE);
+            }
+            joinInjector();
+            if (!interrupted) {
+                return thrown;
+            }
+            boolean flagKept = Thread.interrupted(); // cleared here, so no later round inherits it
+            if (thrown != null) {
+                return passedOn(thrown) ? null : thrown;
+            }
+            if (flagKept) {
+                return null;
+            }
+            return new AssertionError("An interrupt delivered to worker " + target + " while it waited in " + site
+                    + " was lost in round " + round + ": the body returned normally with the interrupt flag cleared."
+                    + " An interrupted caller must learn of it: rethrow InterruptedException, or restore the flag"
+                    + " with Thread.currentThread().interrupt() (injectInterrupts = true, #2041)");
+        }
+
+        /** Ends the round's injection, for a round that failed before its target left. */
+        void close() {
+            state.compareAndSet(ARMED, DONE);
+            joinInjector();
+        }
+
+        private void joinInjector() {
+            Thread t = injector;
+            if (t != null) {
+                try {
+                    t.join(1_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    /**
+     * {@return where a worker waits, as "the JDK call from the body frame"} or {@code null} when
+     * the first frame outside the JDK is the runner's own: a rendezvous, a schedule, an async
+     * body's stage.
+     */
+    static @Nullable String bodyWait(StackTraceElement[] stack) {
+        for (int i = 0; i < stack.length; i++) {
+            String cls = stack[i].getClassName();
+            if (cls.startsWith("java.") || cls.startsWith("jdk.") || cls.startsWith("sun.")) {
+                continue;
+            }
+            if (cls.startsWith("se.deversity.asynctest.runner.") || cls.startsWith("se.deversity.asynctest.telemetry.")
+                    || "se.deversity.asynctest.AsyncTestContext".equals(cls)) {
+                return null;
+            }
+            String call = i > 0 ? simple(stack[i - 1].getClassName()) + "." + stack[i - 1].getMethodName() : "a call";
+            return call + " called from " + simple(cls) + "." + stack[i].getMethodName()
+                    + "(" + stack[i].getFileName() + ":" + stack[i].getLineNumber() + ")";
+        }
+        return null;
+    }
+
+    private static String simple(String className) {
+        return className.substring(className.lastIndexOf('.') + 1);
+    }
+
+    /**
+     * {@return whether {@code thrown} tells the caller of the interrupt} Any exception does: a
+     * library may wrap the interrupt in its own (a failed RPC, a {@code SolrException}), and the
+     * caller learns that the call did not complete. An {@link Error}, such as the test's own
+     * assertion, does only when it carries an interruption in its cause chain.
+     */
+    static boolean passedOn(Throwable thrown) {
+        if (thrown instanceof Exception) {
+            return true;
+        }
+        int depth = 0;
+        for (Throwable t = thrown; t != null && depth < 32; t = t.getCause(), depth++) {
+            if (t instanceof InterruptedException || t instanceof InterruptedIOException
+                    || t instanceof ClosedByInterruptException) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

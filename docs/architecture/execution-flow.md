@@ -147,6 +147,17 @@ same worker read that field of that object (tracked in an 8-entry ring per body)
 worker has left its body, counted by leaving rather than by being inside, since a worker still
 waking from the barrier has not entered yet (#2042).
 
+**Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
+for the run and opens one per round beside the perturbation, closing it in the same finally. The
+round's seed picks the target slot and a delay within that slot's last body duration. When the
+target enters its body it starts a daemon injector thread that polls every 50 µs and interrupts the
+worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK frame outside the
+runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE state machine
+makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
+cleanup, or waits for DELIVERED. It then judges the body, clears the flag, and joins the injector.
+A body that threw after the interrupt breaks the rendezvous for its peers. After the last round a
+run that delivered no interrupt fails (#2041).
+
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
 `failOn` gate runs only on the success path — see

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
+  Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
+  code after a seeded delay, and fails the round when the body returns normally with the
+  interrupt flag cleared, naming the call it waited in. Any exception, an error carrying
+  `InterruptedException`, or a flag still set passes; a run that interrupted nobody fails. At
+  least nine async-findings defects were interrupt races that needed a hand-written interrupter.
+  On two of those probes, with the interrupter removed: Solr's commit lost the interrupt in
+  `FutureTask.get` from `DirectUpdateHandler2.commit` (#1996) and Dubbo 3.3's
+  `ActiveLimitFilter` in `Object.wait` (#2012), each in round 0; the patched
+  `ActiveLimitFilter` passed 10 rounds. `InterruptInjectionTest` covers swallowing (fails),
+  restoring, rethrowing and wrapping (pass), a rendezvous (never interrupted), and a body that
+  never waits (fails).
 - **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
   woven write to a field of an object whose same field the worker read earlier in its body, or an
   `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the

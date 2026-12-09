@@ -48,7 +48,8 @@ class DetectorWiringIsCompleteTest {
             "failOnBenchmarkRegression", "a gate on the benchmark, not a detector",
             "licenseMockMode", "bypasses the licence check for local runs",
             "controlledSchedule", "lets the replay seed decide the interleaving; runs every selected detector",
-            "perturb", "pauses workers inside race windows; runs every selected detector");
+            "perturb", "pauses workers inside race windows; runs every selected detector",
+            "injectInterrupts", "interrupts a waiting worker and checks the body passes the interrupt on");
 
     @Test
     @DisplayName("no per-detector boolean switch remains on @AsyncTest")

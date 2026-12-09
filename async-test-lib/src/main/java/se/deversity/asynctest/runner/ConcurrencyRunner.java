@@ -388,6 +388,8 @@ public class ConcurrencyRunner {
         // spreads its pauses over the windows a body actually has (#2042).
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
             config.perturb ? Perturbation.newWindows(actualThreads) : null;
+        // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
+        @Nullable InterruptInjection injection = config.injectInterrupts ? new InterruptInjection(actualThreads) : null;
         boolean unpointedLogged = false;
 
         RoundRunner rounds = new RoundRunner(invocationContext, testMethod, actualThreads, executor,
@@ -493,9 +495,12 @@ public class ConcurrencyRunner {
                 @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
                     ? Perturbation.open(currentSeed, perturbWindows)
                     : null;
+                InterruptInjection.@Nullable RoundInjection interrupts = injection != null && roundFailure == null
+                    ? injection.open(currentSeed, i)
+                    : null;
                 try {
                     if (roundFailure == null) {
-                        rounds.run(remainingMs, schedule, perturbation);
+                        rounds.run(remainingMs, schedule, perturbation, interrupts);
                     }
                 } catch (Throwable t) { // NOPMD - rethrown below; caught only to order teardown
                     roundFailure = t;
@@ -503,6 +508,9 @@ public class ConcurrencyRunner {
                     // A paused worker of a failed round stops pausing at its next point.
                     if (perturbation != null) {
                         perturbation.close();
+                    }
+                    if (interrupts != null) {
+                        interrupts.close();
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
@@ -543,6 +551,10 @@ public class ConcurrencyRunner {
             List<Throwable> late = new ArrayList<>(phase2Context.takeBodyThreadAssertions());
             if (!late.isEmpty()) {
                 throw buildMultiFailureError(late);
+            }
+            // A run that interrupted nobody checked nothing, and must not pass as if it had.
+            if (injection != null && injection.delivered() == 0) {
+                throw injection.noneDelivered(config.invocations);
             }
         } catch (AssertionError e) {
             if (timeoutAlreadyReported) {
@@ -1199,16 +1211,17 @@ public class ConcurrencyRunner {
          * @param roundTimeoutMs what is left of the run's budget for this round
          * @param schedule       the round's controlled schedule, or {@code null} for the OS's
          * @param perturbation   the round's pauses ({@code perturb = true}), or {@code null}
+         * @param interrupts     the round's interrupt ({@code injectInterrupts = true}), or {@code null}
          * @throws RoundTimeoutError when a worker is still running at the deadline, with the
          *                           failures of the workers that did finish attached as suppressed
          * @throws AssertionError    the workers' failures combined, when any failed
          */
-        void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule,
-                 @Nullable Perturbation perturbation) throws InterruptedException {
+        void run(long roundTimeoutMs, @Nullable ControlledSchedule schedule, @Nullable Perturbation perturbation,
+                 InterruptInjection.@Nullable RoundInjection interrupts) throws InterruptedException {
             java.util.function.IntFunction<ContentionBarrier> forTest = BARRIER_FOR_TEST.get();
             ContentionBarrier barrier = forTest != null ? forTest.apply(threads)
                     : createBarrier(threads, roundTimeoutMs, useVirtualThreads);
-            Round round = new Round(barrier, threads, roundTimeoutMs, schedule, perturbation,
+            Round round = new Round(barrier, threads, roundTimeoutMs, schedule, perturbation, interrupts,
                     context.getTarget().orElse(null), context.getArguments().toArray());
             inBody = round.inBody;
             // Futures are retained (not ignored) so a round timeout can cancel(true) any worker
@@ -1296,8 +1309,22 @@ public class ConcurrencyRunner {
                     phase1.livelock.workerEnteredBody(Thread.currentThread());
                 }
                 round.inBody.add(Thread.currentThread());
+                long bodyStart = System.nanoTime();
+                if (round.interrupts != null) {
+                    round.interrupts.enter(workerSlot, bodyStart);
+                }
+                @Nullable Throwable thrown = null;
                 try {
                     invokeBody(round);
+                } catch (Throwable bodyFailure) { // NOPMD - judged below, then rethrown to the catch that records it
+                    thrown = bodyFailure;
+                }
+                boolean bodyThrew = thrown != null;
+                try {
+                    // First, so the injector stops before the body's cleanup can wait on anything.
+                    if (round.interrupts != null) {
+                        thrown = round.interrupts.leave(workerSlot, bodyStart, thrown == null ? null : unwrap(thrown));
+                    }
                 } finally {
                     if (round.perturbation != null) {
                         round.perturbation.leave();
@@ -1309,6 +1336,14 @@ public class ConcurrencyRunner {
                     if (round.schedule != null) {
                         round.schedule.leave();
                     }
+                }
+                if (thrown != null) {
+                    throw thrown;
+                }
+                if (round.interrupts != null && bodyThrew) {
+                    // An interrupt the body passed on by throwing ended it before any later
+                    // rendezvous: release the peers rather than let them wait out the round.
+                    phase2Context.breakRendezvous();
                 }
             } catch (Throwable ex) {
                 round.failures.add(unwrap(ex));
@@ -1405,6 +1440,7 @@ public class ConcurrencyRunner {
         final long timeoutMs;
         final @Nullable ControlledSchedule schedule;
         final @Nullable Perturbation perturbation;
+        final InterruptInjection.@Nullable RoundInjection interrupts;
         final @Nullable Object target;
         final Object[] args;
         final List<Throwable> failures = new CopyOnWriteArrayList<>();
@@ -1421,12 +1457,14 @@ public class ConcurrencyRunner {
         final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
 
         Round(ContentionBarrier barrier, int threads, long timeoutMs, @Nullable ControlledSchedule schedule,
-              @Nullable Perturbation perturbation, @Nullable Object target, Object[] args) {
+              @Nullable Perturbation perturbation, InterruptInjection.@Nullable RoundInjection interrupts,
+              @Nullable Object target, Object[] args) {
             this.barrier = barrier;
             this.latch = new CountDownLatch(threads);
             this.timeoutMs = timeoutMs;
             this.schedule = schedule;
             this.perturbation = perturbation;
+            this.interrupts = interrupts;
             this.target = target;
             this.args = args;
         }

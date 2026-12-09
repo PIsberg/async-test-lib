@@ -500,7 +500,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     failOn       = FailOn.HIGH,              // findings at/above this severity fail the test
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
     controlledSchedule = false,              // true: the seed decides the interleaving too
-    perturb      = false                     // true: pause a worker inside read-then-write windows
+    perturb      = false,                    // true: pause a worker inside read-then-write windows
+    injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
 )
 ```
 
@@ -520,6 +521,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
 | `perturb` | false | Pause a worker for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
+| `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable

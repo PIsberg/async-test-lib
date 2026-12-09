@@ -265,6 +265,32 @@ public @interface AsyncTest {
     boolean perturb() default false;
 
     /**
+     * Interrupts one worker per round while it waits inside its body, and fails the round when the
+     * body then returns normally with the interrupt flag cleared: the interrupt was lost (#2041).
+     *
+     * <p>The round's {@link #replaySeed()} picks the worker and a delay within the time its body
+     * took the round before; the worker is interrupted the first time it is then found waiting
+     * (a sleep, {@code wait}, park, blocking queue, lock or {@code Future.get}) in the body's own
+     * code, never in a {@link AsyncTestContext#rendezvous()}. The body passes the interrupt on by
+     * throwing any exception (a library may wrap it in its own), or an error that carries an
+     * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
+     * flag before the next round. A body that throws after the interrupt ends before any later
+     * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
+     * because it checked nothing.
+     *
+     * <p>On the async-findings probes, with no hand-built interrupter: Solr's commit lost the
+     * interrupt in {@code FutureTask.get} from {@code DirectUpdateHandler2.commit} (#1996), and
+     * Dubbo 3.3's {@code ActiveLimitFilter} in {@code Object.wait} (#2012), each in round 0; the
+     * patched {@code ActiveLimitFilter} passed 10 rounds. Cannot be combined with
+     * {@link #controlledSchedule()} or {@link #perturb()}, which park workers themselves.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to interrupt a waiting worker each round and check the body passes it on
+     */
+    boolean injectInterrupts() default false;
+
+    /**
      * Specific detectors to exclude from whatever {@link #includes()}, {@link #preset()} or
      * {@link #detectAll()} selected. Use {@link DetectorType} to specify which detectors to skip.
      * <p>Example: {@code @AsyncTest(detectAll = true, excludes = {DetectorType.BUSY_WAITING})}

@@ -1,0 +1,134 @@
+package se.deversity.asynctest;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@code injectInterrupts = true} interrupts one worker per round while it waits inside its body,
+ * and fails the round when the body then returns normally with the interrupt flag cleared: the
+ * interrupt was lost (#2041). Throwing {@link InterruptedException}, or returning with the flag
+ * still set, is how a caller learns of it, and passes.
+ */
+class InterruptInjectionTest {
+
+    private static final int ROUNDS = 4;
+
+    private static AsyncTestConfig config() {
+        return AsyncTestConfig.builder().threads(2).invocations(ROUNDS).useVirtualThreads(false)
+                .injectInterrupts(true).timeoutMs(60_000).licenseMockMode(true).build();
+    }
+
+    @Test
+    void aBodyThatSwallowsTheInterruptFails() {
+        AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException swallowed) {
+                // neither rethrown nor restored
+            }
+        }));
+        assertTrue(e.getMessage().contains("interrupt") && e.getMessage().contains("lost"), e.getMessage());
+        assertTrue(e.getMessage().contains("Thread.sleep"), "names where the worker waited: " + e.getMessage());
+    }
+
+    @Test
+    void aBodyThatRestoresTheFlagPassesAndTheFlagDoesNotLeakIntoTheNextRound() throws Throwable {
+        AtomicInteger interrupted = new AtomicInteger();
+        AsyncTestRunner.run(config(), () -> {
+            assertFalse(Thread.currentThread().isInterrupted(), "an injected interrupt leaked into a later body");
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                interrupted.incrementAndGet();
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertEquals(ROUNDS, interrupted.get(), "one interrupt per round");
+    }
+
+    @Test
+    void aBodyThatLetsInterruptedExceptionOutPasses() throws Throwable {
+        AsyncTestRunner.run(config(), () -> Thread.sleep(300));
+    }
+
+    @Test
+    void aBodyThatWrapsTheInterruptInItsOwnExceptionPasses() throws Throwable {
+        AsyncTestRunner.run(config(), () -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException("the call was interrupted"); // no cause: the caller still learns
+            }
+        });
+    }
+
+    @Test
+    void aBodyThatSwallowsTheInterruptAndThenFailsAnAssertionStillFails() {
+        AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException swallowed) {
+                throw new AssertionError("the test's own check");
+            }
+        }));
+        assertTrue(e.getMessage().contains("the test's own check"), e.getMessage());
+    }
+
+    @Test
+    void aRunWhoseBodiesNeverWaitDeliversNoInterruptAndSaysSo() {
+        AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
+            long x = 0;
+            for (int i = 0; i < 1_000; i++) {
+                x += i;
+            }
+            assertTrue(x > 0);
+        }));
+        assertTrue(e.getMessage().contains("no interrupt"), e.getMessage());
+    }
+
+    @Test
+    void aWaitInARendezvousIsNotInterrupted() throws Throwable {
+        AtomicInteger bodies = new AtomicInteger();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(ROUNDS).useVirtualThreads(false)
+                .injectInterrupts(true).timeoutMs(10_000).licenseMockMode(true).build(), () -> {
+            if (bodies.getAndIncrement() % 2 == 0) {
+                long until = System.nanoTime() + 200_000_000L; // no wait: the peer waits at the rendezvous
+                while (System.nanoTime() < until) {
+                    Thread.onSpinWait();
+                }
+            }
+            AsyncTestContext.rendezvous(); // an interrupt here would leave the spinner waiting for nobody
+            Thread.sleep(300); // the wait the interrupt lands in; let it out
+        });
+    }
+
+    @Test
+    void injectionCannotBeCombinedWithAControlledScheduleOrPerturbation() {
+        for (AsyncTestConfig.Builder b : new AsyncTestConfig.Builder[] {
+                AsyncTestConfig.builder().injectInterrupts(true).controlledSchedule(true),
+                AsyncTestConfig.builder().injectInterrupts(true).perturb(true)}) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, b::build);
+            assertTrue(e.getMessage().contains("injectInterrupts"), e.getMessage());
+        }
+    }
+
+    @Test
+    void theAnnotationReachesTheConfig() throws NoSuchMethodException {
+        AsyncTest ann = Annotated.class.getDeclaredMethod("injected").getAnnotation(AsyncTest.class);
+        assertTrue(AsyncTestConfig.from(ann).injectInterrupts);
+        assertFalse(AsyncTestConfig.builder().build().injectInterrupts, "off by default");
+    }
+
+    static final class Annotated {
+        @AsyncTest(injectInterrupts = true)
+        void injected() {
+            // only the annotation is read
+        }
+    }
+}
