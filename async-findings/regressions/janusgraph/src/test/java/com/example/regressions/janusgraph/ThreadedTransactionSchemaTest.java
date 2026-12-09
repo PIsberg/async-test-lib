@@ -1,5 +1,7 @@
 package com.example.regressions.janusgraph;
 
+// caught-by #1927: INVARIANT
+
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.janusgraph.core.JanusGraph;

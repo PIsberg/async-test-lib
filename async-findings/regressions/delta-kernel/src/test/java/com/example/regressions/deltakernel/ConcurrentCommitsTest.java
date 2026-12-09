@@ -1,5 +1,7 @@
 package com.example.regressions.deltakernel;
 
+// caught-by #1909: INVARIANT
+
 import io.delta.kernel.engine.Engine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;

@@ -1,5 +1,7 @@
 package com.example.regressions.angusmail;
 
+// caught-by #2027: INVARIANT
+
 import jakarta.mail.Session;
 import org.eclipse.angus.mail.imap.IdleManager;
 import org.junit.jupiter.api.Test;

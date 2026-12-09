@@ -1,5 +1,9 @@
 package com.example.corpus;
 
+// caught-by #1895: SPEC SequentialSpec.cleanLoans
+// caught-by #1896: INVARIANT each borrower after the closes gets a working, unshared session
+// caught-by #1898: SPEC SequentialSpec.cleanLoans
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.agroal.api.AgroalDataSource;
 import io.agroal.api.configuration.supplier.AgroalDataSourceConfigurationSupplier;

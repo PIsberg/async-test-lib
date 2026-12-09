@@ -1,5 +1,7 @@
 package com.example.regressions.jberet;
 
+// caught-by #1904: SPEC RunOutcomes.assertRunAtMostOnce
+
 import jakarta.batch.operations.JobExecutionNotMostRecentException;
 import jakarta.batch.operations.JobOperator;
 import jakarta.batch.runtime.BatchRuntime;

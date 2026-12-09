@@ -1,5 +1,7 @@
 package com.example.regressions.ignite;
 
+// caught-by #2014: INVARIANT
+
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheAtomicityMode;

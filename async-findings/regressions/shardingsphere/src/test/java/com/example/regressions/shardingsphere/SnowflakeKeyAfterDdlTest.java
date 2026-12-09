@@ -1,5 +1,7 @@
 package com.example.regressions.shardingsphere;
 
+// caught-by #2006: INVARIANT
+
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;

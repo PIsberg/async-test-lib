@@ -1,5 +1,7 @@
 package com.example.regressions.arc;
 
+// caught-by #2011: INVARIANT
+
 import io.quarkus.arc.Arc;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

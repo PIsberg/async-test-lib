@@ -1,5 +1,7 @@
 package com.example.regressions.coherence;
 
+// caught-by #1994: INVARIANT
+
 import com.tangosol.net.CacheFactory;
 import com.tangosol.net.NamedCache;
 import com.tangosol.util.filter.AlwaysFilter;

@@ -1,5 +1,7 @@
 package com.example.regressions.statemachine;
 
+// caught-by #1907: SPEC RunOutcomes.assertRunAtMostOnce
+
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.statemachine.StateMachine;

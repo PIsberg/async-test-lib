@@ -1,5 +1,8 @@
 package com.example.corpus;
 
+// caught-by #1885: DETECTOR ATOMICITY_VIOLATIONS
+// caught-by #1886: DETECTOR SHARED_CHARSET_CODER
+
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 

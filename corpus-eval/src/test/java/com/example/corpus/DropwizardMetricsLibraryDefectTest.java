@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1883: EXCEPTION counter racing remove throws a false type error
+
 import com.codahale.metrics.MetricRegistry;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncTestRunner;

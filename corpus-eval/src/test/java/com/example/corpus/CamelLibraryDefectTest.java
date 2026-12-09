@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1914: DETECTOR AtomicityValidator
+
 import org.apache.camel.CamelContext;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.builder.RouteBuilder;

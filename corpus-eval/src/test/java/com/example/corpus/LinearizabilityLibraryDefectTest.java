@@ -1,5 +1,8 @@
 package com.example.corpus;
 
+// caught-by #1888: SPEC SequentialSpec.latestWrite
+// caught-by #1887: SPEC SequentialSpec.latestWrite
+
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKMatcher;
 import com.nimbusds.jose.jwk.JWKSelector;

@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1928: INVARIANT ids the set holds after 30 deltas
+
 import com.netflix.hollow.api.consumer.HollowConsumer;
 import com.netflix.hollow.api.consumer.fs.HollowFilesystemBlobRetriever;
 import com.netflix.hollow.api.producer.HollowProducer;

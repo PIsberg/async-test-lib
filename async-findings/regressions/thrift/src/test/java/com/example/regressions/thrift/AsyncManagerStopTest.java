@@ -1,5 +1,7 @@
 package com.example.regressions.thrift;
 
+// caught-by #2038: INVARIANT
+
 import org.apache.thrift.TException;
 import org.apache.thrift.async.AsyncMethodCallback;
 import org.apache.thrift.async.TAsyncClientManager;

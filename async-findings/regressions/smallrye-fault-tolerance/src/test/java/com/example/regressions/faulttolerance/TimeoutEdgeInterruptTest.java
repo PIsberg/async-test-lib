@@ -1,5 +1,7 @@
 package com.example.regressions.faulttolerance;
 
+// caught-by #2018: INVARIANT
+
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.TimeoutException;
 import org.junit.jupiter.api.Test;

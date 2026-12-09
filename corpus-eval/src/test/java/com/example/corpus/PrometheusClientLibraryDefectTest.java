@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1880: EXCEPTION inc() racing clear() throws, or a later increment is missing
+
 import io.prometheus.metrics.core.metrics.Counter;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncTestRunner;

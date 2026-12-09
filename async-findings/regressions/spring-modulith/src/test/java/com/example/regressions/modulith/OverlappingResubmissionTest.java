@@ -1,5 +1,7 @@
 package com.example.regressions.modulith;
 
+// caught-by #1902: SPEC RunOutcomes.assertRunAtMostOnce
+
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.modulith.events.FailedEventPublications;

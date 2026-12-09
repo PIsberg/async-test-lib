@@ -1,5 +1,11 @@
 package com.example.corpus;
 
+// caught-by #1874: DETECTOR InterruptMonitor
+// caught-by #1878: DETECTOR InterruptMonitor
+// caught-by #1881: DETECTOR InterruptMonitor
+// caught-by #1889: DETECTOR InterruptMonitor
+// caught-by #1891: DETECTOR InterruptMonitor
+
 import io.netty.util.HashedWheelTimer;
 import org.HdrHistogram.Recorder;
 import org.apache.sshd.client.SshClient;

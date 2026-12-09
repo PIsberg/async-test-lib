@@ -1,5 +1,7 @@
 package com.example.regressions.orientdb;
 
+// caught-by #1915: SPEC RunOutcomes.assertAcknowledgedApplied
+
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.id.ORID;
 import com.orientechnologies.orient.core.record.OElement;

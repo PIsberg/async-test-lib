@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1877: EXCEPTION getList throws ConcurrentModificationException
+
 import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.commons.configuration2.sync.ReadWriteSynchronizer;
 import org.junit.jupiter.api.Test;

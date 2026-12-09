@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1876: SPEC SequentialSpec.winners
+
 import org.apache.commons.jcs3.JCS;
 import org.apache.commons.jcs3.access.CacheAccess;
 import org.apache.commons.jcs3.access.exception.ObjectExistsException;

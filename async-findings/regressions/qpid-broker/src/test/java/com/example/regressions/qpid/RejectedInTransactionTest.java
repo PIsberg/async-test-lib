@@ -1,5 +1,7 @@
 package com.example.regressions.qpid;
 
+// caught-by #1929: SPEC RunOutcomes.assertAcknowledgedApplied
+
 import jakarta.jms.Connection;
 import jakarta.jms.DeliveryMode;
 import jakarta.jms.JMSException;

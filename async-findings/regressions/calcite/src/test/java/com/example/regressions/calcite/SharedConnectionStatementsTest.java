@@ -1,5 +1,7 @@
 package com.example.regressions.calcite;
 
+// caught-by #2020: INVARIANT
+
 import org.apache.calcite.adapter.java.ReflectiveSchema;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.jdbc.CalciteConnection;

@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1882: EXCEPTION deleteJob throws
+
 import org.junit.jupiter.api.Test;
 import org.quartz.Job;
 import org.quartz.JobBuilder;

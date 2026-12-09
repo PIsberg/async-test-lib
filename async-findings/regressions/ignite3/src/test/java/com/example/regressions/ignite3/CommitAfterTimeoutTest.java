@@ -1,5 +1,7 @@
 package com.example.regressions.ignite3;
 
+// caught-by #1917: SPEC RunOutcomes.assertAcknowledgedApplied
+
 import org.apache.ignite.table.KeyValueView;
 import org.apache.ignite.table.Tuple;
 import org.apache.ignite.tx.Transaction;

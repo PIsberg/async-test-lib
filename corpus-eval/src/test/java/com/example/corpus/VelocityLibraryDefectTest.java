@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1913: DETECTOR SharedCollectionDetector
+
 import org.apache.velocity.Template;
 import org.apache.velocity.VelocityContext;
 import org.apache.velocity.app.VelocityEngine;

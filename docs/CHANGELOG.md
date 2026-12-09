@@ -97,6 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AsyncFindingsPrecisionTableTest` derives the summary from the rows. The rerun found one false `VERDICT`
   still on this build, a thread a class-scoped fixture stops in `@AfterAll` (#2080).
 
+- **Each pinned async-findings test says how it catches its defect (#1937).** A `// caught-by #N: KIND`
+  line in 85 test files: of 91 pinned findings a detector reports 9, a ready-made check fails 13, an
+  assertion the test author wrote 65, the library throwing 4, and one is a recorded miss.
+  `AsyncFindingsAttributionTest` fails a pinned test without the line and derives
+  `docs/analysis/async-findings-attribution.md` from the lines; the README now says how few were
+  detector findings.
+
 ### Changed
 
 - **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog

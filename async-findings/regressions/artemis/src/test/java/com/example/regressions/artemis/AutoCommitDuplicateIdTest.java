@@ -1,5 +1,7 @@
 package com.example.regressions.artemis;
 
+// caught-by #1894: INVARIANT
+
 import org.apache.activemq.artemis.api.core.client.ClientMessage;
 import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;

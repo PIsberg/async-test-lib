@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1879: INVARIANT the cache holds no more than its limit after the run
+
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.spi.cache.LRUCache;
 import org.junit.jupiter.api.Test;

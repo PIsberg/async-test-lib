@@ -1,5 +1,7 @@
 package com.example.regressions.moquette;
 
+// caught-by #1911: INVARIANT
+
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;

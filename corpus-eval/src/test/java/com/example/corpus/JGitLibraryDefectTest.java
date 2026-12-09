@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1908: SPEC SequentialSpec.winners
+
 import org.eclipse.jgit.internal.storage.file.FileRepository;
 import org.eclipse.jgit.lib.CommitBuilder;
 import org.eclipse.jgit.lib.Config;

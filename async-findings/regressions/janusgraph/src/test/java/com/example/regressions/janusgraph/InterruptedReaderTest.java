@@ -1,5 +1,7 @@
 package com.example.regressions.janusgraph;
 
+// caught-by #1926: INVARIANT
+
 import org.janusgraph.core.JanusGraph;
 import org.janusgraph.core.JanusGraphFactory;
 import org.janusgraph.core.JanusGraphTransaction;

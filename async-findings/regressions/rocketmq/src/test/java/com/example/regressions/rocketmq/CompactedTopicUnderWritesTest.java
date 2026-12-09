@@ -1,5 +1,7 @@
 package com.example.regressions.rocketmq;
 
+// caught-by #1918: INVARIANT
+
 import org.apache.rocketmq.client.consumer.DefaultLitePullConsumer;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendStatus;

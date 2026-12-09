@@ -25,6 +25,11 @@ Dependabot watches uses those properties, so nothing bumps them. Helpers shared 
 (H2, HikariCP, SLF4J, JUnit) use the reactor's own properties and move with them. A fixed upstream release turns its
 test red, which is the signal to check the report and move the pin.
 
+Every pinned test, here or in corpus-eval, says how it catches its defect in a `// caught-by #N: KIND`
+line after its `package` line (`DETECTOR <name>`, `SPEC <name>`, `INVARIANT`, `EXCEPTION` or `MISS`).
+`AsyncFindingsAttributionTest` fails a test without one and keeps
+[the attribution scorecard](../docs/analysis/async-findings-attribution.md) in step with the lines.
+
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|
 | `regressions/tupl/` | 25 (Tupl needs 22+) | #1933, #1934 | a rolled back delete over a 57-byte value leaves a 35,315-byte record holding 121 bytes (twin: 58 bytes); a checkpoint during rollbacks leaves a database `open` never returns from (twin: no rollbacks) |

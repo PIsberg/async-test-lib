@@ -1,5 +1,7 @@
 package com.example.regressions.micronaut;
 
+// caught-by #2001: INVARIANT
+
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.runtime.context.scope.refresh.RefreshEvent;
 import org.junit.jupiter.api.Test;

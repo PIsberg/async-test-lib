@@ -1,5 +1,7 @@
 package com.example.regressions.openjpa;
 
+// caught-by #1897: INVARIANT
+
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;

@@ -1,5 +1,7 @@
 package com.example.regressions.springbatch;
 
+// caught-by #1899: SPEC RunOutcomes.assertRunAtMostOnce
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;

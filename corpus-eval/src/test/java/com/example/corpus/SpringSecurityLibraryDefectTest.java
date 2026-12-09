@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1890: INVARIANT live sessions of the round user after a rendezvous
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;

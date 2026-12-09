@@ -1,5 +1,7 @@
 package com.example.regressions.datanucleus;
 
+// caught-by #1906: INVARIANT
+
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import jakarta.persistence.Cache;
 import jakarta.persistence.EntityManager;

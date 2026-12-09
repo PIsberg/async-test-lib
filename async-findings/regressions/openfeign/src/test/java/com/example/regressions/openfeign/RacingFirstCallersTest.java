@@ -1,5 +1,7 @@
 package com.example.regressions.openfeign;
 
+// caught-by #2026: INVARIANT
+
 import feign.Feign;
 import feign.Param;
 import feign.Request;

@@ -1,5 +1,7 @@
 package com.example.regressions.helidon;
 
+// caught-by #2002: INVARIANT
+
 import io.helidon.config.Config;
 import io.helidon.config.ConfigSources;
 import io.helidon.config.PollingStrategies;

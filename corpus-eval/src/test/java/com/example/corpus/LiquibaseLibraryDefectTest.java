@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1892: INVARIANT the lock row after update() returns
+
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;

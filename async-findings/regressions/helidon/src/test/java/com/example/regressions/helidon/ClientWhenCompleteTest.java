@@ -1,5 +1,7 @@
 package com.example.regressions.helidon;
 
+// caught-by #2004: INVARIANT
+
 import io.helidon.webclient.api.WebClient;
 import io.helidon.webclient.spi.WebClientService;
 import io.helidon.webserver.WebServer;
