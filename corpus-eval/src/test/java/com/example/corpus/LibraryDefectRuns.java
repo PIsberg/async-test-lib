@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Shared settings and readers for the tests that pin one async-findings defect each (label
@@ -39,6 +40,44 @@ final class LibraryDefectRuns {
     /** Which runner {@link #run} puts a body under (#1936); unset is the library as the tests pin it. */
     static final String MODE = System.getProperty("asyncfindings.mode", "library");
 
+    /** Whether {@link #run} counts bodies; only the usefulness comparison turns it on (#2083). */
+    static volatile boolean counting;
+    /** Bodies started since {@link #resetCount}, while {@link #counting}. */
+    private static final AtomicLong BODIES = new AtomicLong();
+    /** The body count when a body first threw, or 0 while none has. */
+    private static final AtomicLong FIRST_THROW = new AtomicLong();
+
+    /** Starts a new count, before the next test method. */
+    static void resetCount() {
+        BODIES.set(0);
+        FIRST_THROW.set(0);
+    }
+
+    /**
+     * {@return the bodies started by the time the first body threw, or every body started when none
+     * threw}: the bodies a defect's test needed to catch its defect, since a check made after the run
+     * sees all of them
+     */
+    static long bodiesToFailure() {
+        long first = FIRST_THROW.get();
+        return first > 0 ? first : BODIES.get();
+    }
+
+    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body) {
+        if (!counting) {
+            return body;
+        }
+        return () -> {
+            long n = BODIES.incrementAndGet();
+            try {
+                body.run();
+            } catch (Throwable failure) {
+                FIRST_THROW.compareAndSet(0, n);
+                throw failure;
+            }
+        };
+    }
+
     /** The current round's meeting in {@code plain} mode; {@code null} in every other mode. */
     private static volatile CyclicBarrier plainMeeting;
 
@@ -48,7 +87,8 @@ final class LibraryDefectRuns {
      * test's own assertion decides what was caught. {@code plain} returns no findings: without the
      * library nothing reports one.
      */
-    static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body body) throws Throwable {
+    static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
+        AsyncTestRunner.Body body = counted(test);
         return switch (MODE) {
             case "library" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)

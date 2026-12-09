@@ -42,6 +42,7 @@ class AsyncFindingsUsefulnessTableTest {
     private static final Pattern ROW = Pattern.compile("^\\| #(\\d+) \\| ([A-Za-z]+\\.[A-Za-z]+) \\| ([A-Z]+) \\|"
             + "( " + CELL + " \\|){5}$");
     private static final Pattern TWIN = Pattern.compile("^\\| ([A-Za-z]+\\.[A-Za-z]+) \\|( " + CELL + " \\|){5}$");
+    private static final Pattern BODIES = Pattern.compile("^\\| #(\\d+) \\|( (\\d+|-) \\|){5}$");
     private static final List<String> MODES = List.of("1 thread", "Plain threads", "@AsyncTest defaults",
             "Defaults + agent", "As pinned");
 
@@ -62,6 +63,7 @@ class AsyncFindingsUsefulnessTableTest {
         Map<String, String> kinds = tagged(new ArrayList<>());
         List<String> lines = Files.readAllLines(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
         Map<String, String[]> rows = new TreeMap<>();
+        Map<String, String[]> bodies = new TreeMap<>();
         List<String[]> twins = new ArrayList<>();
         String section = "";
         for (String line : lines) {
@@ -74,6 +76,9 @@ class AsyncFindingsUsefulnessTableTest {
                 assertEquals(kinds.get(row.group(1)), row.group(3), "#" + row.group(1) + "'s kind on the page");
                 rows.put(row.group(1), cells(line, 4));
             }
+            if (section.equals("## Bodies until the catch") && BODIES.matcher(line).matches()) {
+                bodies.put(line.split(" \\| ")[0].replace("| #", "").trim(), cells(line, 2));
+            }
             Matcher twin = TWIN.matcher(line);
             if (section.equals("## Twins") && twin.matches()) {
                 twins.add(cells(line, 2));
@@ -82,6 +87,16 @@ class AsyncFindingsUsefulnessTableTest {
         assertEquals(kinds.keySet(), rows.keySet(), PAGE + " must have one row per tagged corpus-eval finding;"
                 + " rerun async-findings/usefulness-compare.sh");
         assertTrue(!twins.isEmpty(), PAGE + " lists no twins");
+        assertEquals(rows.keySet(), bodies.keySet(), PAGE + " must give the bodies until the catch for every finding"
+                + " (#2083); rerun async-findings/usefulness-compare.sh");
+        for (Map.Entry<String, String[]> row : rows.entrySet()) {
+            for (int m = 0; m < MODES.size(); m++) {
+                String caught = row.getValue()[m];
+                boolean never = caught.equals("no check") || caught.startsWith("0/");
+                assertEquals(never, bodies.get(row.getKey())[m].equals("-"), "#" + row.getKey() + " under "
+                        + MODES.get(m) + ": a dash in the bodies table exactly where no run caught it (" + caught + ")");
+            }
+        }
         for (int m = 0; m < MODES.size(); m++) {
             int every = 0;
             int some = 0;
