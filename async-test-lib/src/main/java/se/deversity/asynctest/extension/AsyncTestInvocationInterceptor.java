@@ -89,7 +89,17 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
                 && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
-            ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
+            try {
+                ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
+            } finally {
+                // Taken on the thread that ran the test, which under @Timeout(threadMode =
+                // SEPARATE_THREAD) is not the one afterEach runs on, so the judgement travels in the
+                // invocation's store rather than on a thread (#2087).
+                ConcurrencyRunner.HeldTeardown held = ConcurrencyRunner.takeTeardown();
+                if (held != null) {
+                    extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, held);
+                }
+            }
         }
     }
 
@@ -103,16 +113,21 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
+        ConcurrencyRunner.HeldTeardown held =
+                context.getStore(NAMESPACE).remove(HELD_TEARDOWN, ConcurrencyRunner.HeldTeardown.class);
+        if (held == null) {
+            return;
+        }
         ExtensionContext owner = nearestDeclaring(context, AfterAll.class);
         if (owner == null) {
-            ConcurrencyRunner.afterTeardown();
+            held.judge();
             return;
         }
         // A class-scoped server or client started from the body and stopped in @AfterAll is still
         // alive here; judge it once that class's store closes, after those methods (#2080).
-        Runnable held = ConcurrencyRunner.deferTeardown();
-        if (held != null) {
-            heldUntilAfterAll(owner).add(held);
+        Runnable afterAll = held.deferUntilAfterAll();
+        if (afterAll != null) {
+            heldUntilAfterAll(owner).add(afterAll);
         }
     }
 
@@ -127,6 +142,9 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
 
     private static final ExtensionContext.Namespace NAMESPACE =
             ExtensionContext.Namespace.create(AsyncTestInvocationInterceptor.class);
+
+    /** The invocation store's key for the run's judgement held until after {@code @AfterEach} (#2087). */
+    private static final String HELD_TEARDOWN = "heldTeardown";
 
     private static boolean declares(Class<?> testClass, Class<? extends Annotation> lifecycle) {
         return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();

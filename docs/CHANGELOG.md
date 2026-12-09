@@ -158,6 +158,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   winding down at that moment read as "its tasks outlive the test" (red once on CI's JDK 21 leg,
   and in `aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning` before the change).
 
+- **A leak held for teardown is reported under `@Timeout(threadMode = SEPARATE_THREAD)` (#2087).**
+  The "never shut down" and "still alive" verdicts of `ExecutorShutdownDetector`,
+  `ThreadLeakDetector` and `DaemonThreadHygieneDetector`, which wait for `@AfterEach` (and for
+  `@AfterAll`, #2080), were kept on the thread that ran the test. That timeout mode runs the test
+  on a thread of its own and `@AfterEach` on the test's, so the verdict was never made: the leak
+  went unreported and `failOn` passed. The extension now takes the held judgement off the running
+  thread with the new `ConcurrencyRunner.takeTeardown()` and keeps it in the invocation's
+  extension store until `afterEach`. `ExecutorClosedInTeardownTest` pins both directions: a pool
+  left open under that timeout fails `failOn = MEDIUM` (it passed before the fix), and one
+  `@AfterEach` shuts down fails nothing.
+
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released
   could still be waking from its park; that worker read the terminated phase and failed "the

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
@@ -135,6 +136,45 @@ class ExecutorClosedInTeardownTest {
         }
     }
 
+    /**
+     * {@link NeverClosedUnderAGate} under a timeout that runs the test on a thread of its own (#2087).
+     * The run, and the verdict it holds for teardown, happen on that thread; {@code @AfterEach} and
+     * the extension's judgement run on the test's own.
+     */
+    public static class NeverClosedOnATimeoutThread {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        void body() {
+            pool = openAPool();
+        }
+
+        @AfterEach
+        void closeNothing() {
+            // A teardown that forgets the pool.
+        }
+    }
+
+    /** {@link ClosedInAfterEach} under a timeout that runs the test on a thread of its own (#2087). */
+    public static class ClosedInAfterEachOnATimeoutThread {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        void body() {
+            pool = openAPool();
+        }
+
+        @AfterEach
+        void closeThePool() throws InterruptedException {
+            pool.shutdown();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
     /** Opens a class-scoped pool in the body and shuts it down in {@code @AfterAll} (#2080). */
     public static class ClosedInAfterAll {
         static volatile ExecutorService pool;
@@ -170,6 +210,35 @@ class ExecutorClosedInTeardownTest {
                 .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
         assertTrue(failure.getMessage().contains("at or above failOn")
                         && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
+    @Test
+    @DisplayName("a held verdict is judged when a SEPARATE_THREAD timeout ran the test on another thread (#2087)")
+    void theHeldVerdictSurvivesASeparateTimeoutThread() {
+        REPORTS.clear();
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedOnATimeoutThread.class))
+                    .execute().testEvents();
+        } finally {
+            NeverClosedOnATimeoutThread.pool.shutdownNow();
+        }
+        assertTrue(results.failed().count() == 1,
+                "the run held its verdict on the timeout's thread, and teardown is judged on the test's "
+                        + "own; the pool is still open, so failOn = MEDIUM must fail the test: " + results.list());
+        Throwable failure = results.failed().stream().findFirst()
+                .flatMap(e -> e.getPayload(org.junit.platform.engine.TestExecutionResult.class))
+                .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
+        assertTrue(failure.getMessage().contains("at or above failOn")
+                        && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
+    @Test
+    @DisplayName("a pool @AfterEach shuts down fails nothing when a SEPARATE_THREAD timeout ran the test (#2087)")
+    void closedInAfterEachOnATimeoutThreadIsSilent() {
+        org.junit.platform.testkit.engine.Events results = EngineTestKit.engine("junit-jupiter")
+                .selectors(selectClass(ClosedInAfterEachOnATimeoutThread.class)).execute().allEvents();
+        assertTrue(results.failed().count() == 0, "@AfterEach shut the pool down: " + results.list());
     }
 
     @Test

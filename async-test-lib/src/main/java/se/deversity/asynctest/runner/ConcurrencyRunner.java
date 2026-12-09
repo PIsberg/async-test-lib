@@ -1033,56 +1033,94 @@ public class ConcurrencyRunner {
      * and applies the failOn gate to them
      * when the run itself passed it. Does nothing when there was no such run.
      *
+     * <p>Only a caller that runs teardown on the thread that ran the test can use this; one that
+     * may not, as the JUnit extension under {@code @Timeout(threadMode = SEPARATE_THREAD)}, takes the
+     * judgement with {@link #takeTeardown} instead (#2087).
+     *
      * @since 1.13.2
      */
     public static void afterTeardown() {
-        PendingTeardown pending = PENDING_TEARDOWN.get();
-        PENDING_TEARDOWN.remove();
-        if (pending != null) {
-            judgeHeld(pending);
+        HeldTeardown held = takeTeardown();
+        if (held != null) {
+            held.judge();
         }
     }
 
     /**
-     * {@link #afterTeardown} for a test class that declares {@code @AfterAll}, whose methods may
-     * still stop a thread or pool the body started for a class-scoped fixture (#2080). What is still
-     * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts on
-     * {@code AsyncFindings} still sees it; the returned action, which the extension runs after the
-     * class's {@code @AfterAll} methods, judges again what is alive then, and reports and gates that
-     * as {@link #afterTeardown} would. A listener that fails on any report ({@code StrictModeListener})
-     * does not fail on the prompt: it fails on the judgement after {@code @AfterAll}, if that still
-     * finds the thread or pool.
+     * {@return the judgement the last {@link #executeBeforeTeardown} on this thread held for after
+     * teardown, removed from this thread, or {@code null} when there was no such run or it held
+     * nothing}
      *
-     * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is alive
-     *         now, so nothing of the run is kept until the class ends
+     * <p>Call it on the thread that ran the test, once {@link #executeBeforeTeardown} has returned or
+     * thrown, and judge on whichever thread runs teardown. JUnit's {@code @Timeout(threadMode =
+     * SEPARATE_THREAD)} runs the test on a thread of its own and {@code @AfterEach} on the test's, so
+     * a judgement left on the first was never made and the leak it held went unreported (#2087).
+     *
      * @since 1.15.2
      */
-    public static @Nullable Runnable deferTeardown() {
+    public static @Nullable HeldTeardown takeTeardown() {
         PendingTeardown pending = PENDING_TEARDOWN.get();
         PENDING_TEARDOWN.remove();
-        if (pending == null) {
-            return null;
+        return pending == null ? null : new HeldTeardown(pending);
+    }
+
+    /**
+     * One run's judgement held until after the test's teardown (#996, #1576, #1601), taken off the
+     * thread that ran it by {@link #takeTeardown} so that another thread can make it (#2087). Make it
+     * once, with {@link #judge} or {@link #deferUntilAfterAll}.
+     *
+     * @since 1.15.2
+     */
+    public static final class HeldTeardown {
+        private final PendingTeardown pending;
+
+        private HeldTeardown(PendingTeardown pending) {
+            this.pending = pending;
         }
-        boolean alive;
-        AssertionError held = null;
-        try {
-            alive = judgeHeld(pending, true);
-        } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, decided below
-            alive = true;
-            held = failure;
+
+        /**
+         * Judges what is still alive once the test's {@code @AfterEach} methods have run, as
+         * {@link #afterTeardown} does.
+         */
+        public void judge() {
+            judgeHeld(pending);
         }
-        if (!alive) {
-            return null;
-        }
-        AssertionError onThePrompt = held;
-        // The judgement after @AfterAll repeats both while anything is still alive. A strict listener
-        // unregistered in @AfterAll is gone by then, so what it threw on the prompt is thrown instead,
-        // unless that judgement threw on its own or found everything stopped.
-        return () -> {
-            if (judgeHeld(pending, false) && onThePrompt != null) {
-                throw onThePrompt;
+
+        /**
+         * {@link #judge} for a test class that declares {@code @AfterAll}, whose methods may still
+         * stop a thread or pool the body started for a class-scoped fixture (#2080). What is still
+         * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts
+         * on {@code AsyncFindings} still sees it; the returned action, which the extension runs after
+         * the class's {@code @AfterAll} methods, judges again what is alive then, and reports and
+         * gates that as {@link #judge} would. A listener that fails on any report
+         * ({@code StrictModeListener}) does not fail on the prompt: it fails on the judgement after
+         * {@code @AfterAll}, if that still finds the thread or pool.
+         *
+         * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is
+         *         alive now, so nothing of the run is kept until the class ends
+         */
+        public @Nullable Runnable deferUntilAfterAll() {
+            boolean alive;
+            AssertionError held = null;
+            try {
+                alive = judgeHeld(pending, true);
+            } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, decided below
+                alive = true;
+                held = failure;
             }
-        };
+            if (!alive) {
+                return null;
+            }
+            AssertionError onThePrompt = held;
+            // The judgement after @AfterAll repeats both while anything is still alive. A strict
+            // listener unregistered in @AfterAll is gone by then, so what it threw on the prompt is
+            // thrown instead, unless that judgement threw on its own or found everything stopped.
+            return () -> {
+                if (judgeHeld(pending, false) && onThePrompt != null) {
+                    throw onThePrompt;
+                }
+            };
+        }
     }
 
     /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
