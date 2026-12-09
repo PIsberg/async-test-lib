@@ -78,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ConcurrentHashMap` passed all 50 rounds. Cost there: the Geode check built 5,820 throwaway
   regions and took 61 s with the shrink attempt; the map check 6.6 s.
 
+### Changed
+
+- **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog
+  says the jar is built from the same sources. Checked: 24 of its 26 classes are byte-identical,
+  and in `KeygenValidator` and `LemonSqueezyValidator` the only difference `javap -c -v` shows
+  is one extra line-number entry, with the same instructions. The 92 licence and version-sync
+  tests pass on 0.7.0.
+
 ### Fixed
 
 - **A wait loop with two jumps back is judged as a whole (#1733).** With `collections=true`, the
