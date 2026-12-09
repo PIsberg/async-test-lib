@@ -80,11 +80,6 @@ class ExecutorClosedInTeardownTest {
         void closeNothing() {
             // A teardown that forgets the pool.
         }
-
-        @AfterAll
-        static void releaseTheThreads() {
-            pool.shutdownNow();
-        }
     }
 
     /** {@link NeverClosed} with a gate the finding's MEDIUM severity reaches. */
@@ -101,10 +96,21 @@ class ExecutorClosedInTeardownTest {
         void closeNothing() {
             // A teardown that forgets the pool, so the gate applies after it.
         }
+    }
+
+    /** Opens a class-scoped pool in the body and shuts it down in {@code @AfterAll} (#2080). */
+    public static class ClosedInAfterAll {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        void body() {
+            pool = openAPool();
+        }
 
         @AfterAll
-        static void releaseTheThreads() {
-            pool.shutdownNow();
+        static void closeThePool() {
+            pool.shutdown();
         }
     }
 
@@ -112,8 +118,13 @@ class ExecutorClosedInTeardownTest {
     @DisplayName("a held verdict still fails the test at failOn once teardown has not closed the pool")
     void theHeldVerdictIsGated() {
         REPORTS.clear();
-        var results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedUnderAGate.class))
-                .execute().testEvents();
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedUnderAGate.class))
+                    .execute().testEvents();
+        } finally {
+            NeverClosedUnderAGate.pool.shutdownNow(); // not in an @AfterAll of its own: that would be a class-scoped close (#2080)
+        }
         assertTrue(results.failed().count() == 1,
                 "the run passed its own gate before teardown, so the verdict held past @AfterEach "
                         + "must apply failOn = MEDIUM itself: " + results.list());
@@ -136,10 +147,36 @@ class ExecutorClosedInTeardownTest {
     @Test
     @DisplayName("a pool still open after @AfterEach is reported")
     void neverClosedIsReported() {
-        run(NeverClosed.class);
+        try {
+            run(NeverClosed.class);
+        } finally {
+            NeverClosed.pool.shutdownNow();
+        }
         String report = REPORTS.get(DETECTOR);
         assertTrue(report != null && report.contains("teardown-pool"),
                 "nothing shut the pool down, so it leaks past the test. Reports: " + REPORTS);
+    }
+
+    @Test
+    @DisplayName("a class-scoped pool shut down in @AfterAll is not reported, and fails nothing (#2080)")
+    void closedInAfterAllIsSilent() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events events;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(ClosedInAfterAll.class))
+                    .execute().allEvents();
+        }
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report == null || report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "the class shut its pool down in @AfterAll, so only the prompt before it may be reported: "
+                        + report);
+        assertTrue(events.failed().count() == 0, "a correct class teardown failed: " + events.list());
     }
 
     private static void run(Class<?> fixture) {

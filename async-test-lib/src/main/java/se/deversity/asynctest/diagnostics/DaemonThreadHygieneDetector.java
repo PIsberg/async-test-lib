@@ -208,12 +208,15 @@ public final class DaemonThreadHygieneDetector {
     public Report analyzeAfterTeardown() {
         Report r = new Report();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
+        List<Held> stillAlive = new ArrayList<>();
         for (Held held : heldUntilTeardown) {
             if (stillAliveAfter(held.thread(), deadline)) {
+                stillAlive.add(held);
                 report(r, held.state(), held.thread(), "after the test's @AfterEach");
             }
         }
-        heldUntilTeardown.clear();
+        // What it reports stays held, so a call after the class's @AfterAll asks again (#2080).
+        heldUntilTeardown.retainAll(stillAlive);
         holdUntilTeardown = false;
         return DetectorFailurePolicy.checkedReport(this, r);
     }

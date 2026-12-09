@@ -187,6 +187,8 @@ public class ExecutorShutdownDetector {
      */
     public ExecutorShutdownReport analyzeAfterTeardown() {
         ExecutorShutdownReport report = new ExecutorShutdownReport();
+        // What it reports stays held, so a call after the class's @AfterAll asks again (#2080).
+        heldUntilTeardown.removeIf(state -> state.executor.isTerminated());
         for (ExecutorState state : heldUntilTeardown) {
             if (!state.executor.isShutdown()) {
                 report.add(report.notShutDown, neverShutDown(state)
@@ -200,7 +202,6 @@ public class ExecutorShutdownDetector {
                             : ""), state.createdAt);
             }
         }
-        heldUntilTeardown.clear();
         holdUntilTeardown = false;
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);

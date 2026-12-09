@@ -126,6 +126,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread a class-scoped fixture stops in `@AfterAll` is no longer a `VERDICT` (#2080).**
+  `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged
+  what the body started once the test's `@AfterEach` had run, so a server or client started once
+  per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
+  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, what is alive after
+  `@AfterEach` is now reported then as a `PROMPT` that never gates, so an `@AfterAll` that
+  asserts on `AsyncFindings` still sees it, and judged again after the class's `@AfterAll`
+  methods, when JUnit closes the class's extension store: only what is alive then is reported at
+  the detector's tier and gated, failing the class. On this build the jeromq, UnboundID LDAP SDK,
+  Apache Ratis and Zipkin Reporter probes behind four of the five wrong rows in the precision table
+  report `PROMPT` instead of `VERDICT`; the Kafka Streams probe timed out under fields mode
+  without reporting the detector at all, so its row is not determined. The store value implements
+  both `AutoCloseable` and the deprecated `Store.CloseableResource`, because Jupiter before 5.13
+  closes only the latter; `ConsumerClassTeardownTest` in the consumer fixture, which the
+  compatibility matrix runs on every Jupiter from 5.9.3 to 6.1, went red on 5.9.3, 5.12.2 and
+  5.13.4 without that, and `Store.computeIfAbsent(key, fn, type)`, which exists only from 6.0, threw
+  `NoSuchMethodError` there. `ThreadStoppedInTeardownTest` and `ExecutorClosedInTeardownTest` pin
+  both directions; each detector's new teardown test went red with the old single-shot check.
+
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released
   could still be waking from its park; that worker read the terminated phase and failed "the

@@ -73,7 +73,7 @@ regression builds behind them are described in [async-findings/](async-findings/
 The detectors' own reports on those libraries were not always right, and the noise is counted rather than left out. Measured
 2026-12-09 over 98 `VERDICT` and `FACT` reports in the probe write-ups, a `VERDICT` was right in 16 of 54 settled cases
 on 1.15.0 and 16 of 34 on the current build; a `FACT` in 22 of 30 and 23 of 24. Most of the remaining `VERDICT` noise is
-memoizing caches and `@AfterAll`-scoped threads, both open issues. Every row, and what was rerun, is in
+memoizing caches, an open issue, and `@AfterAll`-scoped threads, which this build reports as a `PROMPT` until `@AfterAll` has run (#2080). Every row, and what was rerun, is in
 [the precision table](docs/analysis/async-findings-precision.md).
 
 Most of these defects were not named by a detector. Of the 91 with a pinned test, a detector reports 9 (five of them lost

@@ -34,6 +34,11 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
  * for the test instance's {@code @AfterEach} methods, as an executor's "never shut down" does
  * (#996), and is reported then if the thread is still alive. The body records its thread as the
  * agent's woven {@code Thread.start} would, so the agent is not needed here.
+ *
+ * <p>A class that declares {@code @AfterAll} may stop the thread there, as a class-scoped server or
+ * client does, so what is alive after {@code @AfterEach} is reported as a prompt and judged, and
+ * gated, again once the class has finished (#2080). The fixtures that pin a real leak therefore
+ * release their workers from the outer test, after the run, not in an {@code @AfterAll} of their own.
  */
 @E2E
 class ThreadStoppedInTeardownTest {
@@ -88,11 +93,6 @@ class ThreadStoppedInTeardownTest {
         void stopNothing() {
             // A teardown that forgets the worker.
         }
-
-        @AfterAll
-        static void releaseTheThreads() {
-            STOP.countDown();
-        }
     }
 
     /** {@link NeverStopped} with a gate the finding's HIGH severity reaches. */
@@ -108,10 +108,39 @@ class ThreadStoppedInTeardownTest {
         void stopNothing() {
             // A teardown that forgets the worker, so the gate applies after it.
         }
+    }
+
+    /** Starts a worker in the body of a class-scoped fixture that {@code @AfterAll} stops (#2080). */
+    public static class StoppedInAfterAll {
+        static final CountDownLatch STOP = new CountDownLatch(1);
+        static final List<Thread> WORKERS = new CopyOnWriteArrayList<>();
+
+        @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.HIGH)
+        void body() {
+            WORKERS.add(startWorker(STOP, "class-fixture-worker"));
+        }
 
         @AfterAll
-        static void releaseTheThreads() {
+        static void stopTheWorkers() throws InterruptedException {
             STOP.countDown();
+            for (Thread worker : WORKERS) {
+                worker.join(2_000);
+            }
+        }
+    }
+
+    /** Has an {@code @AfterAll}, but it leaves the body's worker running (#2080). */
+    public static class NeverStoppedDespiteAnAfterAll {
+        static final CountDownLatch STOP = new CountDownLatch(1);
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.HIGH)
+        void body() {
+            startWorker(STOP, "forgotten-class-worker");
+        }
+
+        @AfterAll
+        static void closeSomethingElse() {
+            // A class teardown that forgets the worker.
         }
     }
 
@@ -128,7 +157,11 @@ class ThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a thread still alive after @AfterEach is reported")
     void neverStoppedIsReported() {
-        run(NeverStopped.class);
+        try {
+            run(NeverStopped.class);
+        } finally {
+            NeverStopped.STOP.countDown();
+        }
         String report = REPORTS.get(DETECTOR);
         assertTrue(report != null && report.contains("forgotten-worker"),
                 "nothing stopped the worker, so it outlives the test. Reports: " + REPORTS);
@@ -137,7 +170,12 @@ class ThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a held leak still fails the test at failOn once teardown has not stopped the thread")
     void theHeldLeakIsGated() {
-        var results = run(NeverStoppedUnderAGate.class);
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = run(NeverStoppedUnderAGate.class);
+        } finally {
+            NeverStoppedUnderAGate.STOP.countDown();
+        }
         assertEquals(1, results.failed().count(),
                 "the run passed its own gate before teardown, so the leak held past @AfterEach must "
                         + "apply failOn = HIGH itself: " + results.list());
@@ -148,7 +186,49 @@ class ThreadStoppedInTeardownTest {
                 && failure.getMessage().contains(DETECTOR), failure.getMessage());
     }
 
+    @Test
+    @DisplayName("a thread a class-scoped fixture stops in @AfterAll is not reported, and fails nothing (#2080)")
+    void stoppedInAfterAllIsSilent() {
+        var results = runAll(StoppedInAfterAll.class);
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report == null || report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "the class stopped its workers in @AfterAll, so the only report may be the prompt"
+                        + " made before it ran, never a verdict after it. Report: " + report);
+        assertEquals(0, results.failed().count(), "a correct class teardown failed: " + results.list());
+    }
+
+    @Test
+    @DisplayName("a thread still alive after @AfterAll is reported, and fails the class at failOn (#2080)")
+    void neverStoppedDespiteAnAfterAllIsReportedAndGated() {
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = runAll(NeverStoppedDespiteAnAfterAll.class);
+        } finally {
+            NeverStoppedDespiteAnAfterAll.STOP.countDown();
+        }
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains("forgotten-class-worker")
+                        && !report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "nothing stopped the worker, so it is judged again after the class. Reports: " + REPORTS);
+        assertEquals(1, results.failed().count(), "the leak must apply failOn = HIGH once the class has"
+                + " finished: " + results.list());
+        Throwable failure = results.failed().stream().findFirst()
+                .flatMap(e -> e.getPayload(org.junit.platform.engine.TestExecutionResult.class))
+                .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
+        assertTrue(failure.getMessage().contains("at or above failOn")
+                && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
     private static org.junit.platform.testkit.engine.Events run(Class<?> fixture) {
+        return capture(fixture).testEvents();
+    }
+
+    /** Test and container events: a verdict held until the class finishes fails the class. */
+    private static org.junit.platform.testkit.engine.Events runAll(Class<?> fixture) {
+        return capture(fixture).allEvents();
+    }
+
+    private static org.junit.platform.testkit.engine.EngineExecutionResults capture(Class<?> fixture) {
         REPORTS.clear();
         AsyncTestListener capture = new AsyncTestListener() {
             @Override
@@ -157,7 +237,7 @@ class ThreadStoppedInTeardownTest {
             }
         };
         try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
-            return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().testEvents();
+            return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute();
         }
     }
 }

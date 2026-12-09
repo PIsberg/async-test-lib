@@ -315,6 +315,31 @@ class DaemonThreadHygieneDetectorTest {
     }
 
     @Test
+    void aSecondTeardownCheckAsksAgainAboutWhatTheFirstReported() throws Exception {
+        // #2080: the check after the class's @AfterAll sees only what is alive then.
+        var d = new DaemonThreadHygieneDetector();
+        var inAfterAll = new java.util.concurrent.CountDownLatch(1);
+        var never = new java.util.concurrent.CountDownLatch(1);
+        Thread classScoped = startNonDaemon(d, inAfterAll, "class-scoped");
+        Thread leftover = startNonDaemon(d, never, "leftover");
+        try {
+            d.holdAliveUntilTeardown();
+            d.analyze();
+            assertEquals(2, d.analyzeAfterTeardown().violations.size(), "both outlive @AfterEach");
+            inAfterAll.countDown();
+            classScoped.join();
+            var afterAll = d.analyzeAfterTeardown();
+            assertEquals(1, afterAll.violations.size(), afterAll.toString());
+            assertTrue(afterAll.violations.get(0).contains("leftover"), afterAll.violations.get(0));
+        } finally {
+            inAfterAll.countDown();
+            never.countDown();
+            classScoped.join();
+            leftover.join();
+        }
+    }
+
+    @Test
     void aThreadThatEndsWithinTheGraceIsNotReported() throws Exception {
         var d = new DaemonThreadHygieneDetector();
         var release = new java.util.concurrent.CountDownLatch(1);

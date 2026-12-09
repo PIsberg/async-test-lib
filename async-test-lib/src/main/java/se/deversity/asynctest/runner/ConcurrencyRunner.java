@@ -1038,9 +1038,41 @@ public class ConcurrencyRunner {
     public static void afterTeardown() {
         PendingTeardown pending = PENDING_TEARDOWN.get();
         PENDING_TEARDOWN.remove();
-        if (pending == null) {
-            return;
+        if (pending != null) {
+            judgeHeld(pending);
         }
+    }
+
+    /**
+     * {@link #afterTeardown} for a test class that declares {@code @AfterAll}, whose methods may
+     * still stop a thread or pool the body started for a class-scoped fixture (#2080). What is still
+     * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts on
+     * {@code AsyncFindings} still sees it; the returned action, which the extension runs after the
+     * class's {@code @AfterAll} methods, judges again what is alive then, and reports and gates that
+     * as {@link #afterTeardown} would.
+     *
+     * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is held
+     * @since 1.15.2
+     */
+    public static @Nullable Runnable deferTeardown() {
+        PendingTeardown pending = PENDING_TEARDOWN.get();
+        PENDING_TEARDOWN.remove();
+        if (pending == null) {
+            return null;
+        }
+        judgeHeld(pending, true);
+        return () -> judgeHeld(pending, false);
+    }
+
+    /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
+    static final String AFTER_ALL_MAY_STOP = "  The test class declares @AfterAll, which may still stop it:"
+            + " a prompt now, judged again once @AfterAll has run.";
+
+    private static void judgeHeld(PendingTeardown pending) {
+        judgeHeld(pending, false);
+    }
+
+    private static void judgeHeld(PendingTeardown pending, boolean beforeAfterAll) {
         Map<String, String> reports = new LinkedHashMap<>();
         Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
         Map<String, IssueSeverity> severities = new LinkedHashMap<>();
@@ -1069,10 +1101,23 @@ public class ConcurrencyRunner {
                         report.structuredViolations, null, reports, grades, severities, messages);
             }
         }
-        if (!reports.isEmpty()) {
-            RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
-                    messages, pending.gate());
+        if (reports.isEmpty()) {
+            return;
         }
+        if (beforeAfterAll) {
+            reports.replaceAll((name, report) -> report + "\n" + AFTER_ALL_MAY_STOP);
+            for (Map.Entry<String, List<String>> e : messages.entrySet()) {
+                IssueSeverity severity = severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM);
+                List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own = grades.get(e.getKey());
+                grades.put(e.getKey(), own != null
+                        ? own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
+                                g.severity(), se.deversity.asynctest.diagnostics.TrustTier.PROMPT, g.summary())).toList()
+                        : e.getValue().stream().map(m -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
+                                severity, se.deversity.asynctest.diagnostics.TrustTier.PROMPT, m)).toList());
+            }
+        }
+        RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
+                messages, pending.gate() && !beforeAfterAll);
     }
 
     /**

@@ -91,10 +91,6 @@ class DaemonThreadStoppedInTeardownTest {
             // A teardown that forgets the worker.
         }
 
-        @AfterAll
-        static void releaseTheThreads() {
-            STOP.countDown();
-        }
     }
 
     /** {@link NeverStopped} with a gate the finding's MEDIUM severity reaches. */
@@ -112,10 +108,6 @@ class DaemonThreadStoppedInTeardownTest {
             // A teardown that forgets the worker, so the gate applies after it.
         }
 
-        @AfterAll
-        static void releaseTheThreads() {
-            STOP.countDown();
-        }
     }
 
     @Test
@@ -131,7 +123,11 @@ class DaemonThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a non-daemon thread still alive after @AfterEach is reported")
     void neverStoppedIsReported() {
-        run(NeverStopped.class);
+        try {
+            run(NeverStopped.class);
+        } finally {
+            NeverStopped.STOP.countDown(); // not in an @AfterAll of its own: that would be a class-scoped stop (#2080)
+        }
         String report = REPORTS.get(DETECTOR);
         assertTrue(report != null && report.contains("forgotten-worker"),
                 "nothing stopped the worker, so it outlives the test. Reports: " + REPORTS);
@@ -140,7 +136,12 @@ class DaemonThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a held hygiene finding still fails the test at failOn once teardown has not stopped the thread")
     void theHeldFindingIsGated() {
-        var results = run(NeverStoppedUnderAGate.class);
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = run(NeverStoppedUnderAGate.class);
+        } finally {
+            NeverStoppedUnderAGate.STOP.countDown();
+        }
         assertEquals(1, results.failed().count(),
                 "the run passed its own gate before teardown, so the finding held past @AfterEach must "
                         + "apply failOn = MEDIUM itself: " + results.list());

@@ -189,6 +189,33 @@ public class ExecutorShutdownDetectorTest {
     }
 
     @Test
+    void aSecondTeardownCheckAsksAgainAboutWhatTheFirstReported() throws Exception {
+        // #2080: the check after the class's @AfterAll sees only the pools still open then.
+        ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
+        detector.holdUnclosedUntilTeardown();
+        ExecutorService classScoped = Executors.newSingleThreadExecutor();
+        ExecutorService leftover = Executors.newSingleThreadExecutor();
+        try {
+            detector.recordExecutorCreated(classScoped, "class-scoped-pool");
+            detector.recordExecutorCreated(leftover, "leftover-pool");
+            classScoped.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            detector.recordTaskSubmitted(classScoped);
+            leftover.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            detector.recordTaskSubmitted(leftover);
+            detector.analyze();
+            assertEquals(2, detector.analyzeAfterTeardown().notShutDown.size(), "both outlive @AfterEach");
+            classScoped.shutdown();          // what the class's @AfterAll does
+            assertTrue(classScoped.awaitTermination(5, TimeUnit.SECONDS));
+            ExecutorShutdownDetector.ExecutorShutdownReport afterAll = detector.analyzeAfterTeardown();
+            assertEquals(1, afterAll.notShutDown.size(), afterAll.toString());
+            assertTrue(afterAll.notShutDown.get(0).contains("leftover-pool"), afterAll.toString());
+        } finally {
+            classScoped.shutdownNow();
+            leftover.shutdownNow();
+        }
+    }
+
+    @Test
     void executorShutDownInTeardownWithTasksStillRunningIsReportedByAnalyzeAfterTeardown() throws Exception {
         ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
         detector.holdUnclosedUntilTeardown();
