@@ -85,8 +85,8 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         // Only a class with an @AfterEach can close a pool after analysis; elsewhere the verdict
         // is reported inline, as before (#996). The same goes for an @AfterAll, which may stop a
         // class-scoped fixture's threads (#2080). Either may sit on an enclosing class of a @Nested one.
-        if (outermostDeclaring(extensionContext, AfterEach.class) == null
-                && outermostDeclaring(extensionContext, AfterAll.class) == null) {
+        if (nearestDeclaring(extensionContext, AfterEach.class) == null
+                && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
             ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
@@ -103,7 +103,7 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        ExtensionContext owner = outermostDeclaring(context, AfterAll.class);
+        ExtensionContext owner = nearestDeclaring(context, AfterAll.class);
         if (owner == null) {
             ConcurrencyRunner.afterTeardown();
             return;
@@ -133,22 +133,27 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
     }
 
     /**
-     * The outermost class-level context around {@code context} whose class declares a
-     * {@code lifecycle} method, or {@code null}: an enclosing class's methods run for a
-     * {@code @Nested} test too, and a class template's {@code @AfterAll} runs in the template's own
-     * context, outside the invocation's, so the outermost one is the context whose store JUnit closes
-     * after every such method (#2080).
+     * The context of the nearest class around {@code context} that declares a {@code lifecycle}
+     * method, or {@code null}: an enclosing class's methods run for a {@code @Nested} test too (#2080).
+     * Of the contexts for that class, it is the outermost, because a class template's
+     * {@code @AfterAll} runs in the template's own context, after the invocation's has closed. The
+     * nearest class, not the outermost: an enclosing class's {@code @AfterAll} runs after the nested
+     * class has finished, and may assert on what the nested one's judgement reported.
      */
-    private static @Nullable ExtensionContext outermostDeclaring(ExtensionContext context,
-                                                                 Class<? extends Annotation> lifecycle) {
-        ExtensionContext found = null;
+    private static @Nullable ExtensionContext nearestDeclaring(ExtensionContext context,
+                                                               Class<? extends Annotation> lifecycle) {
         for (ExtensionContext c = context; c != null; c = c.getParent().orElse(null)) {
             if (c.getTestMethod().isEmpty() && c.getTestClass().isPresent()
                     && declares(c.getRequiredTestClass(), lifecycle)) {
-                found = c;
+                ExtensionContext found = c;
+                for (ExtensionContext p = c.getParent().orElse(null);
+                     p != null && p.getTestClass().equals(c.getTestClass()); p = p.getParent().orElse(null)) {
+                    found = p;
+                }
+                return found;
             }
         }
-        return found;
+        return null;
     }
 
     /**

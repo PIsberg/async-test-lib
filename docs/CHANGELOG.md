@@ -130,8 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged
   what the body started once the test's `@AfterEach` had run, so a server or client started once
   per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
-  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself, on a class
-  enclosing a `@Nested` one, or as a class template such as `@ParameterizedClass`, what is alive
+  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself or, for a
+  `@Nested` test, on an enclosing class (the nearest that declares one), including a class
+  template such as `@ParameterizedClass`, what is alive
   after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
   `StrictModeListener` either, so an `@AfterAll` that asserts on `AsyncFindings` still sees it.
   It is judged again after those `@AfterAll` methods, when JUnit closes that class's extension
