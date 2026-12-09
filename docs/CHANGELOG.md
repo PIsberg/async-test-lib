@@ -14,12 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
   run the same body on one thread, under a 39-line fixed-pool test with no library, under
   `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
-  for the 22 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
-  pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on their
-  peers. `docs/analysis/async-findings-usefulness.md` is generated, and
+  for the 22 defects: plain threads catch 8 every time, the defaults 14 every time and 1 sometimes,
+  the pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on
+  their peers. The page also gives the median bodies each mode needed to catch each defect (#2083):
+  the pinned test catches #1880 in 5 and #1896 in 3, where plain threads need 320 and the defaults
+  1,098. `docs/analysis/async-findings-usefulness.md` is generated, and
   `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
-  `@Tag("async-finding-N")`, a finding the page lacks, and a summary that disagrees with the rows.
-  The regression builds, the agent pairs and bodies to the first failure are #2083.
+  `@Tag("async-finding-N")`, a finding the page lacks, a summary that disagrees with the rows, and a
+  bodies table whose dashes disagree with them. The regression builds and the agent pairs are #2083.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
@@ -125,6 +127,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tests pass on 0.7.0.
 
 ### Fixed
+
+- **A thread a class-scoped fixture stops in `@AfterAll` is no longer a `VERDICT` (#2080).**
+  `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged
+  what the body started once the test's `@AfterEach` had run, so a server or client started once
+  per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
+  and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself or, for a
+  `@Nested` test, on an enclosing class (the nearest that declares one), including a class
+  template such as `@ParameterizedClass`, what is alive
+  after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
+  `StrictModeListener` either (which fails the class on the judgement after `@AfterAll` instead,
+  even if the class unregistered it there), so an `@AfterAll` that asserts on `AsyncFindings` still sees it.
+  It is judged again after those `@AfterAll` methods, when JUnit closes that class's extension
+  store: only what is alive then is reported at the detector's tier and gated, failing the class,
+  so a real leak reaches listeners twice, as the prompt and at the detector's tier. The three
+  detectors' messages now say "after the test's teardown", which holds for both checks, and an
+  `@AfterEach` on an enclosing class now also holds the judgement, as the class's own does. On this build the jeromq, UnboundID LDAP SDK,
+  Apache Ratis and Zipkin Reporter probes behind four of the five wrong rows in the precision table
+  report `PROMPT` instead of `VERDICT`; the Kafka Streams probe timed out under fields mode
+  without reporting the detector at all, so its row is not determined. The store value implements
+  both `AutoCloseable` and the deprecated `Store.CloseableResource`, because Jupiter before 5.13
+  closes only the latter; `ConsumerClassTeardownTest` in the consumer fixture, which the
+  compatibility matrix runs on every Jupiter from 5.9.3 to 6.1, went red on 5.9.3, 5.12.2 and
+  5.13.4 without that, and `Store.computeIfAbsent(key, fn, type)`, which exists only from 6.0, threw
+  `NoSuchMethodError` there. `ThreadStoppedInTeardownTest` and `ExecutorClosedInTeardownTest` pin
+  both directions; each detector's new teardown test went red with the old single-shot check.
+  `ExecutorShutdownDetector`'s teardown check also waits up to 200 ms in all, as the thread
+  detectors do, for a pool teardown shut down without `awaitTermination` to terminate: a pool
+  winding down at that moment read as "its tasks outlive the test" (red once on CI's JDK 21 leg,
+  and in `aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning` before the change).
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released

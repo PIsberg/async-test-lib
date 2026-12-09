@@ -126,7 +126,7 @@ supported range is **Jupiter 5.9.3 through 6.1.2**.
 This is measured, not asserted. The `junit-compatibility` job in
 [`.github/workflows/e2e-tests.yml`](../.github/workflows/e2e-tests.yml) runs the
 `consumer-fixture` module — which resolves the library the way a downstream project does and
-exercises only the published surface — once per version in that table, 256 tests each. The job
+exercises only the published surface — once per version in that table, the whole module each time (288 tests on 2026-12-09). The job
 also asserts that the declared Jupiter version is the one Maven actually resolved, because a
 matrix that silently tests one version seven times reports green just as convincingly as one that
 works.

@@ -1038,9 +1038,63 @@ public class ConcurrencyRunner {
     public static void afterTeardown() {
         PendingTeardown pending = PENDING_TEARDOWN.get();
         PENDING_TEARDOWN.remove();
-        if (pending == null) {
-            return;
+        if (pending != null) {
+            judgeHeld(pending);
         }
+    }
+
+    /**
+     * {@link #afterTeardown} for a test class that declares {@code @AfterAll}, whose methods may
+     * still stop a thread or pool the body started for a class-scoped fixture (#2080). What is still
+     * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts on
+     * {@code AsyncFindings} still sees it; the returned action, which the extension runs after the
+     * class's {@code @AfterAll} methods, judges again what is alive then, and reports and gates that
+     * as {@link #afterTeardown} would. A listener that fails on any report ({@code StrictModeListener})
+     * does not fail on the prompt: it fails on the judgement after {@code @AfterAll}, if that still
+     * finds the thread or pool.
+     *
+     * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is alive
+     *         now, so nothing of the run is kept until the class ends
+     * @since 1.15.2
+     */
+    public static @Nullable Runnable deferTeardown() {
+        PendingTeardown pending = PENDING_TEARDOWN.get();
+        PENDING_TEARDOWN.remove();
+        if (pending == null) {
+            return null;
+        }
+        boolean alive;
+        AssertionError held = null;
+        try {
+            alive = judgeHeld(pending, true);
+        } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, decided below
+            alive = true;
+            held = failure;
+        }
+        if (!alive) {
+            return null;
+        }
+        AssertionError onThePrompt = held;
+        // The judgement after @AfterAll repeats both while anything is still alive. A strict listener
+        // unregistered in @AfterAll is gone by then, so what it threw on the prompt is thrown instead,
+        // unless that judgement threw on its own or found everything stopped.
+        return () -> {
+            if (judgeHeld(pending, false) && onThePrompt != null) {
+                throw onThePrompt;
+            }
+        };
+    }
+
+    /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
+    static final String AFTER_ALL_MAY_STOP = "  The test class declares @AfterAll, which may still stop it:"
+            + " a prompt now, judged again once @AfterAll has run.";
+
+    private static void judgeHeld(PendingTeardown pending) {
+        judgeHeld(pending, false);
+    }
+
+    /** {@return whether anything was still alive}, after reporting it as {@link #afterTeardown} does */
+    private static boolean judgeHeld(PendingTeardown pending, boolean beforeAfterAll) {
         Map<String, String> reports = new LinkedHashMap<>();
         Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
         Map<String, IssueSeverity> severities = new LinkedHashMap<>();
@@ -1069,10 +1123,41 @@ public class ConcurrencyRunner {
                         report.structuredViolations, null, reports, grades, severities, messages);
             }
         }
-        if (!reports.isEmpty()) {
-            RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
-                    messages, pending.gate());
+        if (reports.isEmpty()) {
+            return false;
         }
+        if (beforeAfterAll) {
+            for (Map.Entry<String, List<String>> e : messages.entrySet()) {
+                grades.put(e.getKey(), promptGrades(reports.getOrDefault(e.getKey(), ""), grades.get(e.getKey()), e.getValue(),
+                        severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM)));
+            }
+            reports.replaceAll((name, report) -> report + "\n" + AFTER_ALL_MAY_STOP);
+        }
+        RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
+                messages, pending.gate() && !beforeAfterAll);
+        return true;
+    }
+
+    /**
+     * The grades of a report made before {@code @AfterAll}: each finding at PROMPT. A graded
+     * detector keeps its own summaries; an ungraded one gets the report line that names each
+     * finding, the one equal to the message's first line (a message may go on to name its site), so a baseline recorded from the report after {@code @AfterAll}, which is fingerprinted
+     * by its lines, covers the prompt as well (#2080).
+     */
+    static List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> promptGrades(
+            String report, @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own,
+            List<String> messages, IssueSeverity severity) {
+        se.deversity.asynctest.diagnostics.TrustTier prompt = se.deversity.asynctest.diagnostics.TrustTier.PROMPT;
+        if (own != null) {
+            return own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
+                    g.severity(), prompt, g.summary())).toList();
+        }
+        return messages.stream().map(m -> {
+            String first = m.lines().findFirst().orElse(m).strip();
+            String line = report.lines().map(String::strip).filter(l -> l.equals("- " + first) || l.equals(first))
+                    .findFirst().orElse(first);
+            return new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, prompt, line);
+        }).toList();
     }
 
     /**

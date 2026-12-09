@@ -8,13 +8,19 @@ import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.runner.ConcurrencyRunner;
 import se.deversity.vibetags.annotations.AICore;
 import se.deversity.vibetags.annotations.AILoadBearing;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 
+import org.jspecify.annotations.Nullable;
+
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
 
@@ -77,9 +83,10 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         invocation.skip();
         AsyncTestConfig config = AsyncTestConfig.from(asyncTest, threadCount);
         // Only a class with an @AfterEach can close a pool after analysis; elsewhere the verdict
-        // is reported inline, as before (#996).
-        if (AnnotationSupport.findAnnotatedMethods(invocationContext.getTargetClass(), AfterEach.class,
-                HierarchyTraversalMode.TOP_DOWN).isEmpty()) {
+        // is reported inline, as before (#996). The same goes for an @AfterAll, which may stop a
+        // class-scoped fixture's threads (#2080). Either may sit on an enclosing class of a @Nested one.
+        if (nearestDeclaring(extensionContext, AfterEach.class) == null
+                && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
             ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
@@ -96,6 +103,102 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        ConcurrencyRunner.afterTeardown();
+        ExtensionContext owner = nearestDeclaring(context, AfterAll.class);
+        if (owner == null) {
+            ConcurrencyRunner.afterTeardown();
+            return;
+        }
+        // A class-scoped server or client started from the body and stopped in @AfterAll is still
+        // alive here; judge it once that class's store closes, after those methods (#2080).
+        Runnable held = ConcurrencyRunner.deferTeardown();
+        if (held != null) {
+            heldUntilAfterAll(owner).add(held);
+        }
+    }
+
+    // getOrComputeIfAbsent is deprecated from Jupiter 6.0, but its replacement computeIfAbsent does not
+    // exist before 6.0, and the supported range starts at 5.9.3 (docs/BUILDING.md). The key names the
+    // context, because a store lookup also finds a parent's value, which closes at another time.
+    @SuppressWarnings("deprecation")
+    private static HeldUntilAfterAll heldUntilAfterAll(ExtensionContext owner) {
+        return java.util.Objects.requireNonNull(owner.getStore(NAMESPACE)
+                .getOrComputeIfAbsent(owner.getUniqueId(), k -> new HeldUntilAfterAll(), HeldUntilAfterAll.class));
+    }
+
+    private static final ExtensionContext.Namespace NAMESPACE =
+            ExtensionContext.Namespace.create(AsyncTestInvocationInterceptor.class);
+
+    private static boolean declares(Class<?> testClass, Class<? extends Annotation> lifecycle) {
+        return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();
+    }
+
+    /**
+     * The context of the nearest class around {@code context} that declares a {@code lifecycle}
+     * method, or {@code null}: an enclosing class's methods run for a {@code @Nested} test too (#2080).
+     * Of the contexts for that class, it is the outermost, because a class template's
+     * {@code @AfterAll} runs in the template's own context, after the invocation's has closed. The
+     * nearest class, not the outermost: an enclosing class's {@code @AfterAll} runs after the nested
+     * class has finished, and may assert on what the nested one's judgement reported.
+     */
+    private static @Nullable ExtensionContext nearestDeclaring(ExtensionContext context,
+                                                               Class<? extends Annotation> lifecycle) {
+        for (ExtensionContext c = context; c != null; c = c.getParent().orElse(null)) {
+            if (c.getTestMethod().isEmpty() && c.getTestClass().isPresent()
+                    && declares(c.getRequiredTestClass(), lifecycle)) {
+                ExtensionContext found = c;
+                for (ExtensionContext p = c.getParent().orElse(null);
+                     p != null && p.getTestClass().equals(c.getTestClass()); p = p.getParent().orElse(null)) {
+                    found = p;
+                }
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The teardown judgements of every run in one test class, held until JUnit closes the class's
+     * store, which it does after the class's {@code @AfterAll} methods (#2080). A gate failure is
+     * thrown from {@link #close()}, so it fails the class; the first is thrown, the rest suppressed.
+     *
+     * <p>Jupiter before 5.13 closes only a {@code CloseableResource}, and later versions close an
+     * {@code AutoCloseable}, so this is both; a second close finds the queue empty.
+     */
+    @SuppressWarnings("deprecation") // CloseableResource is deprecated from 5.13, but the only kind 5.9 to 5.12 close
+    @AILoadBearing(
+        invariant = "Implements both AutoCloseable and the deprecated ExtensionContext.Store.CloseableResource.",
+        breaksIf = "The deprecated interface is dropped as cleanup. Jupiter 5.9 to 5.12, which the library "
+                 + "supports, close only a CloseableResource, so the judgement held until after @AfterAll "
+                 + "never runs there: a thread or pool the class leaks is reported only as a prompt and "
+                 + "never fails failOn (ConsumerClassTeardownTest on the junit-compatibility matrix, #2080)."
+    )
+    private static final class HeldUntilAfterAll implements AutoCloseable, ExtensionContext.Store.CloseableResource {
+        private final Queue<Runnable> held = new ConcurrentLinkedQueue<>();
+
+        void add(Runnable judgement) {
+            held.add(judgement);
+        }
+
+        @Override
+        public void close() {
+            Throwable first = null;
+            for (Runnable judgement = held.poll(); judgement != null; judgement = held.poll()) {
+                try {
+                    judgement.run();
+                } catch (RuntimeException | Error e) { // NOPMD - every held judgement runs; the failures are rethrown below
+                    if (first == null) {
+                        first = e;
+                    } else {
+                        first.addSuppressed(e);
+                    }
+                }
+            }
+            if (first instanceof Error error) {
+                throw error;
+            }
+            if (first instanceof RuntimeException exception) {
+                throw exception;
+            }
+        }
     }
 }

@@ -42,6 +42,7 @@ jobs:
             downloads.gradle-dn.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             repo.maven.apache.org:443
@@ -156,6 +157,7 @@ jobs:
             downloads.gradle-dn.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             plugins.jetbrains.com:443
@@ -238,6 +240,7 @@ jobs:
             downloads.marketplace.jetbrains.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             plugins.jetbrains.com:443
@@ -314,6 +317,7 @@ jobs:
             api.github.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             results-receiver.actions.githubusercontent.com:443
 
       - name: Checkout code
@@ -414,6 +418,7 @@ jobs:
             downloads.gradle-dn.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             repo.maven.apache.org:443
@@ -486,6 +491,7 @@ jobs:
             downloads.gradle-dn.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             repo.maven.apache.org:443
@@ -558,6 +564,7 @@ jobs:
             downloads.gradle-dn.com:443
             github.com:443
             objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
             plugins.gradle.org:443
             plugins-artifacts.gradle.org:443
             repo.maven.apache.org:443

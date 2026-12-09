@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>{@code run <out.tsv>}: runs every {@code @Test} method of every {@code *LibraryDefect*Test}
  *       class but the known miss once, in this JVM, under the runner {@code -Dasyncfindings.mode}
- *       names ({@link LibraryDefectRuns#MODE}), and writes one line per method.</li>
+ *       names ({@link LibraryDefectRuns#MODE}), and writes one line per method, with the bodies the
+ *       method ran until it failed ({@link LibraryDefectRuns#bodiesToFailure}, #2083).</li>
  *   <li>{@code report <dir> <page.md> <source dir>}: reads every {@code <mode>-<run>.tsv} in
  *       {@code dir} and writes the page, with each finding's {@code caught-by} kind read from the
  *       test's source.</li>
@@ -91,6 +92,7 @@ public final class UsefulnessComparison {
         List<String> lines = new ArrayList<>();
         lines.add("# mode=" + LibraryDefectRuns.MODE + " jdk=" + System.getProperty("java.version")
                 + " cores=" + Runtime.getRuntime().availableProcessors() + " os=" + System.getProperty("os.name"));
+        LibraryDefectRuns.counting = true;
         for (Class<?> c : defectClasses()) {
             Constructor<?> ctor = c.getDeclaredConstructor();
             ctor.setAccessible(true);
@@ -103,6 +105,7 @@ public final class UsefulnessComparison {
                 Tag tag = m.getAnnotation(Tag.class);
                 String finding = tag != null && tag.value().startsWith(TAG) ? tag.value().substring(TAG.length()) : "twin";
                 m.setAccessible(true);
+                LibraryDefectRuns.resetCount();
                 long start = System.nanoTime();
                 String outcome = "PASS";
                 String why = "";
@@ -114,7 +117,7 @@ public final class UsefulnessComparison {
                 }
                 long ms = (System.nanoTime() - start) / 1_000_000;
                 lines.add(String.join("\t", c.getSimpleName(), m.getName(), finding, outcome, Long.toString(ms),
-                        why.length() > 200 ? why.substring(0, 200) : why));
+                        Long.toString(LibraryDefectRuns.bodiesToFailure()), why.length() > 200 ? why.substring(0, 200) : why));
                 System.out.println(lines.get(lines.size() - 1));
             }
         }
@@ -122,8 +125,9 @@ public final class UsefulnessComparison {
         System.exit(0); // a library thread left running must not hold the JVM open
     }
 
-    /** Passes per test method and mode. */
-    private record Row(String cls, String method, String finding, Map<String, int[]> byMode) { }
+    /** Passes per test method and mode, and the bodies each passing run needed. */
+    private record Row(String cls, String method, String finding, Map<String, int[]> byMode,
+                       Map<String, List<Long>> bodiesWhenCaught) { }
 
     private static void report(Path dir, Path page, Path sources) throws IOException {
         Map<String, Row> rows = new TreeMap<>();
@@ -144,12 +148,13 @@ public final class UsefulnessComparison {
                     }
                     String[] cell = line.split("\t", -1);
                     Row row = rows.computeIfAbsent(cell[0] + "#" + cell[1],
-                            k -> new Row(cell[0], cell[1], cell[2], new LinkedHashMap<>()));
+                            k -> new Row(cell[0], cell[1], cell[2], new LinkedHashMap<>(), new LinkedHashMap<>()));
                     int[] count = row.byMode().computeIfAbsent(mode, k -> new int[3]);
                     count[1]++;
                     if ("PASS".equals(cell[3])) {
-                        count[0]++;
-                    } else if (NO_RUNNER.stream().anyMatch(cell[5]::contains)) {
+                        count[0]++; // a defect's test asserts the defect, so it passes when it caught it
+                        row.bodiesWhenCaught().computeIfAbsent(mode, k -> new ArrayList<>()).add(Long.parseLong(cell[5]));
+                    } else if (NO_RUNNER.stream().anyMatch(cell[6]::contains)) {
                         count[2]++; // the library's history check refused to run without its runner
                     }
                 }
@@ -238,7 +243,8 @@ public final class UsefulnessComparison {
             md.append('\n');
         }
 
-        md.append("\n## Where the library adds nothing\n\nFindings that plain threads caught in at least as many runs as the pinned test:\n\n");
+        md.append("\n## Where the library adds nothing\n\nFindings that plain threads caught in at least as many runs as the pinned test."
+                + " The bodies each needed to catch it say whether the library still caught it sooner:\n\n");
         List<Row> nothing = defects.stream()
                 .filter(r -> r.byMode().get("plain")[0] >= r.byMode().get("pinned")[0]).toList();
         if (nothing.isEmpty()) {
@@ -246,7 +252,26 @@ public final class UsefulnessComparison {
         }
         for (Row r : nothing) {
             md.append("- #").append(r.finding()).append(" (").append(r.cls()).append('.').append(r.method()).append("): plain ")
-              .append(r.byMode().get("plain")[0]).append(", pinned ").append(r.byMode().get("pinned")[0]).append('\n');
+              .append(r.byMode().get("plain")[0]).append(", pinned ").append(r.byMode().get("pinned")[0])
+              .append("; bodies to the catch, median: plain ").append(median(r.bodiesWhenCaught().get("plain")))
+              .append(", pinned ").append(median(r.bodiesWhenCaught().get("pinned"))).append('\n');
+        }
+
+        md.append("\n## Bodies until the catch\n\nHow many bodies had run when the defect's test caught it, the median over")
+          .append(" the runs that did: the bodies started up to the first one that threw, or every body of the run when")
+          .append(" the test's check came after it. A dash is a mode that never caught it.\n\n| Finding |");
+        MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
+        md.append("\n|---|");
+        MODES.values().forEach(v -> md.append("---|"));
+        md.append('\n');
+        for (Row r : defects) {
+            md.append("| #").append(r.finding()).append(" |");
+            for (String mode : MODES.keySet()) {
+                int[] c = r.byMode().get(mode);
+                List<Long> caught = r.bodiesWhenCaught().getOrDefault(mode, List.of());
+                md.append(' ').append(c[2] > 0 || caught.isEmpty() ? "-" : Long.toString(median(caught))).append(" |");
+            }
+            md.append('\n');
         }
 
         md.append("\n## Twins\n\nThe same bodies made correct; a cell is how many runs passed.\n\n| Test |");
@@ -264,9 +289,15 @@ public final class UsefulnessComparison {
         md.append("\n## Not measured here\n\n")
           .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings, and the two")
           .append(" agent pairs in `Corpus.java` (#1885, #1886): #2083.\n")
-          .append("- How many bodies ran before the first failure, and each test's own lines beyond the shared runner: #2083.\n")
+          .append("- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    /** The median of the values, the lower middle one for an even count. */
+    private static long median(List<Long> values) {
+        List<Long> sorted = values.stream().sorted().toList();
+        return sorted.get((sorted.size() - 1) / 2);
     }
 
     /** A table cell: passes of runs, or "no check" when the library's check could not run without its runner. */

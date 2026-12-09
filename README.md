@@ -73,7 +73,7 @@ regression builds behind them are described in [async-findings/](async-findings/
 The detectors' own reports on those libraries were not always right, and the noise is counted rather than left out. Measured
 2026-12-09 over 98 `VERDICT` and `FACT` reports in the probe write-ups, a `VERDICT` was right in 16 of 54 settled cases
 on 1.15.0 and 16 of 34 on the current build; a `FACT` in 22 of 30 and 23 of 24. Most of the remaining `VERDICT` noise is
-memoizing caches and `@AfterAll`-scoped threads, both open issues. Every row, and what was rerun, is in
+memoizing caches, an open issue, and `@AfterAll`-scoped threads, which this build reports as a `PROMPT` until `@AfterAll` has run (#2080). Every row, and what was rerun, is in
 [the precision table](docs/analysis/async-findings-precision.md).
 
 Most of these defects were not named by a detector. Of the 91 with a pinned test, a detector reports 9 (five of them lost
@@ -83,8 +83,9 @@ Each test declares which, and [the attribution scorecard](docs/analysis/async-fi
 
 Against a threaded test written without the library, measured so far on the 22 defects pinned in corpus-eval (each
 run 10 times under 5 runners): a fixed pool with a start latch catches 7 in every run and 1 in some, `@AsyncTest`
-with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 22. For the 7 that plain
-threads catch every time (a thrown exception or the author's own invariant), the library adds only the harness.
+with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 22. For the 8 that plain
+threads catch every time (a thrown exception or the author's own invariant), the library adds the harness and, for one,
+speed: the pinned test catches #1880 in a median of 5 bodies, plain threads in 320.
 [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are not
 in it yet (#2083).
 

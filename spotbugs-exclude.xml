@@ -67,6 +67,9 @@
          lifecycle failures as RuntimeException so they surface to JUnit.
          AsyncAssert.awaitAsync wraps async completion failures into
          RuntimeException for clean, unchecked test assertions.
+         AsyncTestInvocationInterceptor.HeldUntilAfterAll.close rethrows the
+         first failure of the judgements it ran after @AfterAll, so a gate
+         failure there fails the test class (#2080).
          ================================================================ -->
     <Match>
         <Bug pattern="THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"/>
@@ -75,6 +78,10 @@
     <Match>
         <Bug pattern="THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"/>
         <Class name="se.deversity.asynctest.AsyncAssert"/>
+    </Match>
+    <Match>
+        <Bug pattern="THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"/>
+        <Class name="se.deversity.asynctest.extension.AsyncTestInvocationInterceptor$HeldUntilAfterAll"/>
     </Match>
 
     <!-- ================================================================

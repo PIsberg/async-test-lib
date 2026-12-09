@@ -189,7 +189,9 @@ public class ThreadLeakDetector implements RoundScoped {
     /**
      * Internal: the "still alive" findings {@link #analyzeLeaks()} held back, for the threads still
      * alive now that the test's {@code @AfterEach} methods have run (#1576). Waits up to
-     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
+     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first. It keeps holding the threads
+     * it reports, so a later call, once the class's {@code @AfterAll} methods have run, asks about
+     * those again (#2080).
      *
      * @return report of the threads that teardown did not stop either
      * @since 1.15.0
@@ -198,16 +200,18 @@ public class ThreadLeakDetector implements RoundScoped {
         List<ThreadLeakEvent> leaks = new ArrayList<>();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
         Set<StackTraceElement> oneRound = sitesOfOneRound();
+        List<ThreadState> stillAlive = new ArrayList<>();
         for (ThreadState state : heldUntilTeardown) {
             Thread trackedThread = state.thread;
             if (state.terminated || trackedThread == null || !awaitEnd(trackedThread, deadline)) {
                 continue;
             }
+            stillAlive.add(state);
             leaks.add(new ThreadLeakEvent(state.name, trackedThread, state.startTime, state.creationStack,
-                    "Thread started but never terminated (still alive after the test's @AfterEach)",
+                    "Thread started but never terminated (still alive after the test's teardown)",
                     startedInOneRound(state, oneRound)));
         }
-        heldUntilTeardown.clear();
+        heldUntilTeardown.retainAll(stillAlive);
         holdUntilTeardown = false;
         ThreadLeakReport report = new ThreadLeakReport(leaks, trackedThreads.size(),
                 (int) trackedThreads.values().stream().filter(s -> s.terminated).count(), maxThreadCount, autoMode);

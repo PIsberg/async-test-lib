@@ -266,12 +266,39 @@ class ThreadLeakDetectorTest {
 
             assertEquals(1, report.getLeaks().size(), report.toString());
             assertEquals("never-stopped", report.getLeaks().get(0).threadName);
-            assertTrue(report.getLeaks().get(0).reason.contains("@AfterEach"), report.toString());
+            assertTrue(report.getLeaks().get(0).reason.contains("after the test's teardown"), report.toString());
             assertEquals(TrustTier.VERDICT, report.grades().get(0).tier(), "an observed live thread stays a verdict");
             assertTrue(detector.analyzeLeaks().hasIssues(), "the hold is released: the next analysis judges at once");
         } finally {
             forgotten.countDown();
             neverStopped.join(5_000);
+        }
+    }
+
+    @Test
+    @DisplayName("#2080: a second teardown check asks again about what the first reported, and only that")
+    void aSecondTeardownCheckAsksAgain() throws Exception {
+        ThreadLeakDetector detector = new ThreadLeakDetector();
+        java.util.concurrent.CountDownLatch inAfterAll = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch never = new java.util.concurrent.CountDownLatch(1);
+        Thread classScoped = parked(inAfterAll, "class-scoped");
+        Thread leftover = parked(never, "leftover");
+        detector.recordThreadStart(classScoped, "class-scoped");
+        detector.recordThreadStart(leftover, "leftover");
+        try {
+            detector.holdAliveUntilTeardown();
+            detector.analyzeLeaks();
+            assertEquals(2, detector.analyzeAfterTeardown().getLeaks().size(), "both outlive @AfterEach");
+            inAfterAll.countDown();      // what the class's @AfterAll does
+            classScoped.join(5_000);
+            ThreadLeakDetector.ThreadLeakReport afterAll = detector.analyzeAfterTeardown();
+            assertEquals(1, afterAll.getLeaks().size(), afterAll.toString());
+            assertEquals("leftover", afterAll.getLeaks().get(0).threadName);
+        } finally {
+            inAfterAll.countDown();
+            never.countDown();
+            classScoped.join(5_000);
+            leftover.join(5_000);
         }
     }
 

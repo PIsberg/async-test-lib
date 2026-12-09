@@ -139,6 +139,13 @@ report order and comma-separated, after the evidence cap, as the `failOn` gate r
 listener that routes on trust reads that one: a report holding `VERDICT,PROMPT` has a finding the
 library stands behind, which its `PROMPT` detector tier alone does not say.
 
+One finding can arrive twice. In a test class that declares `@AfterAll`, or a `@Nested` class inside
+one that does, a thread or pool `ThreadLeakDetector`, `DaemonThreadHygieneDetector` or
+`ExecutorShutdownDetector` finds alive after `@AfterEach` is reported then at `PROMPT`, its report
+ending in a note that `@AfterAll` may still stop it, and again, at the detector's tier, if it is
+still alive once `@AfterAll` has run (#2080). A listener that counts or files findings can skip the
+first by that note, or by its `trustTier`.
+
 To assert on findings from a test rather than route them, use
 [`AsyncFindings`](ASYNC_ASSERT.md#asserting-on-detector-findings-asyncfindings-190), which is a
 collector built on this callback. Detectors and SPI adapters that already hold a `Violation` can
