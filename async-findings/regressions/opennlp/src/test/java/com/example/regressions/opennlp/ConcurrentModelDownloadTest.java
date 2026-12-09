@@ -1,5 +1,7 @@
 package com.example.regressions.opennlp;
 
+// caught-by #2031: INVARIANT
+
 import com.sun.net.httpserver.HttpServer;
 import opennlp.tools.sentdetect.SentenceDetectorME;
 import org.junit.jupiter.api.AfterAll;

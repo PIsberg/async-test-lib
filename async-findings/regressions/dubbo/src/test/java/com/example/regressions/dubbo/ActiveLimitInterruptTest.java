@@ -1,5 +1,7 @@
 package com.example.regressions.dubbo;
 
+// caught-by #2012: INVARIANT
+
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;

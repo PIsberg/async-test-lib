@@ -1,5 +1,7 @@
 package com.example.regressions.neo4j;
 
+// caught-by #1990: INVARIANT
+
 import org.junit.jupiter.api.Test;
 import org.neo4j.configuration.GraphDatabaseInternalSettings;
 import org.neo4j.configuration.GraphDatabaseSettings;

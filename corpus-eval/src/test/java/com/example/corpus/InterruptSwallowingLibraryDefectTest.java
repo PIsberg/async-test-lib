@@ -1,5 +1,11 @@
 package com.example.corpus;
 
+// caught-by #1874: DETECTOR InterruptMonitor
+// caught-by #1878: DETECTOR InterruptMonitor
+// caught-by #1881: DETECTOR InterruptMonitor
+// caught-by #1889: DETECTOR InterruptMonitor
+// caught-by #1891: DETECTOR InterruptMonitor
+
 import io.netty.util.HashedWheelTimer;
 import org.HdrHistogram.Recorder;
 import org.apache.sshd.client.SshClient;
@@ -17,9 +23,9 @@ import org.apache.sshd.server.channel.ChannelSession;
 import org.apache.sshd.server.command.Command;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -62,10 +68,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class InterruptSwallowingLibraryDefectTest {
 
     @Test
+    @Tag("async-finding-1874")
     void hdrHistogramFlipPhaseIsReported() throws Throwable {
         Recorder recorder = new Recorder(2);
         Object drain = new Object();
-        AsyncFindings findings = AsyncTestRunner.run(config(6, 40).build(), () -> {
+        AsyncFindings findings = LibraryDefectRuns.run(config(6, 40).build(), () -> {
             recorder.recordValue(ThreadLocalRandom.current().nextLong(1, 1_000_000L));
             if (ThreadLocalRandom.current().nextInt(4) == 0) {
                 synchronized (drain) {
@@ -78,11 +85,12 @@ class InterruptSwallowingLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1878")
     void eclipseCollectionsResizeIsReported() throws Throwable {
         AtomicReference<org.eclipse.collections.impl.map.mutable.ConcurrentHashMap<Integer, Integer>> map =
                 new AtomicReference<>(org.eclipse.collections.impl.map.mutable.ConcurrentHashMap.newMap(2));
         AtomicInteger keys = new AtomicInteger();
-        AsyncFindings findings = AsyncTestRunner.run(config(6, 40).build(),
+        AsyncFindings findings = LibraryDefectRuns.run(config(6, 40).build(),
                 () -> growTogether(map, keys, () -> org.eclipse.collections.impl.map.mutable.ConcurrentHashMap.newMap(2)));
         assertTrue(interruptFindingNames(findings, "waitForAllResizers"),
                 "no interrupt finding names ResizeContainer.waitForAllResizers: " + interruptFindings(findings));
@@ -101,10 +109,11 @@ class InterruptSwallowingLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1881")
     void nettyHashedWheelTimerStartIsReported() throws Throwable {
         HashedWheelTimer timer = new HashedWheelTimer(1, TimeUnit.MILLISECONDS, 64);
         try {
-            AsyncFindings findings = AsyncTestRunner.run(config(6, 20).build(),
+            AsyncFindings findings = LibraryDefectRuns.run(config(6, 20).build(),
                     () -> timer.newTimeout(t -> { }, 1, TimeUnit.MILLISECONDS));
             assertTrue(interruptFindingNames(findings, "HashedWheelTimer.start"),
                     "no interrupt finding names HashedWheelTimer.start: " + interruptFindings(findings));
@@ -124,6 +133,7 @@ class InterruptSwallowingLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1889")
     void sshdWaitsAreReported() throws Throwable {
         SshServer server = SshServer.setUpDefaultServer();
         server.setHost("127.0.0.1");
@@ -142,7 +152,7 @@ class InterruptSwallowingLibraryDefectTest {
                 session.auth().verify(20_000);
                 try (ClientChannel channel = session.createExecChannel("silent")) {
                     channel.open().verify(20_000);
-                    AsyncFindings findings = AsyncTestRunner.run(config(4, 10).build(), () -> {
+                    AsyncFindings findings = LibraryDefectRuns.run(config(4, 10).build(), () -> {
                         channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), 1); // times out: the command never exits
                         new DefaultAuthFuture("never", null).awaitUninterruptibly(1);
                     });
@@ -160,8 +170,9 @@ class InterruptSwallowingLibraryDefectTest {
     private static final AtomicInteger FLYWAY_DATABASES = new AtomicInteger();
 
     @Test
+    @Tag("async-finding-1891")
     void flywaySchemaCreationIsReported() throws Throwable {
-        AsyncFindings findings = AsyncTestRunner.run(config(4, 3).build(), () -> {
+        AsyncFindings findings = LibraryDefectRuns.run(config(4, 3).build(), () -> {
             String url = "jdbc:h2:mem:flyway" + FLYWAY_DATABASES.incrementAndGet() + ";DB_CLOSE_DELAY=-1";
             Flyway.configure().dataSource(url, "sa", "")
                     .schemas("LEDGER").locations("classpath:asyncfindings/flyway").load().migrate();
@@ -181,7 +192,7 @@ class InterruptSwallowingLibraryDefectTest {
     @Test
     void theSameWaitsOnJdkClassesDrawNoInterruptFinding() throws Throwable {
         CompletableFuture<Void> never = new CompletableFuture<>();
-        AsyncFindings findings = AsyncTestRunner.run(config(4, 10).build(), () -> {
+        AsyncFindings findings = LibraryDefectRuns.run(config(4, 10).build(), () -> {
             try {
                 never.get(1, TimeUnit.MILLISECONDS);
             } catch (TimeoutException expected) {
@@ -210,7 +221,7 @@ class InterruptSwallowingLibraryDefectTest {
         Object drain = new Object();
         long[] sum = new long[1];
         try {
-            AsyncFindings findings = AsyncTestRunner.run(config(6, 20).build(), () -> {
+            AsyncFindings findings = LibraryDefectRuns.run(config(6, 20).build(), () -> {
                 synchronized (drain) {
                     sum[0] += ThreadLocalRandom.current().nextLong(1, 1_000_000L);
                 }

@@ -78,7 +78,10 @@ The other `*LibraryDefectTest` classes pin one async-findings defect each (GitHu
 detector finding the report describes, and a twin (a lock, a fixed order, or JDK code doing the
 same job) stays green, see
 [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each). `LibraryDefectRuns`
-holds their shared settings. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
+holds their shared settings, and every one of them runs its body through `LibraryDefectRuns.run` and
+meets its peers with `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can put the
+same body under other runners (#1936). A defect method carries `@Tag("async-finding-N")`; its twin
+carries none, and `AsyncFindingsUsefulnessTableTest` fails a defect left untagged. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
 also pulls it into the agent-off `recording` lane, where the detector tests fail by design.
 
 ## Adding a subject

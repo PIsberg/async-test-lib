@@ -1,5 +1,7 @@
 package com.example.regressions.tinkerpop;
 
+// caught-by #1932: INVARIANT
+
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException;

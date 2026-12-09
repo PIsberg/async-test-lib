@@ -1,5 +1,7 @@
 package com.example.regressions.rdf4j;
 
+// caught-by #1924: INVARIANT
+
 import org.eclipse.rdf4j.common.transaction.IsolationLevel;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.IRI;

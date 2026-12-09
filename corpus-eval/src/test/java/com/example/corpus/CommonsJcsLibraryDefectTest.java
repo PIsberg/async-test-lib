@@ -1,10 +1,12 @@
 package com.example.corpus;
 
+// caught-by #1876: SPEC SequentialSpec.winners
+
 import org.apache.commons.jcs3.JCS;
 import org.apache.commons.jcs3.access.CacheAccess;
 import org.apache.commons.jcs3.access.exception.ObjectExistsException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.OperationHistory;
 import se.deversity.asynctest.SequentialSpec;
 
@@ -44,7 +46,7 @@ class CommonsJcsLibraryDefectTest {
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
         try {
-            AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
+            LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
                 int key = bodies.getAndIncrement() / 6; // the workers of one round share a key
                 history.call("claim", key, () -> {
                     if (locked) {
@@ -69,6 +71,7 @@ class CommonsJcsLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1876")
     void putSafeLetsTwoCallersWinOneKey() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));

@@ -54,7 +54,8 @@ that only happens sometimes, and it is worthless if it is only printed on the fa
 `controlledSchedule = true` each round also logs `runner.schedule.round` with its seed, the points
 reached, `escapes=` and `fallbacks=` (grants made while every ready worker waited on a held lock),
 because whether the seed replays the round's interleaving depends on that
-count, and `runner.config` says `schedule=controlled` or `schedule=os`.
+count, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
+`schedule=os`.
 
 ## Cost
 

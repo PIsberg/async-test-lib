@@ -1,5 +1,7 @@
 package com.example.regressions.geode;
 
+// caught-by #2030: INVARIANT
+
 import org.apache.geode.cache.Cache;
 import org.apache.geode.cache.CacheFactory;
 import org.apache.geode.cache.Region;

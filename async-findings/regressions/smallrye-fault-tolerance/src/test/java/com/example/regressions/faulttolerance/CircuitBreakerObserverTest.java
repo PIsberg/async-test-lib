@@ -1,5 +1,7 @@
 package com.example.regressions.faulttolerance;
 
+// caught-by #2019: INVARIANT
+
 import io.smallrye.faulttolerance.api.CircuitBreakerState;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;

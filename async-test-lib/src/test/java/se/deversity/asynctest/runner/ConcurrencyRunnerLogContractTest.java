@@ -114,6 +114,19 @@ class ConcurrencyRunnerLogContractTest {
     }
 
     @Test
+    @DisplayName("a perturbed run says so in its config event (#2042)")
+    void aPerturbedRunSaysSo() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(PerturbedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        String config = eventStartingWith("runner.config");
+        assertTrue(config.contains("schedule=perturbed"), "the annotation reached the runner: " + config);
+    }
+
+    @Test
     @DisplayName("a controlled schedule says so, runs on platform workers and narrates every round")
     void aControlledScheduleNarratesItself() {
         EngineTestKit.engine("junit-jupiter")
@@ -665,6 +678,17 @@ class ConcurrencyRunnerLogContractTest {
     }
 
     /** Two workers, one explicit point each, under a controlled schedule with a fixed seed. */
+    static class PerturbedDummy {
+        private int counter;
+
+        @AsyncTest(threads = 2, invocations = 2, perturb = true)
+        void perturbed() {
+            int read = counter;
+            AsyncTestContext.schedulePoint();
+            counter = read + 1;
+        }
+    }
+
     static class ControlledDummy {
         private int counter;
 

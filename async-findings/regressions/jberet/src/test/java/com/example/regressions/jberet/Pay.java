@@ -6,18 +6,20 @@ import jakarta.batch.runtime.context.JobContext;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
+import se.deversity.asynctest.RunOutcomes;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The one step of job {@code settle}: fails when the job parameter {@code fail} is {@code true},
- * otherwise counts a completed payment for its job instance.
+ * otherwise records a completed payment for its job instance as a run in the current test run's
+ * {@link RunOutcomes}.
  */
 @Named("regressionPay")
 public class Pay extends AbstractBatchlet {
 
-    private static final Map<Long, AtomicInteger> COMPLETED = new ConcurrentHashMap<>();
+    /** The outcomes of the test run in progress; each run installs its own, so a twin starts clean. */
+    private static final AtomicReference<RunOutcomes> OUTCOMES = new AtomicReference<>(new RunOutcomes());
 
     @Inject
     JobContext context;
@@ -31,13 +33,14 @@ public class Pay extends AbstractBatchlet {
         if (Boolean.parseBoolean(fail)) {
             throw new IllegalStateException("the first attempt fails");
         }
-        COMPLETED.computeIfAbsent(context.getInstanceId(), k -> new AtomicInteger()).incrementAndGet();
+        OUTCOMES.get().recordRun(context.getInstanceId());
         return "paid";
     }
 
-    /** How many runs of the step completed for this job instance. */
-    static int completions(long instance) {
-        AtomicInteger n = COMPLETED.get(instance);
-        return n == null ? 0 : n.get();
+    /** Starts recording completed payments into a new {@link RunOutcomes}, and returns it. */
+    static RunOutcomes track() {
+        RunOutcomes outcomes = new RunOutcomes();
+        OUTCOMES.set(outcomes);
+        return outcomes;
     }
 }

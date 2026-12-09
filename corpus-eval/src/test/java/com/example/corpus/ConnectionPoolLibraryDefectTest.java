@@ -1,14 +1,17 @@
 package com.example.corpus;
 
+// caught-by #1895: SPEC SequentialSpec.cleanLoans
+// caught-by #1896: INVARIANT each borrower after the closes gets a working, unshared session
+// caught-by #1898: SPEC SequentialSpec.cleanLoans
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.agroal.api.AgroalDataSource;
 import io.agroal.api.configuration.supplier.AgroalDataSourceConfigurationSupplier;
 import io.agroal.api.security.NamePrincipal;
 import io.agroal.api.security.SimplePassword;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.vibur.dbcp.ViburDBCPDataSource;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.OperationHistory;
 import se.deversity.asynctest.SequentialSpec;
 
@@ -160,7 +163,7 @@ class ConnectionPoolLibraryDefectTest {
         OperationHistory<DataSource> history = OperationHistory.of(() -> pool);
         Throwable failure = null;
         try {
-            AsyncTestRunner.run(config(4, 10).build(), () -> {
+            LibraryDefectRuns.run(config(4, 10).build(), () -> {
                 Connection transfer = borrow(history, pool);
                 try (Statement s = transfer.createStatement()) {
                     transfer.setAutoCommit(false);
@@ -188,12 +191,14 @@ class ConnectionPoolLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1895")
     void agroalCommitsTheTransactionItCloses() {
         Throwable thrown = assertThrows(Throwable.class, () -> halfTransfers(Pool.AGROAL));
         assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
     }
 
     @Test
+    @Tag("async-finding-1898")
     void viburLendsTheOpenTransactionToTheNextBorrower() {
         Throwable thrown = assertThrows(Throwable.class, () -> halfTransfers(Pool.VIBUR));
         assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
@@ -226,7 +231,7 @@ class ConnectionPoolLibraryDefectTest {
         Lock lock = new ReentrantLock();
         Throwable failure = null;
         try {
-            AsyncTestRunner.run(config(threads, serialized ? 30 : 150).build(), () -> {
+            LibraryDefectRuns.run(config(threads, serialized ? 30 : 150).build(), () -> {
                 int round = bodies.getAndIncrement() / threads;
                 Connection handle = handles.computeIfAbsent(round, r -> {
                     try {
@@ -235,7 +240,7 @@ class ConnectionPoolLibraryDefectTest {
                         throw new IllegalStateException(e);
                     }
                 });
-                AsyncTestContext.rendezvous(); // every worker of the round has the handle
+                LibraryDefectRuns.meet(); // every worker of the round has the handle
                 if (serialized) {
                     lock.lock();
                 }
@@ -248,12 +253,12 @@ class ConnectionPoolLibraryDefectTest {
                         lock.unlock();
                     }
                 }
-                AsyncTestContext.rendezvous(); // every close has returned
+                LibraryDefectRuns.meet(); // every close has returned
                 try (Connection mine = pool.getConnection()) {
                     int session = session(mine);
                     Thread other = holders.putIfAbsent(session, Thread.currentThread());
                     assertNull(other, "two borrowers hold database session " + session);
-                    AsyncTestContext.rendezvous(); // all hold their connection at once
+                    LibraryDefectRuns.meet(); // all hold their connection at once
                     holders.remove(session, Thread.currentThread());
                 } catch (SQLException broken) {
                     // borrowing, using or returning: a pool undamaged by the closes does none of these wrong
@@ -274,6 +279,7 @@ class ConnectionPoolLibraryDefectTest {
      * pass every round of its one run.
      */
     @Test
+    @Tag("async-finding-1896")
     void agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose() {
         Throwable thrown = null;
         for (int run = 0; run < 3 && thrown == null; run++) {

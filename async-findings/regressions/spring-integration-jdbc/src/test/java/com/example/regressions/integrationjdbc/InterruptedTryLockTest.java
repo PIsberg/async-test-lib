@@ -1,5 +1,7 @@
 package com.example.regressions.integrationjdbc;
 
+// caught-by #1901: INVARIANT
+
 import org.h2.jdbcx.JdbcConnectionPool;
 import org.junit.jupiter.api.Test;
 import org.springframework.integration.jdbc.lock.JdbcLockRegistry;

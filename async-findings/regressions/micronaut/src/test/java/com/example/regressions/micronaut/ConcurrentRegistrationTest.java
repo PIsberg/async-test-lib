@@ -1,5 +1,7 @@
 package com.example.regressions.micronaut;
 
+// caught-by #2000: INVARIANT
+
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import org.junit.jupiter.api.Test;

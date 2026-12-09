@@ -1,9 +1,11 @@
 package com.example.corpus;
 
+// caught-by #1877: EXCEPTION getList throws ConcurrentModificationException
+
 import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.commons.configuration2.sync.ReadWriteSynchronizer;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -27,7 +29,7 @@ class CommonsConfigurationLibraryDefectTest {
         BaseConfiguration config = new BaseConfiguration();
         config.setSynchronizer(new ReadWriteSynchronizer());
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
+        LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
             String key = "key" + ThreadLocalRandom.current().nextInt(4);
             if (locked) {
                 synchronized (lock) {
@@ -42,6 +44,7 @@ class CommonsConfigurationLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1877")
     void getListThrowsWhileAnotherThreadAdds() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("ConcurrentModificationException"), causeChain(thrown));

@@ -1,7 +1,12 @@
 package se.deversity.asynctest;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterAll;
@@ -177,5 +182,226 @@ class RunOutcomesTest {
     @Test
     void oneAnswerPerCallIsNot() throws Throwable {
         answerEachCallFromTwoThreads(true).assertCalledBackOnce();
+    }
+
+    // --- at most once per submission (#1939)
+
+    @Test
+    void anAcceptedSubmissionThatRanOncePasses() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", false);
+        outcomes.recordRun("job-1");
+        outcomes.recordSubmission("job-2", false); // refused, and nothing ran: fine
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void anIdThatRanTwiceIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordRun("job-1");
+        outcomes.recordRun("job-1");
+        outcomes.recordSubmission("job-2", true);
+        outcomes.recordRun("job-2");
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 2 ids ran more than once: job-1 (ran 2 times, 2 of 2 submissions accepted)"),
+                e.getMessage());
+        assertTrue(!e.getMessage().contains("job-2"), "an id that ran once is not listed: " + e.getMessage());
+    }
+
+    @Test
+    void anAcceptedSubmissionThatNeverRanIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("event-7", true);
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 1 ids were accepted and never ran: event-7"), e.getMessage());
+    }
+
+    @Test
+    void anIdThatRanAlthoughEverySubmissionWasRefusedIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-3", false);
+        outcomes.recordSubmission("job-3", false);
+        outcomes.recordRun("job-3");
+        AssertionError e = assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+        assertTrue(e.getMessage().contains("1 of 1 ids ran although every submission was refused: job-3"),
+                e.getMessage());
+    }
+
+    @Test
+    void twoAcceptedSubmissionsAnsweredByOneRunPass() {
+        // An idempotent submit may tell both callers "accepted" for the one run it makes.
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordSubmission("job-1", true);
+        outcomes.recordRun("job-1");
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void aRunWithNoRecordedSubmissionMayHappenOnce() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordRun(42);
+        assertDoesNotThrow(outcomes::assertRunAtMostOnce);
+        outcomes.recordRun(42);
+        assertThrows(AssertionError.class, outcomes::assertRunAtMostOnce);
+    }
+
+    @Test
+    void nullIdsAreRefused() {
+        RunOutcomes outcomes = new RunOutcomes();
+        assertThrows(NullPointerException.class, () -> outcomes.recordSubmission(null, true));
+        assertThrows(NullPointerException.class, () -> outcomes.recordRun(null));
+    }
+
+    /**
+     * Both workers of a round submit the same job id to a deduplicating executor, whose job runs on a
+     * thread of its own: the guarded executor claims the id in one step, the unguarded one looks,
+     * and only after both workers have looked does it claim and run.
+     */
+    private static RunOutcomes submitEachJobFromTwoThreads(boolean guarded) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        Set<Long> claimed = ConcurrentHashMap.newKeySet();
+        AtomicLong bodies = new AtomicLong();
+        ExecutorService jobs = Executors.newSingleThreadExecutor();
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(20).useVirtualThreads(false)
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                long job = bodies.getAndIncrement() / 2;
+                boolean accepted;
+                if (guarded) {
+                    accepted = claimed.add(job);
+                    AsyncTestContext.rendezvous();
+                } else {
+                    accepted = !claimed.contains(job);
+                    AsyncTestContext.rendezvous(); // both have looked before either claims
+                    if (accepted) {
+                        claimed.add(job);
+                    }
+                }
+                outcomes.recordSubmission(job, accepted);
+                if (accepted) {
+                    jobs.submit(() -> outcomes.recordRun(job)).get();
+                }
+            });
+        } finally {
+            jobs.shutdownNow();
+        }
+        return outcomes;
+    }
+
+    @Test
+    void anExecutorThatRunsADuplicateSubmissionIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> submitEachJobFromTwoThreads(false).assertRunAtMostOnce());
+        assertTrue(e.getMessage().contains("ran more than once"), e.getMessage());
+    }
+
+    @Test
+    void anExecutorThatRefusesTheDuplicateIsNot() throws Throwable {
+        submitEachJobFromTwoThreads(true).assertRunAtMostOnce();
+    }
+
+    // --- acknowledged means applied (#1938)
+
+    @Test
+    void everyAcknowledgementMatchedByTheFinalStatePasses() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("a", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("b", RunOutcomes.Ack.FAILED);
+        outcomes.recordAck("c", RunOutcomes.Ack.UNKNOWN);
+        outcomes.recordAck("d", RunOutcomes.Ack.UNKNOWN);
+        assertDoesNotThrow(() -> outcomes.assertAcknowledgedApplied(List.of("a", "c", "seeded")));
+    }
+
+    @Test
+    void anAcknowledgedEffectMissingFromTheFinalStateIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("credit 1", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("credit 2", RunOutcomes.Ack.ACKED);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("credit 1")));
+        assertTrue(e.getMessage().contains("1 of 2 acknowledged effects are missing: credit 2"), e.getMessage());
+    }
+
+    @Test
+    void aFailedEffectPresentInTheFinalStateIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("log 3", RunOutcomes.Ack.FAILED);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("log 3")));
+        assertTrue(e.getMessage().contains("1 of 1 failed effects are present: log 3"), e.getMessage());
+    }
+
+    @Test
+    void anEffectPresentTwiceIsNamedWhateverItWasTold() {
+        // A failed attempt that was kept, then a retry told success: the rows are there twice.
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordAck("job 1", RunOutcomes.Ack.FAILED);
+        outcomes.recordAck("job 1", RunOutcomes.Ack.ACKED);
+        outcomes.recordAck("job 2", RunOutcomes.Ack.UNKNOWN);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertAcknowledgedApplied(List.of("job 1", "job 1", "job 2", "job 2")));
+        assertTrue(e.getMessage().contains("2 effects are present more than once: job 1 (FAILED, ACKED; found 2 times),"
+                + " job 2 (UNKNOWN; found 2 times)"), e.getMessage());
+    }
+
+    @Test
+    void nullEffectsAndAcksAreRefused() {
+        RunOutcomes outcomes = new RunOutcomes();
+        assertThrows(NullPointerException.class, () -> outcomes.recordAck(null, RunOutcomes.Ack.ACKED));
+        assertThrows(NullPointerException.class, () -> outcomes.recordAck("a", null));
+        assertThrows(NullPointerException.class, () -> outcomes.assertAcknowledgedApplied(null));
+    }
+
+    /**
+     * Both workers of a round append their own entry to one list and are told it was stored. The
+     * unguarded store reads the list, waits for the other worker, and writes back its copy, so one
+     * acknowledged entry is lost; the guarded one appends under a lock.
+     */
+    private static void appendAndAcknowledge(boolean guarded) throws Throwable {
+        Map<Long, List<String>> store = new ConcurrentHashMap<>();
+        AtomicLong bodies = new AtomicLong();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(20).useVirtualThreads(false)
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            long body = bodies.getAndIncrement();
+            long round = body / 2;
+            String entry = "entry " + body;
+            RunOutcomes outcomes = ROUND_LEDGERS.computeIfAbsent(guarded + " " + round, k -> new RunOutcomes());
+            if (guarded) {
+                synchronized (store) {
+                    List<String> copy = new ArrayList<>(store.getOrDefault(round, List.of()));
+                    copy.add(entry);
+                    store.put(round, copy);
+                }
+                AsyncTestContext.rendezvous();
+            } else {
+                List<String> copy = new ArrayList<>(store.getOrDefault(round, List.of()));
+                AsyncTestContext.rendezvous(); // both have read before either writes back
+                copy.add(entry);
+                store.put(round, copy);
+            }
+            outcomes.recordAck(entry, RunOutcomes.Ack.ACKED);
+            AsyncTestContext.rendezvous(); // both have been told their entry is stored
+            if (body % 2 == 0) {
+                outcomes.assertAcknowledgedApplied(store.get(round));
+            }
+        });
+    }
+
+    private static final Map<String, RunOutcomes> ROUND_LEDGERS = new ConcurrentHashMap<>();
+
+    @Test
+    void aStoreThatLosesAnAcknowledgedWriteIsReported() {
+        Throwable e = assertThrows(Throwable.class, () -> appendAndAcknowledge(false));
+        assertTrue(String.valueOf(e.getMessage()).contains("acknowledged effects are missing")
+                || String.valueOf(e.getCause()).contains("acknowledged effects are missing"), String.valueOf(e));
+    }
+
+    @Test
+    void aStoreThatAppliesEveryAcknowledgedWriteIsNot() throws Throwable {
+        appendAndAcknowledge(true);
     }
 }

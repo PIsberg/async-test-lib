@@ -1,5 +1,7 @@
 package com.example.regressions.lmdbjava;
 
+// caught-by #1991: INVARIANT
+
 import org.junit.jupiter.api.Test;
 import org.lmdbjava.Env;
 import se.deversity.asynctest.AsyncTestContext;

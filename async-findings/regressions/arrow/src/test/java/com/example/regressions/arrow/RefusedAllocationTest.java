@@ -1,5 +1,7 @@
 package com.example.regressions.arrow;
 
+// caught-by #2035: INVARIANT
+
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.OutOfMemoryException;

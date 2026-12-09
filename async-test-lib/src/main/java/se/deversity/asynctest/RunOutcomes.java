@@ -1,7 +1,9 @@
 package se.deversity.asynctest;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +14,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.stream.Collectors;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -20,7 +23,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 /**
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
- * handed out a different id, that every call's callback ran exactly once.
+ * handed out a different id, that every call's callback ran exactly once, that a submitted job ran
+ * at most once, that what each caller was told matches what a final read finds.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -48,8 +52,9 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  * @since 1.13.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
-        + " sit in a ConcurrentHashMap merge, and each call's callbacks in its own"
-        + " ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
+        + " sit in a ConcurrentHashMap merge, each call's callbacks in its own"
+        + " ConcurrentLinkedQueue, each submitted id's counts in LongAdders and each effect's"
+        + " acknowledgements in a ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
 public final class RunOutcomes {
@@ -63,12 +68,21 @@ public final class RunOutcomes {
     private final ConcurrentMap<String, Event> events = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Submissions> submissions = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Queue<Ack>> acks = new ConcurrentHashMap<>();
 
     /** One event's count and the first threads that recorded it. */
     private static final class Event {
         final LongAdder count = new LongAdder();
         final AtomicInteger named = new AtomicInteger();
         final Queue<String> threads = new ConcurrentLinkedQueue<>();
+    }
+
+    /** One id's submissions, accepted and refused, and how often its work ran (#1939). */
+    private static final class Submissions {
+        final LongAdder accepted = new LongAdder();
+        final LongAdder refused = new LongAdder();
+        final LongAdder runs = new LongAdder();
     }
 
     /**
@@ -233,6 +247,178 @@ public final class RunOutcomes {
                     + listed(unanswered));
         }
         throw new AssertionError(String.join("; ", parts));
+    }
+
+    /**
+     * Records one submission of a job, listener call or event, and whether the caller was told it
+     * was accepted (#1939). Record it on the thread that submitted, with what the submit call
+     * returned; a submit refused by an exception is a refusal.
+     *
+     * <p>Record only the submissions that compete for one run. A first attempt that failed and is
+     * meant to be retried is not one of them.
+     *
+     * @param id       what must run at most once, compared with {@code equals}: a job instance, an
+     *                 event, a publication
+     * @param accepted whether the caller was told the work would run
+     * @since 1.15.2
+     */
+    public void recordSubmission(Object id, boolean accepted) {
+        Submissions s = submissions.computeIfAbsent(Objects.requireNonNull(id, "id"), k -> new Submissions());
+        (accepted ? s.accepted : s.refused).increment();
+    }
+
+    /**
+     * Records that the work submitted under {@code id} ran, from whichever thread runs it: the job's
+     * step, the listener, the event handler (#1939).
+     *
+     * @param id the id its submissions were recorded under
+     * @since 1.15.2
+     */
+    public void recordRun(Object id) {
+        submissions.computeIfAbsent(Objects.requireNonNull(id, "id"), k -> new Submissions()).runs.increment();
+    }
+
+    /**
+     * Fails unless every id passed to {@link #recordSubmission} or {@link #recordRun} ran at most
+     * once, ran once when a submission of it was accepted, and did not run when every submission of
+     * it was refused (#1939). Two callers both told "accepted" for one run pass: an idempotent
+     * submit may answer that way.
+     *
+     * <p>The counts are read when this is called, so call it once every run has finished: after the
+     * run, or from the body after a rendezvous that waits for the round's work.
+     *
+     * @throws AssertionError listing the ids that ran more than once, those accepted and never run,
+     *                        and those that ran although every submission was refused
+     * @since 1.15.2
+     */
+    public void assertRunAtMostOnce() {
+        Map<String, String> twice = new TreeMap<>();
+        List<String> neverRan = new ArrayList<>();
+        List<String> ranRefused = new ArrayList<>();
+        submissions.forEach((id, s) -> {
+            long runs = s.runs.sum();
+            long accepted = s.accepted.sum();
+            long submitted = accepted + s.refused.sum();
+            if (runs > 1) {
+                twice.put(String.valueOf(id), "ran " + runs + " times, " + accepted + " of " + submitted
+                        + " submissions accepted");
+            } else if (runs == 0 && accepted > 0) {
+                neverRan.add(String.valueOf(id));
+            } else if (runs == 1 && submitted > 0 && accepted == 0) {
+                ranRefused.add(String.valueOf(id));
+            }
+        });
+        if (twice.isEmpty() && neverRan.isEmpty() && ranRefused.isEmpty()) {
+            return;
+        }
+        int ids = submissions.size();
+        List<String> parts = new ArrayList<>();
+        if (!twice.isEmpty()) {
+            parts.add(twice.size() + " of " + ids + " ids ran more than once: "
+                    + listed(twice.entrySet().stream().map(t -> t.getKey() + " (" + t.getValue() + ")").toList()));
+        }
+        if (!neverRan.isEmpty()) {
+            Collections.sort(neverRan);
+            parts.add(neverRan.size() + " of " + ids + " ids were accepted and never ran: " + listed(neverRan));
+        }
+        if (!ranRefused.isEmpty()) {
+            Collections.sort(ranRefused);
+            parts.add(ranRefused.size() + " of " + ids + " ids ran although every submission was refused: "
+                    + listed(ranRefused));
+        }
+        throw new AssertionError(String.join("; ", parts));
+    }
+
+    /**
+     * What a caller was told about one operation, for {@link #recordAck}: the contract that what
+     * the caller was told matches what happened (#1938).
+     *
+     * @since 1.15.2
+     */
+    public enum Ack {
+        /** Told the operation succeeded: its effect must be in the final state, exactly once. */
+        ACKED,
+        /** Told the operation failed or was rolled back: its effect must not be in the final state. */
+        FAILED,
+        /** Told nothing definite, such as a timeout: its effect may be there once, or not at all. */
+        UNKNOWN
+    }
+
+    /**
+     * Records what a caller was told about one operation whose effect a final read can find: a row,
+     * a message, a log entry (#1938). Record it where the call returned or threw. A retry of the
+     * same effect records again under the same name; the effect is then held to the strongest
+     * answer, {@code ACKED} over {@code UNKNOWN} over {@code FAILED}.
+     *
+     * @param effect what the operation leaves behind, compared with {@code equals} against what
+     *               {@link #assertAcknowledgedApplied} is given
+     * @param ack    what the caller was told
+     * @since 1.15.2
+     */
+    public void recordAck(Object effect, Ack ack) {
+        Objects.requireNonNull(ack, "ack");
+        acks.computeIfAbsent(Objects.requireNonNull(effect, "effect"), k -> new ConcurrentLinkedQueue<>()).add(ack);
+    }
+
+    /**
+     * Fails unless {@code found}, the effects a final read of the object under test returned,
+     * matches what every caller was told (#1938): each {@link Ack#ACKED} effect is in it exactly
+     * once, no effect told only {@link Ack#FAILED} is in it, and an {@link Ack#UNKNOWN} one is in it
+     * at most once. An effect in {@code found} that nobody recorded, such as seeded data, is not
+     * judged.
+     *
+     * <p>Read the final state once every operation has returned: after the run, or from the body
+     * after a rendezvous. To check each round against a store of its own, keep one
+     * {@code RunOutcomes} per round.
+     *
+     * @param found every effect the final read found, one element per occurrence
+     * @throws AssertionError listing the acknowledged effects that are missing, the failed effects
+     *                        that are present, and every recorded effect present more than once,
+     *                        each with what its callers were told
+     * @since 1.15.2
+     */
+    public void assertAcknowledgedApplied(Collection<?> found) {
+        Map<Object, Integer> occurrences = new HashMap<>();
+        for (Object effect : Objects.requireNonNull(found, "found")) {
+            occurrences.merge(effect, 1, Integer::sum);
+        }
+        Map<String, String> repeated = new TreeMap<>();
+        List<String> missing = new ArrayList<>();
+        List<String> kept = new ArrayList<>();
+        int acked = 0;
+        int failed = 0;
+        for (Map.Entry<Object, Queue<Ack>> e : acks.entrySet()) {
+            List<Ack> told = List.copyOf(e.getValue());
+            int times = occurrences.getOrDefault(e.getKey(), 0);
+            boolean ack = told.contains(Ack.ACKED);
+            boolean onlyFailed = !ack && !told.contains(Ack.UNKNOWN);
+            acked += ack ? 1 : 0;
+            failed += onlyFailed ? 1 : 0;
+            if (times > 1) {
+                repeated.put(String.valueOf(e.getKey()), told.stream().map(Ack::name)
+                        .collect(Collectors.joining(", ")) + "; found " + times + " times");
+            } else if (ack && times == 0) {
+                missing.add(String.valueOf(e.getKey()));
+            } else if (onlyFailed && times == 1) {
+                kept.add(String.valueOf(e.getKey()));
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!missing.isEmpty()) {
+            Collections.sort(missing);
+            parts.add(missing.size() + " of " + acked + " acknowledged effects are missing: " + listed(missing));
+        }
+        if (!kept.isEmpty()) {
+            Collections.sort(kept);
+            parts.add(kept.size() + " of " + failed + " failed effects are present: " + listed(kept));
+        }
+        if (!repeated.isEmpty()) {
+            parts.add(repeated.size() + " effects are present more than once: "
+                    + listed(repeated.entrySet().stream().map(r -> r.getKey() + " (" + r.getValue() + ")").toList()));
+        }
+        if (!parts.isEmpty()) {
+            throw new AssertionError(String.join("; ", parts));
+        }
     }
 
     /** {@return the first {@value #DUPLICATES_LISTED} of {@code items}, comma-separated} */

@@ -1,5 +1,7 @@
 package com.example.corpus;
 
+// caught-by #1884: MISS compact() throws and no detector reports it
+
 import org.apache.datasketches.theta.UpdateSketch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;

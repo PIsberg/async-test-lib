@@ -1,5 +1,7 @@
 package com.example.regressions.ebean;
 
+// caught-by #1903: INVARIANT
+
 import io.ebean.CacheMode;
 import io.ebean.Database;
 import io.ebean.datasource.DataSourceBuilder;

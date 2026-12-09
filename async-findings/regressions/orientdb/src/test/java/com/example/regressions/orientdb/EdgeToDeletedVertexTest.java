@@ -1,5 +1,7 @@
 package com.example.regressions.orientdb;
 
+// caught-by #1915: INVARIANT
+
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.db.record.OIdentifiable;
 import com.orientechnologies.orient.core.id.ORID;

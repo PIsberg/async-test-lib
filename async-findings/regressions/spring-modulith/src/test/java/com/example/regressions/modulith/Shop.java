@@ -12,11 +12,13 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * An application with one persistent event listener, started twice against one embedded H2
@@ -30,9 +32,14 @@ public class Shop {
     /** The event every publication carries. */
     public record OrderPaid(long order) { }
 
-    /** Attempts and successful handlings per order, across both instances in this JVM. */
+    /** Attempts per order, across both instances in this JVM. */
     static final Map<Long, AtomicInteger> ATTEMPTS = new ConcurrentHashMap<>();
-    static final Map<Long, AtomicInteger> HANDLED = new ConcurrentHashMap<>();
+
+    /**
+     * Successful handlings, as runs in the outcomes of the test run in progress; each run installs
+     * its own, so the twin starts clean.
+     */
+    static final AtomicReference<RunOutcomes> OUTCOMES = new AtomicReference<>(new RunOutcomes());
 
     /** The persistent listener, run asynchronously in a transaction of its own. */
     public static class Shipping {
@@ -42,7 +49,7 @@ public class Shop {
                 throw new IllegalStateException("warehouse down");
             }
             Thread.sleep(50);
-            HANDLED.computeIfAbsent(event.order(), k -> new AtomicInteger()).incrementAndGet();
+            OUTCOMES.get().recordRun(event.order());
         }
     }
 

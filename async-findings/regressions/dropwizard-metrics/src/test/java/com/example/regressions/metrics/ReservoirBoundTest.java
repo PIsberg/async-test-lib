@@ -1,5 +1,7 @@
 package com.example.regressions.metrics;
 
+// caught-by #1875: INVARIANT
+
 import com.codahale.metrics.ExponentiallyDecayingReservoir;
 import com.codahale.metrics.Histogram;
 import com.codahale.metrics.Snapshot;

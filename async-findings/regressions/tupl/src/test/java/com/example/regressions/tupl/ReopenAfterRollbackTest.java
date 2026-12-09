@@ -1,5 +1,7 @@
 package com.example.regressions.tupl;
 
+// caught-by #1934: INVARIANT
+
 import org.cojen.tupl.Database;
 import org.cojen.tupl.DatabaseConfig;
 import org.cojen.tupl.DurabilityMode;

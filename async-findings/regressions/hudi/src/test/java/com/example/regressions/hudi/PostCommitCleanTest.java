@@ -1,5 +1,7 @@
 package com.example.regressions.hudi;
 
+// caught-by #1920: INVARIANT
+
 import org.apache.hudi.client.HoodieJavaWriteClient;
 import org.apache.hudi.common.model.HoodieAvroPayload;
 import org.junit.jupiter.api.Test;

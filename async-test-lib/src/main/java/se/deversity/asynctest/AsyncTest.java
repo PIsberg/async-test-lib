@@ -238,6 +238,59 @@ public @interface AsyncTest {
     boolean controlledSchedule() default false;
 
     /**
+     * Pauses a worker inside a race window while the others run on, so a check and its act a few
+     * instructions apart, too close for the OS scheduler to split, are split in most rounds (#2042).
+     *
+     * <p>A window is a woven write to a field of an object whose same field the worker read earlier
+     * in its body (the read-modify-write of {@code count = count + 1}, with the agent's
+     * {@code fields=true}), or an {@link AsyncTestContext#schedulePoint()} the test places itself.
+     * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
+     * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
+     * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
+     * and the more windows a body has, the less likely any one of them pauses. Measured on Windows
+     * with 2 workers and 100 rounds (2026-12-09): a one-window check-then-act marked with
+     * {@code schedulePoint()} was split in 2 rounds plain and 99 perturbed ({@code PerturbationTest}),
+     * and a woven {@code count = count + 1} that one worker reaches 5 to 100 µs after the other lost
+     * an update in 3 to 11 rounds plain and 99 to 100 perturbed ({@code PerturbationWeavingTest}).
+     *
+     * <p>The round's {@link #replaySeed()} decides where each worker pauses and for how long, but
+     * not what the other workers do meanwhile, so a seed does not replay an interleaving: use
+     * {@link #controlledSchedule()} for that. The two cannot be combined. Threads the body starts
+     * do not pause, and map keys are not windows yet.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to pause workers in race windows
+     */
+    boolean perturb() default false;
+
+    /**
+     * Interrupts one worker per round while it waits inside its body, and fails the round when the
+     * body then returns normally with the interrupt flag cleared: the interrupt was lost (#2041).
+     *
+     * <p>The round's {@link #replaySeed()} picks the worker and a delay within the time its body
+     * took the round before; the worker is interrupted the first time it is then found waiting
+     * (a sleep, {@code wait}, park, blocking queue, lock or {@code Future.get}) in the body's own
+     * code, never in a {@link AsyncTestContext#rendezvous()}. The body passes the interrupt on by
+     * throwing any exception (a library may wrap it in its own), or an error that carries an
+     * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
+     * flag before the next round. A body that throws after the interrupt ends before any later
+     * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
+     * because it checked nothing.
+     *
+     * <p>On the async-findings probes, with no hand-built interrupter: Solr's commit lost the
+     * interrupt in {@code FutureTask.get} from {@code DirectUpdateHandler2.commit} (#1996), and
+     * Dubbo 3.3's {@code ActiveLimitFilter} in {@code Object.wait} (#2012), each in round 0; the
+     * patched {@code ActiveLimitFilter} passed 10 rounds. Cannot be combined with
+     * {@link #controlledSchedule()} or {@link #perturb()}, which park workers themselves.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to interrupt a waiting worker each round and check the body passes it on
+     */
+    boolean injectInterrupts() default false;
+
+    /**
      * Specific detectors to exclude from whatever {@link #includes()}, {@link #preset()} or
      * {@link #detectAll()} selected. Use {@link DetectorType} to specify which detectors to skip.
      * <p>Example: {@code @AsyncTest(detectAll = true, excludes = {DetectorType.BUSY_WAITING})}

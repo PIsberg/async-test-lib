@@ -1,5 +1,7 @@
 package com.example.regressions.cxf;
 
+// caught-by #1995: INVARIANT
+
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;

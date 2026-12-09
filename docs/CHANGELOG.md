@@ -9,6 +9,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A measured comparison against a test written without the library (#1936).** Each corpus-eval
+  test that pins an async-findings defect now runs its body through `LibraryDefectRuns.run` and
+  meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
+  run the same body on one thread, under a 39-line fixed-pool test with no library, under
+  `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
+  for the 22 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
+  pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on their
+  peers. `docs/analysis/async-findings-usefulness.md` is generated, and
+  `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
+  `@Tag("async-finding-N")`, a finding the page lacks, and a summary that disagrees with the rows.
+  The regression builds, the agent pairs and bodies to the first failure are #2083.
+
+- **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
+  Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
+  code after a seeded delay, and fails the round when the body returns normally with the
+  interrupt flag cleared, naming the call it waited in. Any exception, an error carrying
+  `InterruptedException`, or a flag still set passes; a run that interrupted nobody fails. At
+  least nine async-findings defects were interrupt races that needed a hand-written interrupter.
+  On two of those probes, with the interrupter removed: Solr's commit lost the interrupt in
+  `FutureTask.get` from `DirectUpdateHandler2.commit` (#1996) and Dubbo 3.3's
+  `ActiveLimitFilter` in `Object.wait` (#2012), each in round 0; the patched
+  `ActiveLimitFilter` passed 10 rounds. `InterruptInjectionTest` covers swallowing (fails),
+  restoring, rethrowing and wrapping (pass), a rendezvous (never interrupted), and a body that
+  never waits (fails).
+- **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
+  woven write to a field of an object whose same field the worker read earlier in its body, or an
+  `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the
+  round's seed over the windows bodies met in the previous round, one worker at a time, ending
+  early once the other workers have finished. Several async-findings defects reproduced only after
+  a probe widened the window by hand. A woven `count = count + 1` that one worker reaches 5 to
+  100 µs after the other lost an update in 3 to 11 of 100 rounds plain and 99 to 100 perturbed
+  (`PerturbationWeavingTest`); a `schedulePoint()` check-then-act 2 plain, 99 perturbed
+  (`PerturbationTest`). The seed does not replay an interleaving; `controlledSchedule` does, and
+  the two cannot be combined. `runner.config` logs `schedule=perturbed`.
+- **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
+  what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
+  with what a final read returned, names each acknowledged effect that is missing, each failed
+  effect that is present, and each effect present more than once. Eleven async-findings defects
+  break this contract and each probe kept its own ledger; three regression tests now use the
+  check: Apache Ignite 3.1.0 (a commit after the timeout returns, the write is gone), Qpid Broker-J
+  10.1.1 (a commit returns, the rejected credit is lost; the twin's rolled back transfers deliver
+  nothing) and OrientDB 3.2.58 (a committed update of a deleted record is discarded).
+  `RunOutcomesTest` races a store whose read-copy-write loses an acknowledged append: reported,
+  and the locked twin is not.
+- **`RunOutcomes` asserts at most once per submission (#1939).** `recordSubmission(id, accepted)`
+  where a job, listener call or event is submitted, `recordRun(id)` wherever it runs, on any
+  thread, and `assertRunAtMostOnce()` names each id that ran twice, each accepted id that never
+  ran, and each id that ran although every submission was refused. Four async-findings regression
+  tests kept these counts by hand and now use it: Spring Batch 6.1.0 and JBeret 3.2.0.Final
+  (concurrent restarts both run the job), Spring Modulith 2.2.0 (an overlapping resubmission
+  handles a publication twice) and Spring Statemachine 4.0.2 (both callers told `ACCEPTED`, one
+  event dropped). `RunOutcomesTest` races a deduplicating executor whose jobs run on a thread of
+  their own: the check-then-claim one is reported, the atomic one is not.
 - **`RunOutcomes` asserts one callback per call (#1970, #1967).** `expectCallback(call)` when a
   request is sent, `recordCallback(call, outcome)` from its listener, and `assertCalledBackOnce()`
   after the run names each call answered twice (SNMP4J 3.13.2 told 53 of 20,000 requests both
@@ -49,7 +102,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ConcurrentHashMap` passed all 50 rounds. Cost there: the Geode check built 5,820 throwaway
   regions and took 61 s with the shrink attempt; the map check 6.6 s.
 
+- **Detector precision on real libraries is measured (#1942).** `docs/analysis/async-findings-precision.md`
+  has one row for each of the 98 `VERDICT` and `FACT` reports the async-findings write-ups judged, with the
+  issue behind each wrong one, and reruns the controls on this build: a `VERDICT` was right in 16 of 54
+  settled reports on 1.15.0 and 16 of 34 now, a `FACT` in 22 of 30 and 23 of 24.
+  `AsyncFindingsPrecisionTableTest` derives the summary from the rows. The rerun found one false `VERDICT`
+  still on this build, a thread a class-scoped fixture stops in `@AfterAll` (#2080).
+
+- **Each pinned async-findings test says how it catches its defect (#1937).** A `// caught-by #N: KIND`
+  line in 85 test files: of 91 pinned findings a detector reports 9, a ready-made check fails 13, an
+  assertion the test author wrote 65, the library throwing 4, and one is a recorded miss.
+  `AsyncFindingsAttributionTest` fails a pinned test without the line and derives
+  `docs/analysis/async-findings-attribution.md` from the lines; the README now says how few were
+  detector findings.
+
+### Changed
+
+- **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog
+  says the jar is built from the same sources. Checked: 24 of its 26 classes are byte-identical,
+  and in `KeygenValidator` and `LemonSqueezyValidator` the only difference `javap -c -v` shows
+  is one extra line-number entry, with the same instructions. The 92 licence and version-sync
+  tests pass on 0.7.0.
+
 ### Fixed
+
+- **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
+  threw immediately after a rendezvous broke it while a worker the meeting had already released
+  could still be waking from its park; that worker read the terminated phase and failed "the
+  rendezvous was broken". With `injectInterrupts = true` this failed a round whose body passed the
+  interrupt on correctly (seen once on PR #2070's Gradle JDK 21 run); otherwise it added a false
+  second failure to a round that was failing anyway. `awaitRendezvous` now accepts a terminated
+  phase past its own as a completed meeting. `RendezvousFailureE2eTest` reproduced it on the first
+  of 30 runs before the fix.
 
 - **A wait loop with two jumps back is judged as a whole (#1733).** With `collections=true`, the
   weaver decided whether a loop around `wait` reads its predicate at the first jump back to the

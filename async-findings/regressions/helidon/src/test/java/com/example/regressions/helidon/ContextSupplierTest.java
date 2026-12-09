@@ -1,5 +1,7 @@
 package com.example.regressions.helidon;
 
+// caught-by #2003: INVARIANT
+
 import io.helidon.common.context.Context;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncTestContext;

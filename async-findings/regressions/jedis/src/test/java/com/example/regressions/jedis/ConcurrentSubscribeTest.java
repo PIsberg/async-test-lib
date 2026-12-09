@@ -1,5 +1,7 @@
 package com.example.regressions.jedis;
 
+// caught-by #1988: INVARIANT
+
 import com.github.fppt.jedismock.RedisServer;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.Jedis;

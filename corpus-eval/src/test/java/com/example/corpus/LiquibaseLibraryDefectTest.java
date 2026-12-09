@@ -1,11 +1,13 @@
 package com.example.corpus;
 
+// caught-by #1892: INVARIANT the lock row after update() returns
+
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -70,7 +72,7 @@ class LiquibaseLibraryDefectTest {
         update(warmUp); // as in the report's repro: the first-use initialisation is not the race
         lockedAndDrop(warmUp);
         Lock lock = new ReentrantLock();
-        AsyncTestRunner.run(config(6, serialized ? 5 : 20).build(), () -> {
+        LibraryDefectRuns.run(config(6, serialized ? 5 : 20).build(), () -> {
             String url = newDatabase();
             if (serialized) {
                 lock.lock();
@@ -87,6 +89,7 @@ class LiquibaseLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1892")
     void concurrentUpdatesLeaveLocksHeld() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("changelog lock still held"), causeChain(thrown));

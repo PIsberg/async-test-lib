@@ -1,5 +1,7 @@
 package com.example.regressions.paimon;
 
+// caught-by #1919: INVARIANT
+
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.CatalogFactory;

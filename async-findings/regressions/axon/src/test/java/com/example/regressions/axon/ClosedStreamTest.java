@@ -1,5 +1,7 @@
 package com.example.regressions.axon;
 
+// caught-by #1893: INVARIANT
+
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.GenericTaggedEventMessage;
 import org.axonframework.eventsourcing.eventstore.SourcingCondition;

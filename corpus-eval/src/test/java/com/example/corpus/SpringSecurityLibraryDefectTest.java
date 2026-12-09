@@ -1,5 +1,8 @@
 package com.example.corpus;
 
+// caught-by #1890: INVARIANT live sessions of the round user after a rendezvous
+
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -11,8 +14,6 @@ import org.springframework.security.web.authentication.session.CompositeSessionA
 import org.springframework.security.web.authentication.session.ConcurrentSessionControlAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.RegisterSessionAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.SessionAuthenticationException;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,7 +48,7 @@ class SpringSecurityLibraryDefectTest {
                 List.of(limit, new RegisterSessionAuthenticationStrategy(registry)));
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
-        AsyncTestRunner.run(config(threads, serialized ? 10 : 50).build(), () -> {
+        LibraryDefectRuns.run(config(threads, serialized ? 10 : 50).build(), () -> {
             int n = bodies.getAndIncrement();
             User user = new User("user-" + (n / threads), "x", List.of()); // one user per round
             MockHttpServletRequest request = new MockHttpServletRequest();
@@ -66,7 +67,7 @@ class SpringSecurityLibraryDefectTest {
                     lock.unlock();
                 }
             }
-            AsyncTestContext.rendezvous(); // every login of the round has been decided
+            LibraryDefectRuns.meet(); // every login of the round has been decided
             int live = registry.getAllSessions(user, false).size();
             assertTrue(live <= 1, user.getUsername() + " holds " + live + " sessions with maximumSessions = 1");
             if (serialized) {
@@ -76,6 +77,7 @@ class SpringSecurityLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1890")
     void simultaneousLoginsExceedTheSessionLimit() {
         Throwable thrown = assertThrows(Throwable.class, () -> logins(false));
         assertTrue(causeChain(thrown).contains("sessions with maximumSessions = 1"), causeChain(thrown));

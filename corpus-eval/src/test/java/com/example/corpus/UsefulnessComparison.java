@@ -1,0 +1,290 @@
+package com.example.corpus;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/**
+ * The usefulness comparison (#1936): how often each pinned async-findings defect in this module
+ * is caught when the same body runs on one thread, under a threaded test written without the
+ * library, under {@code @AsyncTest} defaults with and without the agent, and as the test pins it.
+ * {@code async-findings/usefulness-compare.sh} drives it; it is not a test and Surefire never runs it.
+ *
+ * <ul>
+ *   <li>{@code run <out.tsv>}: runs every {@code @Test} method of every {@code *LibraryDefect*Test}
+ *       class but the known miss once, in this JVM, under the runner {@code -Dasyncfindings.mode}
+ *       names ({@link LibraryDefectRuns#MODE}), and writes one line per method.</li>
+ *   <li>{@code report <dir> <page.md> <source dir>}: reads every {@code <mode>-<run>.tsv} in
+ *       {@code dir} and writes the page, with each finding's {@code caught-by} kind read from the
+ *       test's source.</li>
+ * </ul>
+ *
+ * <p>A defect method carries {@code @Tag("async-finding-N")}; every other method is its twin, the
+ * same body made correct, so a twin that fails in a mode is a false alarm of that mode.
+ */
+public final class UsefulnessComparison {
+
+    /** The modes in the order the page shows them, with their column headings. */
+    private static final Map<String, String> MODES = new LinkedHashMap<>();
+
+    static {
+        MODES.put("single", "1 thread");
+        MODES.put("plain", "Plain threads");
+        MODES.put("defaults", "@AsyncTest defaults");
+        MODES.put("defaults-agent", "Defaults + agent");
+        MODES.put("pinned", "As pinned");
+    }
+
+    private static final String KNOWN_MISS = "LibraryDefectKnownMissTest";
+    private static final String TAG = "async-finding-";
+    /** What {@code OperationHistory} says when it is checked outside a library round. */
+    private static final List<String> NO_RUNNER = List.of("recorded outside a round", "A round may record at most");
+    private static final Pattern CAUGHT_BY = Pattern.compile("^// caught-by #(\\d+): ([A-Z]+)");
+    private static final Pattern FILE = Pattern.compile("([a-z-]+)-(\\d+)\\.tsv");
+
+    private UsefulnessComparison() { }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 2 && "run".equals(args[0])) {
+            run(Path.of(args[1]));
+        } else if (args.length == 4 && "report".equals(args[0])) {
+            report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+        } else {
+            throw new IllegalArgumentException("usage: run <out.tsv> | report <dir> <page.md> <source dir>");
+        }
+    }
+
+    private static List<Class<?>> defectClasses() throws Exception {
+        Path classes = Path.of(UsefulnessComparison.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path pkg = classes.resolve("com/example/corpus");
+        List<Class<?>> found = new ArrayList<>();
+        try (Stream<Path> files = Files.list(pkg)) {
+            for (Path f : files.sorted().toList()) {
+                String name = f.getFileName().toString();
+                if (name.endsWith("Test.class") && name.contains("LibraryDefect") && !name.contains("$")
+                        && !name.startsWith(KNOWN_MISS)) {
+                    found.add(Class.forName("com.example.corpus." + name.substring(0, name.length() - 6)));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static void run(Path out) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# mode=" + LibraryDefectRuns.MODE + " jdk=" + System.getProperty("java.version")
+                + " cores=" + Runtime.getRuntime().availableProcessors() + " os=" + System.getProperty("os.name"));
+        for (Class<?> c : defectClasses()) {
+            Constructor<?> ctor = c.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Method[] methods = c.getDeclaredMethods();
+            Arrays.sort(methods, Comparator.comparing(Method::getName));
+            for (Method m : methods) {
+                if (!m.isAnnotationPresent(Test.class)) {
+                    continue;
+                }
+                Tag tag = m.getAnnotation(Tag.class);
+                String finding = tag != null && tag.value().startsWith(TAG) ? tag.value().substring(TAG.length()) : "twin";
+                m.setAccessible(true);
+                long start = System.nanoTime();
+                String outcome = "PASS";
+                String why = "";
+                try {
+                    m.invoke(ctor.newInstance());
+                } catch (InvocationTargetException e) {
+                    outcome = "FAIL";
+                    why = String.valueOf(e.getCause()).lines().findFirst().orElse("").replace('\t', ' ');
+                }
+                long ms = (System.nanoTime() - start) / 1_000_000;
+                lines.add(String.join("\t", c.getSimpleName(), m.getName(), finding, outcome, Long.toString(ms),
+                        why.length() > 200 ? why.substring(0, 200) : why));
+                System.out.println(lines.get(lines.size() - 1));
+            }
+        }
+        Files.write(out, lines);
+        System.exit(0); // a library thread left running must not hold the JVM open
+    }
+
+    /** Passes per test method and mode. */
+    private record Row(String cls, String method, String finding, Map<String, int[]> byMode) { }
+
+    private static void report(Path dir, Path page, Path sources) throws IOException {
+        Map<String, Row> rows = new TreeMap<>();
+        Map<String, Integer> runs = new LinkedHashMap<>();
+        String machine = "";
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path f : files.sorted().toList()) {
+                Matcher name = FILE.matcher(f.getFileName().toString());
+                if (!name.matches() || !MODES.containsKey(name.group(1))) {
+                    continue;
+                }
+                String mode = name.group(1);
+                runs.merge(mode, 1, Integer::sum);
+                for (String line : Files.readAllLines(f)) {
+                    if (line.startsWith("# ")) {
+                        machine = line.substring(line.indexOf(" jdk=") + 1);
+                        continue;
+                    }
+                    String[] cell = line.split("\t", -1);
+                    Row row = rows.computeIfAbsent(cell[0] + "#" + cell[1],
+                            k -> new Row(cell[0], cell[1], cell[2], new LinkedHashMap<>()));
+                    int[] count = row.byMode().computeIfAbsent(mode, k -> new int[3]);
+                    count[1]++;
+                    if ("PASS".equals(cell[3])) {
+                        count[0]++;
+                    } else if (NO_RUNNER.stream().anyMatch(cell[5]::contains)) {
+                        count[2]++; // the library's history check refused to run without its runner
+                    }
+                }
+            }
+        }
+        if (!runs.keySet().containsAll(MODES.keySet())) {
+            throw new IllegalStateException("missing modes: have " + runs.keySet() + ", need " + MODES.keySet());
+        }
+        Map<String, String> kinds = new TreeMap<>();
+        try (Stream<Path> files = Files.list(sources)) {
+            for (Path f : files.filter(p -> p.getFileName().toString().contains("LibraryDefect")).toList()) {
+                for (String line : Files.readAllLines(f)) {
+                    Matcher m = CAUGHT_BY.matcher(line);
+                    if (m.find()) {
+                        kinds.put(m.group(1), m.group(2));
+                    }
+                }
+            }
+        }
+        List<Row> defects = rows.values().stream().filter(r -> !"twin".equals(r.finding()))
+                .sorted(Comparator.comparing(Row::finding)).toList();
+        for (Row r : defects) {
+            if ("SPEC".equals(kinds.get(r.finding()))) {
+                int[] plain = r.byMode().get("plain");
+                plain[2] = plain[1]; // a test written without the library has no ready-made check to fail
+            }
+        }
+        List<Row> twins = rows.values().stream().filter(r -> "twin".equals(r.finding())).toList();
+
+        StringBuilder md = new StringBuilder();
+        md.append("# What @AsyncTest adds over a plain threaded test\n\n")
+          .append("<!-- Generated by async-findings/usefulness-compare.sh (UsefulnessComparison in corpus-eval); do not edit by hand. -->\n\n")
+          .append("Each corpus-eval test that pins an async-findings defect (#1936) runs its same body, with the same")
+          .append(" thread and round counts and the same check, under five runners. A cell is how many runs of the")
+          .append(" defect's test caught it; a run is one fresh JVM. Measured on ").append(machine).append(", ")
+          .append(runs.get("pinned")).append(" runs per mode.\n\n")
+          .append("| Mode | What runs the body |\n|---|---|\n")
+          .append("| 1 thread | `@AsyncTest` with `threads = 1`, agent off: does the defect need concurrency at all |\n")
+          .append("| Plain threads | a fixed pool, a start latch and a `CyclicBarrier` where the test meets its peers, written without the library (`LibraryDefectRuns.plain`, ")
+          .append(plainLines(sources)).append(" lines); it reports no findings |\n")
+          .append("| @AsyncTest defaults | what a new `@AsyncTest` gets (its default preset and virtual threads), agent off |\n")
+          .append("| Defaults + agent | the same, with the agent at its default options |\n")
+          .append("| As pinned | the test's own settings, agent with `fields=true,collections=true`, as corpus-eval runs it |\n\n")
+          .append("No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion decides: a body failure")
+          .append(" or invariant it checks, a ready-made check's verdict, or a detector's finding it reads. Plain threads report no"
+          + " findings, so a detector's row reads 0, and a test written without the library has no ready-made check, so a"
+          + " " + "`SPEC`" + " row reads " + "`no check`" + " (" + "`OperationHistory`" + " refuses a history recorded outside a library round,"
+          + " which is also why some twins read it). With one thread, a twin can"
+          + " fail only because its body needs its peers (a count of every worker's work, or two roles that meet), not"
+          + " as a false alarm.\n\n");
+
+        md.append("## Summary\n\n| Mode | Caught in every run | In some runs | Never | Twin runs that failed |\n|---|---|---|---|---|\n");
+        for (Map.Entry<String, String> mode : MODES.entrySet()) {
+            int every = 0;
+            int some = 0;
+            int never = 0;
+            for (Row r : defects) {
+                int[] c = r.byMode().get(mode.getKey());
+                if (c[2] > 0) {
+                    never++;
+                } else if (c[0] == c[1]) {
+                    every++;
+                } else if (c[0] > 0) {
+                    some++;
+                } else {
+                    never++;
+                }
+            }
+            int twinFails = twins.stream().map(r -> r.byMode().get(mode.getKey())).mapToInt(c -> c[1] - c[0] - c[2]).sum();
+            int twinRuns = twins.stream().map(r -> r.byMode().get(mode.getKey())).mapToInt(c -> c[1] - c[2]).sum();
+            md.append("| ").append(mode.getValue()).append(" | ").append(every).append(" | ").append(some)
+              .append(" | ").append(never).append(" | ").append(twinFails).append(" of ").append(twinRuns).append(" |\n");
+        }
+
+        md.append("\n## Every finding\n\n| Finding | Test | Caught by |");
+        MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
+        md.append("\n|---|---|---|");
+        MODES.values().forEach(v -> md.append("---|"));
+        md.append('\n');
+        for (Row r : defects) {
+            md.append("| #").append(r.finding()).append(" | ").append(r.cls()).append('.').append(r.method())
+              .append(" | ").append(kinds.getOrDefault(r.finding(), "?")).append(" |");
+            for (String mode : MODES.keySet()) {
+                md.append(' ').append(cell(r.byMode().get(mode))).append(" |");
+            }
+            md.append('\n');
+        }
+
+        md.append("\n## Where the library adds nothing\n\nFindings that plain threads caught in at least as many runs as the pinned test:\n\n");
+        List<Row> nothing = defects.stream()
+                .filter(r -> r.byMode().get("plain")[0] >= r.byMode().get("pinned")[0]).toList();
+        if (nothing.isEmpty()) {
+            md.append("None.\n");
+        }
+        for (Row r : nothing) {
+            md.append("- #").append(r.finding()).append(" (").append(r.cls()).append('.').append(r.method()).append("): plain ")
+              .append(r.byMode().get("plain")[0]).append(", pinned ").append(r.byMode().get("pinned")[0]).append('\n');
+        }
+
+        md.append("\n## Twins\n\nThe same bodies made correct; a cell is how many runs passed.\n\n| Test |");
+        MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
+        md.append("\n|---|");
+        MODES.values().forEach(v -> md.append("---|"));
+        md.append('\n');
+        for (Row r : twins) {
+            md.append("| ").append(r.cls()).append('.').append(r.method()).append(" |");
+            for (String mode : MODES.keySet()) {
+                md.append(' ').append(cell(r.byMode().get(mode))).append(" |");
+            }
+            md.append('\n');
+        }
+        md.append("\n## Not measured here\n\n")
+          .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings, and the two")
+          .append(" agent pairs in `Corpus.java` (#1885, #1886): #2083.\n")
+          .append("- How many bodies ran before the first failure, and each test's own lines beyond the shared runner: #2083.\n")
+          .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
+        Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    /** A table cell: passes of runs, or "no check" when the library's check could not run without its runner. */
+    private static String cell(int[] c) {
+        return c[2] > 0 ? "no check" : c[0] + "/" + c[1];
+    }
+
+    private static long plainLines(Path sources) throws IOException {
+        List<String> lines = Files.readAllLines(sources.resolve("LibraryDefectRuns.java"));
+        int from = -1;
+        int to = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).contains("plain-runner-start")) {
+                from = i;
+            } else if (lines.get(i).contains("plain-runner-end")) {
+                to = i;
+            }
+        }
+        return lines.subList(from + 1, to).stream().filter(l -> !l.isBlank()).count();
+    }
+}

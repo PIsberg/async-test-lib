@@ -1,5 +1,7 @@
 package com.example.regressions.cayenne;
 
+// caught-by #1905: INVARIANT
+
 import org.apache.cayenne.Cayenne;
 import org.apache.cayenne.ObjectContext;
 import org.apache.cayenne.access.DbGenerator;

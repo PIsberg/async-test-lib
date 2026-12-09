@@ -1,5 +1,7 @@
 package com.example.regressions.sofajraft;
 
+// caught-by #1916: INVARIANT
+
 import com.alipay.sofa.jraft.rhea.client.RheaKVStore;
 import com.alipay.sofa.jraft.rhea.storage.StorageType;
 import org.junit.jupiter.api.AfterAll;

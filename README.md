@@ -70,6 +70,24 @@ Three of the critical ones:
 The full list, with the state of each issue, is in [upstream-reports.md](async-findings/upstream-reports.md). The probes and
 regression builds behind them are described in [async-findings/](async-findings/README.md).
 
+The detectors' own reports on those libraries were not always right, and the noise is counted rather than left out. Measured
+2026-12-09 over 98 `VERDICT` and `FACT` reports in the probe write-ups, a `VERDICT` was right in 16 of 54 settled cases
+on 1.15.0 and 16 of 34 on the current build; a `FACT` in 22 of 30 and 23 of 24. Most of the remaining `VERDICT` noise is
+memoizing caches and `@AfterAll`-scoped threads, both open issues. Every row, and what was rerun, is in
+[the precision table](docs/analysis/async-findings-precision.md).
+
+Most of these defects were not named by a detector. Of the 91 with a pinned test, a detector reports 9 (five of them lost
+interrupts), a ready-made check such as `SequentialSpec.winners` or `RunOutcomes.assertRunAtMostOnce` fails 13, and for
+65 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
+Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
+
+Against a threaded test written without the library, measured so far on the 22 defects pinned in corpus-eval (each
+run 10 times under 5 runners): a fixed pool with a start latch catches 7 in every run and 1 in some, `@AsyncTest`
+with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 22. For the 7 that plain
+threads catch every time (a thrown exception or the author's own invariant), the library adds only the harness.
+[The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are not
+in it yet (#2083).
+
 Try it on your own code. One annotation is enough to start:
 
 ```java
@@ -499,7 +517,9 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     excludes     = { DetectorType.FALSE_SHARING },  // prune even from a preset/includes
     failOn       = FailOn.HIGH,              // findings at/above this severity fail the test
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
-    controlledSchedule = false               // true: the seed decides the interleaving too
+    controlledSchedule = false,              // true: the seed decides the interleaving too
+    perturb      = false,                    // true: pause a worker inside read-then-write windows
+    injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
 )
 ```
 
@@ -518,6 +538,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `failOn` | `FailOn.NONE` | Severity gate: findings at/above this level (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`) fail the test; `NONE` = report-only |
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
+| `perturb` | false | Pause a worker for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
+| `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable
@@ -713,6 +735,15 @@ Workers run one at a time, so a controlled round explores interleavings, not mem
 reorderings. A worker that blocks without reaching a point (a lock its paused peer holds, a sleep,
 a `get`) leaves the schedule until its next point; the failure line says when that happened, since
 only a round without such an escape is guaranteed to replay exactly.
+
+`perturb = true` is the parallel alternative. Workers keep running at the same time, and a worker
+pauses inside a race window, between a read of a field and its own later write of it, or at a
+`schedulePoint()`, while the others run on. A one-window check-then-act that two workers reach a
+few microseconds apart is split in most rounds: a woven `count = count + 1` lost an update in 3 to
+11 of 100 rounds plain and 99 to 100 perturbed (`PerturbationWeavingTest`, Windows, 2 workers).
+The seed decides where each worker pauses, not what the others do meanwhile, so it does not replay
+an interleaving. Each body pauses in at most 3 windows, so the more windows a body has, the less
+likely any one of them pauses.
 
 ### Scoped listener (no JVM-wide leak)
 

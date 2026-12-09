@@ -1,5 +1,7 @@
 package com.example.regressions.r2dbcpool;
 
+// caught-by #2016: INVARIANT
+
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.Connection;

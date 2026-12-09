@@ -1,5 +1,7 @@
 package com.example.regressions.thrift;
 
+// caught-by #2039: INVARIANT
+
 import org.apache.thrift.server.TThreadedSelectorServer;
 import org.apache.thrift.transport.TNonblockingServerSocket;
 import org.apache.thrift.transport.layered.TFramedTransport;

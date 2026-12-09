@@ -1,5 +1,7 @@
 package com.example.regressions.solr;
 
+// caught-by #1996: INVARIANT
+
 import org.apache.solr.client.solrj.embedded.EmbeddedSolrServer;
 import org.apache.solr.common.SolrInputDocument;
 import org.apache.solr.common.params.MapSolrParams;
