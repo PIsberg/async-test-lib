@@ -189,6 +189,32 @@ public class ExecutorShutdownDetectorTest {
     }
 
     @Test
+    void aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning() throws Exception {
+        // #2080 on CI: a pool shut down in teardown without awaitTermination is not terminated for a
+        // moment while its last task and its worker wind down; that moment is not "tasks outlive the test".
+        ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
+        detector.holdUnclosedUntilTeardown();
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        try {
+            detector.recordExecutorCreated(ex, "winding-down-pool");
+            ex.submit(() -> {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            detector.recordTaskSubmitted(ex);
+            detector.analyze();
+            ex.shutdown();                   // teardown, without awaitTermination
+            ExecutorShutdownDetector.ExecutorShutdownReport afterTeardown = detector.analyzeAfterTeardown();
+            assertFalse(afterTeardown.hasIssues(), "the task ended within the grace: " + afterTeardown);
+        } finally {
+            ex.shutdownNow();
+        }
+    }
+
+    @Test
     void aSecondTeardownCheckAsksAgainAboutWhatTheFirstReported() throws Exception {
         // #2080: the check after the class's @AfterAll sees only the pools still open then.
         ExecutorShutdownDetector detector = new ExecutorShutdownDetector();

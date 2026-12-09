@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.jspecify.annotations.Nullable;
@@ -180,13 +181,22 @@ public class ExecutorShutdownDetector {
 
     /**
      * Internal: the "never shut down" findings {@link #analyze()} held back, for the executors
-     * still not shut down now that the test's {@code @AfterEach} methods have run (#996).
+     * still not shut down now that the test's {@code @AfterEach} methods have run (#996). A pool
+     * teardown shut down is given up to {@value #TEARDOWN_GRACE_MILLIS} ms in all to terminate first,
+     * and the pools it reports stay held, so a later call, once the class's {@code @AfterAll}
+     * methods have run, asks about those again (#2080).
      *
      * @return report of the executors that teardown did not close either
      * @since 1.13.2
      */
     public ExecutorShutdownReport analyzeAfterTeardown() {
         ExecutorShutdownReport report = new ExecutorShutdownReport();
+        // A pool teardown shut down without awaitTermination winds down for a moment; give it the
+        // grace the thread detectors give a stopped thread before calling its tasks outliving (#2080).
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
+        for (ExecutorState state : heldUntilTeardown) {
+            awaitWindDown(state.executor, deadline);
+        }
         // What it reports stays held, so a call after the class's @AfterAll asks again (#2080).
         heldUntilTeardown.removeIf(state -> state.executor.isTerminated());
         for (ExecutorState state : heldUntilTeardown) {
@@ -195,7 +205,7 @@ public class ExecutorShutdownDetector {
                         + ", not in the test's @AfterEach either", state.createdAt);
             } else if (!state.executor.isTerminated()) {
                 report.add(report.stillRunning, String.format(
-                    "%s: shut down in @AfterEach but still running when teardown ended — "
+                    "%s: shut down in teardown but still running when it ended — "
                     + "its tasks outlive the test%s",
                     state.name, state.awaitTerminationCalled
                             ? " although awaitTermination() was called, so the wait timed out"
@@ -205,6 +215,20 @@ public class ExecutorShutdownDetector {
         holdUntilTeardown = false;
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);
+    }
+
+    /** How long {@link #analyzeAfterTeardown()} waits, in all, for pools teardown shut down to terminate. */
+    private static final long TEARDOWN_GRACE_MILLIS = 200;
+
+    private static void awaitWindDown(ExecutorService executor, long deadline) {
+        long remaining = deadline - System.nanoTime();
+        if (remaining > 0 && executor.isShutdown() && !executor.isTerminated()) {
+            try {
+                executor.awaitTermination(remaining, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private static String neverShutDown(ExecutorState state) {

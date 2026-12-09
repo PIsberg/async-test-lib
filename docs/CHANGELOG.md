@@ -144,6 +144,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   5.13.4 without that, and `Store.computeIfAbsent(key, fn, type)`, which exists only from 6.0, threw
   `NoSuchMethodError` there. `ThreadStoppedInTeardownTest` and `ExecutorClosedInTeardownTest` pin
   both directions; each detector's new teardown test went red with the old single-shot check.
+  `ExecutorShutdownDetector`'s teardown check also waits up to 200 ms in all, as the thread
+  detectors do, for a pool teardown shut down without `awaitTermination` to terminate: a pool
+  winding down at that moment read as "its tasks outlive the test" (red once on CI's JDK 21 leg,
+  and in `aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning` before the change).
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released
