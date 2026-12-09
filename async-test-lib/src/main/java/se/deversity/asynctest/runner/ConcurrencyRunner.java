@@ -113,7 +113,8 @@ public class ConcurrencyRunner {
 
     /**
      * The check {@link #afterTeardown} makes once the test's {@code @AfterEach} methods have run,
-     * left on the test thread by the {@link #execute} call before it (#996).
+     * left on the test thread by the {@link #execute} call before it (#996), until
+     * {@link #takeTeardown} takes it off.
      */
     private static final ThreadLocal<PendingTeardown> PENDING_TEARDOWN = new ThreadLocal<>();
 
@@ -333,6 +334,10 @@ public class ConcurrencyRunner {
         // a non-daemon one (#1601). Left on this thread ungated
         // now, so a failed run still reports them, and gated once the run passes the gate.
         boolean teardownFollows = Boolean.TRUE.equals(TEARDOWN_FOLLOWS.get());
+        // Read once, for this run only: a run nested on this thread, as the linearizability shrink's
+        // probes are, has no teardown of its own to wait for, and holding there would replace this
+        // run's pending judgement with the probe's whenever this run then failed (#2087 review).
+        TEARDOWN_FOLLOWS.remove();
         @Nullable ExecutorShutdownDetector heldShutdowns =
                 teardownFollows ? phase2Context.sharedExecutorShutdownDetector() : null;
         @Nullable ThreadLeakDetector heldThreads =
@@ -951,9 +956,9 @@ public class ConcurrencyRunner {
     }
 
     /**
-     * {@link #execute} for a caller that will call {@link #afterTeardown} once the test instance's
-     * {@code @AfterEach} methods have run, as the JUnit interceptor does: the "never shut down"
-     * verdict on an executor the run declared then waits until teardown (#996).
+     * {@link #execute} for a caller that will call {@link #afterTeardown}, or {@link #takeTeardown} as
+     * the JUnit interceptor does, once the test instance's {@code @AfterEach} methods have run: the
+     * "never shut down" verdict on an executor the run declared then waits until teardown (#996).
      *
      * @param invocationContext the JUnit invocation being run
      * @param config            the resolved configuration
