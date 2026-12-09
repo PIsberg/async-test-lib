@@ -42,37 +42,54 @@ final class LibraryDefectRuns {
 
     /** Whether {@link #run} counts bodies; only the usefulness comparison turns it on (#2083). */
     static volatile boolean counting;
-    /** Bodies started since {@link #resetCount}, while {@link #counting}. */
-    private static final AtomicLong BODIES = new AtomicLong();
-    /** The body count when a body first threw, or 0 while none has. */
-    private static final AtomicLong FIRST_THROW = new AtomicLong();
+
+    /**
+     * One test method's count. {@link #resetCount} swaps in a new one, and each run keeps the one it
+     * started with, so a body of an earlier method that throws late cannot change the next count.
+     */
+    private static final class Count {
+        final AtomicLong bodies = new AtomicLong();
+        final AtomicLong atFirstThrow = new AtomicLong();
+        volatile String firstThrow = "";
+    }
+
+    private static volatile Count count = new Count();
 
     /** Starts a new count, before the next test method. */
     static void resetCount() {
-        BODIES.set(0);
-        FIRST_THROW.set(0);
+        count = new Count();
     }
 
     /**
      * {@return the bodies started by the time the first body threw, or every body started when none
      * threw}: the bodies a defect's test needed to catch its defect, since a check made after the run
-     * sees all of them
+     * sees all of them. A test that runs more than once counts every run.
      */
     static long bodiesToFailure() {
-        long first = FIRST_THROW.get();
-        return first > 0 ? first : BODIES.get();
+        Count c = count;
+        long first = c.atFirstThrow.get();
+        return first > 0 ? first : c.bodies.get();
+    }
+
+    /** {@return the first line of what the first body threw, or empty when none threw} */
+    static String firstThrow() {
+        return count.firstThrow;
     }
 
     private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body) {
         if (!counting) {
             return body;
         }
+        Count c = count;
         return () -> {
-            long n = BODIES.incrementAndGet();
+            c.bodies.incrementAndGet();
             try {
                 body.run();
             } catch (Throwable failure) {
-                FIRST_THROW.compareAndSet(0, n);
+                // Every body started by now counts, not the thrower's own place among them.
+                if (c.atFirstThrow.compareAndSet(0, c.bodies.get())) {
+                    c.firstThrow = String.valueOf(failure).lines().findFirst().orElse("");
+                }
                 throw failure;
             }
         };

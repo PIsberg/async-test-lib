@@ -82,10 +82,11 @@ interrupts), a ready-made check such as `SequentialSpec.winners` or `RunOutcomes
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
 Against a threaded test written without the library, measured so far on the 22 defects pinned in corpus-eval (each
-run 10 times under 5 runners): a fixed pool with a start latch catches 7 in every run and 1 in some, `@AsyncTest`
-with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 22. For the 8 that plain
-threads catch every time (a thrown exception or the author's own invariant), the library adds the harness and, for one,
-speed: the pinned test catches #1880 in a median of 5 bodies, plain threads in 320.
+run 10 times under 5 runners): a fixed pool with a start latch catches 8 in every run and 1 in some, `@AsyncTest`
+with its defaults 13 and 2, and the pinned settings, with the agent and every detector, all 22. For the 8 that plain
+threads catch every time (a thrown exception or the author's own invariant), the library adds the harness, and speed
+varies: the pinned test catches #1880 within a median of 12 bodies where plain threads need 318, but needs 192 for
+#1877 where plain threads need 60. These counts move by a run or two between batches of 10.
 [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are not
 in it yet (#2083).
 

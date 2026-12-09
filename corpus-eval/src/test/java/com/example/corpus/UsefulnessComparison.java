@@ -116,6 +116,9 @@ public final class UsefulnessComparison {
                     why = String.valueOf(e.getCause()).lines().findFirst().orElse("").replace('\t', ' ');
                 }
                 long ms = (System.nanoTime() - start) / 1_000_000;
+                if ("PASS".equals(outcome)) {
+                    why = LibraryDefectRuns.firstThrow(); // what a defect's test caught, when a body threw it
+                }
                 lines.add(String.join("\t", c.getSimpleName(), m.getName(), finding, outcome, Long.toString(ms),
                         Long.toString(LibraryDefectRuns.bodiesToFailure()), why.length() > 200 ? why.substring(0, 200) : why));
                 System.out.println(lines.get(lines.size() - 1));
@@ -253,13 +256,16 @@ public final class UsefulnessComparison {
         for (Row r : nothing) {
             md.append("- #").append(r.finding()).append(" (").append(r.cls()).append('.').append(r.method()).append("): plain ")
               .append(r.byMode().get("plain")[0]).append(", pinned ").append(r.byMode().get("pinned")[0])
-              .append("; bodies to the catch, median: plain ").append(median(r.bodiesWhenCaught().get("plain")))
-              .append(", pinned ").append(median(r.bodiesWhenCaught().get("pinned"))).append('\n');
+              .append("; bodies to the catch, median: plain ").append(medianOrDash(r, "plain"))
+              .append(", pinned ").append(medianOrDash(r, "pinned")).append('\n');
         }
 
-        md.append("\n## Bodies until the catch\n\nHow many bodies had run when the defect's test caught it, the median over")
-          .append(" the runs that did: the bodies started up to the first one that threw, or every body of the run when")
-          .append(" the test's check came after it. A dash is a mode that never caught it.\n\n| Finding |");
+        md.append("\n## Bodies until the catch\n\nHow many bodies had started when the defect's test caught it: those")
+          .append(" started by the time the first one threw, or every body of the run when the test's check came after")
+          .append(" it, and every attempt's for a test that retries its run. A cell is the median over the runs that")
+          .append(" caught it (the table above gives how many), so a mode that caught it rarely reads sooner than it is;")
+          .append(" a dash is a mode that never did. Counting adds one shared atomic increment per body, which the agent")
+          .append(" sees in the two agent modes.\n\n| Finding |");
         MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
         md.append("\n|---|");
         MODES.values().forEach(v -> md.append("---|"));
@@ -267,9 +273,7 @@ public final class UsefulnessComparison {
         for (Row r : defects) {
             md.append("| #").append(r.finding()).append(" |");
             for (String mode : MODES.keySet()) {
-                int[] c = r.byMode().get(mode);
-                List<Long> caught = r.bodiesWhenCaught().getOrDefault(mode, List.of());
-                md.append(' ').append(c[2] > 0 || caught.isEmpty() ? "-" : Long.toString(median(caught))).append(" |");
+                md.append(' ').append(r.byMode().get(mode)[2] > 0 ? "-" : medianOrDash(r, mode)).append(" |");
             }
             md.append('\n');
         }
@@ -292,6 +296,12 @@ public final class UsefulnessComparison {
           .append("- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    /** The median bodies of a mode's catching runs, or a dash when it caught none. */
+    private static String medianOrDash(Row r, String mode) {
+        List<Long> caught = r.bodiesWhenCaught().getOrDefault(mode, List.of());
+        return caught.isEmpty() ? "-" : Long.toString(median(caught));
     }
 
     /** The median of the values, the lower middle one for an even count. */

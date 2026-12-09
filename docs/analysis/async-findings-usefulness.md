@@ -18,10 +18,10 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 | Mode | Caught in every run | In some runs | Never | Twin runs that failed |
 |---|---|---|---|---|
-| 1 thread | 3 | 0 | 19 | 20 of 180 |
-| Plain threads | 8 | 0 | 14 | 0 of 160 |
-| @AsyncTest defaults | 14 | 1 | 7 | 0 of 180 |
-| Defaults + agent | 14 | 1 | 7 | 0 of 180 |
+| 1 thread | 3 | 1 | 18 | 20 of 180 |
+| Plain threads | 8 | 1 | 13 | 0 of 160 |
+| @AsyncTest defaults | 13 | 2 | 7 | 0 of 180 |
+| Defaults + agent | 15 | 0 | 7 | 0 of 180 |
 | As pinned | 22 | 0 | 0 | 0 of 180 |
 
 ## Every finding
@@ -33,9 +33,9 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 10/10 | 8/10 | 10/10 | 10/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 1/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
@@ -44,7 +44,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 7/10 | 8/10 | 10/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 1/10 | 6/10 | 10/10 | 10/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -55,38 +55,38 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 Findings that plain threads caught in at least as many runs as the pinned test. The bodies each needed to catch it say whether the library still caught it sooner:
 
-- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 129, pinned 159
-- #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 4, pinned 3
-- #1880 (PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements): plain 10, pinned 10; bodies to the catch, median: plain 320, pinned 5
-- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 75, pinned 67
-- #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 4, pinned 3
-- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 5, pinned 3
-- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 2, pinned 3
+- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 60, pinned 192
+- #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1880 (PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements): plain 10, pinned 10; bodies to the catch, median: plain 318, pinned 12
+- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 96, pinned 78
+- #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 12, pinned 6
+- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 12
 - #1928 (HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved): plain 10, pinned 10; bodies to the catch, median: plain 180, pinned 180
 
 ## Bodies until the catch
 
-How many bodies had run when the defect's test caught it, the median over the runs that did: the bodies started up to the first one that threw, or every body of the run when the test's check came after it. A dash is a mode that never caught it.
+How many bodies had started when the defect's test caught it: those started by the time the first one threw, or every body of the run when the test's check came after it, and every attempt's for a test that retries its run. A cell is the median over the runs that caught it (the table above gives how many), so a mode that caught it rarely reads sooner than it is; a dash is a mode that never did. Counting adds one shared atomic increment per body, which the agent sees in the two agent modes.
 
 | Finding | 1 thread | Plain threads | @AsyncTest defaults | Defaults + agent | As pinned |
 |---|---|---|---|---|---|
 | #1874 | - | - | - | - | 240 |
 | #1876 | - | - | 1800 | 1800 | 1800 |
-| #1877 | - | 129 | 67 | 39 | 159 |
+| #1877 | - | 60 | 90 | 42 | 192 |
 | #1878 | - | - | - | - | 240 |
-| #1879 | - | 4 | 3 | 4 | 3 |
-| #1880 | - | 320 | 430 | 111 | 5 |
+| #1879 | - | 6 | 6 | 6 | 6 |
+| #1880 | - | 318 | 342 | 432 | 12 |
 | #1881 | - | - | - | - | 120 |
-| #1882 | - | 75 | 64 | 53 | 67 |
-| #1883 | - | 4 | 1 | 3 | 3 |
+| #1882 | 39 | 96 | 78 | 54 | 78 |
+| #1883 | - | 6 | 6 | 6 | 6 |
 | #1887 | - | - | 2 | 2 | 2 |
 | #1888 | - | - | 2 | 2 | 2 |
 | #1889 | - | - | - | - | 40 |
-| #1890 | - | 5 | 6 | 4 | 3 |
+| #1890 | - | 12 | 6 | 6 | 6 |
 | #1891 | - | - | - | - | 12 |
-| #1892 | - | 2 | 4 | 5 | 3 |
+| #1892 | - | 6 | 6 | 6 | 12 |
 | #1895 | 10 | - | 40 | 40 | 40 |
-| #1896 | - | - | 1098 | 541 | 3 |
+| #1896 | - | 648 | 1014 | 162 | 6 |
 | #1898 | 10 | - | 40 | 40 | 40 |
 | #1908 | - | - | 200 | 200 | 200 |
 | #1913 | - | - | - | - | 240 |

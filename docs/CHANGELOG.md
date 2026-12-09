@@ -14,11 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
   run the same body on one thread, under a 39-line fixed-pool test with no library, under
   `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
-  for the 22 defects: plain threads catch 8 every time, the defaults 14 every time and 1 sometimes,
-  the pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on
-  their peers. The page also gives the median bodies each mode needed to catch each defect (#2083):
-  the pinned test catches #1880 in 5 and #1896 in 3, where plain threads need 320 and the defaults
-  1,098. `docs/analysis/async-findings-usefulness.md` is generated, and
+  for the 22 defects: plain threads catch 8 every time and 1 sometimes, the defaults 13 and 2, the
+  pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on their
+  peers. The page also gives, per mode, the median bodies started when each defect was caught, over
+  the runs that caught it (#2083): the pinned test catches #1880 within 12 (10 of 10 runs) where
+  plain threads need 318 (10 of 10), and #1896 within 6 where the defaults need 1,014 in the 6 of 10
+  runs that caught it; for #1877 plain threads are faster, 60 against 192. `docs/analysis/async-findings-usefulness.md` is generated, and
   `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
   `@Tag("async-finding-N")`, a finding the page lacks, a summary that disagrees with the rows, and a
   bodies table whose dashes disagree with them. The regression builds and the agent pairs are #2083.
