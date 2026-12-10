@@ -56,9 +56,10 @@ class ConcurrentDdlTest {
 
     private static final int THREADS = 8;
 
-    /** What the report saw a corrupted metadata store throw, plus the runner's word for a hang. */
+    /** What the report saw a corrupted metadata store throw, plus each runner's word for a hang. */
     private static final List<String> SYMPTOMS = List.of("TableNotFoundException", "ConcurrentModificationException",
-            "NullPointerException", "ArrayIndexOutOfBoundsException", "Invocation round timed out");
+            "NullPointerException", "ArrayIndexOutOfBoundsException", "Invocation round timed out",
+            "did not finish in"); // the plain runner's timeout under -Dasyncfindings.mode=plain (#2083)
 
     private static void run(DataSource ds, boolean wholeCycleLocked, int rounds, long timeoutMs, AtomicInteger cycles)
             throws Throwable {
@@ -125,7 +126,8 @@ class ConcurrentDdlTest {
             Shards.close(ds);
         }
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("DDL cycle failed at") || chain.contains("Invocation round timed out"), chain);
+        assertTrue(chain.contains("DDL cycle failed at") || chain.contains("Invocation round timed out")
+                || chain.contains("did not finish in"), chain);
         assertTrue(SYMPTOMS.stream().anyMatch(chain::contains), chain);
     }
 }

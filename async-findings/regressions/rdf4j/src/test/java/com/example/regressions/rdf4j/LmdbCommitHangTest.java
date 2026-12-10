@@ -144,7 +144,8 @@ class LmdbCommitHangTest {
         // No shutDown: the stuck commit holds the store's branch lock, so it would hang too.
         watchdog.join(STUCK_MS);
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("Test timed out after"), chain);
+        // the library's timeout, or the plain runner's under -Dasyncfindings.mode=plain (#2083)
+        assertTrue(chain.contains("Test timed out after") || chain.contains("did not finish in"), chain);
         assertEquals("step 2", phase.get(), "the run timed out, but not in step 2: " + chain);
         String stack = stackAtHang.get();
         assertTrue(stack.contains("mdb_txn_begin") && stack.contains("PersistentSetFactory.ensureResize"), stack);

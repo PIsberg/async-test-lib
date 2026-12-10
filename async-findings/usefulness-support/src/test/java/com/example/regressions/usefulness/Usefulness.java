@@ -38,8 +38,8 @@ public final class Usefulness {
 
     /**
      * The round's meeting, set only on a plain-mode worker while it runs a body, and {@code null} on
-     * every other thread: a worker a timed-out run left behind keeps its own, broken, meeting and
-     * cannot join the next run's.
+     * every other thread: a worker a timed-out run left behind keeps its own round's meeting and
+     * never joins the next run's.
      */
     private static final ThreadLocal<CyclicBarrier> PLAIN_MEETING = new ThreadLocal<>();
 
@@ -95,9 +95,13 @@ public final class Usefulness {
     }
 
     // plain-runner-start: the threaded test a user writes without this library (#1936)
-    private static AsyncFindings plain(int threads, int rounds, long timeoutMs, AsyncTestRunner.Body body)
+    static AsyncFindings plain(int threads, int rounds, long timeoutMs, AsyncTestRunner.Body body)
             throws Throwable {
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
+            Thread worker = new Thread(task);
+            worker.setDaemon(true); // one stuck past shutdownNow() must not hold the JVM open
+            return worker;
+        });
         try {
             for (int round = 0; round < rounds; round++) {
                 CountDownLatch start = new CountDownLatch(1);
@@ -142,13 +146,15 @@ public final class Usefulness {
     }
 
     /**
-     * Leaves the round's barrier broken for the rest of the round, as the library's rendezvous does
-     * when a worker fails: {@code reset()} breaks only the peers already waiting, and one arriving
-     * later would wait for this worker until the round times out. A zero-timeout await breaks the
-     * barrier and it stays broken; if this worker was the last party, that await completes the
-     * meeting instead, and the next one breaks it.
+     * Fails every peer that meets this worker for the rest of the round, as the library's rendezvous
+     * does when a worker fails. {@code reset()} breaks the peers already waiting, so none runs on as
+     * if they had met, but leaves a fresh barrier for a peer arriving later, which would wait for
+     * this worker until the round timed out. A zero-timeout await then breaks the barrier and it
+     * stays broken; if every peer had arrived again in between, that await completes their meeting
+     * instead, and the next one breaks it.
      */
     private static void breakForGood(CyclicBarrier meeting) {
+        meeting.reset();
         while (meeting.getParties() > 1 && !meeting.isBroken()) {
             try {
                 meeting.await(0, TimeUnit.NANOSECONDS);

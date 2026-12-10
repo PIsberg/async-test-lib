@@ -39,6 +39,9 @@ class AsyncFindingsUsefulnessTableTest {
     private static final Pattern MARK = Pattern.compile("(?m)^// caught-by #(\\d+): ([A-Z]+)");
     private static final Pattern TAG = Pattern.compile("@Tag\\(\"async-finding-(\\d+)\"\\)");
     private static final Pattern TEST = Pattern.compile("(?m)^    @Test$");
+    private static final Pattern TAG_ON_TEST = Pattern.compile("(?m)^    @Test\\R    @Tag\\(\"async-finding-(\\d+)\"\\)$");
+    private static final Path SUPPORT = Path.of("async-findings", "usefulness-support", "src", "test", "java",
+            "com", "example", "regressions", "usefulness", "Usefulness.java");
     private static final String CELL = "(\\d+/\\d+|no check)";
     private static final Pattern ROW = Pattern.compile("^\\| #(\\d+) \\| ([A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]*) \\| ([A-Z]+) \\|"
             + "( " + CELL + " \\|){5}$");
@@ -172,6 +175,23 @@ class AsyncFindingsUsefulnessTableTest {
     }
 
     @Test
+    @DisplayName("the regression builds run corpus-eval's plain runner, line for line")
+    void thePlainRunnerCopiesMatch() throws IOException {
+        // The page measures corpus-eval's copy (its size, PlainRunnerTest); the regression builds
+        // compile usefulness-support's, so a fix made in one copy only would split the comparison (#2083).
+        assertEquals(plainRunner(CORPUS.resolve("LibraryDefectRuns.java")), plainRunner(SUPPORT),
+                "the plain-runner regions of LibraryDefectRuns and Usefulness differ; change both");
+    }
+
+    private static String plainRunner(Path source) throws IOException {
+        String src = Files.readString(repoRoot().resolve(source), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        int from = src.indexOf("// plain-runner-start");
+        int to = src.indexOf("// plain-runner-end");
+        assertTrue(from >= 0 && to > from, source + " has no plain-runner-start/end region");
+        return src.substring(from, to);
+    }
+
+    @Test
     @DisplayName("every regression-build defect test tags its finding, and keeps a twin")
     void everyRegressionDefectMethodIsTagged() throws IOException {
         // A regression build may pin several variants of one defect (sofa-jraft's three conditional
@@ -192,7 +212,11 @@ class AsyncFindingsUsefulnessTableTest {
             while (m.find()) {
                 marks.add(m.group(1));
             }
-            List<String> tags = TAG.matcher(src).results().map(r -> r.group(1)).toList();
+            List<String> tags = TAG_ON_TEST.matcher(src).results().map(r -> r.group(1)).toList();
+            if (TAG.matcher(src).results().count() != tags.size()) {
+                problems.add(name + ": an async-finding tag that is not the line after a method's @Test;"
+                        + " a tag in a comment, on the class or on a helper marks nothing");
+            }
             for (String mark : marks) {
                 marked++;
                 if (!tags.contains(mark)) {

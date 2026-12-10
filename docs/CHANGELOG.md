@@ -31,14 +31,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   regression builds are #2083. They are wired for it: each of the 48 now runs its bodies through
   `Usefulness.run` and meets through `Usefulness.meet()` (`async-findings/usefulness-support/`,
   compiled in by `build-helper-maven-plugin`), which with no mode set is exactly
-  `AsyncTestRunner.run` and `rendezvous()`. The plain runner (both copies) now breaks a round's
-  barrier for good when a worker fails, as the library's rendezvous does: `reset()` released only
-  the peers already waiting, so a peer meeting later waited out the round and the comparison read a
-  timeout where the test's own check had failed (`PlainRunnerTest`, 20 s to 0.3 s). A
-  timed-out round keeps a recorded failure, and a worker a timed-out run left behind can no longer
-  join the next run's barrier. The 74 methods that pin a defect in the 68 regression test classes
-  now carry `@Tag("async-finding-N")`, held by `AsyncFindingsUsefulnessTableTest` as corpus-eval's
-  are, so the comparison can tell a defect's test from its twin.
+  `AsyncTestRunner.run` and `rendezvous()`. The plain runner (both copies) now fails every peer of a
+  worker that fails, for the rest of the round, as the library's rendezvous does: `reset()` released
+  only the peers already waiting, so a peer meeting later waited out the round and the comparison read
+  a timeout where the test's own check had failed (`PlainRunnerTest`, 20 s to 0.3 s), and a zero-time
+  await alone would release peers already waiting as if they had met. A timed-out round keeps a
+  recorded failure, a worker a timed-out run left behind can no longer join the next run's barrier,
+  and `AsyncFindingsUsefulnessTableTest` keeps the two copies line for line. The page counts the plain
+  runner's code lines without comments, as it counts the tests'. The two regression tests that assert a
+  hang (rdf4j `LmdbCommitHangTest`, shardingsphere `ConcurrentDdlTest`) also accept the plain
+  runner's timeout. The 74 methods that pin a defect in the 68 regression test classes now carry
+  `@Tag("async-finding-N")`, the line after their `@Test`; `AsyncFindingsUsefulnessTableTest` wants at
+  least one per caught-by line there (corpus-eval: exactly one), so the comparison can tell a defect's
+  test from its twin. smallrye's `TimeoutEdgeInterruptTest` gets 150 rounds instead of 60: with 60 it
+  missed the race in 3 of 23 CI runs.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own

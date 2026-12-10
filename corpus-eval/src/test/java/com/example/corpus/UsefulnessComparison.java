@@ -400,6 +400,6 @@ public final class UsefulnessComparison {
                 to = i;
             }
         }
-        return lines.subList(from + 1, to).stream().filter(l -> !l.isBlank()).count();
+        return lines.subList(from + 1, to).stream().filter(UsefulnessComparison::code).count();
     }
 }
