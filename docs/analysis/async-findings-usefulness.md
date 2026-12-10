@@ -19,7 +19,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | Mode | Caught in every run | In some runs | Never | Twin runs that failed |
 |---|---|---|---|---|
 | 1 thread | 3 | 1 | 20 | 20 of 200 |
-| Plain threads | 8 | 1 | 15 | 0 of 180 |
+| Plain threads | 7 | 1 | 16 | 0 of 180 |
 | @AsyncTest defaults | 14 | 1 | 9 | 0 of 200 |
 | Defaults + agent | 13 | 2 | 9 | 0 of 200 |
 | As pinned | 24 | 0 | 0 | 0 of 200 |
@@ -33,9 +33,9 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 10/10 | 10/10 | 9/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 8/10 | 10/10 | 9/10 | 10/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 1/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -46,7 +46,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 1/10 | 6/10 | 6/10 | 10/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 6/10 | 8/10 | 10/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -57,13 +57,12 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 Findings that plain threads caught in at least as many runs as the pinned test. The bodies each needed to catch it say whether the library still caught it sooner:
 
-- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 102, pinned 108
+- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 66, pinned 126
 - #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
-- #1880 (PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements): plain 10, pinned 10; bodies to the catch, median: plain 228, pinned 9
-- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 78
+- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 48
 - #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
-- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 12, pinned 6
-- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 24
+- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 18
 - #1928 (HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved): plain 10, pinned 10; bodies to the catch, median: plain 180, pinned 180
 
 ## Bodies until the catch
@@ -74,23 +73,23 @@ How many bodies had started when the defect's test caught it: those started by t
 |---|---|---|---|---|---|
 | #1874 | - | - | - | - | 240 |
 | #1876 | - | - | 1800 | 1800 | 1800 |
-| #1877 | - | 102 | 96 | 48 | 108 |
+| #1877 | - | 66 | 96 | 48 | 126 |
 | #1878 | - | - | - | - | 240 |
 | #1879 | - | 6 | 6 | 6 | 6 |
-| #1880 | - | 228 | 426 | 924 | 9 |
+| #1880 | - | 480 | 276 | 216 | 12 |
 | #1881 | - | - | - | - | 120 |
-| #1882 | 50 | 72 | 60 | 48 | 78 |
+| #1882 | 64 | 72 | 48 | 54 | 48 |
 | #1883 | - | 6 | 6 | 6 | 6 |
 | #1885 | - | - | - | - | 240 |
 | #1886 | - | - | - | - | 240 |
 | #1887 | - | - | 2 | 2 | 2 |
 | #1888 | - | - | 2 | 2 | 2 |
 | #1889 | - | - | - | - | 40 |
-| #1890 | - | 12 | 6 | 6 | 6 |
+| #1890 | - | 6 | 6 | 6 | 6 |
 | #1891 | - | - | - | - | 12 |
-| #1892 | - | 6 | 6 | 6 | 24 |
+| #1892 | - | 6 | 6 | 6 | 18 |
 | #1895 | 10 | - | 40 | 40 | 40 |
-| #1896 | - | 456 | 324 | 270 | 6 |
+| #1896 | - | - | 282 | 744 | 6 |
 | #1898 | 10 | - | 40 | 40 | 40 |
 | #1908 | - | - | 200 | 200 | 200 |
 | #1913 | - | - | - | - | 240 |
@@ -99,7 +98,7 @@ How many bodies had started when the defect's test caught it: those started by t
 
 ## Twins
 
-The same bodies made correct; a cell is how many runs passed.
+The same bodies made correct; a cell is how many runs passed. A twin that asserts a detector stays silent can fail only in a mode that reports that detector's findings, so under plain threads, and with the agent off for a detector the agent feeds, it passes by construction.
 
 | Test | 1 thread | Plain threads | @AsyncTest defaults | Defaults + agent | As pinned |
 |---|---|---|---|---|---|

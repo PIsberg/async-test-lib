@@ -15,10 +15,10 @@ import org.jgroups.protocols.pbcast.GMS;
 import org.jgroups.protocols.pbcast.NAKACK2;
 import org.jgroups.protocols.pbcast.STABLE;
 import org.jgroups.stack.Protocol;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
+import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.report.Violation;
 
 import java.nio.charset.StandardCharsets;
@@ -45,8 +45,9 @@ class AgentPairLibraryDefectTest {
     private static final int ROUNDS = 40;
     private static final String NAKACK2_COUNTER = "NAKACK2.num_messages_sent";
     private static final String CODER_DETECTOR = "SharedCharsetCoder";
+    private static final String ENCODER_SHARED = "CharsetEncoder '";
 
-    /** Opened by {@link #channel()}, on the thread that starts a run, and closed in {@link #closeTheChannel}. */
+    /** The open channel of the JGroups method running now; see {@link #withChannel}. */
     private static volatile JChannel channel;
     private static final Object ONE_SENDER = new Object();
 
@@ -56,27 +57,23 @@ class AgentPairLibraryDefectTest {
     private static final ProtocolEncoderOutput DISCARD = encoded -> { };
 
     /**
-     * {@return the connected channel, opened on first use}
+     * Runs {@code run} with a connected channel, closed when it returns.
      *
-     * <p>Opened here rather than in {@code @BeforeAll}, because the usefulness comparison invokes the
-     * test methods without JUnit's lifecycle; and by the test method, on the thread that starts the
-     * run, never inside the body, so that the channel's own startup threads are no worker's and no
-     * finding's (as in {@code CorpusAgentPairLaneTest}).
+     * <p>Opened and closed by each test method rather than in {@code @BeforeAll} and
+     * {@code @AfterAll}, because the usefulness comparison invokes the methods without JUnit's
+     * lifecycle and runs every measured method in one JVM: a channel left open would keep its
+     * threads running under every later method. Opened on the thread that starts the run, never
+     * inside the body, so that the channel's own startup threads are no worker's and no finding's (as
+     * in {@code CorpusAgentPairLaneTest}).
      */
-    private static synchronized JChannel channel() throws Exception {
-        if (channel == null) {
-            JChannel opened = new JChannel(new Protocol[] {new SHARED_LOOPBACK(), new SHARED_LOOPBACK_PING(),
-                    new NAKACK2(), new UNICAST3(), new STABLE(), new GMS()});
+    private static AsyncFindings withChannel(AsyncTestRunner.Body run) throws Throwable {
+        JChannel opened = new JChannel(new Protocol[] {new SHARED_LOOPBACK(), new SHARED_LOOPBACK_PING(),
+                new NAKACK2(), new UNICAST3(), new STABLE(), new GMS()});
+        try (opened) {
             opened.connect("usefulness");
             channel = opened;
-        }
-        return channel;
-    }
-
-    @AfterAll
-    static synchronized void closeTheChannel() {
-        if (channel != null) {
-            channel.close();
+            return LibraryDefectRuns.run(LibraryDefectRuns.config(THREADS, ROUNDS).build(), run);
+        } finally {
             channel = null;
         }
     }
@@ -84,9 +81,7 @@ class AgentPairLibraryDefectTest {
     @Test
     @Tag("async-finding-1885")
     void jgroupsSendersRaceOnNakack2sPlainCounter() throws Throwable {
-        channel();
-        AsyncFindings findings = LibraryDefectRuns.run(LibraryDefectRuns.config(THREADS, ROUNDS).build(),
-                AgentPairLibraryDefectTest::send);
+        AsyncFindings findings = withChannel(AgentPairLibraryDefectTest::send);
         assertFalse(atomicityFindingsNaming(findings, NAKACK2_COUNTER).isEmpty(),
                 "every thread sends through the one channel, so NAKACK2's num_messages_sent++ races: "
                         + findings.violations());
@@ -94,8 +89,7 @@ class AgentPairLibraryDefectTest {
 
     @Test
     void jgroupsOneSenderAtATimeIsSilent() throws Throwable {
-        channel();
-        AsyncFindings findings = LibraryDefectRuns.run(LibraryDefectRuns.config(THREADS, ROUNDS).build(), () -> {
+        AsyncFindings findings = withChannel(() -> {
             synchronized (ONE_SENDER) {
                 send();
             }
@@ -109,7 +103,7 @@ class AgentPairLibraryDefectTest {
     void minaWritersShareTheSessionsCharsetEncoder() throws Throwable {
         AsyncFindings findings = LibraryDefectRuns.run(LibraryDefectRuns.config(THREADS, ROUNDS).build(),
                 () -> swallowingTheRace(() -> encodeLine(SHARED_SESSION)));
-        assertFalse(findings.violationsFrom(CODER_DETECTOR).isEmpty(),
+        assertFalse(coderFindingsNaming(findings, ENCODER_SHARED).isEmpty(),
                 "every thread writes to the one session, so they share its CharsetEncoder: " + findings.violations());
     }
 
@@ -118,7 +112,7 @@ class AgentPairLibraryDefectTest {
         // Nothing swallowed: a session per call has no race to throw, so a throw here is a broken setup.
         AsyncFindings findings = LibraryDefectRuns.run(LibraryDefectRuns.config(THREADS, ROUNDS).build(),
                 () -> encodeLine(new ProtocolCodecSession()));
-        assertEquals(List.of(), findings.violationsFrom(CODER_DETECTOR),
+        assertEquals(List.of(), coderFindingsNaming(findings, ENCODER_SHARED),
                 "a session per call gives each CharsetEncoder one thread");
     }
 
@@ -126,6 +120,16 @@ class AgentPairLibraryDefectTest {
     private static List<Violation> atomicityFindingsNaming(AsyncFindings findings, String field) {
         return LibraryDefectRuns.findingsNaming(findings, field).stream()
                 .filter(v -> v.detector().equals("AtomicityValidator")).toList();
+    }
+
+    /**
+     * The SharedCharsetCoder findings that name {@code text}. Its report names the coder instance and
+     * the threads but no site or calling class, so the closest it can be pinned is to an encoder
+     * (not a decoder) report; the body touches one coder, the session's.
+     */
+    private static List<Violation> coderFindingsNaming(AsyncFindings findings, String text) {
+        return LibraryDefectRuns.findingsNaming(findings, text).stream()
+                .filter(v -> findings.violationsFrom(CODER_DETECTOR).contains(v)).toList();
     }
 
     private static void send() {

@@ -14,17 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
   run the same body on one thread, under a 39-line fixed-pool test with no library, under
   `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
-  for the 24 defects: plain threads catch 8 every time and 1 sometimes, the defaults 14 and 1, the
+  for the 24 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
   pinned settings all 24; no twin failed outside the one-thread mode, where 2 twins depend on their
   peers. The page also gives, per mode, the median bodies started when each defect was caught, over
-  the runs that caught it (#2083): the pinned test catches #1880 within 9 (10 of 10 runs) where
-  plain threads need 228 (10 of 10), and #1896 within 6 where the defaults need 324 in the 6 of 10
-  runs that caught it; for #1892 plain threads are faster, 6 against 24. `docs/analysis/async-findings-usefulness.md` is generated, and
+  the runs that caught it (#2083): the pinned test catches #1880 within 12 (10 of 10 runs) where
+  plain threads need 480 (8 of 10), and #1896 within 6 where the defaults need 282 in the 6 of 10
+  runs that caught it; for #1892 plain threads are faster, 6 against 18. `docs/analysis/async-findings-usefulness.md` is generated, and
   `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
   `@Tag("async-finding-N")`, a finding the page lacks, a summary that disagrees with the rows, and a
   bodies table whose dashes disagree with them. The two agent pairs, JGroups #1885 and MINA #1886, run through
-  `AgentPairLibraryDefectTest`, which only the pinned mode catches (0 of 10 in every other mode, 10
-  of 10 pinned); the regression builds are #2083.
+  `AgentPairLibraryDefectTest`: 10 of 10 as pinned and 0 of 10 in every other mode. Both are
+  detector findings, which plain threads cannot report and the agent-off modes cannot see, so their
+  rows measure the detector, not whether a hand-written check would catch the defect. The
+  regression builds are #2083.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
@@ -122,7 +124,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Each pinned async-findings test says how it catches its defect (#1937).** A `// caught-by #N: KIND`
   line in 85 test files: of 91 pinned findings a detector reports 9, a ready-made check fails 13, an
-  assertion the test author wrote 65, the library throwing 4, and one is a recorded miss.
+  assertion the test author wrote 65 (15 and 63 since #2081), the library throwing 4, and one is a recorded miss.
   `AsyncFindingsAttributionTest` fails a pinned test without the line and derives
   `docs/analysis/async-findings-attribution.md` from the lines; the README now says how few were
   detector findings.

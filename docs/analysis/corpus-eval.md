@@ -2598,7 +2598,7 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Apache MINA 2.2.10 | `TextLineEncoder` shares one `CharsetEncoder` per session | #1886 | same | SharedCharsetCoderDetector | a session per call: no finding |
 
 Of the first eight, three are named by a detector, all of them lost interrupts; of the second
-batch's eight, four are (two lost interrupts, Velocity's and Camel's races), and the third batch's three none, so seven of nineteen in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), the third batch's three none, and both agent-pair defect tests are (#2083), so nine of twenty-one in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
 rendezvous; [the attribution scorecard](async-findings-attribution.md) counts that split across every
 pinned finding (#1937). `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.

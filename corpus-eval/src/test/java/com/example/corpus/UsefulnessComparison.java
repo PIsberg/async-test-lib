@@ -278,7 +278,9 @@ public final class UsefulnessComparison {
             md.append('\n');
         }
 
-        md.append("\n## Twins\n\nThe same bodies made correct; a cell is how many runs passed.\n\n| Test |");
+        md.append("\n## Twins\n\nThe same bodies made correct; a cell is how many runs passed. A twin that asserts a detector stays"
+          + " silent can fail only in a mode that reports that detector's findings, so under plain threads, and with the agent"
+          + " off for a detector the agent feeds, it passes by construction.\n\n| Test |");
         MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
         md.append("\n|---|");
         MODES.values().forEach(v -> md.append("---|"));

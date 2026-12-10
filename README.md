@@ -82,13 +82,15 @@ and for 63 it is an assertion the test's author wrote, with `@AsyncTest` supplyi
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
 Against a threaded test written without the library, measured so far on the 24 defects pinned in corpus-eval (each
-run 10 times under 5 runners): a fixed pool with a start latch catches 8 in every run and 1 in some, `@AsyncTest`
-with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 24. For the 8 that plain
-threads catch every time (a thrown exception or the author's own invariant), the library adds the harness, and speed
-varies: the pinned test catches #1880 within a median of 9 bodies where plain threads need 228, but needs 24 for
-#1892 where plain threads need 6. These counts move by a run or two between batches of 10.
-[The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are not
-in it yet (#2083).
+run 10 times under 5 runners): a fixed pool with a start latch catches 7 in every run and 1 in some, `@AsyncTest`
+with its defaults 14 and 1, and the pinned settings, with the agent and every detector, all 24. Of the 16 plain threads
+never caught, 9 are caught only by a detector's finding, which a test without the library cannot read, 6 by a
+ready-made check it does not have, and #1896 by the author's invariant, which plain threads did not reach in 10 runs;
+whether a hand-written check would catch the first 15 is not measured. Where plain threads do catch a defect, speed
+varies: the pinned test catches #1880 within a median of 12 bodies where plain threads need 480 (in the 8 of 10 runs
+that caught it), but needs 18 for #1892 where plain threads need 6. These counts move by a run or two between batches
+of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are
+not in it yet (#2083).
 
 Try it on your own code. One annotation is enough to start:
 
