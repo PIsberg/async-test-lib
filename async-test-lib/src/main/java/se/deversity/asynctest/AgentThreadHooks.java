@@ -686,40 +686,55 @@ public final class AgentThreadHooks {
 
     private static final StackWalker FRAMES = StackWalker.getInstance();
 
-    /** {@return the frame's method, which with its height names one invocation closely enough} */
+    /**
+     * {@return the frame's class and method, which with its height names one invocation closely
+     * enough} Not the descriptor: from JDK 25 a walker without {@code RETAIN_CLASS_REFERENCE}
+     * refuses it.
+     */
     private static String frameId(StackWalker.StackFrame frame) {
-        return frame.getClassName() + '.' + frame.getMethodName() + frame.getDescriptor();
+        return frame.getClassName() + '.' + frame.getMethodName();
     }
+
+    /** {@return the calling thread's frames, top first, or none when the walk fails: a hook must not throw} */
+    private static List<StackWalker.StackFrame> frames() {
+        try {
+            return FRAMES.walk(java.util.stream.Stream::toList);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /** Where the woven method that called a hook sits in {@link #frames()}, called from a helper the hook called: frames, the helper, the hook, the woven method. */
+    private static final int WOVEN = 3;
 
     /**
      * Records the frame that called the woven method taking an interrupt. Called directly from a
-     * hook, so the stack is this method, the hook, the woven method, its caller. Walks the stack,
-     * which only a taken interrupt pays for.
+     * hook. Walks the stack, which only a taken interrupt pays for.
      */
     private static void markTaker(InterruptOrigin origin) {
-        List<StackWalker.StackFrame> frames = FRAMES.walk(java.util.stream.Stream::toList);
-        if (frames.size() < 4) {
+        List<StackWalker.StackFrame> frames = frames();
+        if (frames.size() <= WOVEN + 1) {
             origin.takerCaller = null;
             origin.takerCallerHeight = -1;
             return;
         }
-        origin.takerCaller = frameId(frames.get(3));
-        origin.takerCallerHeight = frames.size() - 1 - 3;
+        origin.takerCaller = frameId(frames.get(WOVEN + 1));
+        origin.takerCallerHeight = frames.size() - 1 - (WOVEN + 1);
     }
 
     /**
      * {@return whether the frame {@link #markTaker} recorded is still on the stack at its height}
-     * Called directly from a hook: the woven method calling it is at 2, and may be that frame
-     * itself, back from the method that took the interrupt.
+     * Called directly from a hook. The woven method calling the hook may be that frame itself,
+     * back from the method that took the interrupt.
      */
     private static boolean takerStillOnTheStack(InterruptOrigin origin) {
         String caller = origin.takerCaller;
         if (caller == null) {
             return false;
         }
-        List<StackWalker.StackFrame> frames = FRAMES.walk(java.util.stream.Stream::toList);
+        List<StackWalker.StackFrame> frames = frames();
         int index = frames.size() - 1 - origin.takerCallerHeight;
-        return index >= 2 && index < frames.size() && frameId(frames.get(index)).equals(caller);
+        return index >= WOVEN && index < frames.size() && frameId(frames.get(index)).equals(caller);
     }
 
     private static final ThreadLocal<InterruptOrigin> INTERRUPT_ORIGIN = new ThreadLocal<>();
