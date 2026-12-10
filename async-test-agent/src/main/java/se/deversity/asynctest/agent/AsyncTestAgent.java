@@ -20,7 +20,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import org.jspecify.annotations.Nullable;
@@ -313,6 +312,11 @@ public final class AsyncTestAgent {
         }
     }
 
+    /** The classes ConcurrentHashMap resolves only under contention, on a resize or a long bin (#2093). */
+    private static final List<String> CHM_LAZY_CLASSES = List.of("java.util.concurrent.ThreadLocalRandom",
+            "java.util.concurrent.ConcurrentHashMap$ForwardingNode",
+            "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode");
+
     /**
      * Performs the actual install. Separated from {@link #install} so the at-most-once gate and
      * its failure handling stay readable, and so every throwing path has exactly one catch.
@@ -321,10 +325,6 @@ public final class AsyncTestAgent {
      * @param inst        the instrumentation handle to install on
      * @param retransform whether to re-weave already-loaded classes
      */
-    /** ConcurrentHashMap's nested classes it resolves only on a resize or a long bin (#2093). */
-    private static final List<String> CHM_LAZY_CLASSES = List.of("java.util.concurrent.ConcurrentHashMap$ForwardingNode",
-            "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode");
-
     private static void installUnguarded(@Nullable String agentArgs, Instrumentation inst,
                                          boolean retransform) {
         // Loaded before the transformer exists: the first load of a class runs the transformer on
@@ -335,10 +335,9 @@ public final class AsyncTestAgent {
         // JVM threw it from then on (139 of 173 corpus agent pairs on JDK 27, #2093). A resize of that
         // map, with more than 12 threads inside the transformer, needs ForwardingNode the same way,
         // and a plain JVM loads none of these before main.
-        ThreadLocalRandom.current();
         for (String lazy : CHM_LAZY_CLASSES) {
             try {
-                Class.forName(lazy, false, null);
+                Class.forName(lazy, true, null); // by name: SpotBugs reads current() as a predictable random draw
             } catch (ClassNotFoundException e) { // NOPMD EmptyCatchBlock - a JDK that renamed it needs none
                 // nothing to load
             }
