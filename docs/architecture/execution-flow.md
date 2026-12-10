@@ -142,17 +142,19 @@ beside where a controlled schedule would open, seeded with the round's replay se
 the same finally; `build()` refuses both together. Each worker draws up to 3 window indices after
 the start barrier and records how many windows it met in a finally around the body, in one per-slot
 record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
-same worker read that field of that object (tracked in an 8-entry ring per body), or
-`AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+same worker read that field of that object (tracked in an 8-entry ring per body), a map hook's key
+write after the same worker's read of that key in that map (`Perturbation.key`, from
+`AgentCollectionHooks`, #2072), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
 waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
 `Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first
 window, and drops its pauses at its next window once the round has closed, so a pool thread that
 outlives the round never pauses in a later one. A task a worker submits through a woven executor
 call carries the round in its `HandedTask` and swaps pauses of its own in around its run. Each
-takes the next slot after the workers and draws over the most windows an adopted thread or task met
-in the previous round, kept in one extra slot of the record, since the workers that hand the work
-on may meet none; its pause ends once every worker has left (#2073).
+takes the next slot after the workers and draws over what a recent adoptee met, from a ring of 8
+counts after the worker slots of the record, since the workers that hand the work on may meet none;
+its pause ends once every worker has left, and adopted threads and tasks share a budget of 3 pauses
+per worker per round (#2073).
 
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The

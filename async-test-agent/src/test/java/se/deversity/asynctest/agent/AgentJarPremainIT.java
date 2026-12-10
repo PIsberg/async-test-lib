@@ -93,9 +93,12 @@ class AgentJarPremainIT {
         // The transformer's class loads while installOn registers it, before it can run.
         int transformer = output.indexOf("AgentBuilder$Default$ExecutingTransformer source:");
         assertTrue(transformer >= 0, "the transformer's class load was not logged:\n" + output);
-        for (String lazy : List.of("ThreadLocalRandom", "ConcurrentHashMap$ForwardingNode",
-                "ConcurrentHashMap$TreeBin", "ConcurrentHashMap$TreeNode")) {
-            int loaded = output.indexOf(" java.util.concurrent." + lazy + " source:");
+        // RandomSupport: ThreadLocalRandom's static initialiser loads it, so loading the class
+        // without initialising it would leave that load to the first contended counter.
+        for (String lazy : List.of("java.util.concurrent.ThreadLocalRandom", "java.util.concurrent.ConcurrentHashMap$ForwardingNode",
+                "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode",
+                "jdk.internal.util.random.RandomSupport")) {
+            int loaded = output.indexOf(" " + lazy + " source:");
             assertTrue(loaded >= 0 && loaded < transformer, lazy + " was not loaded before the transformer, so its"
                     + " first load can run it (logged at " + loaded + ", the transformer at " + transformer + ")");
         }

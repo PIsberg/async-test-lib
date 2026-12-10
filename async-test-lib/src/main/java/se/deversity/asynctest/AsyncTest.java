@@ -243,20 +243,29 @@ public @interface AsyncTest {
      *
      * <p>A window is a woven write to a field of an object whose same field the worker read earlier
      * in its body (the read-modify-write of {@code count = count + 1}, with the agent's
-     * {@code fields=true}), or an {@link AsyncTestContext#schedulePoint()} the test places itself.
+     * {@code fields=true}), a woven {@code put}, {@code putIfAbsent}, {@code remove},
+     * {@code compute} or {@code merge} of a map key the worker read with {@code get},
+     * {@code getOrDefault} or {@code containsKey} (the check-then-act on a key, with
+     * {@code collections=true}), or an {@link AsyncTestContext#schedulePoint()} the test places
+     * itself.
      * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
      * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
      * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
-     * and the more windows a body has, the less likely any one of them pauses. Measured on Windows
+     * and the more windows a body has, the less likely any one of them pauses. With
+     * {@code collections=true}, a thread a worker starts and a task it hands to an executor pause
+     * too, sharing a budget of 3 pauses per worker per round, so their pauses add at most 3 ms per
+     * worker. Measured on Windows
      * with 2 workers and 100 rounds (2026-12-09): a one-window check-then-act marked with
      * {@code schedulePoint()} was split in 2 rounds plain and 99 perturbed ({@code PerturbationTest}),
      * and a woven {@code count = count + 1} that one worker reaches 5 to 100 µs after the other lost
      * an update in 3 to 11 rounds plain and 99 to 100 perturbed ({@code PerturbationWeavingTest}).
+     * Handed to a started thread or a pool task, it lost one in 2 to 23 rounds plain and 99 to 100
+     * perturbed ({@code PerturbationAdoptionTest}), and a {@code get}-then-{@code put} of one key
+     * built two values in 1 to 7 rounds plain and 95 to 99 perturbed ({@code PerturbationMapKeyTest}).
      *
      * <p>The round's {@link #replaySeed()} decides where each worker pauses and for how long, but
      * not what the other workers do meanwhile, so a seed does not replay an interleaving: use
-     * {@link #controlledSchedule()} for that. The two cannot be combined. Threads the body starts
-     * do not pause, and map keys are not windows yet.
+     * {@link #controlledSchedule()} for that. The two cannot be combined.
      *
      * @since 1.15.2
      *

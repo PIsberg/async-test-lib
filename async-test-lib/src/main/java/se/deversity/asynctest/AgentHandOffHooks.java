@@ -118,8 +118,8 @@ final class AgentHandOffHooks {
      * future, so a get that returned finds it. It also carries a token the telemetry bridge
      * attributes the task by: the submitter publishes it when the wrapper is made, and the running
      * thread publishes it around the task, so a task a worker submitted is judged as part of the
-     * worker's run while it runs, and the pool thread is not before or after (#745). One object of
-     * four fields per submission; the stamps are snapshots the threads already hold.
+     * worker's run while it runs, and the pool thread is not before or after (#745). One object per
+     * submission; the stamps are snapshots the threads already hold.
      */
     static final class HandedTask extends Handed implements Runnable, Callable<Object>, Supplier<Object> {
 

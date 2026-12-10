@@ -228,7 +228,8 @@ jobs:
           case "$BUILDS" in *[[:space:]]*) echo "::error::usefulness-builds must be comma-separated with no spaces: '$BUILDS'"; exit 1;; esac
           IFS=, read -ra names <<< "$BUILDS"
           for b in "${names[@]}"; do
-            [ -d "async-findings/regressions/$b" ] || { echo "::error::usefulness-builds names no regression build: '$b'"; exit 1; }
+            [[ "$b" =~ ^[a-z0-9-]+$ && -f "async-findings/regressions/$b/pom.xml" ]] \
+              || { echo "::error::usefulness-builds names no regression build: '$b'"; exit 1; }
           done
 
       - name: Install library to local Maven repository

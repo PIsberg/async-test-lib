@@ -522,7 +522,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     failOn       = FailOn.HIGH,              // findings at/above this severity fail the test
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
     controlledSchedule = false,              // true: the seed decides the interleaving too
-    perturb      = false,                    // true: pause a worker inside read-then-write windows
+    perturb      = false,                    // true: pause a worker inside check-then-act windows
     injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
 )
 ```
@@ -542,7 +542,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `failOn` | `FailOn.NONE` | Severity gate: findings at/above this level (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`) fail the test; `NONE` = report-only |
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
-| `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
+| `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, a map key's write after its read with `collections=true`, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body, and 3 per worker for the threads and tasks it starts. Not combinable with `controlledSchedule` (1.15.2+) |
 | `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
@@ -741,13 +741,16 @@ a `get`) leaves the schedule until its next point; the failure line says when th
 only a round without such an escape is guaranteed to replay exactly.
 
 `perturb = true` is the parallel alternative. Workers keep running at the same time, and a worker
-pauses inside a race window, between a read of a field and its own later write of it, or at a
+pauses inside a race window, between a read of a field and its own later write of it, between a
+`get` or `containsKey` of a map key and its own `put` of it (`collections=true`), or at a
 `schedulePoint()`, while the others run on. A one-window check-then-act that two workers reach a
 few microseconds apart is split in most rounds: a woven `count = count + 1` lost an update in 3 to
 11 of 100 rounds plain and 99 to 100 perturbed (`PerturbationWeavingTest`, Windows, 2 workers).
 A thread a worker starts, or a task it hands to an executor, pauses the same way when the agent
 weaves the start or the submit (`collections=true`): handed to such a thread, the same increment
-lost an update in 2 to 23 of 100 rounds plain and 99 to 100 perturbed (`PerturbationAdoptionTest`).
+lost an update in 2 to 23 of 100 rounds plain and 99 to 100 perturbed (`PerturbationAdoptionTest`),
+and a `get`-then-`put` of one key built two values in 1 to 7 plain and 95 to 99 perturbed
+(`PerturbationMapKeyTest`).
 The seed decides where each worker pauses, not what the others do meanwhile, so it does not replay
 an interleaving. Each body pauses in at most 3 windows, so the more windows a body has, the less
 likely any one of them pauses.

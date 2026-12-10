@@ -178,7 +178,7 @@ class InterruptInjectionTest {
                 Thread.onSpinWait(); // runnable, so never interrupted, and past the round's timeout
             }
         }));
-        // The round timed out with both bodies running, not "no interrupt delivered": that is the case.
+        // A timeout with both bodies running, not "no interrupt delivered": that is the case.
         assertTrue(String.valueOf(thrown.getMessage()).contains("timed out"), String.valueOf(thrown));
         assertEquals(2, workers.size(), "both workers entered their body before the timeout");
         Thread.sleep(3_000); // the bodies have ended and their cleanup has had time to finish

@@ -40,6 +40,7 @@ final class RegressionUsefulness {
     private static final Pattern FILE = Pattern.compile("([a-z]+)-(\\d+)\\.tsv");
     private static final Pattern CAUGHT_BY = Pattern.compile("^// caught-by #(\\d+): ([A-Z]+)");
     private static final Pattern HEADER = Pattern.compile("jdk=(\\S+) cores=(\\d+) os=(.+)$");
+    private static final List<String> OUTCOMES = List.of("PASS", "FAIL", "SKIP", "ERROR");
     private static final List<String> NO_RUNNER = List.of("recorded outside a round", "A round may record at most");
 
     /** One finding or twin, per mode: [caught or passed, runs, refused] and the bodies of each catch. */
@@ -97,12 +98,12 @@ final class RegressionUsefulness {
                         continue;
                     }
                     String[] cell = line.split("\t", -1);
-                    if (cell.length < 7) {
-                        truncated++; // a row cut short, as by a full disk
+                    if (cell.length != 7 || !OUTCOMES.contains(cell[3]) || !cell[5].matches("\\d+")) {
+                        truncated++; // a row cut short, as by a full disk, or glued to the next one
                         continue;
                     }
                     if ("ERROR".equals(cell[3])) {
-                        errored.add(build + " " + cell[0] + "." + cell[1]);
+                        errored.add("twin".equals(cell[2]) ? build + " " + cell[0] + "." + cell[1] : "#" + cell[2]);
                         continue; // its class failed before it ran: not a run of it
                     }
                     if ("SKIP".equals(cell[3])) {
@@ -146,7 +147,7 @@ final class RegressionUsefulness {
             }
         }
         List<String> unmeasured = builds.keySet().stream().filter(f -> !findings.containsKey(f))
-                .filter(f -> !skipped.contains("#" + f)).toList();
+                .filter(f -> !skipped.contains("#" + f) && !errored.contains("#" + f)).toList();
         List<String> skippedOnly = builds.keySet().stream().filter(f -> !findings.containsKey(f))
                 .filter(f -> skipped.contains("#" + f)).toList();
         int perMode = runs.values().stream().mapToInt(Integer::intValue).max().orElse(0);
@@ -241,7 +242,8 @@ final class RegressionUsefulness {
         }
         if (!errored.isEmpty()) {
             md.append("\nNot run in some run because their class failed first (a `@BeforeAll`), so not counted there: ")
-              .append(String.join(", ", errored)).append(".\n");
+              .append(String.join(", ", errored.stream().map(e -> e.startsWith("#") && builds.containsKey(e.substring(1))
+                      ? e + " (" + builds.get(e.substring(1)) + ")" : e).toList())).append(".\n");
         }
         if (truncated > 0) {
             md.append("\n").append(truncated).append(" row").append(truncated == 1 ? " was" : "s were")

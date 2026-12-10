@@ -32,6 +32,7 @@ import se.deversity.asynctest.diagnostics.SharedCollectionDetector;
 import se.deversity.asynctest.diagnostics.SynchronizedCollectionIterationDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.vibetags.annotations.AIContract;
 
 /**
@@ -602,6 +603,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapGetOrDefault(Map<Object, Object> receiver, Object key,
                                                    Object defaultValue) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getOrDefault", false);
         Object value = receiver.getOrDefault(key, defaultValue);
         return value == defaultValue ? value : received(receiver, value); // NOPMD CompareObjectsWithEquals - the same object, not an equal one
@@ -620,6 +622,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapPutIfAbsent(Map<Object, Object> receiver, Object key,
                                                   Object value) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "putIfAbsent", true);
         // The key first: retract withdraws only this thread's last release, which must be the
         // value's. A refused key's release stays, and orders nothing it should not: the map holds
@@ -1584,6 +1587,7 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
@@ -1664,6 +1668,7 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.get}. @param receiver the map @param key the key @return the mapped value */
     public static @Nullable Object mapGet(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "get", false);
         Object value = receiver.get(key);
         checkHalf(receiver, key, value == null, true);
@@ -1673,6 +1678,7 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
     public static @Nullable Object mapRemove(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
         return received(receiver, receiver.remove(key));
@@ -1955,6 +1961,7 @@ public final class AgentCollectionHooks {
      */
     public static boolean mapRemove(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         return receiver.remove(key, value);
     }
@@ -1962,6 +1969,7 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.containsKey}. @param receiver the map @param key the key @return whether the key is present */
     public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "containsKey", false);
         boolean present = receiver.containsKey(key);
         checkHalf(receiver, key, !present, false);
@@ -2008,6 +2016,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2023,6 +2032,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2037,6 +2047,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfAbsent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2066,6 +2077,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);

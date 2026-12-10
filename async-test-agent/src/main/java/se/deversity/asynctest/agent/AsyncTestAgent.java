@@ -338,7 +338,7 @@ public final class AsyncTestAgent {
         for (String lazy : CHM_LAZY_CLASSES) {
             try {
                 Class.forName(lazy, true, null); // by name: SpotBugs reads current() as a predictable random draw
-            } catch (ClassNotFoundException e) { // NOPMD EmptyCatchBlock - a JDK that renamed it needs none
+            } catch (ClassNotFoundException | LinkageError e) { // NOPMD EmptyCatchBlock - best effort: a JDK that renamed it needs none, and this must not stop the install
                 // nothing to load
             }
         }

@@ -81,11 +81,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`perturb = true` pauses threads and pool tasks the body starts, not only the workers (#2073).**
   With the agent weaving the start or the submit (`collections=true`), a thread a worker starts
   joins the round at its first window and a task it hands to an executor where it runs, each with
-  windows of its own; a thread or task they start in turn joins too. The r2dbc-pool (#2016) and
+  windows of its own, drawn over what recent adoptees met; a thread or task they start in turn joins
+  too. They share a budget of 3 pauses per worker per round: without it, 1,000 one-window tasks took
+  1.5 s of pauses (`PerturbationLifecycleTest`). The r2dbc-pool (#2016) and
   Angus Mail `IdleManager` (#2027) races sit in such threads. A `count = count + 1` handed to a
   started thread lost an update in 11 to 23 of 100 rounds plain and 100 perturbed, handed to a pool
   task 2 to 6 plain and 99 to 100 perturbed (`PerturbationAdoptionTest`, 3 runs each); before
   this change, perturbed was no better than plain (7 against 17, 3 against 2).
+- **`perturb = true` treats a map key read then written by one worker as a race window (#2072).**
+  With `collections=true`, a `put`, `putIfAbsent`, `remove`, `compute` or `merge` of a key after
+  the same worker's `get`, `getOrDefault` or `containsKey` of it in the same map may pause, as a
+  field's write after its read does. A woven get-then-put on a `ConcurrentHashMap`, one worker
+  200 µs behind the other, built two values in 1 to 7 of 100 rounds plain and 95 to 99 perturbed
+  (`PerturbationMapKeyTest`, 3 runs; 0 against 1 before). The Micronaut `RefreshScope` reproduction
+  (#2008) needed a hand-placed `Thread.sleep(1)` at exactly this spot.
 - **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
   what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
   with what a final read returned, names each acknowledged effect that is missing, each failed

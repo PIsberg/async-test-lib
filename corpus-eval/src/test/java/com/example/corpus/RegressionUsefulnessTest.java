@@ -41,15 +41,15 @@ class RegressionUsefulnessTest {
         rows("b", "single", "ATest\tdefect\t1\tFAIL\t5\t0\tmissed", "ATest\ttwin\ttwin\tPASS\t5\t0\t");
         rows("b", "defaults", "ATest\tdefect\t1\tPASS\t5\t3\t", "ATest\tother\t2\tSKIP\t0\t0\tdisabled: windows only",
                 "ATest\tthird\t3\tERROR\t0\t0\tthe class failed before this test ran: boom",
-                "ATest\ttwin\ttwin\tSKIP\t0\t0\taborted: x", "ATest\tcut\t1\tPA");
+                "ATest\ttwin\ttwin\tSKIP\t0\t0\taborted: x", "ATest\tcut\t1\tPAATest\tdefect\t1\tPASS\t5\t3\t");
         String page = RegressionUsefulness.section(rows("b", "pinned", "ATest\tdefect\t1\tPASS\t5\t2\t"), regressions);
         assertTrue(page.contains("| #1 | b | INVARIANT | 0/1 | not run | 1/1 | 1/1 |"), page);
         assertTrue(page.contains("Disabled or aborted where measured, so not counted: #2 (b)"), page);
         assertTrue(page.contains("Not run in some run because their class failed first"), page);
-        assertTrue(page.contains("b ATest.third"), page);
+        assertTrue(page.contains("#3 (b)") && !page.contains("did not run): #3"),
+                "a finding whose class failed is listed once, as not run, not as a build with no rows: " + page);
         assertTrue(page.contains("Twins disabled or aborted in some run, so not counted there: b ATest.twin"), page);
         assertTrue(page.contains("1 row was cut short"), page);
-        assertTrue(page.contains("Not measured (no rows, so the build's leg failed or did not run): #3 (b)"), page);
         assertTrue(page.contains("JDK 27.0.1 for b"), page);
     }
 
