@@ -22,7 +22,10 @@ import java.util.concurrent.locks.LockSupport;
  * A woven write of a map key ({@code put}, {@code putIfAbsent}, {@code remove}, a {@code compute}
  * or {@code merge}) after the same worker's {@code get}, {@code getOrDefault} or
  * {@code containsKey} of that key in that map, the check-then-act on a key (#2072), with
- * {@code collections=true}. Or an explicit {@code AsyncTestContext.schedulePoint()}, where the test
+ * {@code collections=true}; on a {@code ConcurrentMap}, {@code computeIfAbsent} and
+ * {@code remove(key, value)} are not, since they check and act in one step and carry no value
+ * read before them. A key is the same key when it is equal, for a {@code String}, a boxed
+ * primitive or a {@code UUID}, and only when it is the same object otherwise. Or an explicit {@code AsyncTestContext.schedulePoint()}, where the test
  * marks a window itself.
  *
  * <p>Which windows pause is drawn the way PCT draws its change points (Burckhardt et al., ASPLOS
@@ -40,8 +43,8 @@ import java.util.concurrent.locks.LockSupport;
  * ends once every worker has left its body, and the adopted ones share {@value #PAUSES_PER_BODY}
  * pauses per worker per round, so a body that hands out many tasks still pays at most
  * {@value #PAUSES_PER_BODY} ms per worker for theirs; when the last round adopted more than that,
- * each adoption is admitted to pause with the chance that spreads the budget over all of them. A thread or task they start in turn is
- * adopted as well.
+ * each adoption is admitted to one pause with the chance that spreads the budget over all of them.
+ * A thread or task they start in turn is adopted as well.
  *
  * <p>The round's replay seed and the slot decide where and how long; the OS still decides what the
  * other threads do meanwhile, and the order adopted threads reach their first window, so a seed
@@ -93,6 +96,8 @@ public final class Perturbation {
     private final AtomicInteger adoptions = new AtomicInteger();
     /** Pauses adopted threads and tasks took this round: they share {@value #PAUSES_PER_BODY} per worker. */
     private final AtomicInteger adoptedPauses = new AtomicInteger();
+    /** Of those, the ones that passed the budget and paused. */
+    private final AtomicInteger adoptedPausesTaken = new AtomicInteger();
 
     private Perturbation(long seed, AtomicIntegerArray windows) {
         this.seed = seed;
@@ -125,7 +130,7 @@ public final class Perturbation {
 
     /** {@return how many pauses adopted threads and tasks took} For tests. */
     int adoptedPausesTaken() {
-        return Math.min(adoptedPauses.get(), budget());
+        return adoptedPausesTaken.get();
     }
 
     /** {@return the round's worker count} */
@@ -142,7 +147,8 @@ public final class Perturbation {
             }
             int adopted = adoptions.get();
             if (adopted > 0) {
-                // The record of recent adoptees holds this round's: older counts would outvote them.
+                // The record of recent adoptees holds this round's, so older counts do not outvote
+                // them; a slot whose adoptee met no window keeps the count it had.
                 windows.set(workers(), adopted);
                 for (int i = adopted; i < ADOPTED_RECORD; i++) {
                     windows.set(workers() + 1 + i, 0);
@@ -203,10 +209,14 @@ public final class Perturbation {
         int k = adoptions.getAndIncrement();
         Pauser pauser = draw(windows.length() + k, workers() + 1 + k % ADOPTED_RECORD);
         // Admitted with the chance that spreads the budget over as many adoptions as the last round
-        // made, so the thousandth task of a round can pause, not only the first few.
+        // made, one pause each, so the thousandth task of a round can pause, not only the first few.
         int last = windows.get(workers());
-        if (last > budget() && pauser.random.nextInt(last) >= budget()) {
-            pauser.next = pauser.at.length; // draws no pause
+        if (last > budget()) {
+            if (pauser.random.nextInt(last) >= budget()) {
+                pauser.next = pauser.at.length; // draws no pause
+            } else {
+                pauser.keepOne();
+            }
         }
         return pauser;
     }
@@ -360,24 +370,23 @@ public final class Perturbation {
     }
 
     /**
-     * {@return {@code key}'s hash as {@code map} sees it} Its {@code hashCode()} only for a JDK hash
-     * map, which calls it anyway; otherwise its identity, so a map that never hashes its keys (an
-     * {@code IdentityHashMap}, a sorted or enum map, a map of the program's own) is not made to run
-     * code it never runs, which could throw from the hook or record reads the program never made.
+     * {@return a hash naming {@code key}} Its {@code hashCode()} for a JDK value type ({@code String},
+     * a boxed primitive, {@code UUID}), so a key built twice, like a boxed {@code Long} above 127, is
+     * one key in any map; its identity for any other key, and for every key of an
+     * {@code IdentityHashMap}. A key class of the program's own is never asked: its
+     * {@code hashCode()} could throw from the hook, or be woven and record reads the program never
+     * made, and a map may never call it (a sorted map, or a JDK wrapper around one).
      */
     private static int keyHash(Object map, @Nullable Object key) {
         if (key == null) {
             return 0;
         }
-        if (map.getClass().getClassLoader() == null && !(map instanceof java.util.IdentityHashMap)
-                && !(map instanceof java.util.SortedMap) && !(map instanceof java.util.EnumMap)) {
-            try {
-                return key.hashCode();
-            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - the map's own call throws it next
-                return System.identityHashCode(key);
-            }
-        }
-        return System.identityHashCode(key);
+        Class<?> type = key.getClass();
+        boolean value = type == String.class || type == Long.class || type == Integer.class
+                || type == Short.class || type == Byte.class || type == Character.class
+                || type == Boolean.class || type == java.util.UUID.class;
+        return value && !(map instanceof java.util.IdentityHashMap) ? key.hashCode()
+                : System.identityHashCode(key);
     }
 
     /** Like {@link #field(Object, String, boolean)}, with the receiver's identity hash in hand. */
@@ -407,14 +416,18 @@ public final class Perturbation {
      * Ends early once {@code others} workers have left their body, or the round closes.
      */
     private void pause(long nanos, int others, boolean adopted) {
-        if (!pausing.compareAndSet(false, true)) {
+        // A spent budget is refused before the flag, so a refused adoptee never makes a worker skip.
+        if (adopted && adoptedPauses.get() >= budget() || !pausing.compareAndSet(false, true)) {
             return;
         }
         try {
             // Charged once the pause is this thread's: one skipped because another thread was
             // pausing costs the budget nothing.
-            if (adopted && adoptedPauses.incrementAndGet() > budget()) {
-                return;
+            if (adopted) {
+                if (adoptedPauses.incrementAndGet() > budget()) {
+                    return;
+                }
+                adoptedPausesTaken.incrementAndGet();
             }
             long deadline = System.nanoTime() + nanos;
             long left = nanos;
@@ -473,6 +486,12 @@ public final class Perturbation {
                 reads[nextRead] = key;
                 nextRead = (nextRead + 1) % reads.length;
             }
+        }
+
+        /** Keeps one of the drawn pauses, chosen at random, and drops the others. */
+        void keepOne() {
+            at[at.length - 1] = at[random.nextInt(at.length)];
+            next = at.length - 1;
         }
 
         void window() {

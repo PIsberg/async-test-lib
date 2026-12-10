@@ -155,9 +155,10 @@ takes the next slot after the workers and draws over what one of the last adopti
 met (up to 8 counts kept after the worker slots of the record, with how many that round adopted),
 since the workers that hand the work on may meet none; its pause ends once every worker has left.
 Adopted threads and tasks share a budget of 3 pauses per worker per round, charged when a pause is
-taken, and when the last round adopted more than that, each adoption is admitted to pause with the
-chance that spreads the budget over all of them (#2073). A map key is hashed only for a JDK hash
-map, which hashes it anyway; any other map's keys count by identity.
+taken, and when the last round adopted more than that, each adoption is admitted to one pause with
+the chance that spreads the budget over all of them (#2073). A map key is matched by its
+`hashCode()` only when it is a `String`, a boxed primitive or a `UUID` (and the map is no
+`IdentityHashMap`); any other key by identity, so the hook never runs the program's own code.
 
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The

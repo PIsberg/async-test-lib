@@ -125,6 +125,23 @@ class PerturbationLifecycleTest {
     }
 
     @Test
+    void aBoxedKeyBuiltTwiceIsOneKeyInASortedMap() {
+        AtomicIntegerArray windows = Perturbation.newWindows(1);
+        Perturbation round = Perturbation.open(10L, windows);
+        java.util.Map<Long, String> map = new java.util.TreeMap<>();
+        long id = 1_000L;
+        try {
+            round.enter(0);
+            Perturbation.key(map, Long.valueOf(id), false);
+            Perturbation.key(map, Long.valueOf(id), true); // a second Long: above 127, not cached
+        } finally {
+            round.leave();
+            round.close();
+        }
+        assertEquals(1, windows.get(0), "a get then a put of the same id was no window");
+    }
+
+    @Test
     void manyHandedTasksShareTheWorkersPauseBudget() {
         Perturbation round = Perturbation.open(5L, Perturbation.newWindows(1));
         try {
@@ -144,10 +161,61 @@ class PerturbationLifecycleTest {
 
     @Test
     void aRoundAfterOneThatAdoptedManySpreadsTheBudgetOverItsTasks() {
+        int spread = 0;
+        for (long seed = 1; seed <= 10; seed++) {
+            if (lastPausingTask(seed) > 10) {
+                spread++;
+            }
+        }
+        // First come, the budget went to the first few tasks of every round: no seed got past
+        // task 3. Spread, the last pause lands anywhere among the 1,000.
+        assertTrue(spread >= 7, "seeds whose last pause came after task 10: " + spread + " of 10");
+    }
+
+    @Test
+    void anAdmittedTaskTakesOnePauseSoTheBudgetReachesSeveralTasks() {
+        int pausingTasks = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            pausingTasks += pausingTasks(seed);
+        }
+        // Three pauses each, the first admitted task or two spent the budget: 25 over these 20
+        // seeds. One each, about as many tasks pause as are admitted, up to the budget of 3: 35.
+        assertTrue(pausingTasks >= 30, "tasks that paused over 20 seeds: " + pausingTasks);
+    }
+
+    /** {@return how many of 1,000 three-window tasks paused in a second round} */
+    private static int pausingTasks(long seed) {
+        AtomicIntegerArray windows = Perturbation.newWindows(1);
+        int pausing = 0;
+        for (int r = 0; r < 2; r++) {
+            Perturbation round = Perturbation.open(seed * 17 + r, windows);
+            try {
+                round.enter(0);
+                for (int i = 0; i < 1_000; i++) {
+                    int before = round.adoptedPausesTaken();
+                    Object task = Perturbation.taskStarting(Perturbation.submitting());
+                    Perturbation.window();
+                    Perturbation.window();
+                    Perturbation.window();
+                    Perturbation.taskEnded(task);
+                    if (r == 1 && round.adoptedPausesTaken() > before) {
+                        pausing++;
+                    }
+                }
+            } finally {
+                round.leave();
+                round.close();
+            }
+        }
+        return pausing;
+    }
+
+    /** {@return the last of 1,000 one-window tasks to pause in a second round, or -1} */
+    private static int lastPausingTask(long seed) {
         AtomicIntegerArray windows = Perturbation.newWindows(1);
         int lastPausingTask = -1;
         for (int r = 0; r < 2; r++) {
-            Perturbation round = Perturbation.open(7L + r, windows);
+            Perturbation round = Perturbation.open(seed * 31 + r, windows);
             try {
                 round.enter(0);
                 for (int i = 0; i < 1_000; i++) {
@@ -164,7 +232,6 @@ class PerturbationLifecycleTest {
                 round.close();
             }
         }
-        // First come, the budget went to the first few tasks of every round; spread, to any of them.
-        assertTrue(lastPausingTask > 10, "the last task to pause in the second round was task " + lastPausingTask);
+        return lastPausingTask;
     }
 }

@@ -1962,7 +1962,9 @@ public final class AgentCollectionHooks {
     public static boolean mapRemove(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
         if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
-            // On a concurrent map this call checks and acts in one step: a pause before it splits nothing.
+            // On a concurrent map this call checks and acts in one step, with no value read before
+            // it: a pause before it splits nothing. putIfAbsent, compute and merge stay windows
+            // there, since a value built or read between the get and the call goes stale.
             Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         }
         record(receiver, "remove", true);
@@ -2051,7 +2053,9 @@ public final class AgentCollectionHooks {
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
         if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
-            // On a concurrent map this call checks and acts in one step: a pause before it splits nothing.
+            // On a concurrent map this call checks and acts in one step, with no value read before
+            // it: a pause before it splits nothing. putIfAbsent, compute and merge stay windows
+            // there, since a value built or read between the get and the call goes stale.
             Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         }
         record(receiver, "computeIfAbsent", true);

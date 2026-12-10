@@ -246,8 +246,11 @@ public @interface AsyncTest {
      * {@code fields=true}), a woven {@code put}, {@code putIfAbsent}, {@code remove},
      * {@code compute} or {@code merge} of a map key the worker read with {@code get},
      * {@code getOrDefault} or {@code containsKey} (the check-then-act on a key, with
-     * {@code collections=true}), or an {@link AsyncTestContext#schedulePoint()} the test places
-     * itself.
+     * {@code collections=true}; not a {@code computeIfAbsent} or {@code remove(key, value)} on a
+     * {@code ConcurrentMap}, which check and act in one step), or an
+     * {@link AsyncTestContext#schedulePoint()} the test places itself. A map key is matched by
+     * equality when it is a {@code String}, a boxed primitive or a {@code UUID}, and by identity
+     * otherwise.
      * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
      * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
      * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
@@ -260,7 +263,7 @@ public @interface AsyncTest {
      * and a woven {@code count = count + 1} that one worker reaches 5 to 100 µs after the other lost
      * an update in 3 to 11 rounds plain and 99 to 100 perturbed ({@code PerturbationWeavingTest}).
      * Handed to a started thread or a pool task, it lost one in 2 to 23 rounds plain and 99 to 100
-     * perturbed ({@code PerturbationAdoptionTest}), and a {@code get}-then-{@code put} of one key
+     * perturbed on Windows, 39 once on Linux ({@code PerturbationAdoptionTest}), and a {@code get}-then-{@code put} of one key
      * built two values in 1 to 7 rounds plain and 95 to 99 perturbed ({@code PerturbationMapKeyTest}).
      *
      * <p>The round's {@link #replaySeed()} decides where each worker pauses and for how long, but

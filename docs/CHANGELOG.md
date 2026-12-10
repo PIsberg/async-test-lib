@@ -86,15 +86,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.5 s of pauses (`PerturbationLifecycleTest`). The r2dbc-pool (#2016) and
   Angus Mail `IdleManager` (#2027) races sit in such threads. A `count = count + 1` handed to a
   started thread lost an update in 11 to 23 of 100 rounds plain and 100 perturbed, handed to a pool
-  task 2 to 6 plain and 99 to 100 perturbed (`PerturbationAdoptionTest`, 3 runs each); before
-  this change, perturbed was no better than plain (7 against 17, 3 against 2).
+  task 2 to 6 plain and 99 to 100 perturbed (`PerturbationAdoptionTest`, 3 runs each, Windows,
+  where `parkNanos` stretches every pause to the 1 ms timer tick; on Linux a short pause stays
+  short, and CI's JDK 21 leg measured 39 against 2 once); before this change, perturbed was no
+  better than plain (7 against 17, 3 against 2).
 - **`perturb = true` treats a map key read then written by one worker as a race window (#2072).**
   With `collections=true`, a `put`, `putIfAbsent`, `remove`, `compute` or `merge` of a key after
   the same worker's `get`, `getOrDefault` or `containsKey` of it in the same map may pause, as a
   field's write after its read does. A woven get-then-put on a `ConcurrentHashMap`, one worker
   200 µs behind the other, built two values in 1 to 7 of 100 rounds plain and 95 to 99 perturbed
   (`PerturbationMapKeyTest`, 3 runs; 0 against 1 before). The Micronaut `RefreshScope` reproduction
-  (#2008) needed a hand-placed `Thread.sleep(1)` at exactly this spot.
+  (#2008) needed a hand-placed `Thread.sleep(1)` at exactly this spot. A key is matched by equality
+  when it is a `String`, a boxed primitive or a `UUID`, and by identity otherwise, so the hook never
+  runs a `hashCode()` of the program's own. A `computeIfAbsent` or `remove(key, value)` on a
+  `ConcurrentMap` checks and acts in one step and is no window. When the last round adopted more
+  threads and tasks than the budget, each is admitted to one pause with the chance that spreads the
+  budget over all of them, so the thousandth task can pause, not only the first three.
 - **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
   what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
   with what a final read returned, names each acknowledged effect that is missing, each failed
