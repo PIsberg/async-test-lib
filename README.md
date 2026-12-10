@@ -77,8 +77,8 @@ memoizing caches, an open issue, and `@AfterAll`-scoped threads, which this buil
 [the precision table](docs/analysis/async-findings-precision.md).
 
 Most of these defects were not named by a detector. Of the 91 with a pinned test, a detector reports 9 (five of them lost
-interrupts), a ready-made check such as `SequentialSpec.winners` or `RunOutcomes.assertRunAtMostOnce` fails 13, and for
-65 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
+interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 15,
+and for 63 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
 Against a threaded test written without the library, measured so far on the 24 defects pinned in corpus-eval (each

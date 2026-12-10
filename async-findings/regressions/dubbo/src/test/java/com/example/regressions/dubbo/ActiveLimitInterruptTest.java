@@ -1,6 +1,6 @@
 package com.example.regressions.dubbo;
 
-// caught-by #2012: INVARIANT
+// caught-by #2012: SPEC injectInterrupts
 
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
@@ -31,21 +31,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Provider and consumer in this JVM, called in-JVM ({@code scope=local}), registry {@code N/A},
  * QoS off and the MetadataService in-JVM, so Dubbo opens no socket; the report called over
  * {@code dubbo://127.0.0.1}, and the consumer's filter chain is the same on both paths. Two workers
- * per round, three rounds: one calls {@code slow} for 2,000 ms and so holds the only slot of {@code actives=1}, the
- * other calls it once the holder's call has reached the provider and is interrupted 200 ms into its
- * wait; only a caller that waited at least those 200 ms and then ran the call counts as the defect. An interrupted caller must
- * give up with its flag set rather than run the call. The twin limits the calls with the
- * application's own {@link Semaphore} of one permit instead of {@code actives}; its
- * {@code acquire()} throws {@code InterruptedException}, the waiter gives up within 1,000 ms with
- * its flag restored, and the holder's call returns each round.
+ * per round: one calls {@code slow} for 2,000 ms and so holds the only slot of {@code actives=1}, the
+ * other calls it once the holder's call has reached the provider, and waits in the filter.
+ * {@code injectInterrupts(true)} (#2041) does the interrupting and the judging (#2081): each round it
+ * interrupts one of the two while it waits, and fails the round when that body returns normally with
+ * the flag cleared. A round that picks the holder interrupts its provider's sleep, which restores the
+ * flag, and checks nothing about the filter; ten rounds leave one chance in 1,024 that none picks the
+ * waiter. The waiter spins rather than waits for the holder, so the interrupt cannot land before the
+ * filter. The twin limits the calls with the application's own {@link Semaphore} of one permit
+ * instead of {@code actives}; its {@code acquire()} throws {@code InterruptedException}, which the body
+ * lets out.
  */
 class ActiveLimitInterruptTest {
 
-    private static final int ROUNDS = 3;
+    private static final int ROUNDS = 10;
     private static final long HOLD_MS = 2_000;
-    private static final long INTERRUPT_AFTER_MS = 200;
 
-    private static void run(boolean activesLimit, AtomicInteger held, AtomicInteger gaveUp) throws Throwable {
+    private static void run(boolean activesLimit, AtomicInteger held, AtomicInteger called, AtomicInteger gaveUp) throws Throwable {
         // scope local: the call goes through the consumer's filter chain to the provider in this JVM
         // (injvm). The dubbo protocol cannot bind to loopback only (given host 127.0.0.1 it listened on
         // every interface), so no socket is opened at all.
@@ -72,10 +74,13 @@ class ActiveLimitInterruptTest {
             Slow slow = reference.get();
             slow.slow("warm", 0);
             Semaphore permit = new Semaphore(1);
-            AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
-                int body = bodies.getAndIncrement();
-                boolean holder = body % 2 == 0;
+            // One role per worker thread for the whole run. Roles by arrival order each round would
+            // hand the waiter's role to whichever worker the library is about to interrupt, since
+            // starting its injector delays that worker (#2092).
+            AtomicInteger firstArrivals = new AtomicInteger();
+            java.util.Map<Thread, Boolean> holders = new java.util.concurrent.ConcurrentHashMap<>();
+            AsyncTestRunner.run(config(2, ROUNDS).injectInterrupts(true).build(), () -> {
+                boolean holder = holders.computeIfAbsent(Thread.currentThread(), t -> firstArrivals.getAndIncrement() == 0);
                 AsyncTestContext.rendezvous();
                 if (holder) {
                     if (!activesLimit) {
@@ -92,54 +97,33 @@ class ActiveLimitInterruptTest {
                             permit.release();
                         }
                     }
-                } else {
-                    // the holder's call has reached the provider, so it has the only slot
-                    if (!SlowService.HOLDING.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    return;
+                }
+                // The holder's call has reached the provider, so it has the only slot. Spin: a wait
+                // here would take the interrupt before the call.
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                while (!SlowService.HOLDING.tryAcquire()) {
+                    if (System.nanoTime() > deadline) {
                         throw new AssertionError("the holder's call never reached the provider");
                     }
-                    Thread waiter = Thread.currentThread();
-                    Thread interrupter = new Thread(() -> {
-                        try {
-                            Thread.sleep(INTERRUPT_AFTER_MS);
-                        } catch (InterruptedException e) {
-                            return;
-                        }
-                        waiter.interrupt();
-                    }, "interrupter");
-                    interrupter.start();
-                    long start = System.nanoTime();
-                    long blocked;
-                    String outcome;
-                    boolean flag;
-                    try {
-                        if (activesLimit) {
-                            outcome = "returned " + slow.slow("w", 10);
-                        } else {
-                            permit.acquire();
-                            try {
-                                outcome = "returned " + slow.slow("w", 10);
-                            } finally {
-                                permit.release();
-                            }
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        outcome = "gave up with " + e.getClass().getSimpleName();
-                    } finally {
-                        blocked = (System.nanoTime() - start) / 1_000_000;
-                        flag = Thread.interrupted(); // read and clear: the runner's barrier must not see this test's interrupt
-                        interrupter.join();
-                    }
-                    // a defect needs a real wait: a call that ran without waiting proves nothing
-                    if (outcome.startsWith("returned") && !flag && blocked >= INTERRUPT_AFTER_MS) {
-                        throw new AssertionError("the caller interrupted while waiting for an actives slot ran the call: it was blocked "
-                                + blocked + " ms, " + outcome + ", and its interrupt flag is cleared");
-                    }
-                    if (!flag || blocked > 1_000) {
-                        throw new AssertionError("the interrupted caller took " + blocked + " ms and " + outcome + ", interrupt flag " + flag);
-                    }
-                    gaveUp.incrementAndGet();
+                    Thread.onSpinWait();
                 }
+                try {
+                    if (activesLimit) {
+                        slow.slow("w", 10);
+                    } else {
+                        permit.acquire();
+                        try {
+                            slow.slow("w", 10);
+                        } finally {
+                            permit.release();
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    gaveUp.incrementAndGet();
+                    throw e; // passes the interrupt on
+                }
+                called.incrementAndGet();
             });
         } finally {
             bootstrap.stop();
@@ -148,18 +132,20 @@ class ActiveLimitInterruptTest {
 
     @Test
     void aCallerInterruptedWhileWaitingForAnActivesSlotRunsTheCallAnyway() {
-        Throwable thrown = assertThrows(Throwable.class, () -> run(true, new AtomicInteger(), new AtomicInteger()));
+        Throwable thrown = assertThrows(Throwable.class, () -> run(true, new AtomicInteger(), new AtomicInteger(), new AtomicInteger()));
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("the caller interrupted while waiting for an actives slot ran the call")
-                && chain.contains("returned slow:w, and its interrupt flag is cleared"), chain);
+        assertTrue(chain.contains("called from ActiveLimitFilter.invoke(")
+                && chain.contains("the body returned normally with the interrupt flag cleared"), chain);
     }
 
     @Test
-    void anInterruptibleApplicationLimitReleasesTheInterruptedCaller() throws Throwable {
+    void anInterruptibleApplicationLimitPassesTheInterruptOn() throws Throwable {
         AtomicInteger held = new AtomicInteger();
+        AtomicInteger called = new AtomicInteger();
         AtomicInteger gaveUp = new AtomicInteger();
-        run(false, held, gaveUp);
+        run(false, held, called, gaveUp);
         assertEquals(ROUNDS, held.get(), "holder calls that returned");
-        assertEquals(ROUNDS, gaveUp.get(), "interrupted callers that gave up with the flag set");
+        assertEquals(ROUNDS, called.get() + gaveUp.get(), "waiters that called (" + called + ") or gave up with"
+                + " InterruptedException (" + gaveUp + ")");
     }
 }

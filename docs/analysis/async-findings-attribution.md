@@ -18,7 +18,7 @@ fails a pinned test that has none, and derives the table below and the row table
 | Kind | Means |
 |---|---|
 | `DETECTOR` | the test asserts that a detector reports the defect |
-| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied` |
+| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `injectInterrupts` |
 | `INVARIANT` | an assertion the test's author wrote fails it |
 | `EXCEPTION` | the library throws in the body and the run fails, with no check written |
 | `MISS` | the test pins that the defect happens and no detector reports it |
@@ -26,24 +26,28 @@ fails a pinned test that has none, and derives the table below and the row table
 | Caught by | Tests | Findings |
 |---|---|---|
 | DETECTOR | 11 | 9 |
-| SPEC | 13 | 13 |
-| INVARIANT | 66 | 65 |
+| SPEC | 15 | 15 |
+| INVARIANT | 64 | 63 |
 | EXCEPTION | 4 | 4 |
 | MISS | 1 | 1 |
 | all | 95 | 91 |
 
 Four findings have two tests each, so 95 tests pin 91 findings: #1894 (both `INVARIANT`), #1915 (one
 `INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
-defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083), which is why the per-kind
-findings add up to 92. Read as a whole:
+defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083). The per-kind
+findings add up to 92 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
 
 - **Detectors catch 9 of 91 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
   corpus-eval, and MINA's encoder (`SHARED_CHARSET_CODER`) and JGroups' counter
   (`ATOMICITY_VIOLATIONS`) in the agent pairs.
-- **Ready-made checks catch 13.** Each is a defect that #1938, #1939, #1940, #1941 or #1719 turned from
-  a hand-written assertion into a spec call.
-- **The author's own assertion catches 65 findings,** and the library throwing catches 4 more. That is
+- **Ready-made checks catch 15.** Thirteen are defects that #1938, #1939, #1940, #1941 or #1719 turned
+  from a hand-written assertion into a spec call. The other two are lost interrupts, Solr's commit
+  (#1996) and Dubbo's `ActiveLimitFilter` (#2012), that #2081 moved from a hand-built interrupter
+  to `injectInterrupts(true)` (#2041). Neo4j's (#1990) stays `INVARIANT`: its `beginTx()` throws
+  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on
+  (#2078).
+- **The author's own assertion catches 63 findings,** and the library throwing catches 4 more. That is
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
 - **One is a recorded miss:** DataSketches' `compact()` throws while writers update and no detector
@@ -147,7 +151,7 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #1991 | regressions/lmdbjava | `ConcurrentEnvCloseTest` | INVARIANT |  |
 | #1994 | regressions/coherence | `InvokeAllLostUpdateTest` | INVARIANT |  |
 | #1995 | regressions/cxf | `ContentLengthAfterCloseTest` | INVARIANT |  |
-| #1996 | regressions/solr | `InterruptedCommitTest` | INVARIANT |  |
+| #1996 | regressions/solr | `InterruptedCommitTest` | SPEC | injectInterrupts |
 | #2000 | regressions/micronaut | `ConcurrentRegistrationTest` | INVARIANT |  |
 | #2001 | regressions/micronaut | `RefreshableFirstTouchTest` | INVARIANT |  |
 | #2002 | regressions/helidon | `ConfigListenersTest` | INVARIANT |  |
@@ -157,7 +161,7 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #2006 | regressions/shardingsphere | `SnowflakeKeyAfterDdlTest` | INVARIANT |  |
 | #2007 | regressions/shardingsphere | `InterruptedSelectTest` | INVARIANT |  |
 | #2011 | regressions/quarkus-arc | `ShutdownDuringCreationTest` | INVARIANT |  |
-| #2012 | regressions/dubbo | `ActiveLimitInterruptTest` | INVARIANT |  |
+| #2012 | regressions/dubbo | `ActiveLimitInterruptTest` | SPEC | injectInterrupts |
 | #2014 | regressions/ignite | `InterruptedPutOfNewClassTest` | INVARIANT |  |
 | #2016 | regressions/r2dbc-pool | `CancelledCloseTest` | INVARIANT |  |
 | #2017 | regressions/r2dbc-pool | `ValidationThrowTest` | INVARIANT |  |

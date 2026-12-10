@@ -37,7 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ActiveLimitFilter` in `Object.wait` (#2012), each in round 0; the patched
   `ActiveLimitFilter` passed 10 rounds. `InterruptInjectionTest` covers swallowing (fails),
   restoring, rethrowing and wrapping (pass), a rendezvous (never interrupted), and a body that
-  never waits (fails).
+  never waits (fails). The Solr and Dubbo regression builds now use it in place of their
+  hand-built interrupters (#2081), each caught in 5 of 5 local runs with its twin green 5 of 5;
+  the attribution scorecard counts them as `SPEC injectInterrupts`. Neo4j's (#1990) cannot move:
+  its `beginTx()` throws a timeout with the flag cleared, which passes as an exception (#2078).
+  Dubbo's test fixes each worker's role from its first arrival, because starting the injector
+  delays its target, so roles taken by arrival order handed the target the same role every
+  round (#2092).
 - **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
   woven write to a field of an object whose same field the worker read earlier in its body, or an
   `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the
