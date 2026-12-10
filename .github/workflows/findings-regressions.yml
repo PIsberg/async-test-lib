@@ -21,6 +21,7 @@ on:
     branches: [ main ]
     paths:
       - 'async-findings/regressions/**'
+      - 'async-findings/usefulness-support/**'
       - 'versions/pom.xml'
       - '.github/workflows/findings-regressions.yml'
   schedule:

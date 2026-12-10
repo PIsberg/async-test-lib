@@ -36,8 +36,12 @@ public final class Usefulness {
     /** Which runner {@link #run} puts a body under; unset is the library as the tests pin it. */
     public static final String MODE = System.getProperty("asyncfindings.mode", "library");
 
-    /** The current round's meeting in {@code plain} mode; {@code null} in every other mode. */
-    private static volatile CyclicBarrier plainMeeting;
+    /**
+     * The round's meeting, set only on a plain-mode worker while it runs a body, and {@code null} on
+     * every other thread: a worker a timed-out run left behind keeps its own, broken, meeting and
+     * cannot join the next run's.
+     */
+    private static final ThreadLocal<CyclicBarrier> PLAIN_MEETING = new ThreadLocal<>();
 
     /**
      * Runs {@code body} under the runner {@link #MODE} names. Every mode keeps the config's thread
@@ -75,7 +79,7 @@ public final class Usefulness {
      * {@link AsyncTestContext#rendezvous()}, or in {@code plain} mode the round's own barrier.
      */
     public static void meet() {
-        CyclicBarrier meeting = plainMeeting;
+        CyclicBarrier meeting = PLAIN_MEETING.get();
         if (meeting == null) {
             AsyncTestContext.rendezvous();
             return;
@@ -99,36 +103,62 @@ public final class Usefulness {
                 CountDownLatch start = new CountDownLatch(1);
                 CountDownLatch done = new CountDownLatch(threads);
                 CyclicBarrier meeting = new CyclicBarrier(threads);
-                plainMeeting = meeting;
                 Queue<Throwable> failures = new ConcurrentLinkedQueue<>();
                 for (int t = 0; t < threads; t++) {
                     pool.execute(() -> {
+                        PLAIN_MEETING.set(meeting);
                         try {
                             start.await();
                             body.run();
                         } catch (Throwable failure) {
                             failures.add(failure);
-                            meeting.reset(); // a peer waiting to meet this worker would wait forever
+                            breakForGood(meeting); // a peer meeting this worker would wait out the round
                         } finally {
+                            PLAIN_MEETING.remove();
                             done.countDown();
                         }
                     });
                 }
                 start.countDown();
-                if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                    throw new TimeoutException("round " + round + " did not finish in " + timeoutMs + " ms");
-                }
+                boolean finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
                 Throwable first = failures.poll();
+                if (!finished) {
+                    TimeoutException timeout = new TimeoutException(
+                            "round " + round + " did not finish in " + timeoutMs + " ms");
+                    if (first == null) {
+                        throw timeout;
+                    }
+                    first.addSuppressed(timeout); // what a worker's check saw outranks the hang it caused
+                }
                 if (first != null) {
                     failures.forEach(first::addSuppressed);
                     throw first;
                 }
             }
         } finally {
-            plainMeeting = null;
             pool.shutdownNow();
         }
         return new AsyncFindings();
+    }
+
+    /**
+     * Leaves the round's barrier broken for the rest of the round, as the library's rendezvous does
+     * when a worker fails: {@code reset()} breaks only the peers already waiting, and one arriving
+     * later would wait for this worker until the round times out. A zero-timeout await breaks the
+     * barrier and it stays broken; if this worker was the last party, that await completes the
+     * meeting instead, and the next one breaks it.
+     */
+    private static void breakForGood(CyclicBarrier meeting) {
+        while (meeting.getParties() > 1 && !meeting.isBroken()) {
+            try {
+                meeting.await(0, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt(); // await broke the barrier before throwing
+                return;
+            } catch (BrokenBarrierException | TimeoutException e) {
+                // broken now, which is the point
+            }
+        }
     }
     // plain-runner-end
 }

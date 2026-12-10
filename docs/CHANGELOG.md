@@ -31,7 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   regression builds are #2083. They are wired for it: each of the 48 now runs its bodies through
   `Usefulness.run` and meets through `Usefulness.meet()` (`async-findings/usefulness-support/`,
   compiled in by `build-helper-maven-plugin`), which with no mode set is exactly
-  `AsyncTestRunner.run` and `rendezvous()`.
+  `AsyncTestRunner.run` and `rendezvous()`. The plain runner (both copies) now breaks a round's
+  barrier for good when a worker fails, as the library's rendezvous does: `reset()` released only
+  the peers already waiting, so a peer meeting later waited out the round and the comparison read a
+  timeout where the test's own check had failed (`PlainRunnerTest`, 20 s to 0.3 s). A
+  timed-out round keeps a recorded failure, and a worker a timed-out run left behind can no longer
+  join the next run's barrier.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own

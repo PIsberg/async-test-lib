@@ -7,7 +7,7 @@ Each corpus-eval test that pins an async-findings defect (#1936) runs its same b
 | Mode | What runs the body |
 |---|---|
 | 1 thread | `@AsyncTest` with `threads = 1`, agent off: does the defect need concurrency at all |
-| Plain threads | a fixed pool, a start latch and a `CyclicBarrier` where the test meets its peers, written without the library (`LibraryDefectRuns.plain`, 39 lines); it reports no findings |
+| Plain threads | a fixed pool, a start latch and a `CyclicBarrier` where the test meets its peers, written without the library (`LibraryDefectRuns.plain`, 64 lines); it reports no findings |
 | @AsyncTest defaults | what a new `@AsyncTest` gets (its default preset and virtual threads), agent off |
 | Defaults + agent | the same, with the agent at its default options |
 | As pinned | the test's own settings, agent with `fields=true,collections=true`, as corpus-eval runs it |
@@ -98,7 +98,7 @@ How many bodies had started when the defect's test caught it: those started by t
 
 ## Test code per finding
 
-Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 39-line runner above, and a barrier for a body that meets its peers (`LibraryDefectRuns.meet`). Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does it would need a check its author has not written (a count, say, where the body returns one); neither is measured here.
+Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 64-line runner above, and a barrier for a body that meets its peers (`LibraryDefectRuns.meet`). Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does it would need a check its author has not written (a count, say, where the body returns one); neither is measured here.
 
 | Finding | Test method | Test class | What a plain test adds |
 |---|---|---|---|

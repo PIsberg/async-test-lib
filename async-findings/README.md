@@ -40,7 +40,9 @@ runs its bodies through `Usefulness.run` and meets its peers through `Usefulness
 (`usefulness-support/`, compiled into every build as a test source by `build-helper-maven-plugin`),
 the same `-Dasyncfindings.mode` switch as corpus-eval's `LibraryDefectRuns`. With the mode unset they
 are `AsyncTestRunner.run` and `AsyncTestContext.rendezvous()`. A new regression build adds the same
-plugin block to its `pom.xml`.
+plugin block to its `pom.xml`, and one that attaches the agent names its own package in `includes=`
+(as `lmdbjava` does): the default include, the test class's first three package segments
+(`com.example.regressions`), would also weave `Usefulness`.
 
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|
