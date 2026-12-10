@@ -748,7 +748,8 @@ few microseconds apart is split in most rounds: a woven `count = count + 1` lost
 11 of 100 rounds plain and 99 to 100 perturbed (`PerturbationWeavingTest`, Windows, 2 workers).
 A thread a worker starts, or a task it hands to an executor, pauses the same way when the agent
 weaves the start or the submit (`collections=true`): handed to such a thread, the same increment
-lost an update in 2 to 23 of 100 rounds plain and 99 to 100 perturbed (`PerturbationAdoptionTest`),
+lost an update in 2 to 23 of 100 rounds plain and 99 to 100 perturbed (`PerturbationAdoptionTest`,
+Windows; on Linux, where a short pause stays short, 39 once on JDK 21),
 and a `get`-then-`put` of one key built two values in 1 to 7 plain and 95 to 99 perturbed
 (`PerturbationMapKeyTest`).
 The seed decides where each worker pauses, not what the others do meanwhile, so it does not replay

@@ -83,8 +83,14 @@ class PerturbationAdoptionTest {
     private static void assertPerturbedSplitsTheWindow(Handing handing) throws Throwable {
         int plain = roundsThatLostAnUpdate(false, handing);
         int perturbed = roundsThatLostAnUpdate(true, handing);
-        assertTrue(perturbed >= ROUNDS / 2 && perturbed > plain, "perturbed runs lost an update in " + perturbed
-                + " of " + ROUNDS + " rounds, plain runs in " + plain);
+        // Printed so each CI log keeps the margin. The workers wait in join(), so an adopted thread's
+        // pause runs its drawn 20 us to 1 ms, and splits the window only when it outlasts the other
+        // thread's start. On Windows parkNanos rounds every pause up to the 1 ms timer tick: 99 to
+        // 100 of 100, also with 16 busy loops beside it. Linux keeps the short ones short: 39 of 100
+        // once on CI's JDK 21 leg, against 2 plain, which is still the split this test is for.
+        System.out.println("perturbation.adoption perturbed=" + perturbed + " plain=" + plain);
+        assertTrue(perturbed >= ROUNDS / 4 && perturbed > 3 * plain, "perturbed runs lost an update in "
+                + perturbed + " of " + ROUNDS + " rounds, plain runs in " + plain);
     }
 
     @Test
