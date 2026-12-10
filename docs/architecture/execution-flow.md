@@ -145,7 +145,14 @@ record for the run. A window is a write that `TelemetryRegistry`'s field-access 
 same worker read that field of that object (tracked in an 8-entry ring per body), or
 `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
-waking from the barrier has not entered yet (#2042).
+waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
+`Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first
+window, and drops its pauses at its next window once the round has closed, so a pool thread that
+outlives the round never pauses in a later one. A task a worker submits through a woven executor
+call carries the round in its `HandedTask` and swaps pauses of its own in around its run. Each
+takes the next slot after the workers and draws over the most windows an adopted thread or task met
+in the previous round, kept in one extra slot of the record, since the workers that hand the work
+on may meet none; its pause ends once every worker has left (#2073).
 
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The

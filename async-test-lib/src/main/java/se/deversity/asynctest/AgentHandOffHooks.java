@@ -23,6 +23,7 @@ import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetec
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
@@ -147,12 +148,16 @@ final class AgentHandOffHooks {
          */
         final @Nullable Object adoption;
 
+        /** The perturbed round of the submitting thread (#2073), or {@code null}: the task pauses where it runs. */
+        final @Nullable Object perturbed;
+
         HandedTask(Object task) {
             this.task = task;
             this.submitted = HappensBefore.handOff();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
             this.adoption = ControlledSchedule.submitting();
+            this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
         }
 
@@ -253,6 +258,7 @@ final class AgentHandOffHooks {
         @Override
         public void run() {
             Object scheduled = starting();
+            Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.receive(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
@@ -278,12 +284,14 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 
         @Override
         public @Nullable Object call() throws Exception {
             Object scheduled = starting();
+            Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.receive(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
@@ -305,12 +313,14 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 
         @Override
         public @Nullable Object get() {
             Object scheduled = starting();
+            Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.receive(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
@@ -332,6 +342,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 

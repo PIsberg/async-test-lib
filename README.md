@@ -542,7 +542,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `failOn` | `FailOn.NONE` | Severity gate: findings at/above this level (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`) fail the test; `NONE` = report-only |
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
-| `perturb` | false | Pause a worker for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
+| `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body. Not combinable with `controlledSchedule` (1.15.2+) |
 | `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
@@ -745,6 +745,9 @@ pauses inside a race window, between a read of a field and its own later write o
 `schedulePoint()`, while the others run on. A one-window check-then-act that two workers reach a
 few microseconds apart is split in most rounds: a woven `count = count + 1` lost an update in 3 to
 11 of 100 rounds plain and 99 to 100 perturbed (`PerturbationWeavingTest`, Windows, 2 workers).
+A thread a worker starts, or a task it hands to an executor, pauses the same way when the agent
+weaves the start or the submit (`collections=true`): handed to such a thread, the same increment
+lost an update in 2 to 23 of 100 rounds plain and 99 to 100 perturbed (`PerturbationAdoptionTest`).
 The seed decides where each worker pauses, not what the others do meanwhile, so it does not replay
 an interleaving. Each body pauses in at most 3 windows, so the more windows a body has, the less
 likely any one of them pauses.

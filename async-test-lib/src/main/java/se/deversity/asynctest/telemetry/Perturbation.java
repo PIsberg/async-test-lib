@@ -3,7 +3,9 @@ package se.deversity.asynctest.telemetry;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.Map;
 import java.util.SplittableRandom;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -27,9 +29,15 @@ import java.util.concurrent.locks.LockSupport;
  * pause is offset by another's. So the cost is at most {@value #PAUSES_PER_BODY} ms per body
  * execution, and the chance of pausing one given window falls as a body has more of them.
  *
- * <p>The round's replay seed and the worker slot decide where and how long; the OS still decides
- * what the other workers do meanwhile, so a seed does not replay an interleaving. Only the workers
- * pause; a thread the body starts runs unperturbed.
+ * <p>A thread a worker starts, and a task a worker hands to an executor, pause too (#2073), when
+ * the agent weaves the start or the submit ({@code collections=true}): the round adopts the thread
+ * at its first window and the task where it starts to run, each under the next slot after the
+ * workers, with windows drawn the same way. An adopted thread's pause ends once every worker has
+ * left its body. A thread or task they start in turn is adopted as well.
+ *
+ * <p>The round's replay seed and the slot decide where and how long; the OS still decides what the
+ * other threads do meanwhile, and the order adopted threads reach their first window, so a seed
+ * does not replay an interleaving.
  *
  * @since 1.15.2
  */
@@ -57,6 +65,12 @@ public final class Perturbation {
     /** The calling worker's pauses for its current body execution. */
     private static final ThreadLocal<Pauser> CURRENT = new ThreadLocal<>();
 
+    /** Threads a perturbed round started, before their first window: thread to round (#2073). */
+    private static final Map<Thread, Perturbation> ADOPTED = new ConcurrentHashMap<>();
+
+    /** What {@link #taskStarting} returns for a thread that had no pauses to restore. */
+    private static final Object NONE = new Object();
+
     private final long seed;
     private final AtomicIntegerArray windows;
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -64,6 +78,10 @@ public final class Perturbation {
     private final AtomicInteger finished = new AtomicInteger();
     /** Whether a worker is pausing: one at a time. */
     private final AtomicBoolean pausing = new AtomicBoolean();
+    /** Threads and tasks this round adopted so far: each takes the next slot after the workers. */
+    private final AtomicInteger adoptions = new AtomicInteger();
+    /** The most windows an adopted thread or task met this round, kept for the next at close. */
+    private final AtomicInteger adoptedWindows = new AtomicInteger();
 
     private Perturbation(long seed, AtomicIntegerArray windows) {
         this.seed = seed;
@@ -74,9 +92,9 @@ public final class Perturbation {
      * {@return a perturbation for one round} Close it in a {@code finally}.
      *
      * @param seed    the round's replay seed
-     * @param windows per worker slot, the windows it met in its last body execution; one record for
-     *                the whole run ({@link #newWindows(int)}), so each round learns from the last;
-     *                its length is the round's worker count
+     * @param windows per worker slot, the windows it met in its last body execution, and last the
+     *                most an adopted thread or task met; one record for the whole run, from
+     *                {@link #newWindows(int)}, so each round learns from the last
      */
     public static Perturbation open(long seed, AtomicIntegerArray windows) {
         OPEN.incrementAndGet();
@@ -85,13 +103,24 @@ public final class Perturbation {
 
     /** {@return a per-slot window record for a run of {@code workers} workers} */
     public static AtomicIntegerArray newWindows(int workers) {
-        return new AtomicIntegerArray(workers);
+        return new AtomicIntegerArray(workers + 1);
+    }
+
+    /** {@return the round's worker count} */
+    private int workers() {
+        return windows.length() - 1;
     }
 
     /** Ends the round and wakes a pausing worker; a second call does nothing. */
     public void close() {
         if (closed.compareAndSet(false, true)) {
             OPEN.decrementAndGet();
+            if (!ADOPTED.isEmpty()) {
+                ADOPTED.values().removeIf(this::equals); // started, but never reached a window
+            }
+            if (adoptions.get() > 0) {
+                windows.set(workers(), adoptedWindows.get());
+            }
         }
     }
 
@@ -102,17 +131,110 @@ public final class Perturbation {
      * @param slot the worker's slot
      */
     public void enter(int slot) {
+        CURRENT.set(draw(slot, false));
+    }
+
+    /** {@return the pauses of one body execution, a worker's or an adopted thread's or task's} */
+    private Pauser draw(int slot, boolean adopted) {
         SplittableRandom random = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1)));
         int[] at = new int[PAUSES_PER_BODY];
         for (int i = 0; i < at.length; i++) {
             // Each draw spans the windows some worker met last round, not only this slot's: which
             // worker takes the short role often depends on arrival order, and a body with one
             // window drawn over another's ten would seldom pause in its own.
-            int last = windows.length() == 0 ? 0 : windows.get(random.nextInt(windows.length()));
+            // An adopted thread or task draws over what the adopted ones met: its workers may meet none.
+            int last = adopted ? windows.get(workers())
+                    : workers() == 0 ? 0 : windows.get(random.nextInt(workers()));
             at[i] = random.nextInt(last > 0 ? last : FIRST_ROUND_HORIZON);
         }
         Arrays.sort(at);
-        CURRENT.set(new Pauser(this, slot, at, random));
+        return new Pauser(this, slot, at, random, adopted);
+    }
+
+    /**
+     * A woven {@code Thread.start} on the calling thread, before the child starts: a perturbed
+     * round's worker, or a thread the round adopted, hands the round to the child, which joins it at
+     * its first window. Not a window.
+     *
+     * @param child the thread about to start
+     */
+    public static void starting(Thread child) {
+        if (OPEN.get() == 0) {
+            return;
+        }
+        Pauser pauser = current();
+        if (pauser != null) {
+            ADOPTED.put(child, pauser.owner);
+        }
+    }
+
+    /**
+     * A woven executor submit on the calling thread. Pass what it returns to {@link #taskStarting}
+     * where the task begins to run.
+     *
+     * @return the calling thread's perturbed round, or {@code null} outside one
+     */
+    public static @Nullable Object submitting() {
+        if (OPEN.get() == 0) {
+            return null;
+        }
+        Pauser pauser = current();
+        return pauser == null ? null : pauser.owner;
+    }
+
+    /**
+     * Where a task submitted under {@link #submitting} starts to run: the task takes pauses of its
+     * own, under the next slot, until {@link #taskEnded}, which a {@code finally} must call.
+     *
+     * @param round what {@link #submitting} returned for the task
+     * @return what to hand {@link #taskEnded}
+     */
+    public static @Nullable Object taskStarting(@Nullable Object round) {
+        if (!(round instanceof Perturbation owner) || owner.closed.get()) {
+            return null;
+        }
+        Pauser outer = CURRENT.get();
+        CURRENT.set(owner.draw(owner.windows.length() + owner.adoptions.getAndIncrement(), true));
+        return outer == null ? NONE : outer;
+    }
+
+    /**
+     * Ends a task {@link #taskStarting} adopted: the running thread gets back the pauses it had.
+     *
+     * @param before what {@link #taskStarting} returned
+     */
+    public static void taskEnded(@Nullable Object before) {
+        if (before == NONE) {
+            CURRENT.remove();
+        } else if (before instanceof Pauser outer) {
+            CURRENT.set(outer);
+        }
+    }
+
+    /**
+     * {@return the calling thread's pauses} A thread a round adopted gets its own at its first
+     * call, and drops them once that round has closed, so a thread that outlives its round, such as
+     * a pool's, never pauses in a later one.
+     */
+    private static @Nullable Pauser current() {
+        Pauser pauser = CURRENT.get();
+        if (pauser != null) {
+            if (!pauser.adopted || !pauser.owner.closed.get()) {
+                return pauser;
+            }
+            CURRENT.remove();
+            return null;
+        }
+        if (ADOPTED.isEmpty()) {
+            return null;
+        }
+        Perturbation round = ADOPTED.remove(Thread.currentThread());
+        if (round == null || round.closed.get()) {
+            return null;
+        }
+        pauser = round.draw(round.windows.length() + round.adoptions.getAndIncrement(), true);
+        CURRENT.set(pauser);
+        return pauser;
     }
 
     /** Ends the calling worker's body execution and records how many windows it met. */
@@ -121,7 +243,7 @@ public final class Perturbation {
         CURRENT.remove();
         if (pauser != null) {
             finished.incrementAndGet();
-            if (pauser.slot < windows.length()) {
+            if (pauser.slot < workers()) {
                 windows.set(pauser.slot, pauser.window);
             }
         }
@@ -139,7 +261,7 @@ public final class Perturbation {
         if (OPEN.get() == 0) {
             return;
         }
-        Pauser pauser = CURRENT.get();
+        Pauser pauser = current();
         if (pauser != null) {
             pauser.field(System.identityHashCode(owner), field, write);
         }
@@ -150,7 +272,7 @@ public final class Perturbation {
         if (OPEN.get() == 0) {
             return;
         }
-        Pauser pauser = CURRENT.get();
+        Pauser pauser = current();
         if (pauser != null) {
             pauser.field(identity, field, write);
         }
@@ -161,17 +283,17 @@ public final class Perturbation {
         if (OPEN.get() == 0) {
             return;
         }
-        Pauser pauser = CURRENT.get();
+        Pauser pauser = current();
         if (pauser != null) {
             pauser.window();
         }
     }
 
     /**
-     * Pauses the calling worker for up to {@code nanos}, unless another worker is pausing already.
-     * Ends early once every other worker has left its body, or the round closes.
+     * Pauses the calling thread for up to {@code nanos}, unless another thread is pausing already.
+     * Ends early once {@code others} workers have left their body, or the round closes.
      */
-    private void pause(long nanos) {
+    private void pause(long nanos, int others) {
         if (!pausing.compareAndSet(false, true)) {
             return;
         }
@@ -180,7 +302,6 @@ public final class Perturbation {
             long left = nanos;
             // Counting the workers that left, not those inside: a worker still waking from the
             // start barrier has not entered yet, and the pause exists to wait for it.
-            int others = windows.length() - 1;
             while (left > 0 && finished.get() < others && !closed.get()) {
                 LockSupport.parkNanos(Math.min(left, POLL_NANOS));
                 left = deadline - System.nanoTime();
@@ -190,23 +311,26 @@ public final class Perturbation {
         }
     }
 
-    /** One worker's drawn windows for one body execution; touched only by that worker's thread. */
+    /** One thread's drawn windows for one body execution or task; touched only by that thread. */
     private static final class Pauser {
         final Perturbation owner;
         final int slot;
         final int[] at;
         final SplittableRandom random;
+        /** Whether a thread or task the round adopted, rather than a worker. */
+        final boolean adopted;
         /** Fields read and not yet written, as identity and name hash; 0 is a free slot. */
         final long[] reads = new long[TRACKED_READS];
         int nextRead;
         int next;
         int window;
 
-        Pauser(Perturbation owner, int slot, int[] at, SplittableRandom random) {
+        Pauser(Perturbation owner, int slot, int[] at, SplittableRandom random, boolean adopted) {
             this.owner = owner;
             this.slot = slot;
             this.at = at;
             this.random = random;
+            this.adopted = adopted;
         }
 
         void field(int identity, String field, boolean write) {
@@ -229,13 +353,18 @@ public final class Perturbation {
         void window() {
             int here = window;
             window++;
+            if (adopted) {
+                owner.adoptedWindows.accumulateAndGet(window, Math::max);
+            }
             boolean pause = false;
             while (next < at.length && at[next] <= here) {
                 pause |= at[next] == here;
                 next++;
             }
             if (pause) {
-                owner.pause(random.nextLong(MIN_PAUSE_NANOS, MAX_PAUSE_NANOS + 1));
+                // A worker waits for the other workers; an adopted thread, for all of them.
+                int workers = owner.workers();
+                owner.pause(random.nextLong(MIN_PAUSE_NANOS, MAX_PAUSE_NANOS + 1), adopted ? workers : workers - 1);
             }
         }
     }

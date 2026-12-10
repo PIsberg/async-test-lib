@@ -19,6 +19,7 @@ import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.vibetags.annotations.AIContract;
 
@@ -426,6 +427,7 @@ public final class AgentThreadHooks {
                 leaks.recordThreadStart(thread, thread.getName());
             }
             ControlledSchedule.starting(thread); // a controlled round adopts the child (#1024)
+            Perturbation.starting(thread); // and a perturbed one (#2073)
             HappensBefore.fork(thread);
             TelemetryRegistry.threadStarting(thread);
             AsyncTestContext.threadSpawned(thread);
