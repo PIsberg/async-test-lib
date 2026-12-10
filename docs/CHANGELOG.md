@@ -66,8 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the attribution scorecard counts them as `SPEC injectInterrupts`. Neo4j's (#1990) cannot move:
   its `beginTx()` throws a timeout with the flag cleared, which passes as an exception (#2078).
   Dubbo's test fixes each worker's role from its first arrival, because starting the injector
-  delays its target, so roles taken by arrival order handed the target the same role every
-  round (#2092).
+  delayed its target, so roles taken by arrival order handed the target the same role every
+  round (fixed since, #2092).
 - **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
   woven write to a field of an object whose same field the worker read earlier in its body, or an
   `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the
@@ -166,9 +166,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its body about 100 microseconds after its peers. A body that hands out roles by arrival (a shared
   counter, a first-come latch) then gave the target the same role in nearly every round, and the other
   role was never interrupted: Dubbo's twin interrupted its waiter in 10 of 10 rounds in 3 of 5 runs.
-  The injector now starts when the round opens, before the workers are released, and waits parked
-  until the target's `enter()` unparks it. `InterruptInjectionTest` hands two roles out by arrival
-  over 30 rounds and requires both to be interrupted: red in 2 of 3 runs before, green in 6 of 6 after.
+  The injector now starts when the round opens, before the workers are released, and polls until the
+  target publishes when its body started, so the target pays two volatile writes and its peers
+  nothing. `InterruptInjectionTest` hands two roles out by arrival over 60 rounds and requires each
+  to be interrupted at least 10 times: the first arrival got 0 of 60 in 3 of 3 runs before, and 24 to
+  35 in 6 runs after. Opening the round's injection moved inside the try whose finally closes it, so a
+  thread that fails to start still runs the round's after-hooks. A target still in its body when its
+  round timed out no longer spins forever in its cleanup: it waited for an interrupt the closed
+  injection would never deliver (a new test found it still spinning 3 s later).
 
 - **A thread a class-scoped fixture stops in `@AfterAll` is no longer a `VERDICT` (#2080).**
   `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged

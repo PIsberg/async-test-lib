@@ -150,13 +150,14 @@ waking from the barrier has not entered yet (#2042).
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The
 round's seed picks the target slot and a delay within that slot's last body duration. Opening the
-round starts a daemon injector thread, before the workers are released, parked until the target
-enters its body and unparks it: started on the target, it made the target reach its body about
-100 µs after its peers, so a body that hands out roles by arrival always gave the target the same
-one (#2092). From then the injector polls every 50 µs and interrupts the worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK frame outside the
+round, inside the try whose finally closes it, starts a daemon injector thread before the workers
+are released, which polls every 50 µs until the target publishes when its body started: started on
+the target, it made the target reach its body about 100 µs after its peers, so a body that hands out
+roles by arrival always gave the target the same one (#2092). From then the injector interrupts the worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK frame outside the
 runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE state machine
 makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
-cleanup, or waits for DELIVERED. It then judges the body, clears the flag, and joins the injector.
+cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
+closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
 A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
 run that delivered no interrupt fails (#2041).
 

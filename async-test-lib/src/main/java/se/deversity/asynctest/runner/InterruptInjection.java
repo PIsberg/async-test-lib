@@ -15,9 +15,10 @@ import java.util.concurrent.locks.LockSupport;
  *
  * <p>The round's replay seed picks the worker and a delay within the time that worker's slot took
  * in the previous round. The injector thread starts when the round opens, before the workers are
- * released, and waits parked until its target enters its body: started on the target instead, it
- * made the target reach its body about 100 microseconds after its peers, so a body that hands out
- * roles by arrival gave the target the same role every round (#2092). From then on the injector interrupts the worker the first
+ * released, and polls until its target enters its body: started on the target instead, it made the
+ * target reach its body about 100 microseconds after its peers, so a body that hands out roles by
+ * arrival gave the target the same role every round (#2092). The target now only publishes when its
+ * body started. From then on the injector interrupts the worker the first
  * time it finds it {@code WAITING} or {@code TIMED_WAITING} in the body's own code: the first
  * frame outside the JDK must not be the runner's or {@code AsyncTestContext}'s, so a rendezvous or
  * the wait for an async body's stage is never interrupted. A worker that never waits after the
@@ -101,8 +102,7 @@ final class InterruptInjection {
                 return;
             }
             due = startNanos + delayNanos;
-            worker = Thread.currentThread(); // publishes due with it
-            LockSupport.unpark(injector);
+            worker = Thread.currentThread(); // publishes due with it; the injector polls for it
         }
 
         private void inject() {
@@ -111,7 +111,8 @@ final class InterruptInjection {
                 if (state.get() != ARMED) {
                     return; // the round ended before its target entered its body
                 }
-                LockSupport.park(this);
+                // Polled, not unparked: an unpark in enter() would be one more call its peers do not make.
+                LockSupport.parkNanos(this, POLL_NANOS);
             }
             long due = this.due;
             while (state.get() == ARMED) {
@@ -147,11 +148,15 @@ final class InterruptInjection {
             if (slot != target) {
                 return thrown;
             }
-            boolean interrupted = !state.compareAndSet(ARMED, DONE);
-            if (interrupted) {
-                while (state.get() != DELIVERED) {
+            boolean interrupted = false;
+            if (!state.compareAndSet(ARMED, DONE)) {
+                // Either the injector is delivering (FIRING, then DELIVERED) or close() ended the
+                // injection when the round timed out (DONE), and then no interrupt is coming.
+                int s;
+                while ((s = state.get()) == FIRING) {
                     Thread.onSpinWait();
                 }
+                interrupted = s == DELIVERED;
                 state.set(DONE);
             }
             joinInjector();

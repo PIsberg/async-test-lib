@@ -501,10 +501,13 @@ public class ConcurrencyRunner {
                 @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
                     ? Perturbation.open(currentSeed, perturbWindows)
                     : null;
-                InterruptInjection.@Nullable RoundInjection interrupts = injection != null && roundFailure == null
-                    ? injection.open(currentSeed, i)
-                    : null;
+                InterruptInjection.@Nullable RoundInjection interrupts = null;
                 try {
+                    if (injection != null && roundFailure == null) {
+                        // Inside the try: opening starts the injector thread, which can fail, and the
+                        // round's after-hooks must still run.
+                        interrupts = injection.open(currentSeed, i);
+                    }
                     if (roundFailure == null) {
                         rounds.run(remainingMs, schedule, perturbation, interrupts);
                     }
