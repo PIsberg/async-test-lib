@@ -291,6 +291,21 @@ public final class AgentCollectionHooks {
         }
     }
 
+    /**
+     * Hands a refused {@code putIfAbsent} on a self-synchronized map to the check-then-act detector,
+     * which counts a value built on this thread's miss of that key that lost (#2008).
+     *
+     * @param receiver the map
+     * @param key      the key offered
+     */
+    private static void refusedFill(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentFillRefused(receiver, key);
+        }
+    }
+
     /** {@return whether {@code collection} is one of the {@code Collections.synchronized*} wrappers} */
     private static boolean synchronizedWrapper(Object collection) {
         return collection.getClass().getName().startsWith("java.util.Collections$Synchronized");
@@ -640,6 +655,7 @@ public final class AgentCollectionHooks {
                 storedFuture(receiver, key, value);
             } else {
                 droppedFuture(present, value);
+                refusedFill(receiver, key);
             }
             return received(receiver, present);
         } finally {

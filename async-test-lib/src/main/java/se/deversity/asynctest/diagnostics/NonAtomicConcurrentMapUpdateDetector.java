@@ -75,6 +75,14 @@ import org.jspecify.annotations.Nullable;
  * on the check, so the finding is graded {@code PROMPT}; a keyed pair stays {@code VERDICT}. See
  * {@link #agentSizeCheck}.
  *
+ * <p>With the agent attached, a {@code get} or {@code containsKey} that found the key absent and
+ * then a {@code putIfAbsent} of that key that was refused is counted too (#2008): the thread built
+ * a value on its miss and another thread's won, so the loser's value was built for nothing.
+ * Micronaut's {@code RefreshScope.getOrCreate} built 16 beans for 16 threads, with 16
+ * {@code @PostConstruct} calls. A cache of a cheap, pure value only builds it twice, and the agent
+ * cannot see whether building had side effects, so the finding is graded {@code PROMPT}. See
+ * {@link #agentFillRefused}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -443,6 +451,53 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 Thread.currentThread(), absent && !remove, remove ? null : value);
     }
 
+    /**
+     * Records a woven {@code putIfAbsent} that was refused. When the calling thread's last check was
+     * on the same map and key in the same round and found the key absent, the thread built a value
+     * on that miss and another thread's won: the loser's value was built for nothing, as
+     * Micronaut's {@code RefreshScope.getOrCreate} built 16 beans for 16 threads (#2008). The check
+     * is consumed then; any other refusal leaves it as it was.
+     *
+     * @param map the map the {@code putIfAbsent} was refused on
+     * @param key the key it offered
+     * @since 1.15.2
+     */
+    @SuppressWarnings("ReferenceEquality") // one map, by identity
+    public void agentFillRefused(Map<?, ?> map, @Nullable Object key) {
+        PendingCheck pending = pendingChecks.get();
+        if (pending.map != map // NOPMD CompareObjectsWithEquals - one map, by identity
+                || map == null || !pending.absent || !Objects.equals(pending.key, key)
+                || pending.round != SelfGuard.RoundThreads.roundNow()) {
+            return;
+        }
+        pending.clear();
+        Site site = new Site(new IdentityKey(map), key);
+        LostBuilds lost = lostBuilds.get(site);
+        if (lost == null) {
+            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String keyText = unnamedLabels.textOf(key);
+            lost = lostBuilds.computeIfAbsent(site, k -> new LostBuilds(label, keyText));
+        }
+        lost.count.incrementAndGet();
+        lost.threadNames.add(Thread.currentThread().getName());
+    }
+
+    /** One (map, key) whose {@code putIfAbsent} after a miss was refused: how often, and on which threads (#2008). */
+    private static final class LostBuilds {
+        final String mapLabel;
+        final String key;
+        final AtomicInteger count = new AtomicInteger();
+        final Set<String> threadNames = ConcurrentHashMap.newKeySet();
+
+        LostBuilds(String mapLabel, String key) {
+            this.mapLabel = mapLabel;
+            this.key = key;
+        }
+    }
+
+    /** The values built on a miss that lost their {@code putIfAbsent}, per map and key (#2008). */
+    private final Map<Site, LostBuilds> lostBuilds = new ConcurrentHashMap<>();
+
     /** Renders where this thread's check on {@code map} runs, once per map that has a pair. */
     private void noteCheckSite(Map<?, ?> map) {
         String at = checkSites.get(IdentityKey.lookup(map));
@@ -594,6 +649,32 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                     : new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.VERDICT, msg,
                             DetectorTrust.Evidence.CONTEXTUAL));
         }
+        for (LostBuilds s : lostBuilds.values()) {
+            String msg = String.format(
+                    "'get-then-putIfAbsent' on %s for key '%s': %d time(s) a thread found the key "
+                            + "absent, built its own value and lost the putIfAbsent to another "
+                            + "thread's (%s), so each loser's value was built for nothing. If building it "
+                            + "has side effects (a resource opened, a thread started, a @PostConstruct "
+                            + "run), they ran once per loser too: build it once with computeIfAbsent. A "
+                            + "cache of a cheap, pure value only builds it twice"
+                            + SelfGuard.REPORT_NOTE + ".",
+                    s.mapLabel, s.key, s.count.get(), String.join(", ", s.threadNames));
+            r.violations.add(msg);
+            r.structuredViolations.add(new Violation(
+                    "NonAtomicConcurrentMapUpdate",
+                    IssueSeverity.HIGH,
+                    msg,
+                    List.of(),
+                    Map.of(
+                            "map", s.mapLabel,
+                            "key", s.key,
+                            "operation", "get-then-putIfAbsent",
+                            "threadCount", s.threadNames.size()),
+                    Instant.now()));
+            // Seen, not inferred; whether a loser's build mattered is not: a prompt (#2008).
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
+                    DetectorTrust.Evidence.HEURISTIC));
+        }
         for (KeylessState s : keyless.values()) {
             int overtaken = s.overtaken.get();
             if (overtaken == 0) continue;
@@ -654,6 +735,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             for (String v : violations) sb.append("  - ").append(v).append('\n');
             sb.append("  Fix:\n")
               .append("    - Replace containsKey/get-then-put with putIfAbsent or computeIfAbsent.\n")
+              .append("    - Build a value with side effects once, with computeIfAbsent, not on every miss.\n")
               .append("    - Replace get-then-put read-modify-write with compute or merge.\n")
               .append("    - Hold one lock across a size or isEmpty check and the put it decides.\n")
               .append("    - These methods perform the whole compound operation atomically.\n");

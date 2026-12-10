@@ -21,4 +21,26 @@ public final class MapCheckThenAct {
         }
         return value;
     }
+
+    /**
+     * {@return the value under {@code key}: a {@code get}, and on a miss a value built and offered
+     * with {@code putIfAbsent}, the winner kept} A caller that reaches {@code putIfAbsent} after
+     * another's built a value for nothing, as Micronaut's {@code RefreshScope.getOrCreate} built 16
+     * beans for 16 threads (#2008). {@code between} runs after the miss.
+     */
+    public static Object getBuildOrLose(Map<String, Object> map, String key, Runnable between) {
+        Object value = map.get(key);
+        if (value == null) {
+            Object mine = new Object();
+            between.run();
+            Object won = map.putIfAbsent(key, mine);
+            value = won == null ? mine : won;
+        }
+        return value;
+    }
+
+    /** {@return the value under {@code key}, built once however many callers race}: the fix */
+    public static Object buildOnce(Map<String, Object> map, String key) {
+        return map.computeIfAbsent(key, k -> new Object());
+    }
 }

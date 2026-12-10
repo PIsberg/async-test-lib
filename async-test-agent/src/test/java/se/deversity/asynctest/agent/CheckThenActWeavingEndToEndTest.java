@@ -3,6 +3,7 @@ package se.deversity.asynctest.agent;
 import com.example.agentfixture.BoundedAdmissionMapBean;
 import com.example.agentfixture.DrainOneQueueBean;
 import com.example.agentfixture.LazyFillMapBean;
+import com.example.agentfixture.MapCheckThenAct;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -62,6 +63,11 @@ class CheckThenActWeavingEndToEndTest {
             new DrainOneQueueBean(new ConcurrentLinkedQueue<>(), 1_000);
     private static final DrainOneQueueBean GUARDED_DRAIN =
             new DrainOneQueueBean(new LinkedBlockingQueue<>(), 1_000);
+
+    // The get, build, putIfAbsent shape (#2008), and its computeIfAbsent fix.
+    private static final java.util.Map<String, Object> BUILT = new ConcurrentHashMap<>();
+    private static final AtomicInteger BUILT_TICKETS = new AtomicInteger();
+    private static final AtomicInteger ONCE_TICKETS = new AtomicInteger();
 
     /** Lines both workers up between the check and the put, the interleaving that loses a value. */
     private static final CyclicBarrier BETWEEN = new CyclicBarrier(THREADS);
@@ -125,6 +131,25 @@ class CheckThenActWeavingEndToEndTest {
         GUARDED_DRAIN.drainOneUnderTheQueuesMonitor();
     }
 
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void racedBuildIfAbsent() {
+        MapCheckThenAct.getBuildOrLose(BUILT, "lost-" + BUILT_TICKETS.getAndIncrement() / THREADS,
+                CheckThenActWeavingEndToEndTest::meet);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void buildOnceWithComputeIfAbsent() {
+        MapCheckThenAct.buildOnce(BUILT, "once-" + ONCE_TICKETS.getAndIncrement() / THREADS);
+    }
+
+    /** {@return whether a lost putIfAbsent was reported for a key starting with {@code prefix}} */
+    private static boolean lostFillReportedForKeyPrefix(String prefix) {
+        return findings.violationsFrom("NonAtomicConcurrentMapUpdate").stream()
+                .map(v -> String.valueOf(v.attributes().get("report")))
+                .anyMatch(report -> report.contains("get-then-putIfAbsent")
+                        && report.contains("for key '" + prefix));
+    }
+
     /** {@return whether an isEmpty-then-remove finding was reported on a queue of type {@code queueType}} */
     private static boolean isEmptyThenRemoveReportedOn(String queueType) {
         return findings.violationsFrom("BlockingQueue").stream()
@@ -161,6 +186,14 @@ class CheckThenActWeavingEndToEndTest {
                             + "no second worker can land between them; a finding here is a false "
                             + "positive on the documented fix. Findings were: "
                             + findings.violations());
+            assertTrue(lostFillReportedForKeyPrefix("lost-"),
+                    "MapCheckThenAct.getBuildOrLose gets, builds on a miss and offers the value with "
+                            + "putIfAbsent; both workers of a round missed before either offered, so "
+                            + "one built a value that lost (#2008). Nothing was reported. Findings "
+                            + "were: " + findings.violations());
+            assertFalse(lostFillReportedForKeyPrefix("once-"),
+                    "buildOnce uses computeIfAbsent, which builds once; a finding here is a false "
+                            + "positive on the fix. Findings were: " + findings.violations());
             assertTrue(sizeThenPutReportedOn("ConcurrentHashMap"),
                     "BoundedAdmissionMapBean.admit makes size then put on a ConcurrentHashMap, and "
                             + "both workers of a round checked before either put, so the second put "

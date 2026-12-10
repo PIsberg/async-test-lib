@@ -90,6 +90,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where `parkNanos` stretches every pause to the 1 ms timer tick; on Linux a short pause stays
   short, and CI's JDK 21 leg measured 39 against 2 once); before this change, perturbed was no
   better than plain (7 against 17, 3 against 2).
+- **`NON_ATOMIC_CONCURRENT_MAP_UPDATE` names a value built on a miss that lost its `putIfAbsent`
+  (#2008).** With `collections=true`, a `get` or `containsKey` that found the key absent and a
+  refused `putIfAbsent` of that key on the same thread is a prompt naming the map, the key and the
+  number of builds that lost. Micronaut 5.3.0's `RefreshScope.getOrCreate` built 16 beans for 16
+  threads this way, and no detector said anything. A fixture racing two workers per round is reported
+  and its `computeIfAbsent` twin is not (`CheckThenActWeavingEndToEndTest`).
 - **`INTERRUPT_MISHANDLING` names a handler that restores the flag and retries the call it caught
   from (#2009).** With the agent, a `catch (InterruptedException e)` that restores the flag and goes
   round its loop back into that call, with no `break`, `return`, `throw` or read of the flag,

@@ -611,4 +611,43 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
         assertTrue(report.violations.get(0).contains("get-then-remove"), report.violations.get(0));
     }
+
+    @Test
+    void aMissFollowedByARefusedPutIfAbsentIsAPromptNamingTheLosers() throws Exception {
+        // #2008: a thread that found the key absent built a value, and another thread's
+        // putIfAbsent won; the loser's value was built for nothing.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Runnable loser = () -> {
+            d.agentCheck(map, "bean", true, true);
+            d.agentFillRefused(map, "bean");
+        };
+        loser.run();
+        Thread other = new Thread(loser, "second-loser");
+        other.start();
+        other.join();
+
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        String msg = report.violations.get(0);
+        assertTrue(msg.contains("get-then-putIfAbsent") && msg.contains("for key 'bean'"), msg);
+        assertTrue(msg.contains("2 time(s)") && msg.contains("second-loser"), msg);
+        assertTrue(msg.contains("computeIfAbsent"), msg);
+        assertEquals(List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(),
+                "a cache of a cheap, pure value only builds it twice: whether a loser's build "
+                        + "mattered is what the agent cannot see");
+    }
+
+    @Test
+    void aRefusedPutIfAbsentWithoutAMissOnThatKeyIsNotALostBuild() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        d.agentCheck(map, "bean", false, true); // found it: nothing was built
+        d.agentFillRefused(map, "bean");
+        d.agentCheck(map, "other", true, true); // a miss on another key
+        d.agentFillRefused(map, "bean");
+        d.agentFillRefused(map, "bean"); // no check at all
+        assertFalse(d.analyze().hasIssues(), d.analyze().toString());
+    }
 }

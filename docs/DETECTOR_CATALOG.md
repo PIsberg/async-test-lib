@@ -431,6 +431,14 @@ primitive or an enum constant is not excused that way (#996): it is one instance
 caches small boxes and an enum has one constant per value, so racers that read 0 and put 1, or saw
 `IDLE` and put `STARTED`, lost an increment or both believe they started the job.
 
+A `get` or `containsKey` that found the key absent and then a refused `putIfAbsent` of that key on
+the same thread is counted too (#2008): the thread built its own value on the miss and another
+thread's won, so the loser's value was built for nothing. Micronaut 5.3.0's
+`RefreshScope.getOrCreate` built 16 beans and ran 16 `@PostConstruct` for 16 threads this way. A
+cache of a cheap, pure value only builds it twice, and the agent cannot see whether the build had
+side effects, so the finding is a prompt naming the map, the key and how many builds lost.
+`computeIfAbsent` builds once and stays silent.
+
 `ExecutorShutdownDetector` and `FutureIgnoredDetector` joined in the same change.
 `ExecutorShutdownDetector` reports only an executor it was told the code created, which is what
 keeps a shared or injected pool silent, and the agent could not tell it: the `Executors` factories
