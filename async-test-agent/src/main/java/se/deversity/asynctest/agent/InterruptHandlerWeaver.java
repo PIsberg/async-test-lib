@@ -79,8 +79,21 @@ import java.util.function.Consumer;
  * reports each location once per run when the method runs on a run's thread. One value and a static
  * call before the first instruction: no branch, no new frame, no member, so only {@code maxStack}
  * grows ({@code COMPUTE_MAXS}) and the class stays safe to retransform. A method with no such
- * handler is passed through after its handlers are read, so only a method that declares one is
+ * handler is streamed through after its handlers are read, so only a method that declares one is
  * buffered.
+ *
+ * <p>To follow where a thread's interrupt flag came from (#1964), every method of a woven class,
+ * streamed or buffered, gets three more insertions: a {@code DUP}, an {@code LDC} of the catch's
+ * location or an {@code ACONST_NULL}, and a call of {@value #CAUGHT_HOOK} before the first
+ * instruction of each catch of {@code InterruptedException}, {@code Exception} or
+ * {@code Throwable}; an {@code LDC} of the location and a call of {@value #SET_HOOK} right before
+ * each {@code Thread.currentThread().interrupt()}; and a {@code DUP} and a call of
+ * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A catch gets its location
+ * when a third walk finds it leaves the loop around its range: a backward jump spans the whole
+ * range, and every path from each range it protects returns or throws without coming back into it
+ * or reading the flag. The catch's start holds only the exception, so the insertion there takes
+ * the stack from one value to three, which {@code COMPUTE_MAXS} counts; an analysis that reads the
+ * method before the writer must compute its own maxs.
  */
 final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
@@ -137,7 +150,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, RETRIED_HOOK, String.class, String.class);
         requireHook(hooks, CAUGHT_HOOK, Throwable.class, String.class);
         requireHook(hooks, SET_HOOK, String.class);
-        requireHook(hooks, CLEARED_HOOK);
+        requireHook(hooks, CLEARED_HOOK, boolean.class);
         return new InterruptHandlerWeaver(hooks);
     }
 
@@ -147,8 +160,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 throw new IllegalStateException(hooks.getName() + "." + hook + " must return void");
             }
         } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("no hook " + hooks.getName() + "." + hook + " taking "
-                    + parameters.length + " String(s); agent and library versions disagree", e);
+            throw new IllegalStateException("no hook " + hooks.getName() + "." + hook + java.util.Arrays.toString(parameters)
+                    + "; agent and library versions disagree", e);
         }
     }
 
@@ -475,18 +488,23 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     && "interrupt".equals(name) && "()V".equals(descriptor);
             boolean clearsTheFlag = thread && opcode == Opcodes.INVOKESTATIC
                     && "interrupted".equals(name) && "()Z".equals(descriptor);
-            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
-            action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
-            if (clearsTheFlag) {
-                // After a call that leaves a boolean: one taking nothing and returning nothing.
-                action(mv -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, CLEARED_HOOK, "()V", false));
-            }
             if (setsTheFlag) {
-                // After interrupt(), which returns nothing: a constant pushed and taken by the call.
+                // Before interrupt(), so the hook sees whether the flag was already set: a constant
+                // pushed and taken by the call, above the receiver. Never a method's or a catch's
+                // first instruction, since currentThread() came first, so it lands after both.
                 String location = methodName + ":" + line;
                 action(mv -> {
                     mv.visitLdcInsn(location);
                     mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_HOOK, HOOK_DESCRIPTOR, false);
+                });
+            }
+            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
+            action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
+            if (clearsTheFlag) {
+                // After a call that leaves a boolean: a copy of it, taken by a call returning nothing.
+                action(mv -> {
+                    mv.visitInsn(Opcodes.DUP);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, CLEARED_HOOK, "(Z)V", false);
                 });
             }
             afterCurrentThread = thread && opcode == Opcodes.INVOKESTATIC && "currentThread".equals(name);
@@ -757,6 +775,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (!sawInterruptHandler || insns.isEmpty()) {
                 return found;
             }
+            // A handler can protect several ranges, as javac splits one around a finally: it leaves
+            // the loop only if it leaves every one of them, and one of them sits in a loop.
+            Map<Integer, Boolean> inALoop = new HashMap<>();
+            Set<Integer> stays = new HashSet<>();
             for (Block block : blocks) {
                 if (!INTERRUPTED_EXCEPTION.equals(block.type())) {
                     continue;
@@ -764,22 +786,32 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 Integer handler = labelAt.get(block.handler());
                 Integer start = labelAt.get(block.start());
                 Integer end = labelAt.get(block.end());
-                if (handler == null || start == null || end == null || found.containsKey(handler)) {
+                if (handler == null) {
                     continue;
                 }
-                if (inALoop(start, end) && leavesTheRange(handler, start, end)) {
-                    found.put(handler, methodName + ":" + lineAt(handler));
+                if (start == null || end == null || !leavesTheRange(handler, start, end)) {
+                    stays.add(handler);
+                    continue;
+                }
+                inALoop.merge(handler, inALoop(start, end), Boolean::logicalOr);
+            }
+            for (Map.Entry<Integer, Boolean> handler : inALoop.entrySet()) {
+                if (handler.getValue() && !stays.contains(handler.getKey())) {
+                    found.put(handler.getKey(), methodName + ":" + lineAt(handler.getKey()));
                 }
             }
             return found;
         }
 
-        /** {@return whether a backward jump spans part of the range {@code [start, end)}} */
+        /**
+         * {@return whether a backward jump spans the whole range {@code [start, end)}}: a loop goes
+         * round it, rather than one inside it running before the call that threw (#1964 review).
+         */
         private boolean inALoop(int start, int end) {
-            for (int at = 0; at < insns.size(); at++) {
+            for (int at = end; at < insns.size(); at++) {
                 for (Label label : insns.get(at).targets()) {
                     Integer target = labelAt.get(label);
-                    if (target != null && target <= at && target < end && at >= start) {
+                    if (target != null && target <= start) {
                         return true;
                     }
                 }

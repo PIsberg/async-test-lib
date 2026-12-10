@@ -92,6 +92,27 @@ public class PollOneQueueBean {
         }
     }
 
+    /**
+     * The unchecked take inside a {@code catch (InterruptedException e)}, in a method javac gives a
+     * {@code max_stack} of 2 (#1964 review). The handler weaver inserts two values at the catch's
+     * start; an analysis that read the method with the original {@code max_stack} failed on it and
+     * called every poll in it checked.
+     *
+     * @param afterCheck run between the check and the take
+     */
+    public void pollOneUncheckedInACatch(Runnable afterCheck) {
+        try {
+            boolean any = !blocking.isEmpty();
+            afterCheck.run();
+            if (any) {
+                blocking.poll().hashCode();
+                Thread.sleep(0);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public int pollOneBlockingUnchecked(Runnable afterCheck) {
         boolean any = !blocking.isEmpty();
         afterCheck.run();

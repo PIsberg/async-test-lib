@@ -68,7 +68,7 @@ class InterruptHandlerWeaverTest {
             SET.add(location);
         }
 
-        public static void interruptFlagCleared() {
+        public static void interruptFlagCleared(boolean wasSet) {
             CLEARED.incrementAndGet();
         }
     }
@@ -336,18 +336,18 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
-    @DisplayName("a catch outside a loop, a retrying catch and a catch of Exception are named with no loop to stop (#1964)")
+    @DisplayName("a catch outside a loop, a loop inside the try, a retrying catch and a catch of Exception name no loop to stop (#1964)")
     void aCatchThatStopsNoLoopIsNamedWithoutOne() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
 
         invokeAndClearTheFlag(sample, "restoreAfterASleepOutsideALoop");
         invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
+        invokeAndClearTheFlag(sample, "waitAfterALoopInsideTheTry");
         Thread.currentThread().interrupt();
         assertEquals(0, invokeAndClearTheFlag(sample, "restoreAndRetryInALoop"));
-        assertEquals(List.of("java.lang.InterruptedException|null", "java.lang.InterruptedException|null",
-                        "java.lang.InterruptedException|null", "java.lang.InterruptedException|null",
-                        "java.lang.InterruptedException|null"),
-                List.copyOf(CAUGHT), "one catch each for the first two, three for the retrying loop, none stopping a loop");
+        assertEquals(java.util.Collections.nCopies(6, "java.lang.InterruptedException|null"),
+                List.copyOf(CAUGHT), "one catch each for the first three, three for the retrying loop, none "
+                        + "stopping a loop: the third has a loop inside its try, not around it");
     }
 
     @Test

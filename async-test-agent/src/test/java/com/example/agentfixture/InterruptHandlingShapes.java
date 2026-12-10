@@ -789,6 +789,24 @@ public class InterruptHandlingShapes {
         calls++;
     }
 
+    /**
+     * A loop inside the try, before the wait that throws: the catch leaves no loop around its call
+     * (#1964 review).
+     */
+    public void waitAfterALoopInsideTheTry() {
+        interruptThisThread();
+        try {
+            for (int i = 0; i < 3; i++) {
+                calls++;
+            }
+            new CountDownLatch(1).await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        calls++;
+    }
+
     /** Catches the interrupt a sleep threw as an {@code Exception}, in a method with no other catch (#1964). */
     public void catchAnExceptionAroundASleep() {
         interruptThisThread();

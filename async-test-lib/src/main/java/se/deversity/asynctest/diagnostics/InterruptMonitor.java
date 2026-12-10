@@ -199,7 +199,8 @@ public class InterruptMonitor {
      * Records that a catch which leaves the loop around the call it caught from took an
      * interrupt this same thread had set itself, in code the loop ran (#1964). A loop that takes an
      * interrupt as its stop signal, as MBassador's dispatcher does, then ends with no stop asked
-     * for, and the work it was there to do waits for ever. That is a fact about this run.
+     * for, and the work it was there to do waits for ever. A prompt: the agent follows the flag only
+     * through woven code (#2098).
      *
      * @param loopExit the catch, {@code Owner.method:line} (null-safe)
      * @param setAt    where the thread set the flag, {@code Owner.method:line} (null-safe)
@@ -420,8 +421,9 @@ public class InterruptMonitor {
         /**
          * One grade per finding, in the order {@link #toString()} lists them (#1612): a handler
          * entered on a thread outside the run's workers is a prompt, and so is a handler that
-         * restores the flag and retries until it is seen to restore twice in one call (#2009);
-         * every other finding is the detector's fact.
+         * restores the flag and retries until it is seen to restore twice in one call (#2009), and
+         * a loop stopped by an interrupt its own thread set (#1964), since the agent follows the
+         * flag only through woven code; every other finding is the detector's fact.
          */
         @Override
         public List<GradedFindings.Grade> grades() {
@@ -447,7 +449,9 @@ public class InterruptMonitor {
                         : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
             for (String finding : ownInterruptLoopExits) {
-                out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+                // A prompt: a clear in code the agent does not weave is not seen, so a flag recorded
+                // as this thread's may have been cleared before an outside stop (#2098).
+                out.add(new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC));
             }
             for (String finding : blockingWithoutHandling) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));

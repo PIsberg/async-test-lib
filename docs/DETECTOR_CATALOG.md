@@ -525,16 +525,18 @@ A loop that takes an interrupt as its stop signal stops for good when code it ru
 itself (#1964): MBassador 1.3.2's dispatcher returns on any `InterruptedException` from `take()`,
 so a handler that restores the flag makes the next `take()` throw at once, and once both
 dispatchers had ended, 0 of 100 later messages were delivered. A third walk from each handler finds
-a catch that leaves the loop around its protected range: every path from it returns or throws
-without coming back into the range or reading the flag. The agent follows where each thread's flag
-came from: `Thread.currentThread().interrupt()` sets it there, a catch that takes an interrupt
-clears it, a restore after such a catch keeps the caught interrupt's origin, and
-`Thread.interrupted()` clears it. When such a catch takes an interrupt the same thread set,
-`INTERRUPT_MISHANDLING` reports it as a fact, naming the catch, the thread and where the flag was
-set. A loop stopped from outside, a stop in a `run()` included, stays silent. A clear or a swallow in
-code the agent does not weave is not seen, so a stop from outside after one reads as the thread's
-own (#2098), and a thread that interrupts itself through a stored `Thread` reference is not seen
-setting the flag.
+a catch that leaves the loop around its protected range: a backward jump spans the whole range, and
+every path from the catch returns or throws without coming back into it or reading the flag. The
+agent follows where each thread's flag came from: `Thread.currentThread().interrupt()` on a clear
+flag sets it there, and a catch that takes an interrupt, or a `Thread.interrupted()` that returned
+true, takes it. A restore puts the taken interrupt back with its origin while the frame that called
+the method taking it is still on the stack; a restore of a flag already set changes nothing, and
+one exception caught twice keeps its origin. When such a catch takes an interrupt the same thread
+set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
+a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
+after one reads as the thread's own (#2098), and a thread that interrupts itself through a stored
+`Thread` reference is not seen setting the flag. A loop stopped from outside, a stop in a `run()`
+included, stays silent.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

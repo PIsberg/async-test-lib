@@ -4,6 +4,7 @@ import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -75,7 +76,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, and of interruptRetryingMethodEntered and interruptRetryingFlagRestored, which it inserts at the start of a method holding a handler that restores the flag and goes round its loop into the call it caught from, and right after each Thread.currentThread().interrupt() on such a path (#2009), and of interruptCaught, interruptSetOnThisThread and interruptFlagCleared, which it inserts at the start of each catch of InterruptedException, Exception or Throwable with what it caught, after each Thread.currentThread().interrupt() and after each Thread.interrupted() (#1964), are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered and interruptRetryingMethodEntered replace nothing either, run on every entry of the method they were inserted into, and must cost one set lookup once a run has seen their locations; interruptRetryingFlagRestored replaces nothing and must not throw, nor may the three #1964 hooks, which run on every catch, restore and clear in woven code. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, and of interruptRetryingMethodEntered and interruptRetryingFlagRestored, which it inserts at the start of a method holding a handler that restores the flag and goes round its loop into the call it caught from, and right after each Thread.currentThread().interrupt() on such a path (#2009), and of interruptCaught, interruptSetOnThisThread and interruptFlagCleared, which it inserts at the start of each catch of InterruptedException, Exception or Throwable with what it caught, before each Thread.currentThread().interrupt() and after each Thread.interrupted() with what it returned (#1964), are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered and interruptRetryingMethodEntered replace nothing either, run on every entry of the method they were inserted into, and must cost one set lookup once a run has seen their locations; interruptRetryingFlagRestored replaces nothing and must not throw, nor may the three #1964 hooks, which run on every catch, restore and clear in woven code. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
 public final class AgentThreadHooks {
 
     /** Explicit {@code setDaemon} decisions seen by a woven call site, by thread identity. */
@@ -648,101 +649,185 @@ public final class AgentThreadHooks {
         }
     }
     /**
-     * Where this thread's interrupt flag came from, for the run whose {@link InterruptMonitor} is
-     * named (#1964). Created by the first hook that runs with a monitor in place; a record made
-     * for another run is replaced. The monitor is held weakly, so a pool thread does not keep a
-     * finished run's detectors alive.
+     * Where this thread's interrupt flag came from (#1964), kept while it says something: a flag
+     * this thread set, or an interrupt taken and not yet put back. Each origin names the run it
+     * was recorded in, held weakly, so a flag set before a run, or in another, is never this run's,
+     * and a pool thread does not keep a finished run's detectors alive. The record is updated
+     * whether or not a run is in place, so a flag consumed between runs is gone in the next.
      */
     private static final class InterruptOrigin {
-        final WeakReference<InterruptMonitor> monitor;
-        /** Where this thread set the flag that is still set, or null when it is not set by this thread. */
+        /** Where this thread set the flag that is still set, or null when it is clear or came from elsewhere. */
         @Nullable String pending;
-        /** A catch took an interrupt and nothing has restored it since. */
+        @Nullable WeakReference<InterruptMonitor> pendingRun;
+        /** An interrupt was taken, by a catch or a {@code Thread.interrupted()} that returned true, and not put back. */
         boolean owed;
-        /** Where the flag the owed catch took was set by this thread, or null when it came from elsewhere. */
+        /** Where the taken interrupt was set by this thread, or null when it came from elsewhere. */
         @Nullable String owedFrom;
+        @Nullable WeakReference<InterruptMonitor> owedRun;
+        /** The exception the last catch took, so the same one caught again keeps its origin. */
+        @Nullable WeakReference<Throwable> lastCaught;
+        /**
+         * The frame that called the method which took the interrupt, and its height from the
+         * bottom of the stack: a restore puts the taken interrupt back only while that frame is
+         * still there, so one taken and dropped long ago does not make a fresh flag look restored.
+         */
+        @Nullable String takerCaller;
+        int takerCallerHeight = -1;
 
-        InterruptOrigin(InterruptMonitor monitor) {
-            this.monitor = new WeakReference<>(monitor);
+        /** Takes the flag: what was pending becomes owed, until a restore puts it back. */
+        void take() {
+            owed = true;
+            owedFrom = pending;
+            owedRun = pendingRun;
+            pending = null;
+            pendingRun = null;
         }
+    }
+
+    private static final StackWalker FRAMES = StackWalker.getInstance();
+
+    /** {@return the frame's method, which with its height names one invocation closely enough} */
+    private static String frameId(StackWalker.StackFrame frame) {
+        return frame.getClassName() + '.' + frame.getMethodName() + frame.getDescriptor();
+    }
+
+    /**
+     * Records the frame that called the woven method taking an interrupt. Called directly from a
+     * hook, so the stack is this method, the hook, the woven method, its caller. Walks the stack,
+     * which only a taken interrupt pays for.
+     */
+    private static void markTaker(InterruptOrigin origin) {
+        List<StackWalker.StackFrame> frames = FRAMES.walk(java.util.stream.Stream::toList);
+        if (frames.size() < 4) {
+            origin.takerCaller = null;
+            origin.takerCallerHeight = -1;
+            return;
+        }
+        origin.takerCaller = frameId(frames.get(3));
+        origin.takerCallerHeight = frames.size() - 1 - 3;
+    }
+
+    /**
+     * {@return whether the frame {@link #markTaker} recorded is still on the stack at its height}
+     * Called directly from a hook: the woven method calling it is at 2, and may be that frame
+     * itself, back from the method that took the interrupt.
+     */
+    private static boolean takerStillOnTheStack(InterruptOrigin origin) {
+        String caller = origin.takerCaller;
+        if (caller == null) {
+            return false;
+        }
+        List<StackWalker.StackFrame> frames = FRAMES.walk(java.util.stream.Stream::toList);
+        int index = frames.size() - 1 - origin.takerCallerHeight;
+        return index >= 2 && index < frames.size() && frameId(frames.get(index)).equals(caller);
     }
 
     private static final ThreadLocal<InterruptOrigin> INTERRUPT_ORIGIN = new ThreadLocal<>();
 
-    /** {@return this thread's record for the run's {@code monitor}, a fresh one when it held another's} */
-    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // one run's monitor is one instance; identity is the run
-    private static InterruptOrigin interruptOrigin(InterruptMonitor monitor) {
+    /** {@return this thread's record, a new one when it had none} */
+    private static InterruptOrigin interruptOrigin() {
         InterruptOrigin origin = INTERRUPT_ORIGIN.get();
-        if (origin == null || origin.monitor.get() != monitor) {
-            origin = new InterruptOrigin(monitor);
+        if (origin == null) {
+            origin = new InterruptOrigin();
             INTERRUPT_ORIGIN.set(origin);
         }
         return origin;
     }
 
+    /** Drops this thread's record once it says nothing, so an idle thread keeps no library object. */
+    private static void forgetIfIdle(InterruptOrigin origin) {
+        if (origin.pending == null && !origin.owed) {
+            INTERRUPT_ORIGIN.remove();
+        }
+    }
+
     /**
-     * Inserted by {@code InterruptHandlerWeaver} right after each
-     * {@code Thread.currentThread().interrupt()} (#1964). After a catch took an interrupt, this is
-     * that interrupt restored, and the flag keeps where the caught one came from; otherwise this
-     * thread set the flag here. Replaces nothing and must not throw.
+     * Inserted by {@code InterruptHandlerWeaver} right before each
+     * {@code Thread.currentThread().interrupt()} (#1964). A flag already set is left as it is, with
+     * its origin, so a second restore of an interrupt from outside is still from outside. After an
+     * interrupt was taken, and while the frame that called the method taking it is still on the
+     * stack, this puts it back, with the taken one's origin; otherwise this thread sets the flag
+     * here. Walks the stack only when an interrupt is owed. Replaces nothing and must not throw.
      *
      * @param location the call, {@code Owner.method:line}
      * @since 1.15.2
      */
     public static void interruptSetOnThisThread(String location) {
-        InterruptMonitor monitor = AsyncTestContext.currentInterruptMonitor();
-        if (monitor == null) {
+        if (Thread.currentThread().isInterrupted()) {
             return;
         }
-        InterruptOrigin origin = interruptOrigin(monitor);
-        if (origin.owed) {
+        InterruptMonitor monitor = AsyncTestContext.currentInterruptMonitor();
+        InterruptOrigin origin = INTERRUPT_ORIGIN.get();
+        if (origin == null && monitor == null) {
+            return; // nothing owed, and outside a run a fresh flag is no run's
+        }
+        if (origin == null) {
+            origin = interruptOrigin();
+        }
+        if (origin.owed && takerStillOnTheStack(origin)) {
             origin.owed = false;
             origin.pending = origin.owedFrom;
+            origin.pendingRun = origin.owedRun;
         } else {
-            origin.pending = location;
+            origin.owed = false;
+            origin.pending = monitor == null ? null : location;
+            origin.pendingRun = monitor == null ? null : new WeakReference<>(monitor);
         }
+        forgetIfIdle(origin);
     }
 
     /**
      * Inserted by {@code InterruptHandlerWeaver} right after each {@code Thread.interrupted()},
-     * which clears the flag (#1964). Replaces nothing and must not throw; on a thread that never
-     * set its own flag it costs one thread-local read.
+     * with what it returned (#1964). A flag it cleared was taken, as a catch takes one, so a
+     * {@code was = Thread.interrupted()} restored later keeps where it came from. Replaces nothing
+     * and must not throw; when the flag was clear it returns at once, so a loop polling it pays
+     * one branch.
      *
+     * @param wasSet what {@code Thread.interrupted()} returned
      * @since 1.15.2
      */
-    public static void interruptFlagCleared() {
-        InterruptOrigin origin = INTERRUPT_ORIGIN.get();
-        if (origin != null) {
-            origin.pending = null;
+    public static void interruptFlagCleared(boolean wasSet) {
+        if (!wasSet) {
+            return;
         }
+        InterruptOrigin origin = interruptOrigin();
+        origin.take();
+        origin.lastCaught = null;
+        markTaker(origin);
     }
 
     /**
      * Inserted by {@code InterruptHandlerWeaver} at the start of each catch of
      * {@code InterruptedException}, {@code Exception} or {@code Throwable}, with what it caught
-     * (#1964). An interrupt it took clears the flag. When the catch leaves the loop around the
-     * call it caught from, and the flag it took was set by this thread itself, the loop stopped on
-     * its own code's interrupt rather than on a stop from outside, and the run's
-     * {@link InterruptMonitor} is told. Replaces nothing and must not throw.
+     * (#1964). An interrupt it took clears the flag; the same exception caught again, as a
+     * try-with-resources rethrows it, keeps the origin it had. When the catch leaves the loop
+     * around the call it caught from, and the flag it took was set by this thread itself in this
+     * run, the loop stopped on its own code's interrupt rather than on a stop from outside, and the
+     * run's {@link InterruptMonitor} is told. Replaces nothing and must not throw.
      *
      * @param caught   what the catch caught; anything but an {@code InterruptedException} is ignored
      * @param loopExit the catch, {@code Owner.method:line}, when it leaves a loop; null otherwise
      * @since 1.15.2
      */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the same exception, and the same run
     public static void interruptCaught(Throwable caught, @Nullable String loopExit) {
         if (!(caught instanceof InterruptedException)) {
             return;
         }
-        InterruptMonitor monitor = AsyncTestContext.currentInterruptMonitor();
-        if (monitor == null) {
+        InterruptOrigin origin = interruptOrigin();
+        WeakReference<Throwable> last = origin.lastCaught;
+        if (last == null || last.get() != caught) {
+            origin.take();
+            origin.lastCaught = new WeakReference<>(caught);
+            markTaker(origin);
+        }
+        String setAt = origin.owedFrom;
+        WeakReference<InterruptMonitor> setIn = origin.owedRun;
+        if (loopExit == null || setAt == null || setIn == null) {
             return;
         }
-        InterruptOrigin origin = interruptOrigin(monitor);
-        String setAt = origin.pending;
-        origin.pending = null;
-        origin.owed = true;
-        origin.owedFrom = setAt;
-        if (loopExit != null && setAt != null) {
+        InterruptMonitor monitor = AsyncTestContext.currentInterruptMonitor();
+        if (monitor != null && setIn.get() == monitor) {
             monitor.recordLoopStoppedByOwnInterrupt(loopExit, setAt, Thread.currentThread());
         }
     }

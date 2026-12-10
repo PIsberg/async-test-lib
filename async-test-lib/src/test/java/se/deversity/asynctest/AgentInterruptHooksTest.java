@@ -132,18 +132,50 @@ class AgentInterruptHooksTest {
     private static final String LOOP = "com.example.Dispatcher.run:20";
     private static final String TASK = "com.example.Handler.on:7";
 
+    // The hooks read the real flag, so each step does what the woven code around it does.
+
+    /** A woven {@code Thread.currentThread().interrupt()}: the hook runs, then the call. */
+    private static void set(String at) {
+        AgentThreadHooks.interruptSetOnThisThread(at);
+        Thread.currentThread().interrupt();
+    }
+
+    /** A blocking call throws for the flag, which clears it, and a woven catch takes it. */
+    private static void caught(InterruptedException e, String loopExit) {
+        Thread.interrupted();
+        AgentThreadHooks.interruptCaught(e, loopExit);
+    }
+
+    /** A woven {@code Thread.interrupted()}. */
+    private static boolean cleared() {
+        boolean was = Thread.interrupted();
+        AgentThreadHooks.interruptFlagCleared(was);
+        return was;
+    }
+
     private static List<String> loopExits() {
         InterruptMonitor.InterruptReport report = AsyncTestContext.interruptMonitor().analyze();
         return report.toString().lines().filter(line -> line.contains(LOOP)).toList();
     }
 
-    @Test
-    @DisplayName("a loop that stops on the flag its own task set is reported, naming both places (#1964)")
-    void aLoopStoppedByItsOwnTasksInterruptIsAFact() {
+    /** Installs a run, runs {@code steps} and leaves the thread's flag clear. */
+    private static void inARun(Runnable steps) {
         installed();
         try {
-            AgentThreadHooks.interruptSetOnThisThread(TASK);          // the task restores the flag
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP); // take() throws at once
+            steps.run();
+        } finally {
+            Thread.interrupted();
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a loop that stops on the flag its own task set is reported, naming both places (#1964)")
+    void aLoopStoppedByItsOwnTasksInterruptIsReported() {
+        installed();
+        try {
+            set(TASK);                                   // the task sets the flag
+            caught(new InterruptedException(), LOOP);    // take() throws at once
 
             InterruptMonitor.InterruptReport report = AsyncTestContext.interruptMonitor().analyze();
             assertTrue(report.hasIssues(), report.toString());
@@ -151,10 +183,11 @@ class AgentInterruptHooksTest {
             assertTrue(text.contains(LOOP) && text.contains(TASK)
                             && text.contains(Thread.currentThread().getName()),
                     "the finding names the loop, the code that set the flag and the thread: " + text);
-            assertEquals(List.of(TrustTier.FACT), tiers(report),
-                    "the loop was seen to stop on a flag this thread set: " + report);
+            assertEquals(List.of(TrustTier.PROMPT), tiers(report),
+                    "a clear in code the agent does not weave is not seen (#2098), so it is a prompt: " + report);
             assertEquals(1, report.structuredViolations.size(), report.structuredViolations.toString());
         } finally {
+            Thread.interrupted();
             AsyncTestContext.uninstall();
         }
     }
@@ -162,92 +195,149 @@ class AgentInterruptHooksTest {
     @Test
     @DisplayName("a loop stopped by an interrupt from outside is its shutdown, not a finding (#1964)")
     void aLoopStoppedFromOutsideIsSilent() {
-        installed();
-        try {
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+        inARun(() -> {
+            Thread.currentThread().interrupt();          // from outside: no woven set ran
+            caught(new InterruptedException(), LOOP);
             assertEquals(List.of(), loopExits(), "nothing on this thread set the flag");
-        } finally {
-            AsyncTestContext.uninstall();
-        }
+        });
     }
 
     @Test
     @DisplayName("a task that passes on a shutdown interrupt it caught does not make the stop its own (#1964)")
     void aRestoredOutsideInterruptStaysOutside() {
-        installed();
-        try {
-            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // the task's sleep, interrupted by shutdown
-            AgentThreadHooks.interruptSetOnThisThread(TASK);                    // the task restores it, correctly
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+        inARun(() -> {
+            caught(new InterruptedException(), null);    // the task's sleep, interrupted by shutdown
+            set(TASK);                                   // the task restores it, correctly
+            caught(new InterruptedException(), LOOP);
             assertEquals(List.of(), loopExits(),
                     "the restored flag came from the interrupt the task caught, which nothing here sent");
-        } finally {
-            AsyncTestContext.uninstall();
-        }
+        });
+    }
+
+    @Test
+    @DisplayName("a shutdown interrupt restored twice, by a helper and by its caller, is still from outside (#1964 review)")
+    void aRestoreOfAFlagAlreadySetChangesNothing() {
+        inARun(() -> {
+            caught(new InterruptedException(), null);    // the helper's sleep, interrupted by shutdown
+            set("com.example.Helper.sleep:12");          // the helper restores and throws a wrapper
+            set(TASK);                                   // its caller catches the wrapper and restores again
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the second restore set a flag that was already set");
+        });
+    }
+
+    @Test
+    @DisplayName("a flag saved with Thread.interrupted() and restored keeps where it came from (#1964 review)")
+    void aSavedAndRestoredFlagKeepsItsOrigin() {
+        inARun(() -> {
+            Thread.currentThread().interrupt();          // from outside, while the task runs
+            assertTrue(cleared());                       // boolean was = Thread.interrupted()
+            set(TASK);                                   // finally { if (was) interrupt(); }
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the restored flag is the one from outside");
+        });
+        inARun(() -> {
+            set(TASK);                                   // now the task sets it itself
+            assertTrue(cleared());
+            set("com.example.Handler.on:9");
+            caught(new InterruptedException(), LOOP);
+            List<String> exits = loopExits();
+            assertEquals(1, exits.size(), AsyncTestContext.interruptMonitor().analyze().toString());
+            assertTrue(exits.get(0).contains(TASK), "the origin is where the flag was first set: " + exits);
+        });
     }
 
     @Test
     @DisplayName("a flag this thread set, caught and restored again, still stops the loop as its own (#1964)")
     void aRestoredOwnInterruptStaysOwn() {
-        installed();
-        try {
-            AgentThreadHooks.interruptSetOnThisThread(TASK);
-            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // the task's next sleep throws
-            AgentThreadHooks.interruptSetOnThisThread("com.example.Handler.on:9"); // and it restores
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+        inARun(() -> {
+            set(TASK);
+            caught(new InterruptedException(), null);    // the task's next sleep throws
+            set("com.example.Handler.on:9");             // and it restores
+            caught(new InterruptedException(), LOOP);
             List<String> exits = loopExits();
             assertEquals(1, exits.size(), AsyncTestContext.interruptMonitor().analyze().toString());
             assertTrue(exits.get(0).contains(TASK), "the origin is where the flag was first set: " + exits);
-        } finally {
-            AsyncTestContext.uninstall();
-        }
+        });
+    }
+
+    @Test
+    @DisplayName("one exception caught twice, by a resource's catch and the loop's, keeps its origin (#1964 review)")
+    void theSameExceptionCaughtTwiceKeepsItsOrigin() {
+        inARun(() -> {
+            set(TASK);
+            InterruptedException e = new InterruptedException();
+            caught(e, null);                             // try-with-resources closes and rethrows it
+            AgentThreadHooks.interruptCaught(e, LOOP);   // the loop's catch takes the same exception
+            assertEquals(1, loopExits().size(), AsyncTestContext.interruptMonitor().analyze().toString());
+        });
+    }
+
+    @Test
+    @DisplayName("an interrupt a finished task took and dropped does not make the next task's flag a restore (#1964 review)")
+    void aDroppedInterruptExpiresWithItsTask() {
+        inARun(() -> {
+            Thread.currentThread().interrupt();          // from outside
+            swallowInATask();                            // a task takes it, drops it and returns
+            set(TASK);                                   // the next task sets the flag itself
+            caught(new InterruptedException(), LOOP);
+            assertEquals(1, loopExits().size(), AsyncTestContext.interruptMonitor().analyze().toString());
+        });
+    }
+
+    /** A task whose catch takes an interrupt and drops it. */
+    private static void swallowInATask() {
+        caught(new InterruptedException(), null);
     }
 
     @Test
     @DisplayName("a flag the task's own catch consumed, or Thread.interrupted() cleared, is gone before the loop stops (#1964)")
     void aConsumedOrClearedFlagIsGone() {
-        installed();
-        try {
-            AgentThreadHooks.interruptSetOnThisThread(TASK);
-            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // swallowed by the task
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP); // later, the shutdown
-            AgentThreadHooks.interruptSetOnThisThread(TASK);
-            AgentThreadHooks.interruptFlagCleared();                            // the loop clears after each task
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+        inARun(() -> {
+            set(TASK);
+            caught(new InterruptedException(), null);    // swallowed by the task
+            Thread.currentThread().interrupt();          // later, the shutdown
+            caught(new InterruptedException(), LOOP);
+            set(TASK);
+            cleared();                                   // the loop clears after each task
+            Thread.currentThread().interrupt();          // then the shutdown
+            caught(new InterruptedException(), LOOP);
             assertEquals(List.of(), loopExits(), "neither stop came from a flag still set by this thread");
-        } finally {
-            AsyncTestContext.uninstall();
-        }
+        });
     }
 
     @Test
     @DisplayName("a catch of Exception that took something else leaves the flag as it was (#1964)")
     void anotherExceptionDoesNotConsumeTheFlag() {
-        installed();
-        try {
-            AgentThreadHooks.interruptSetOnThisThread(TASK);
+        inARun(() -> {
+            set(TASK);
             AgentThreadHooks.interruptCaught(new IllegalStateException(), null);
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            caught(new InterruptedException(), LOOP);
             assertEquals(1, loopExits().size(), AsyncTestContext.interruptMonitor().analyze().toString());
-        } finally {
-            AsyncTestContext.uninstall();
-        }
+        });
     }
 
     @Test
-    @DisplayName("a flag set before this run is not this run's (#1964)")
-    void aFlagSetInAnEarlierRunIsForgotten() {
-        installed();
-        AgentThreadHooks.interruptSetOnThisThread(TASK);
-        AsyncTestContext.uninstall();
-        AgentThreadHooks.interruptSetOnThisThread(TASK); // outside any run
-        installed();
+    @DisplayName("a flag set before this run is not this run's, and one consumed outside a run is gone (#1964)")
+    void aFlagFromOutsideTheRunIsNotTheRuns() {
+        AsyncTestContext run = installed();
         try {
-            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
-            assertEquals(List.of(), loopExits(), "the flag was set while another run, or none, was in place");
+            set(TASK);
+            AsyncTestContext.uninstall();
+            caught(new InterruptedException(), null);    // consumed while no run is in place (#1964 review)
+            AsyncTestContext.install(run);               // the same run again
+            Thread.currentThread().interrupt();          // the stop, from outside
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the flag this thread set was consumed before the stop");
         } finally {
+            Thread.interrupted();
             AsyncTestContext.uninstall();
         }
+        set(TASK);                                       // outside any run, never consumed
+        inARun(() -> {
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the flag was set while no run was in place");
+        });
     }
 
     private static List<TrustTier> tiers(InterruptMonitor.InterruptReport report) {

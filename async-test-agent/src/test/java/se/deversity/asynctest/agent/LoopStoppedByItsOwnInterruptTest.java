@@ -58,11 +58,35 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(2, Dispatchers.clearing(), "clearing the flag kept the dispatcher running");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aShutdownIsRestoredTwice() throws InterruptedException {
+        assertTrue(Dispatchers.restoredTwice(), "the shutdown stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aShutdownIsSavedAndRestored() throws InterruptedException {
+        assertTrue(Dispatchers.savedAndRestored(), "the shutdown stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagInATryWithResources() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskInTryWithResources(), "the dispatcher ended before the second task");
+    }
+
     @AfterAll
     static void onlyTheLoopItsOwnTaskStoppedIsReported() {
         try {
             assertTrue(loopExitReportedOn("stopsOnItsOwnTask"),
                     "the dispatcher ended on a flag its own task set; findings were: "
+                            + findings.violations());
+            assertTrue(loopExitReportedOn("stopsInATryWithResources"),
+                    "the resource's catch rethrew the same interrupt to the loop's; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterARestoredShutdown"),
+                    "the flag the task restored twice was the shutdown's; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterASavedFlag"),
+                    "the flag the task saved and restored was the shutdown's; findings were: "
                             + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDown"),
                     "an interrupt from outside is the loop's stop signal; findings were: "

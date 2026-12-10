@@ -213,7 +213,7 @@ final class AtomicStoreTaintAnalysis {
                 long after;
                 try {
                     TaintInterpreter interpreter = new TaintInterpreter(cn, m, summaries);
-                    new Analyzer<>(interpreter).analyze(cn.name, m);
+                    new Analyzer<>(interpreter).analyzeAndComputeMaxs(cn.name, m); // see analyzeMethod
                     // A result chosen by a branch on a read carries the read (#1611): javac compiles
                     // return n.get() < LIMIT to constants on two branches.
                     after = before | interpreter.returned | (interpreter.branchesOnRead ? READ : 0L);
@@ -247,7 +247,9 @@ final class AtomicStoreTaintAnalysis {
         Frame<Taint>[] frames;
         TaintInterpreter interpreter = new TaintInterpreter(cn, m, summaries);
         try {
-            frames = new Analyzer<>(interpreter).analyze(cn.name, m);
+            // Computes the maxs itself: an outer weaver may have inserted values the method's
+            // max_stack does not count, and the class writer recomputes it only later (#1964 review).
+            frames = new Analyzer<>(interpreter).analyzeAndComputeMaxs(cn.name, m);
         } catch (AnalyzerException e) {
             // Unanalysable: keep the verdict the rule gave before this analysis existed.
             for (int i = 0; i < m.instructions.size(); i++) {
