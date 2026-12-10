@@ -29,11 +29,11 @@ class PerturbationLifecycleTest {
             Perturbation.window(); // the task's own, not the worker's
             Perturbation.taskEnded(before);
             Perturbation.window();
-            round.leave();
-            assertEquals(2, windows.get(0), "the worker's record counts its own two windows, not the task's");
         } finally {
+            round.leave();
             round.close();
         }
+        assertEquals(2, windows.get(0), "the worker's record counts its own two windows, not the task's");
     }
 
     @Test
@@ -90,9 +90,43 @@ class PerturbationLifecycleTest {
     }
 
     @Test
+    void aKeyAMapNeverHashesIsNotHashedByTheHook() {
+        Object key = new Object() {
+            @Override
+            public int hashCode() {
+                throw new StackOverflowError("a cyclic key"); // an IdentityHashMap never calls this
+            }
+        };
+        Perturbation round = Perturbation.open(8L, Perturbation.newWindows(1));
+        try {
+            round.enter(0);
+            Perturbation.key(new java.util.IdentityHashMap<>(), key, false);
+            Perturbation.key(new java.util.IdentityHashMap<>(), key, true);
+        } finally {
+            round.leave();
+            round.close();
+        }
+    }
+
+    @Test
+    void aWriteOfOneKeyIsNotAWindowForAReadOfItsNeighbour() {
+        AtomicIntegerArray windows = Perturbation.newWindows(1);
+        Perturbation round = Perturbation.open(9L, windows);
+        java.util.Map<Integer, Integer> map = new java.util.HashMap<>();
+        try {
+            round.enter(0);
+            Perturbation.key(map, 4, false);
+            Perturbation.key(map, 5, true); // hashes 4 and 5 differ only in their lowest bit
+        } finally {
+            round.leave();
+            round.close();
+        }
+        assertEquals(0, windows.get(0), "a put of 5 after a get of 4 counted as a window");
+    }
+
+    @Test
     void manyHandedTasksShareTheWorkersPauseBudget() {
         Perturbation round = Perturbation.open(5L, Perturbation.newWindows(1));
-        long start = System.nanoTime();
         try {
             round.enter(0);
             for (int i = 0; i < 1_000; i++) {
@@ -100,12 +134,37 @@ class PerturbationLifecycleTest {
                 Perturbation.window(); // one window per task: after the first, each draws a pause there
                 Perturbation.taskEnded(before);
             }
-            round.leave();
         } finally {
+            round.leave();
             round.close();
         }
-        long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        // Unbounded, about 0.5 ms per task: half a second. The budget is 3 pauses of at most 1 ms.
-        assertTrue(ms < 200, "1,000 one-window tasks took " + ms + " ms of pauses");
+        // Unbounded, 1,000 one-window tasks took 1.5 s of pauses. One worker's budget is 3.
+        assertEquals(3, round.adoptedPausesTaken(), "pauses the adopted tasks took");
+    }
+
+    @Test
+    void aRoundAfterOneThatAdoptedManySpreadsTheBudgetOverItsTasks() {
+        AtomicIntegerArray windows = Perturbation.newWindows(1);
+        int lastPausingTask = -1;
+        for (int r = 0; r < 2; r++) {
+            Perturbation round = Perturbation.open(7L + r, windows);
+            try {
+                round.enter(0);
+                for (int i = 0; i < 1_000; i++) {
+                    int before = round.adoptedPausesTaken();
+                    Object task = Perturbation.taskStarting(Perturbation.submitting());
+                    Perturbation.window();
+                    Perturbation.taskEnded(task);
+                    if (r == 1 && round.adoptedPausesTaken() > before) {
+                        lastPausingTask = i;
+                    }
+                }
+            } finally {
+                round.leave();
+                round.close();
+            }
+        }
+        // First come, the budget went to the first few tasks of every round; spread, to any of them.
+        assertTrue(lastPausingTask > 10, "the last task to pause in the second round was task " + lastPausingTask);
     }
 }

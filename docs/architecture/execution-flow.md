@@ -151,10 +151,13 @@ waking from the barrier has not entered yet (#2042). A thread a worker starts, t
 window, and drops its pauses at its next window once the round has closed, so a pool thread that
 outlives the round never pauses in a later one. A task a worker submits through a woven executor
 call carries the round in its `HandedTask` and swaps pauses of its own in around its run. Each
-takes the next slot after the workers and draws over what a recent adoptee met, from a ring of 8
-counts after the worker slots of the record, since the workers that hand the work on may meet none;
-its pause ends once every worker has left, and adopted threads and tasks share a budget of 3 pauses
-per worker per round (#2073).
+takes the next slot after the workers and draws over what one of the last adopting round's adoptees
+met (up to 8 counts kept after the worker slots of the record, with how many that round adopted),
+since the workers that hand the work on may meet none; its pause ends once every worker has left.
+Adopted threads and tasks share a budget of 3 pauses per worker per round, charged when a pause is
+taken, and when the last round adopted more than that, each adoption is admitted to pause with the
+chance that spreads the budget over all of them (#2073). A map key is hashed only for a JDK hash
+map, which hashes it anyway; any other map's keys count by identity.
 
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The

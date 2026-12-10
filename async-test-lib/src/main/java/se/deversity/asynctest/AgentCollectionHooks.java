@@ -1961,7 +1961,10 @@ public final class AgentCollectionHooks {
      */
     public static boolean mapRemove(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
-        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
+            // On a concurrent map this call checks and acts in one step: a pause before it splits nothing.
+            Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        }
         record(receiver, "remove", true);
         return receiver.remove(key, value);
     }
@@ -2047,7 +2050,10 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
-        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
+            // On a concurrent map this call checks and acts in one step: a pause before it splits nothing.
+            Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        }
         record(receiver, "computeIfAbsent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);

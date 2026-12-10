@@ -39,7 +39,8 @@ import java.util.concurrent.locks.LockSupport;
  * workers, drawing over the windows recent adopted threads and tasks met. An adopted thread's pause
  * ends once every worker has left its body, and the adopted ones share {@value #PAUSES_PER_BODY}
  * pauses per worker per round, so a body that hands out many tasks still pays at most
- * {@value #PAUSES_PER_BODY} ms per worker for theirs. A thread or task they start in turn is
+ * {@value #PAUSES_PER_BODY} ms per worker for theirs; when the last round adopted more than that,
+ * each adoption is admitted to pause with the chance that spreads the budget over all of them. A thread or task they start in turn is
  * adopted as well.
  *
  * <p>The round's replay seed and the slot decide where and how long; the OS still decides what the
@@ -63,7 +64,7 @@ public final class Perturbation {
     /** How often a pausing worker checks whether the others have left their bodies. */
     private static final long POLL_NANOS = 50_000L;
 
-    /** How many recent adopted threads' and tasks' window counts the record keeps. */
+    /** How many of the last adopting round's threads' and tasks' window counts the record keeps. */
     static final int ADOPTED_RECORD = 8;
 
     /** Fields read and not yet written that one worker tracks at once; older reads drop out. */
@@ -102,10 +103,10 @@ public final class Perturbation {
      * {@return a perturbation for one round} Close it in a {@code finally}.
      *
      * @param seed    the round's replay seed
-     * @param windows per worker slot, the windows it met in its last body execution, then the
-     *                windows the last {@value #ADOPTED_RECORD} adopted threads or tasks met; one
-     *                record for the whole run, from {@link #newWindows(int)}, so each round learns
-     *                from the last
+     * @param windows per worker slot, the windows it met in its last body execution, then how many
+     *                threads and tasks the last adopting round adopted and the windows up to
+     *                {@value #ADOPTED_RECORD} of them met; one record for the whole run, from
+     *                {@link #newWindows(int)}, so each round learns from the last
      */
     public static Perturbation open(long seed, AtomicIntegerArray windows) {
         OPEN.incrementAndGet();
@@ -114,12 +115,22 @@ public final class Perturbation {
 
     /** {@return a per-slot window record for a run of {@code workers} workers} */
     public static AtomicIntegerArray newWindows(int workers) {
-        return new AtomicIntegerArray(workers + ADOPTED_RECORD);
+        return new AtomicIntegerArray(workers + 1 + ADOPTED_RECORD);
+    }
+
+    /** {@return how many pauses adopted threads and tasks share this round} */
+    private int budget() {
+        return workers() * PAUSES_PER_BODY;
+    }
+
+    /** {@return how many pauses adopted threads and tasks took} For tests. */
+    int adoptedPausesTaken() {
+        return Math.min(adoptedPauses.get(), budget());
     }
 
     /** {@return the round's worker count} */
     private int workers() {
-        return windows.length() - ADOPTED_RECORD;
+        return windows.length() - 1 - ADOPTED_RECORD;
     }
 
     /** Ends the round and wakes a pausing worker; a second call does nothing. */
@@ -128,6 +139,14 @@ public final class Perturbation {
             OPEN.decrementAndGet();
             if (!ADOPTED.isEmpty()) {
                 ADOPTED.values().removeIf(this::equals); // started, but never reached a window
+            }
+            int adopted = adoptions.get();
+            if (adopted > 0) {
+                // The record of recent adoptees holds this round's: older counts would outvote them.
+                windows.set(workers(), adopted);
+                for (int i = adopted; i < ADOPTED_RECORD; i++) {
+                    windows.set(workers() + 1 + i, 0);
+                }
             }
         }
     }
@@ -171,7 +190,7 @@ public final class Perturbation {
     private int recentAdoptee(SplittableRandom random) {
         int start = random.nextInt(ADOPTED_RECORD);
         for (int i = 0; i < ADOPTED_RECORD; i++) {
-            int count = windows.get(workers() + (start + i) % ADOPTED_RECORD);
+            int count = windows.get(workers() + 1 + (start + i) % ADOPTED_RECORD);
             if (count > 0) {
                 return count;
             }
@@ -182,7 +201,14 @@ public final class Perturbation {
     /** {@return the pauses of the next thread or task this round adopts} */
     private Pauser adopt() {
         int k = adoptions.getAndIncrement();
-        return draw(windows.length() + k, workers() + k % ADOPTED_RECORD);
+        Pauser pauser = draw(windows.length() + k, workers() + 1 + k % ADOPTED_RECORD);
+        // Admitted with the chance that spreads the budget over as many adoptions as the last round
+        // made, so the thousandth task of a round can pause, not only the first few.
+        int last = windows.get(workers());
+        if (last > budget() && pauser.random.nextInt(last) >= budget()) {
+            pauser.next = pauser.at.length; // draws no pause
+        }
+        return pauser;
     }
 
     /**
@@ -329,14 +355,29 @@ public final class Perturbation {
         }
         Pauser pauser = current();
         if (pauser != null) {
-            int hash;
-            try {
-                hash = key == null ? 0 : key.hashCode(); // the map calls it too
-            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - the map's own call reports it
-                return;
-            }
-            pauser.access(System.identityHashCode(map), hash, write);
+            pauser.access(System.identityHashCode(map), keyHash(map, key), write);
         }
+    }
+
+    /**
+     * {@return {@code key}'s hash as {@code map} sees it} Its {@code hashCode()} only for a JDK hash
+     * map, which calls it anyway; otherwise its identity, so a map that never hashes its keys (an
+     * {@code IdentityHashMap}, a sorted or enum map, a map of the program's own) is not made to run
+     * code it never runs, which could throw from the hook or record reads the program never made.
+     */
+    private static int keyHash(Object map, @Nullable Object key) {
+        if (key == null) {
+            return 0;
+        }
+        if (map.getClass().getClassLoader() == null && !(map instanceof java.util.IdentityHashMap)
+                && !(map instanceof java.util.SortedMap) && !(map instanceof java.util.EnumMap)) {
+            try {
+                return key.hashCode();
+            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - the map's own call throws it next
+                return System.identityHashCode(key);
+            }
+        }
+        return System.identityHashCode(key);
     }
 
     /** Like {@link #field(Object, String, boolean)}, with the receiver's identity hash in hand. */
@@ -365,11 +406,16 @@ public final class Perturbation {
      * Pauses the calling thread for up to {@code nanos}, unless another thread is pausing already.
      * Ends early once {@code others} workers have left their body, or the round closes.
      */
-    private void pause(long nanos, int others) {
+    private void pause(long nanos, int others, boolean adopted) {
         if (!pausing.compareAndSet(false, true)) {
             return;
         }
         try {
+            // Charged once the pause is this thread's: one skipped because another thread was
+            // pausing costs the budget nothing.
+            if (adopted && adoptedPauses.incrementAndGet() > budget()) {
+                return;
+            }
             long deadline = System.nanoTime() + nanos;
             long left = nanos;
             // Counting the workers that left, not those inside: a worker still waking from the
@@ -410,7 +456,10 @@ public final class Perturbation {
 
         /** A read or write of one field of one object, or of one key of one map, as two hashes. */
         void access(int identity, int name, boolean write) {
-            long key = (long) identity << 32 | name & 0xFFFF_FFFFL | 1L;
+            long key = (long) identity << 32 | name & 0xFFFF_FFFFL;
+            if (key == 0L) {
+                key = 1L; // 0 marks a free slot; any other value keeps keys h and h ^ 1 apart
+            }
             for (int i = 0; i < reads.length; i++) {
                 if (reads[i] == key) {
                     if (write) {
@@ -439,10 +488,11 @@ public final class Perturbation {
             }
             // Adopted threads and tasks share a budget per round, so handing out a thousand tasks
             // does not add a thousand pauses to one body.
-            if (pause && (!adopted || owner.adoptedPauses.incrementAndGet() <= owner.workers() * PAUSES_PER_BODY)) {
+            if (pause) {
                 // A worker waits for the other workers; an adopted thread, for all of them.
                 int workers = owner.workers();
-                owner.pause(random.nextLong(MIN_PAUSE_NANOS, MAX_PAUSE_NANOS + 1), adopted ? workers : workers - 1);
+                owner.pause(random.nextLong(MIN_PAUSE_NANOS, MAX_PAUSE_NANOS + 1), adopted ? workers : workers - 1,
+                        adopted);
             }
         }
     }
