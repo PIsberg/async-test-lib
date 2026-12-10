@@ -76,8 +76,10 @@ nearly all of those few are lost interrupts.
 When a detector or a ready-made check takes over an `INVARIANT` row, change the test so it asserts
 on the new catch and change its `caught-by` line; the test fails until this page is regenerated
 from its message. A detector that stops reporting a `DETECTOR` row fails the test itself, because the
-test asserts the finding. `@AsyncTest(injectInterrupts = true)` (#2041) and `perturb` (#2042) are
-the next candidates: the lost-interrupt regressions still drive the interrupt by hand.
+test asserts the finding. `@AsyncTest(injectInterrupts = true)` (#2041) took over Solr's and Dubbo's
+lost interrupts (#2081); the other interrupt regressions assert a consequence it does not check, or,
+like Neo4j's, throw an exception it counts as the interrupt passed on (#2078). `perturb` (#2042) is
+the next candidate.
 
 ## Every pinned test
 

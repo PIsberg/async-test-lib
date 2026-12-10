@@ -34,13 +34,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * per round: one calls {@code slow} for 2,000 ms and so holds the only slot of {@code actives=1}, the
  * other calls it once the holder's call has reached the provider, and waits in the filter.
  * {@code injectInterrupts(true)} (#2041) does the interrupting and the judging (#2081): each round it
- * interrupts one of the two while it waits, and fails the round when that body returns normally with
- * the flag cleared. A round that picks the holder interrupts its provider's sleep, which restores the
+ * picks one of the two and interrupts it the first time it waits after a drawn delay, and fails the
+ * round when that body returns normally with the flag cleared. That the caller stays blocked until the
+ * slot frees, which the hand-built version measured, is no longer asserted: the lost flag is. A round that picks the holder interrupts its provider's sleep, which restores the
  * flag, and checks nothing about the filter; ten rounds leave one chance in 1,024 that none picks the
  * waiter. The waiter spins rather than waits for the holder, so the interrupt cannot land before the
  * filter. The twin limits the calls with the application's own {@link Semaphore} of one permit
  * instead of {@code actives}; its {@code acquire()} throws {@code InterruptedException}, which the body
- * lets out.
+ * lets out, and the twin requires at least one waiter to have given up that way.
  */
 class ActiveLimitInterruptTest {
 
@@ -145,7 +146,7 @@ class ActiveLimitInterruptTest {
         AtomicInteger gaveUp = new AtomicInteger();
         run(false, held, called, gaveUp);
         assertEquals(ROUNDS, held.get(), "holder calls that returned");
-        assertEquals(ROUNDS, called.get() + gaveUp.get(), "waiters that called (" + called + ") or gave up with"
-                + " InterruptedException (" + gaveUp + ")");
+        assertTrue(gaveUp.get() > 0, "no waiter was interrupted in its acquire() (" + called + " called): the twin"
+                + " checked only the holder");
     }
 }
