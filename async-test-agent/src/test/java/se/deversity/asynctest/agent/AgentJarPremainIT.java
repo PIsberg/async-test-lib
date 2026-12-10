@@ -77,6 +77,28 @@ class AgentJarPremainIT {
     }
 
     /**
+     * The agent must load {@code ThreadLocalRandom} before its transformer can run. A class's first
+     * load runs the transformer on the loading thread, and Byte Buddy's transformer keeps its
+     * circularity lock in a {@code ConcurrentHashMap}; under contention that map's counter
+     * resolves {@code ThreadLocalRandom}, so when the class being loaded is {@code
+     * ThreadLocalRandom} itself, the resolution fails with {@code ClassCircularityError}. The JVM
+     * caches a failed resolution in {@code ConcurrentHashMap}'s constant pool, and every contended
+     * map in the JVM threw it from then on: 139 of 173 agent pairs on JDK 27 in one corpus run.
+     */
+    @Test
+    void threadLocalRandomIsLoadedBeforeTheTransformerCanRun() throws Exception {
+        String output = assertChildJvmCompletes(
+                List.of("-javaagent:" + packagedAgentJar(), "-Xlog:class+load=info:stdout"),
+                PremainChildMain.class.getName(), PremainChildMain.MARKER);
+        int random = output.indexOf(" java.util.concurrent.ThreadLocalRandom source:");
+        int main = output.indexOf(" " + PremainChildMain.class.getName() + " source:");
+        assertTrue(main >= 0, "the child's main class load was not logged:\n" + output);
+        assertTrue(random >= 0 && random < main,
+                "ThreadLocalRandom was not loaded before main, so its first load can run the transformer"
+                        + " (logged at " + random + ", main at " + main + ")");
+    }
+
+    /**
      * The second documented attach mode. Surefire's {@code SelfAttachTest} covers the
      * logic pre-shade; this scenario re-runs it against the packaged jar, where
      * {@code selfAttach()} must reach the relocated {@code byte-buddy-agent} bundled

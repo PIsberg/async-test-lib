@@ -161,6 +161,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
+  `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
+  a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still
+  being loaded. That resolution failed with `ClassCircularityError`, and the JVM caches a failed
+  resolution, so every contended `ConcurrentHashMap` in the JVM threw from then on: 139 of 173 corpus
+  agent pairs in one JDK 27 run. `AgentJarPremainIT` requires `ThreadLocalRandom` loaded before
+  `main`; it failed before the fix.
 - **`injectInterrupts` no longer delays the worker it targets (#2092).** The injector thread was
   started on the target worker after the round's barrier, right before its body, so the target reached
   its body about 100 microseconds after its peers. A body that hands out roles by arrival (a shared

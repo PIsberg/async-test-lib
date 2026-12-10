@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import org.jspecify.annotations.Nullable;
@@ -322,6 +323,13 @@ public final class AsyncTestAgent {
      */
     private static void installUnguarded(@Nullable String agentArgs, Instrumentation inst,
                                          boolean retransform) {
+        // Loaded before the transformer exists: the first load of a class runs the transformer on
+        // the loading thread, and Byte Buddy keeps its circularity lock in a ConcurrentHashMap whose
+        // counter, under contention, resolves ThreadLocalRandom. When the class being loaded was
+        // ThreadLocalRandom itself, that resolution failed with ClassCircularityError, the JVM
+        // cached the failure in ConcurrentHashMap's constant pool, and every contended map in the
+        // JVM threw it from then on (139 of 173 corpus agent pairs on JDK 27, #2093).
+        ThreadLocalRandom.current();
         TelemetryRegistry.start();
         // The handle the stale-caller re-weave needs, before any class is woven (#715). Only a
         // JVM that can retransform is any use to it, and premain's can: the classes it re-weaves
