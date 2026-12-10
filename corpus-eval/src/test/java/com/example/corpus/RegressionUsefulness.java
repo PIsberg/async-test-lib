@@ -39,6 +39,7 @@ final class RegressionUsefulness {
 
     private static final Pattern FILE = Pattern.compile("([a-z]+)-(\\d+)\\.tsv");
     private static final Pattern CAUGHT_BY = Pattern.compile("^// caught-by #(\\d+): ([A-Z]+)");
+    private static final Pattern HEADER = Pattern.compile("jdk=(\\S+) cores=(\\d+) os=(.+)$");
     private static final List<String> NO_RUNNER = List.of("recorded outside a round", "A round may record at most");
 
     /** One finding or twin, per mode: [caught or passed, runs, refused] and the bodies of each catch. */
@@ -59,11 +60,10 @@ final class RegressionUsefulness {
         Map<String, Tally> findings = new TreeMap<>();
         Map<String, Tally> twins = new TreeMap<>();
         Map<String, Integer> runs = new TreeMap<>();
-        String machine = "";
-        List<Path> buildDirs;
-        try (Stream<Path> dirs = Files.list(rows)) {
-            buildDirs = dirs.filter(Files::isDirectory).sorted().toList();
-        }
+        Map<String, String> jdkOf = new TreeMap<>();
+        String host = "";
+        java.util.Set<String> skipped = new java.util.TreeSet<>();
+        List<Path> buildDirs = buildDirs(rows);
         for (Path dir : buildDirs) {
             String build = dir.getFileName().toString();
             List<Path> files;
@@ -80,10 +80,18 @@ final class RegressionUsefulness {
                 Map<String, List<String[]>> byFinding = new TreeMap<>();
                 for (String line : Files.readAllLines(f)) {
                     if (line.startsWith("# ")) {
-                        machine = line.substring(line.indexOf(" jdk=") + 1);
+                        Matcher h = HEADER.matcher(line);
+                        if (h.find()) {
+                            jdkOf.put(build, h.group(1));
+                            host = h.group(3) + ", " + h.group(2) + " cores";
+                        }
                         continue;
                     }
                     String[] cell = line.split("\t", -1);
+                    if ("SKIP".equals(cell[3])) {
+                        skipped.add("twin".equals(cell[2]) ? build + " " + cell[0] + "." + cell[1] : "#" + cell[2]);
+                        continue; // disabled or aborted where it ran: neither a catch nor a miss
+                    }
                     if ("twin".equals(cell[2])) {
                         Tally t = twins.computeIfAbsent(build + "/" + cell[0] + "." + cell[1],
                                 k -> new Tally(build, cell[0] + "." + cell[1], new LinkedHashMap<>(), new LinkedHashMap<>()));
@@ -120,25 +128,36 @@ final class RegressionUsefulness {
                 plain[2] = plain[1]; // a test written without the library has no ready-made check to fail
             }
         }
-        List<String> unmeasured = builds.keySet().stream().filter(f -> !findings.containsKey(f)).toList();
-        int perMode = runs.values().stream().mapToInt(Integer::intValue).min().orElse(0);
+        List<String> unmeasured = builds.keySet().stream().filter(f -> !findings.containsKey(f))
+                .filter(f -> !skipped.contains("#" + f)).toList();
+        List<String> skippedOnly = builds.keySet().stream().filter(f -> !findings.containsKey(f))
+                .filter(f -> skipped.contains("#" + f)).toList();
+        int perMode = runs.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        Map<String, List<String>> byJdk = new TreeMap<>();
+        jdkOf.forEach((b, jdk) -> byJdk.computeIfAbsent(jdk, k -> new ArrayList<>()).add(b));
+        String machine = host + "; " + String.join(", ", byJdk.entrySet().stream()
+                .map(e -> "JDK " + e.getKey() + " for " + (e.getValue().size() > 3 ? e.getValue().size() + " builds"
+                        : String.join(" and ", e.getValue()))).toList());
 
         StringBuilder md = new StringBuilder();
         md.append("## The regression builds\n\nThe tagged tests of the ").append(buildDirs.size())
-          .append(" regression builds under `async-findings/regressions/`, ").append(perMode)
-          .append(" runs per mode, measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs")
+          .append(" regression builds under `async-findings/regressions/`, up to ").append(perMode)
+          .append(" runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs")
           .append(" `async-findings/usefulness-regressions.sh` per build) on ").append(machine)
           .append(". The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent")
-          .append(" run, and as pinned is each build's own settings (lmdbjava attaches the agent itself). A build may pin one")
+          .append(" run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one")
           .append(" defect with several methods; a run caught it when any of them did.\n\n");
-        md.append("### Summary of the regression builds\n\n| Mode | Caught in every run | In some runs | Never | Twin runs that failed |\n|---|---|---|---|---|\n");
+        md.append("### Summary of the regression builds\n\n| Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |\n|---|---|---|---|---|---|\n");
         for (Map.Entry<String, String> mode : MODES.entrySet()) {
             int every = 0;
             int some = 0;
             int never = 0;
+            int notRun = 0;
             for (Tally t : findings.values()) {
                 int[] c = t.of(mode.getKey());
-                if (c[2] > 0 || c[0] == 0) {
+                if (c[1] == 0) {
+                    notRun++;
+                } else if (c[2] > 0 || c[0] == 0) {
                     never++;
                 } else if (c[0] == c[1]) {
                     every++;
@@ -149,7 +168,7 @@ final class RegressionUsefulness {
             int twinFails = twins.values().stream().map(t -> t.of(mode.getKey())).mapToInt(c -> c[1] - c[0] - c[2]).sum();
             int twinRuns = twins.values().stream().map(t -> t.of(mode.getKey())).mapToInt(c -> c[1] - c[2]).sum();
             md.append("| ").append(mode.getValue()).append(" | ").append(every).append(" | ").append(some).append(" | ")
-              .append(never).append(" | ").append(twinFails).append(" of ").append(twinRuns).append(" |\n");
+              .append(never).append(" | ").append(notRun).append(" | ").append(twinFails).append(" of ").append(twinRuns).append(" |\n");
         }
         md.append("\n### Every regression finding\n\n| Finding | Build | Caught by |");
         MODES.values().forEach(v -> md.append(' ').append(v).append(" |"));
@@ -198,6 +217,11 @@ final class RegressionUsefulness {
                 md.append('\n');
             }
         }
+        if (!skippedOnly.isEmpty()) {
+            md.append("\nDisabled or aborted where measured, so not counted: ")
+              .append(String.join(", ", skippedOnly.stream().map(f -> "#" + f + " (" + builds.get(f) + ")").toList()))
+              .append(".\n");
+        }
         if (!unmeasured.isEmpty()) {
             md.append("\nNot measured (no rows, so the build's leg failed or did not run): ")
               .append(String.join(", ", unmeasured.stream().map(f -> "#" + f + " (" + builds.get(f) + ")").toList()))
@@ -211,7 +235,25 @@ final class RegressionUsefulness {
     }
 
     private static String cell(int[] c) {
-        return c[2] > 0 ? "no check" : c[0] + "/" + c[1];
+        return c[1] == 0 ? "not run" : c[2] > 0 ? "no check" : c[0] + "/" + c[1];
+    }
+
+    /**
+     * {@return every directory under {@code rows} holding rows} The script writes one per build, and a
+     * download of the workflow's artifacts nests each in its {@code usefulness-<build>} directory.
+     */
+    private static List<Path> buildDirs(Path rows) throws IOException {
+        try (Stream<Path> walk = Files.walk(rows, 3)) {
+            return walk.filter(Files::isDirectory).filter(d -> {
+                try (Stream<Path> list = Files.list(d)) {
+                    return list.anyMatch(f -> FILE.matcher(f.getFileName().toString()).matches());
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }).sorted(java.util.Comparator.comparing(d -> d.getFileName().toString())).toList();
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
     }
 
     private static long median(List<Long> values) {

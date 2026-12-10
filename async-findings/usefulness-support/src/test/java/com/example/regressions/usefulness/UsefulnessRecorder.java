@@ -1,29 +1,39 @@
 package com.example.regressions.usefulness;
 
-import org.junit.jupiter.api.extension.BeforeTestExecutionCallback;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestWatcher;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Writes one row per test method for the usefulness comparison (#2083), in the format corpus-eval's
  * {@code UsefulnessComparison run} writes: class, method, finding ({@code @Tag("async-finding-N")},
- * or {@code twin}), PASS or FAIL, milliseconds, bodies until the first failure, and the first line
- * of what failed it or of what the first body threw.
+ * or {@code twin}), PASS, FAIL or SKIP, milliseconds, bodies until the first failure, and the first
+ * line of what failed it or of what the first body threw.
  *
  * <p>Off unless the comparison asks for it: JUnit loads it only with
  * {@code -Djunit.jupiter.extensions.autodetection.enabled=true} (the services file in
  * {@code usefulness-support/src/test/resources}), and it writes only with {@code -D}{@value #OUT}
- * naming the file. Rows are appended, so the forks of one build share one file.
+ * naming the file. Rows are appended, so the forks of one build share one file. A test disabled or
+ * aborted where it runs is SKIP, not a miss; a class whose {@code @BeforeAll} failed gets a FAIL row
+ * for every test method it never ran, so the run still counts.
  */
-public final class UsefulnessRecorder implements BeforeTestExecutionCallback, TestWatcher {
+public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher, AfterAllCallback {
 
     /** The system property naming the file rows are appended to. */
     public static final String OUT = "asyncfindings.out";
@@ -31,45 +41,80 @@ public final class UsefulnessRecorder implements BeforeTestExecutionCallback, Te
     private static final ExtensionContext.Namespace NS = ExtensionContext.Namespace.create(UsefulnessRecorder.class);
 
     @Override
-    public void beforeTestExecution(ExtensionContext context) {
+    public void beforeEach(ExtensionContext context) {
+        // Before the test's own @BeforeEach, so a failure there does not report the last test's count.
         Usefulness.resetCount();
         context.getStore(NS).put("start", System.nanoTime());
     }
 
     @Override
     public void testSuccessful(ExtensionContext context) {
-        write(context, "PASS", Usefulness.firstThrow());
+        record(context, "PASS", Usefulness.firstThrow());
     }
 
     @Override
     public void testFailed(ExtensionContext context, Throwable cause) {
-        write(context, "FAIL", String.valueOf(cause).lines().findFirst().orElse(""));
+        record(context, "FAIL", firstLine(cause));
     }
 
     @Override
     public void testAborted(ExtensionContext context, Throwable cause) {
-        write(context, "FAIL", "aborted: " + String.valueOf(cause).lines().findFirst().orElse(""));
+        record(context, "SKIP", "aborted: " + firstLine(cause));
     }
 
     @Override
     public void testDisabled(ExtensionContext context, Optional<String> reason) {
-        // a disabled test ran nothing, so it has no row
+        record(context, "SKIP", "disabled: " + reason.orElse(""));
     }
 
-    private static synchronized void write(ExtensionContext context, String outcome, String why) {
-        String out = System.getProperty(OUT);
-        if (out == null) {
+    @Override
+    public void afterAll(ExtensionContext context) {
+        Optional<Throwable> failed = context.getExecutionException();
+        if (failed.isEmpty() || System.getProperty(OUT) == null) {
+            return;
+        }
+        Set<String> recorded = recorded(context);
+        Method[] methods = context.getRequiredTestClass().getDeclaredMethods();
+        Arrays.sort(methods, Comparator.comparing(Method::getName));
+        for (Method m : methods) {
+            if (m.isAnnotationPresent(Test.class) && !recorded.contains(m.getName())) {
+                String finding = Arrays.stream(m.getAnnotationsByType(Tag.class)).map(Tag::value)
+                        .filter(t -> t.startsWith(TAG)).map(t -> t.substring(TAG.length())).findFirst().orElse("twin");
+                write(context.getRequiredTestClass().getSimpleName(), m.getName(), finding, "FAIL", 0, 0,
+                        "the class failed before this test ran: " + firstLine(failed.get()));
+            }
+        }
+    }
+
+    private static void record(ExtensionContext context, String outcome, String why) {
+        if (System.getProperty(OUT) == null) {
             return;
         }
         Long start = context.getStore(NS).get("start", Long.class);
         long ms = start == null ? 0 : (System.nanoTime() - start) / 1_000_000;
+        long bodies = start == null ? 0 : Usefulness.bodiesToFailure(); // a disabled test ran none
         String finding = context.getTags().stream().filter(t -> t.startsWith(TAG))
                 .map(t -> t.substring(TAG.length())).findFirst().orElse("twin");
+        String method = context.getRequiredTestMethod().getName();
+        context.getParent().ifPresent(parent -> recorded(parent).add(method));
+        write(context.getRequiredTestClass().getSimpleName(), method, finding, outcome, ms, bodies, why);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Set<String> recorded(ExtensionContext classContext) {
+        return classContext.getStore(NS).getOrComputeIfAbsent("recorded", k -> ConcurrentHashMap.newKeySet(), Set.class);
+    }
+
+    private static String firstLine(Throwable t) {
+        return String.valueOf(t).lines().findFirst().orElse("");
+    }
+
+    private static synchronized void write(String cls, String method, String finding, String outcome, long ms,
+                                           long bodies, String why) {
         String reason = why.replace('\t', ' ');
-        String row = String.join("\t", context.getRequiredTestClass().getSimpleName(),
-                context.getRequiredTestMethod().getName(), finding, outcome, Long.toString(ms),
-                Long.toString(Usefulness.bodiesToFailure()), reason.length() > 200 ? reason.substring(0, 200) : reason);
-        Path file = Path.of(out);
+        String row = String.join("\t", cls, method, finding, outcome, Long.toString(ms), Long.toString(bodies),
+                reason.length() > 200 ? reason.substring(0, 200) : reason);
+        Path file = Path.of(System.getProperty(OUT));
         try {
             if (file.getParent() != null) {
                 Files.createDirectories(file.getParent());

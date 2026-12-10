@@ -51,7 +51,10 @@ source by `build-helper-maven-plugin`), the same `-Dasyncfindings.mode` switch a
 `LibraryDefectRuns`; with the mode unset they are `AsyncTestRunner.run` and
 `AsyncTestContext.rendezvous()`. `UsefulnessRecorder`, a JUnit extension that loads only with
 `-Djunit.jupiter.extensions.autodetection.enabled=true` and writes only with `-Dasyncfindings.out`,
-records each test's outcome and bodies in corpus-eval's row format. A new regression build adds the same
+records each test's outcome and bodies in corpus-eval's row format: a test disabled or aborted where it
+runs is a skip, not a miss, and a class whose `@BeforeAll` failed gets a failed row for each test it never
+ran. A mode that crashed or recorded nothing is reported and the script goes on, so the page shows that
+cell as `not run`. A new regression build adds the same
 plugin block (a test source and a test resource root) to its `pom.xml`, and one that attaches the agent
 names its own package in `includes=` (as `lmdbjava` does): the default include, the test class's first
 three package segments (`com.example.regressions`), would also weave `Usefulness`. Each method that pins
