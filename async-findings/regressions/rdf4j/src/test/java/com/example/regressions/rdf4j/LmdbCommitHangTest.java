@@ -2,6 +2,7 @@ package com.example.regressions.rdf4j;
 
 // caught-by #1922: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.rdf4j.model.IRI;
 import org.eclipse.rdf4j.model.ValueFactory;
 import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
@@ -11,8 +12,6 @@ import org.eclipse.rdf4j.sail.lmdb.LmdbStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.File;
 import java.util.Arrays;
@@ -123,7 +122,7 @@ class LmdbCommitHangTest {
             }
         });
         Throwable thrown = assertThrows(Throwable.class, () ->
-                AsyncTestRunner.run(config(2, 1).timeoutMs(80_000).build(), () -> {
+                Usefulness.run(config(2, 1).timeoutMs(80_000).build(), () -> {
                     boolean first = bodies.getAndIncrement() == 0;
                     if (first) {
                         phase.set("loading");
@@ -132,7 +131,7 @@ class LmdbCommitHangTest {
                         removeOne(repository);
                         phase.set("step 1 committed");
                     }
-                    AsyncTestContext.rendezvous(); // step 1 has committed before step 2 begins
+                    Usefulness.meet(); // step 1 has committed before step 2 begins
                     if (!first) {
                         second.set(Thread.currentThread());
                         phase.set("step 2");
@@ -154,13 +153,13 @@ class LmdbCommitHangTest {
         SailRepository repository = store();
         AtomicInteger bodies = new AtomicInteger();
         try {
-            AsyncTestRunner.run(config(2, 1).timeoutMs(75_000).build(), () -> {
+            Usefulness.run(config(2, 1).timeoutMs(75_000).build(), () -> {
                 if (bodies.getAndIncrement() == 0) {
                     load(repository);
                     removeOne(repository);
                     removeMany(repository);
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
             });
             try (RepositoryConnection c = repository.getConnection()) {
                 assertEquals(2, c.size(), "statements left after removing 30,001 of 30,003");

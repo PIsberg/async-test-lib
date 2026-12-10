@@ -28,7 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AgentPairLibraryDefectTest`: 10 of 10 as pinned and 0 of 10 in every other mode. Both are
   detector findings, which plain threads cannot report and the agent-off modes cannot see, so their
   rows measure the detector, not whether a hand-written check would catch the defect. The
-  regression builds are #2083.
+  regression builds are #2083. They are wired for it: each of the 48 now runs its bodies through
+  `Usefulness.run` and meets through `Usefulness.meet()` (`async-findings/usefulness-support/`,
+  compiled in by `build-helper-maven-plugin`), which with no mode set is exactly
+  `AsyncTestRunner.run` and `rendezvous()`.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own

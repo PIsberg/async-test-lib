@@ -2,14 +2,13 @@ package com.example.regressions.dubbo;
 
 // caught-by #2012: SPEC injectInterrupts
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.ServiceConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -80,9 +79,9 @@ class ActiveLimitInterruptTest {
             // starting its injector delays that worker (#2092).
             AtomicInteger firstArrivals = new AtomicInteger();
             java.util.Map<Thread, Boolean> holders = new java.util.concurrent.ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).injectInterrupts(true).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).injectInterrupts(true).build(), () -> {
                 boolean holder = holders.computeIfAbsent(Thread.currentThread(), t -> firstArrivals.getAndIncrement() == 0);
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (holder) {
                     if (!activesLimit) {
                         permit.acquire();

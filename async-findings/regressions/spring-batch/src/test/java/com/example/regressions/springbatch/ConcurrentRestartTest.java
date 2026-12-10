@@ -2,6 +2,7 @@ package com.example.regressions.springbatch;
 
 // caught-by #1899: SPEC RunOutcomes.assertRunAtMostOnce
 
+import com.example.regressions.usefulness.Usefulness;
 import com.zaxxer.hikari.HikariDataSource;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
@@ -23,8 +24,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.support.JdbcTransactionManager;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.io.File;
@@ -135,7 +134,7 @@ class ConcurrentRestartTest {
         Settlement settlement = new Settlement(name);
         AtomicInteger bodies = new AtomicInteger();
         Map<Long, Boolean> failedFirst = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+        Usefulness.run(config(2, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             long key = body / 2;
             failedFirst.computeIfAbsent(key, k -> {
@@ -146,7 +145,7 @@ class ConcurrentRestartTest {
                 }
                 return Boolean.TRUE;
             });
-            AsyncTestContext.rendezvous(); // the instance has failed once
+            Usefulness.meet(); // the instance has failed once
             if (serializer != null) {
                 serializer.lock();
             }
@@ -168,7 +167,7 @@ class ConcurrentRestartTest {
                     serializer.unlock();
                 }
             }
-            AsyncTestContext.rendezvous(); // both restarts have returned
+            Usefulness.meet(); // both restarts have returned
             if (body % 2 == 0) {
                 // Usually both accepted restarts run the step, which this reports.
                 settlement.outcomes.assertRunAtMostOnce();

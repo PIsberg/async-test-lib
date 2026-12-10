@@ -2,6 +2,7 @@ package com.example.regressions.janusgraph;
 
 // caught-by #1927: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.janusgraph.core.JanusGraph;
@@ -12,8 +13,6 @@ import org.janusgraph.core.schema.JanusGraphManagement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -88,11 +87,11 @@ class ThreadedTransactionSchemaTest {
     private void run(boolean defineSchema, boolean keepGoing) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int index = body / THREADS;
             Round round = rounds.computeIfAbsent(index, i -> round(i, defineSchema));
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             for (long until = System.nanoTime() + (body % THREADS) * STAGGER_NANOS; System.nanoTime() < until; ) {
                 Thread.onSpinWait();
             }
@@ -105,7 +104,7 @@ class ThreadedTransactionSchemaTest {
                     throw e;
                 }
             }
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (body % THREADS == 0) {
                 round.tx.commit();
                 JanusGraphTransaction read = graph.newTransaction();

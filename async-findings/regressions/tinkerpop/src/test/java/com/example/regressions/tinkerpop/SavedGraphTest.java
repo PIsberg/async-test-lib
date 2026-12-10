@@ -2,14 +2,13 @@ package com.example.regressions.tinkerpop;
 
 // caught-by #1931: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,26 +63,26 @@ class SavedGraphTest {
     private void run(boolean removeB) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, TinkerTransactionGraph> graphs = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, 10).build(), () -> {
+        Usefulness.run(config(2, 10).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / 2;
             boolean adder = body % 2 == 0;
             TinkerTransactionGraph g = graphs.computeIfAbsent(round, this::saved);
             Vertex a = null;
             Vertex b = null;
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (adder) {
                 a = g.vertices(1).next();
                 b = g.vertices(2).next();
             }
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (!adder) {
                 if (removeB) {
                     g.vertices(2).next().remove();
                 }
                 g.tx().commit();
             }
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (adder) {
                 a.addEdge("knows", b, T.id, 1000);
                 g.tx().commit();

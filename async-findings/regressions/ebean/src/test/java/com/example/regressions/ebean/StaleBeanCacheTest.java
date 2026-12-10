@@ -2,14 +2,13 @@ package com.example.regressions.ebean;
 
 // caught-by #1903: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.ebean.CacheMode;
 import io.ebean.Database;
 import io.ebean.datasource.DataSourceBuilder;
 import io.ebean.event.BeanPostLoad;
 import jakarta.persistence.OptimisticLockException;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -56,8 +55,8 @@ class StaleBeanCacheTest {
                     public void postLoad(Object bean) {
                         if (HELD.get()) {
                             HELD.set(false);
-                            AsyncTestContext.rendezvous(); // the reader has loaded the row
-                            AsyncTestContext.rendezvous(); // the writer has committed balance 100
+                            Usefulness.meet(); // the reader has loaded the row
+                            Usefulness.meet(); // the writer has committed balance 100
                         }
                     }
                 }).defaultDatabase(true).register(true).build(); // shutdown() looks the default up
@@ -72,7 +71,7 @@ class StaleBeanCacheTest {
         String table = type == CachedAccount.class ? "cached_account" : "plain_account";
         AtomicInteger bodies = new AtomicInteger();
         AtomicInteger saved = new AtomicInteger();
-        AsyncTestRunner.run(config(2, ROUNDS).timeoutMs(60_000).build(), () -> {
+        Usefulness.run(config(2, ROUNDS).timeoutMs(60_000).build(), () -> {
             int body = bodies.getAndIncrement();
             boolean writer = body % 2 == 0;
             long id = body / 2 + 1;
@@ -80,13 +79,13 @@ class StaleBeanCacheTest {
                 db.save(type == CachedAccount.class ? new CachedAccount(id) : new PlainAccount(id));
                 db.cacheManager().clear(type); // the reader's find misses, as after expiry or trimming
             }
-            AsyncTestContext.rendezvous(); // the account exists with balance 0 and is not cached
+            Usefulness.meet(); // the account exists with balance 0 and is not cached
             if (writer) {
-                AsyncTestContext.rendezvous(); // the reader is held after loading the row
+                Usefulness.meet(); // the reader is held after loading the row
                 Account fresh = db.find(type).setBeanCacheMode(CacheMode.OFF).setId(id).findOne();
                 fresh.setBalance(100);
                 db.save(fresh);
-                AsyncTestContext.rendezvous(); // committed; the reader stores what it loaded
+                Usefulness.meet(); // committed; the reader stores what it loaded
             } else {
                 HELD.set(true);
                 long loaded = db.find(type, id).getBalance();
@@ -94,7 +93,7 @@ class StaleBeanCacheTest {
                     throw new AssertionError("the reader did not load before the commit in round " + id + ": balance " + loaded);
                 }
             }
-            AsyncTestContext.rendezvous(); // every writer has stopped
+            Usefulness.meet(); // every writer has stopped
             if (writer) {
                 Account seen = db.find(type, id);
                 long found = seen.getBalance();

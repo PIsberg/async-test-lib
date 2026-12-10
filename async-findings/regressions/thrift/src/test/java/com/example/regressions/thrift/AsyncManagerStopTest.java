@@ -2,6 +2,7 @@ package com.example.regressions.thrift;
 
 // caught-by #2038: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.thrift.TException;
 import org.apache.thrift.async.AsyncMethodCallback;
 import org.apache.thrift.async.TAsyncClientManager;
@@ -10,8 +11,6 @@ import org.apache.thrift.transport.TNonblockingServerSocket;
 import org.apache.thrift.transport.TNonblockingSocket;
 import org.apache.thrift.transport.layered.TFramedTransport;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -93,11 +92,11 @@ class AsyncManagerStopTest {
         try {
             Runs.awaitServing(server);
             int port = socket.getPort();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 boolean caller = body % 2 == 0;
                 Round round = rounds.computeIfAbsent(body / 2, k -> new Round(port));
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (!caller) {
                     if (stopAfterCallback && !round.called.await(10, TimeUnit.SECONDS)) {
                         throw new AssertionError("add(20, 22) was not answered in 10 s while the manager ran");

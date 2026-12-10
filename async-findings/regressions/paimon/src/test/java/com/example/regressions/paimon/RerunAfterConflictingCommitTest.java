@@ -2,6 +2,7 @@ package com.example.regressions.paimon;
 
 // caught-by #1919: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.paimon.catalog.Catalog;
 import org.apache.paimon.catalog.CatalogContext;
 import org.apache.paimon.catalog.CatalogFactory;
@@ -17,8 +18,6 @@ import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.types.DataTypes;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,11 +78,11 @@ class RerunAfterConflictingCommitTest {
                 schema.option("write-only", "true");
             }
             catalog.createTable(id, schema.build(), false);
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 runJob(catalog, id, conflicts, thrownByCommit);
                 jobs.incrementAndGet();
-                AsyncTestContext.rendezvous(); // every job of the round has committed
+                Usefulness.meet(); // every job of the round has committed
                 if (body % THREADS == 0) {
                     long expected = jobs.get() * ROWS;
                     long sum = sum(catalog, id);

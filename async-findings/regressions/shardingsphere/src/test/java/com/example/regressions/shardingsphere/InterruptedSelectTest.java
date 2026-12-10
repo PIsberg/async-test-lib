@@ -2,13 +2,13 @@ package com.example.regressions.shardingsphere;
 
 // caught-by #2007: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -79,7 +79,7 @@ class InterruptedSelectTest {
 
     private static void run(boolean clearFlagAroundQuery, int rounds, AtomicInteger complete, AtomicInteger flagKept)
             throws Throwable {
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
                 Thread.currentThread().interrupt(); // the worker's task was cancelled
                 int rows;

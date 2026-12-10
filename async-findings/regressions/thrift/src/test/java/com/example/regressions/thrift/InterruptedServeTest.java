@@ -2,11 +2,11 @@ package com.example.regressions.thrift;
 
 // caught-by #2039: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.thrift.server.TThreadedSelectorServer;
 import org.apache.thrift.transport.TNonblockingServerSocket;
 import org.apache.thrift.transport.layered.TFramedTransport;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -43,7 +43,7 @@ class InterruptedServeTest {
     private static void run(boolean stopAfterServe) throws Throwable {
         AtomicInteger clean = new AtomicInteger();
         AtomicInteger servers = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             TNonblockingServerSocket socket =
                     new TNonblockingServerSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             TThreadedSelectorServer server = new TThreadedSelectorServer(new TThreadedSelectorServer.Args(socket)

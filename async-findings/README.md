@@ -35,7 +35,12 @@ thread, a plain threaded test written without the library, `@AsyncTest` defaults
 agent, and the test's own settings), RUNS times each in a fresh JVM, and regenerates
 [the usefulness comparison](../docs/analysis/async-findings-usefulness.md) (#1936). It takes about 4
 minutes per run on 16 cores; install the branch's library first, since corpus-eval resolves it from the
-Maven repository. The regression builds here are not in it yet (#2083).
+Maven repository. The regression builds here are not in it yet (#2083), but they are ready for it: each
+runs its bodies through `Usefulness.run` and meets its peers through `Usefulness.meet()`
+(`usefulness-support/`, compiled into every build as a test source by `build-helper-maven-plugin`),
+the same `-Dasyncfindings.mode` switch as corpus-eval's `LibraryDefectRuns`. With the mode unset they
+are `AsyncTestRunner.run` and `AsyncTestContext.rendezvous()`. A new regression build adds the same
+plugin block to its `pom.xml`.
 
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|

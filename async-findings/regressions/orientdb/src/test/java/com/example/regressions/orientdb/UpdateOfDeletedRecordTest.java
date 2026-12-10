@@ -2,12 +2,11 @@ package com.example.regressions.orientdb;
 
 // caught-by #1915: SPEC RunOutcomes.assertAcknowledgedApplied
 
+import com.example.regressions.usefulness.Usefulness;
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.id.ORID;
 import com.orientechnologies.orient.core.record.OElement;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.ArrayList;
@@ -49,7 +48,7 @@ class UpdateOfDeletedRecordTest {
                 docs.add(db.rid("select from Doc where k = " + k));
             }
             AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / 2;
                 boolean first = body % 2 == 0;
@@ -58,7 +57,7 @@ class UpdateOfDeletedRecordTest {
                 try (ODatabaseSession s = db.session()) {
                     s.begin();
                     OElement doc = s.load(id);
-                    AsyncTestContext.rendezvous(); // both transactions have loaded the record
+                    Usefulness.meet(); // both transactions have loaded the record
                     if (first) {
                         if (firstDeletes) {
                             doc.delete();
@@ -68,7 +67,7 @@ class UpdateOfDeletedRecordTest {
                         }
                         s.commit();
                     }
-                    AsyncTestContext.rendezvous(); // the first transaction is committed
+                    Usefulness.meet(); // the first transaction is committed
                     if (first) {
                         return;
                     }

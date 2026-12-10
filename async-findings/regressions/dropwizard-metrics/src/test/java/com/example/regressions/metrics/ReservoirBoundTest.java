@@ -2,12 +2,11 @@ package com.example.regressions.metrics;
 
 // caught-by #1875: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.codahale.metrics.ExponentiallyDecayingReservoir;
 import com.codahale.metrics.Histogram;
 import com.codahale.metrics.Snapshot;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,11 +57,11 @@ class ReservoirBoundTest {
     private static void run(boolean locked, int roundCount, AtomicInteger checked) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, roundCount).build(), () -> {
+        Usefulness.run(config(THREADS, roundCount).build(), () -> {
             int body = bodies.getAndIncrement();
             int index = body / THREADS;
             Round round = rounds.computeIfAbsent(index, i -> new Round());
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             round.lined.incrementAndGet();
             while (round.lined.get() < THREADS) {
                 Thread.onSpinWait();
@@ -74,7 +73,7 @@ class ReservoirBoundTest {
             } else {
                 round.histogram.update(body);
             }
-            AsyncTestContext.rendezvous(); // every update of this round has returned
+            Usefulness.meet(); // every update of this round has returned
             if (body % THREADS == 0) {
                 rounds.remove(index);
                 Snapshot snapshot = round.histogram.getSnapshot();

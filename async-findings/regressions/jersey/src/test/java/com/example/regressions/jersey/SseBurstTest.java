@@ -2,6 +2,7 @@ package com.example.regressions.jersey;
 
 // caught-by #2029: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -17,8 +18,6 @@ import org.glassfish.grizzly.http.server.HttpServer;
 import org.glassfish.jersey.grizzly2.httpserver.GrizzlyHttpServerFactory;
 import org.glassfish.jersey.server.ResourceConfig;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.net.URI;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -104,7 +103,7 @@ class SseBurstTest {
                 }
                 AtomicInteger bodies = new AtomicInteger();
                 Object lock = new Object();
-                AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+                Usefulness.run(config(THREADS, rounds).build(), () -> {
                     int body = bodies.getAndIncrement();
                     int round = body / THREADS;
                     for (int i = 0; i < EVENTS; i++) {
@@ -117,7 +116,7 @@ class SseBurstTest {
                             h.broadcaster.broadcast(h.sse.newEvent(data));
                         }
                     }
-                    AsyncTestContext.rendezvous();
+                    Usefulness.meet();
                     if (body % THREADS == 0) {
                         int sent = (round + 1) * THREADS * EVENTS;
                         awaitQuiet(received, sent);

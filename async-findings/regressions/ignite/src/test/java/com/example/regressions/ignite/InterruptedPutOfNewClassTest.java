@@ -2,13 +2,12 @@ package com.example.regressions.ignite;
 
 // caught-by #2014: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.Externalizable;
 import java.io.IOException;
@@ -125,7 +124,7 @@ class InterruptedPutOfNewClassTest {
             AtomicInteger bodies = new AtomicInteger();
             AtomicInteger stored = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean task = body % 2 == 0;
@@ -133,7 +132,7 @@ class InterruptedPutOfNewClassTest {
                 if (task) {
                     round.task = Thread.currentThread();
                 }
-                AsyncTestContext.rendezvous(); // the task is known
+                Usefulness.meet(); // the task is known
                 if (!task) {
                     round.task.interrupt();
                     return;

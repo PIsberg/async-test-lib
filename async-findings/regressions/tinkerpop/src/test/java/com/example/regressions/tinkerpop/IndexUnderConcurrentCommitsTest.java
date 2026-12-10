@@ -2,13 +2,12 @@ package com.example.regressions.tinkerpop;
 
 // caught-by #1932: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -50,7 +49,7 @@ class IndexUnderConcurrentCommitsTest {
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int me = body % THREADS;
                 for (int i = 0; i < COMMITS; i++) {
@@ -71,7 +70,7 @@ class IndexUnderConcurrentCommitsTest {
                         }
                     }
                 }
-                AsyncTestContext.rendezvous(); // every commit of the round is done
+                Usefulness.meet(); // every commit of the round is done
                 if (me == 0) {
                     indexAgreesWithScan(graph, body / THREADS);
                 }

@@ -2,6 +2,7 @@ package com.example.regressions.datanucleus;
 
 // caught-by #1906: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import jakarta.persistence.Cache;
 import jakarta.persistence.EntityManager;
@@ -10,8 +11,6 @@ import jakarta.persistence.Persistence;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
 import java.io.File;
@@ -159,7 +158,7 @@ class EvictedCacheLostCommitTest {
         Map<Integer, AtomicInteger> committed = new ConcurrentHashMap<>();
         Map<Integer, AtomicInteger> writersDone = new ConcurrentHashMap<>();
         try {
-            AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+            Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 int role = body % THREADS;
@@ -167,7 +166,7 @@ class EvictedCacheLostCommitTest {
                 long id = accounts.computeIfAbsent(round, r -> create(factory));
                 AtomicInteger commits = committed.computeIfAbsent(round, r -> new AtomicInteger());
                 AtomicInteger done = writersDone.computeIfAbsent(round, r -> new AtomicInteger());
-                AsyncTestContext.rendezvous(); // the account exists
+                Usefulness.meet(); // the account exists
                 if (evictor) {
                     Cache cache = factory.getCache(); // null with the second level cache off: nothing to evict
                     while (done.get() < WRITERS) {
@@ -193,7 +192,7 @@ class EvictedCacheLostCommitTest {
                     }
                     done.incrementAndGet();
                 }
-                AsyncTestContext.rendezvous(); // every writer has finished
+                Usefulness.meet(); // every writer has finished
                 if (evictor) {
                     int inRow = row(database, id);
                     if (inRow < commits.get()) {

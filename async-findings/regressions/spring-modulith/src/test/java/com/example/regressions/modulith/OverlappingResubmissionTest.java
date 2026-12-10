@@ -2,12 +2,11 @@ package com.example.regressions.modulith;
 
 // caught-by #1902: SPEC RunOutcomes.assertRunAtMostOnce
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.modulith.events.FailedEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +54,7 @@ class OverlappingResubmissionTest {
             RunOutcomes outcomes = new RunOutcomes();
             Shop.OUTCOMES.set(outcomes);
             AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean firstInstance = body % 2 == 0;
@@ -67,7 +66,7 @@ class OverlappingResubmissionTest {
                     }
                     Shop.await(first, "FAILED", EVENTS);
                 }
-                AsyncTestContext.rendezvous(); // 20 publications have failed once
+                Usefulness.meet(); // 20 publications have failed once
                 ConfigurableApplicationContext app = firstInstance ? first : second;
                 ResubmissionOptions options = firstInstance ? ResubmissionOptions.defaults()
                         : ResubmissionOptions.defaults().withFilter(publication -> {
@@ -86,7 +85,7 @@ class OverlappingResubmissionTest {
                 } else {
                     failed.resubmit(options);
                 }
-                AsyncTestContext.rendezvous(); // both resubmissions have returned
+                Usefulness.meet(); // both resubmissions have returned
                 if (firstInstance) {
                     Shop.await(first, "COMPLETED", (index + 1) * EVENTS);
                     Shop.awaitIdle(first);

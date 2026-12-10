@@ -2,12 +2,11 @@ package com.example.regressions.faulttolerance;
 
 // caught-by #2019: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.CircuitBreakerState;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -100,13 +99,13 @@ class CircuitBreakerObserverTest {
     private static void run(String prefix, long delayMs, int rounds) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Episode> episodes = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             Episode episode = episodes.computeIfAbsent(round, r -> new Episode(prefix + "-" + r, delayMs));
-            AsyncTestContext.rendezvous(); // every worker has the round's breaker
+            Usefulness.meet(); // every worker has the round's breaker
             episode.callUntil(System.nanoTime() + CALLING_NANOS);
-            AsyncTestContext.rendezvous(); // nobody calls the breaker any more
+            Usefulness.meet(); // nobody calls the breaker any more
             if (body % THREADS == 0) {
                 try {
                     if (delayMs == 0) {

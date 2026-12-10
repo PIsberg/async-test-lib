@@ -2,6 +2,7 @@ package com.example.regressions.neo4j;
 
 // caught-by #1990: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.Test;
 import org.neo4j.configuration.GraphDatabaseInternalSettings;
 import org.neo4j.configuration.GraphDatabaseSettings;
@@ -16,8 +17,6 @@ import org.neo4j.graphdb.Transaction;
 import org.neo4j.kernel.availability.AvailabilityRequirement;
 import org.neo4j.kernel.availability.DatabaseAvailabilityGuard;
 import org.neo4j.kernel.internal.GraphDatabaseAPI;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -114,7 +113,7 @@ class InterruptedBeginTxTest {
             String call = ownWait ? "wait on isAvailable() and Thread.sleep" : "db.beginTx()";
             AtomicInteger bodies = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean interrupter = body % 2 == 0;
@@ -122,7 +121,7 @@ class InterruptedBeginTxTest {
                 if (!interrupter) {
                     round.waiter = Thread.currentThread();
                 }
-                AsyncTestContext.rendezvous(); // the database is unavailable, the waiter known
+                Usefulness.meet(); // the database is unavailable, the waiter known
                 if (interrupter) {
                     try {
                         // Interrupt only once the waiter sleeps inside its wait.
@@ -166,7 +165,7 @@ class InterruptedBeginTxTest {
                     round.outcome = ended + " with the interrupt flag " + (set ? "set" : "cleared")
                             + (round.interruptSent ? "" : " (no interrupt sent)");
                 }
-                AsyncTestContext.rendezvous(); // the wait has ended
+                Usefulness.meet(); // the wait has ended
                 if (!interrupter) {
                     rounds.remove(index);
                     if (!round.outcome.endsWith("with the interrupt flag set")) {

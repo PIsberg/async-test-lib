@@ -2,11 +2,10 @@ package com.example.regressions.integrationjdbc;
 
 // caught-by #1900: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.h2.jdbcx.JdbcConnectionPool;
 import org.junit.jupiter.api.Test;
 import org.springframework.integration.jdbc.lock.JdbcLockRegistry;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
@@ -65,7 +64,7 @@ class EvictedLockTest {
             JdbcLockRegistry otherNode = Nodes.node(database);
             AtomicInteger bodies = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean keeper = body % 2 == 0;
@@ -73,22 +72,22 @@ class EvictedLockTest {
                 if (keeper) {
                     round.kept = thisNode.obtain(round.key); // a component keeps the Lock it was given
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (!keeper) {
                     thisNode.expireUnusedOlderThan(0); // the periodic cache cleanup
                     round.newcomerLock = thisNode.obtain(round.key);
                 }
-                AsyncTestContext.rendezvous(); // the cleanup has run and the key is cached again
+                Usefulness.meet(); // the cleanup has run and the key is cached again
                 Lock keeperLock = null;
                 if (keeper) {
                     keeperLock = obtainRightBeforeLocking ? thisNode.obtain(round.key) : round.kept;
                     round.keeperHolds = keeperLock.tryLock();
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (!keeper) {
                     round.newcomerHolds = round.newcomerLock.tryLock();
                 }
-                AsyncTestContext.rendezvous(); // both have tried
+                Usefulness.meet(); // both have tried
                 List<String> broken = new ArrayList<>();
                 Lock remote = null;
                 boolean remoteHolds = false;
@@ -116,7 +115,7 @@ class EvictedLockTest {
                         keeperLock.unlock();
                     }
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (!keeper && round.newcomerHolds) {
                     try {
                         round.newcomerLock.unlock();
@@ -125,7 +124,7 @@ class EvictedLockTest {
                         round.newcomerUnlockFailure = released.getMessage();
                     }
                 }
-                AsyncTestContext.rendezvous(); // every thread of this node has let go
+                Usefulness.meet(); // every thread of this node has let go
                 if (keeper) {
                     if (remoteHolds) {
                         remote.unlock();

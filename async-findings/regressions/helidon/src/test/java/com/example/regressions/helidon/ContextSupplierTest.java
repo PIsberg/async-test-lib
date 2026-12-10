@@ -2,10 +2,9 @@ package com.example.regressions.helidon;
 
 // caught-by #2003: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.helidon.common.context.Context;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,7 +45,7 @@ class ContextSupplierTest {
 
     private static void supplierRegistering(boolean registerAfterGet) throws Throwable {
         AtomicInteger checked = new AtomicInteger();
-        AsyncTestRunner.run(config(2, 3).build(), () -> {
+        Usefulness.run(config(2, 3).build(), () -> {
             Context ctx = Context.create();
             ctx.supply(Foo.class, () -> {
                 if (!registerAfterGet) {
@@ -93,11 +92,11 @@ class ContextSupplierTest {
         AtomicInteger bodies = new AtomicInteger();
         AtomicInteger checked = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, 5).build(), () -> {
+        Usefulness.run(config(2, 5).build(), () -> {
             int body = bodies.getAndIncrement();
             boolean builder = body % 2 == 0;
             Round round = rounds.computeIfAbsent(body / 2, r -> new Round());
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (builder) {
                 if (eager) {
                     round.ctx.register(round.build());
@@ -119,7 +118,7 @@ class ContextSupplierTest {
                 round.ctx.register(new Bar("b"));
                 round.registered.countDown();
             }
-            AsyncTestContext.rendezvous(); // both workers are done
+            Usefulness.meet(); // both workers are done
             if (builder) {
                 if (!round.registerFinishedWhileBuilding) {
                     throw new AssertionError("Context.register on another thread waited " + BOUND_MS

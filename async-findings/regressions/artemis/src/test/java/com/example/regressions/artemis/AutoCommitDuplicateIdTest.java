@@ -2,14 +2,13 @@ package com.example.regressions.artemis;
 
 // caught-by #1894: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.activemq.artemis.api.core.client.ClientMessage;
 import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -67,7 +66,7 @@ class AutoCommitDuplicateIdTest {
         for (int r = 0; r < ROUNDS; r++) {
             sent[r] = new AtomicInteger();
         }
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             boolean checker = body % THREADS == 0;
@@ -79,7 +78,7 @@ class AutoCommitDuplicateIdTest {
             try (ClientSession session = broker.factory.createSession(true, true)) {
                 ClientProducer producer = session.createProducer(queue);
                 ClientMessage message = Broker.job(session, id);
-                AsyncTestContext.rendezvous(); // the queue exists and every sender is ready
+                Usefulness.meet(); // the queue exists and every sender is ready
                 if (oneAtATime) {
                     lock.lock();
                     try {
@@ -92,7 +91,7 @@ class AutoCommitDuplicateIdTest {
                 }
                 sent[round].incrementAndGet();
             }
-            AsyncTestContext.rendezvous(); // every blocking send has returned
+            Usefulness.meet(); // every blocking send has returned
             if (checker) {
                 int delivered = broker.drainAndDelete(queue);
                 if (delivered != 1) {

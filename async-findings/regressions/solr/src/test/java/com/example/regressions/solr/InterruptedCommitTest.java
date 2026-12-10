@@ -2,11 +2,11 @@ package com.example.regressions.solr;
 
 // caught-by #1996: SPEC injectInterrupts
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.solr.client.solrj.embedded.EmbeddedSolrServer;
 import org.apache.solr.common.SolrInputDocument;
 import org.apache.solr.common.params.MapSolrParams;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -73,7 +73,7 @@ class InterruptedCommitTest {
             solr.commit(CORE); // the first searcher, with nothing held
             AtomicInteger bodies = new AtomicInteger();
             AtomicInteger interrupted = new AtomicInteger();
-            AsyncTestRunner.run(config(1, ROUNDS).injectInterrupts(true).build(), () -> {
+            Usefulness.run(config(1, ROUNDS).injectInterrupts(true).build(), () -> {
                 int index = bodies.getAndIncrement();
                 SolrInputDocument doc = new SolrInputDocument();
                 doc.addField("id", "order-" + index);

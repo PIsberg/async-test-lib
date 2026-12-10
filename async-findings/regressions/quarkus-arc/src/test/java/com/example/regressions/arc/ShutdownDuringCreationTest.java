@@ -2,11 +2,10 @@ package com.example.regressions.arc;
 
 // caught-by #2011: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.quarkus.arc.Arc;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -46,17 +45,17 @@ class ShutdownDuringCreationTest {
         AtomicInteger destroyed = new AtomicInteger();
         String kind = bean == Beans.App.class ? "@ApplicationScoped" : "@Singleton";
         Beans.duringInit = () -> {
-            AsyncTestContext.rendezvous(); // the bean is inside @PostConstruct
-            AsyncTestContext.rendezvous(); // the buggy run's shutdown has returned
+            Usefulness.meet(); // the bean is inside @PostConstruct
+            Usefulness.meet(); // the buggy run's shutdown has returned
         };
-        AsyncTestRunner.run(config(2, rounds).timeoutMs(60_000).build(), () -> {
+        Usefulness.run(config(2, rounds).timeoutMs(60_000).build(), () -> {
             int body = bodies.getAndIncrement();
             boolean creator = body % 2 == 0;
             if (!creator) {
                 Boot.start();
                 Beans.reset();
             }
-            AsyncTestContext.rendezvous(); // a fresh container is running
+            Usefulness.meet(); // a fresh container is running
             if (creator) {
                 int hello = bean == Beans.App.class
                         ? Arc.container().instance(Beans.App.class).get().hello()
@@ -65,13 +64,13 @@ class ShutdownDuringCreationTest {
                     throw new AssertionError("the " + kind + " bean answered " + hello);
                 }
             } else {
-                AsyncTestContext.rendezvous(); // the creator is inside @PostConstruct
+                Usefulness.meet(); // the creator is inside @PostConstruct
                 if (shutdownDuringCreation) {
                     Arc.shutdown();
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
             }
-            AsyncTestContext.rendezvous(); // the lookup has returned
+            Usefulness.meet(); // the lookup has returned
             if (!creator) {
                 if (!shutdownDuringCreation) {
                     Arc.shutdown();

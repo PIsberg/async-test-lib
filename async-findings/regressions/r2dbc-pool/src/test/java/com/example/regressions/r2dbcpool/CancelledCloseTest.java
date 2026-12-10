@@ -2,6 +2,7 @@ package com.example.regressions.r2dbcpool;
 
 // caught-by #2016: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.Connection;
@@ -11,8 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.reactivestreams.Publisher;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -78,14 +77,14 @@ class CancelledCloseTest {
 
     private static void run(boolean cancel, AtomicInteger rollbacks, AtomicInteger reacquired) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             ConnectionPool pool = new ConnectionPool(ConnectionPoolConfiguration.builder(slowRollback(h2(), rollbacks))
                     .maxSize(1).build());
             try {
                 Connection connection = Mono.from(pool.create()).block(WAIT);
                 Mono.from(connection.beginTransaction()).block(WAIT);
-                AsyncTestContext.rendezvous(); // every worker holds its only connection, in a transaction
+                Usefulness.meet(); // every worker holds its only connection, in a transaction
                 if (cancel) {
                     Disposable closing = Mono.from(connection.close()).subscribe();
                     Thread.sleep(20);

@@ -2,6 +2,7 @@ package com.example.regressions.orientdb;
 
 // caught-by #1915: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.db.record.OIdentifiable;
 import com.orientechnologies.orient.core.id.ORID;
@@ -10,8 +11,6 @@ import com.orientechnologies.orient.core.record.OElement;
 import com.orientechnologies.orient.core.record.OVertex;
 import com.orientechnologies.orient.core.sql.executor.OResultSet;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,7 +50,7 @@ class EdgeToDeletedVertexTest {
                 targets.add(db.rid("select from IV where k = 'target" + k + "'"));
             }
             AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / 2;
                 boolean linker = body % 2 == 0;
@@ -63,15 +62,15 @@ class EdgeToDeletedVertexTest {
                     Runnable change = linker
                             ? () -> hub.addEdge(target.asVertex().orElseThrow(), "IE").save()
                             : target::delete;
-                    AsyncTestContext.rendezvous(); // both transactions have loaded the target
+                    Usefulness.meet(); // both transactions have loaded the target
                     if (mineFirst) {
                         Orient.refused(s, change);
                     }
-                    AsyncTestContext.rendezvous(); // the first change is committed or refused
+                    Usefulness.meet(); // the first change is committed or refused
                     if (!mineFirst) {
                         Orient.refused(s, change);
                     }
-                    AsyncTestContext.rendezvous(); // both are done
+                    Usefulness.meet(); // both are done
                 }
                 if (linker) {
                     checkEdges(db, hubs.get(round), round, deleteFirst);

@@ -2,6 +2,7 @@ package com.example.regressions.coherence;
 
 // caught-by #1994: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.tangosol.net.CacheFactory;
 import com.tangosol.net.NamedCache;
 import com.tangosol.util.filter.AlwaysFilter;
@@ -9,8 +10,6 @@ import com.tangosol.util.processor.NumberIncrementor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -87,10 +86,10 @@ class InvokeAllLostUpdateTest {
         cache.putAll(zeros);
         Set<Integer> keys = new TreeSet<>(zeros.keySet());
         AtomicInteger calls = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             cache.invokeAll(AlwaysFilter.INSTANCE(), new NumberIncrementor<Integer, Integer, Integer>((String) null, 1, false));
             calls.incrementAndGet();
-            AsyncTestContext.rendezvous(); // every call of this round has returned
+            Usefulness.meet(); // every call of this round has returned
             int expected = calls.get();
             Map<Integer, Integer> values = cache.getAll(keys);
             for (int k : keys) {

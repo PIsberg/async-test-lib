@@ -2,13 +2,12 @@ package com.example.regressions.opennlp;
 
 // caught-by #2031: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.sun.net.httpserver.HttpServer;
 import opennlp.tools.sentdetect.SentenceDetectorME;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -114,7 +113,7 @@ class ConcurrentModelDownloadTest {
         AtomicInteger loaded = new AtomicInteger();
         Map<Integer, Path> roundHomes = new ConcurrentHashMap<>();
         Object lock = new Object();
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             roundHomes.computeIfAbsent(round, key -> {
@@ -122,7 +121,7 @@ class ConcurrentModelDownloadTest {
                 System.setProperty("OPENNLP_DOWNLOAD_HOME", home.toString());
                 return home;
             });
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (body % THREADS == 1) {
                 Thread.sleep(SECOND_CALLER_DELAY_MS);
             }

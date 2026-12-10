@@ -2,10 +2,10 @@ package com.example.regressions.faulttolerance;
 
 // caught-by #2018: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.TimeoutException;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.ThreadLocalRandom;
@@ -67,7 +67,7 @@ class TimeoutEdgeInterruptTest {
         AtomicInteger timedOut = new AtomicInteger();
         AtomicInteger firstAttempts = new AtomicInteger();
         try {
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             int round = bodies.getAndIncrement() / THREADS;
             for (int i = 0; i < CALLS; i++) {
                 long spinNanos = SPIN_MS * 1_000_000L

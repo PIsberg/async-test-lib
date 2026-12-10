@@ -2,11 +2,11 @@ package com.example.regressions.moquette;
 
 // caught-by #1911: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -57,7 +57,7 @@ class ReconnectPacketIdTest {
 
     private static void run(boolean waitForRedelivery, int rounds) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             String id = "s" + bodies.getAndIncrement() + "-" + (waitForRedelivery ? "twin" : "bug");
             RawSubscriber sub = new RawSubscriber(broker.port, id);
             MqttClient pub = broker.publisher("pub-" + id);

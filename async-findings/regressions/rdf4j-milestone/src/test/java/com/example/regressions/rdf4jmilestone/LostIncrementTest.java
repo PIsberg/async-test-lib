@@ -2,6 +2,7 @@ package com.example.regressions.rdf4jmilestone;
 
 // caught-by #1925: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.IRI;
 import org.eclipse.rdf4j.model.Literal;
@@ -14,8 +15,6 @@ import org.eclipse.rdf4j.sail.lmdb.LmdbStore;
 import org.eclipse.rdf4j.sail.nativerdf.NativeStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -73,7 +72,7 @@ class LostIncrementTest {
         AtomicInteger committed = new AtomicInteger();
         Lock lock = new ReentrantLock();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 if (serialized) {
                     lock.lock();
@@ -90,7 +89,7 @@ class LostIncrementTest {
                     }
                 }
                 committed.incrementAndGet();
-                AsyncTestContext.rendezvous(); // every increment of the round has committed
+                Usefulness.meet(); // every increment of the round has committed
                 if (body % THREADS == 0) {
                     List<Long> counter;
                     try (RepositoryConnection c = repository.getConnection()) {

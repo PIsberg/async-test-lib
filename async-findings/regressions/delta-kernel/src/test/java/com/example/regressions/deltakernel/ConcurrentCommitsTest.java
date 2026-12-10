@@ -2,12 +2,11 @@ package com.example.regressions.deltakernel;
 
 // caught-by #1909: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.delta.kernel.engine.Engine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.List;
 import java.util.Map;
@@ -64,7 +63,7 @@ class ConcurrentCommitsTest {
         Totals totals = new Totals(new AtomicInteger(), new AtomicInteger());
         Object commitLock = new Object();
         Engine engine = DeltaTables.engine();
-        AsyncTestRunner.run(config(WRITERS, rounds).build(), () -> {
+        Usefulness.run(config(WRITERS, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / WRITERS;
             String path = tables.computeIfAbsent(round, r -> {
@@ -85,7 +84,7 @@ class ConcurrentCommitsTest {
                     failed.merge(rootName(e), 1, Integer::sum);
                 }
                 // Every worker lines up here on every append, failed or not, so the counts stay even.
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (append == null) {
                     continue;
                 }
@@ -104,7 +103,7 @@ class ConcurrentCommitsTest {
                     failed.merge(rootName(e), 1, Integer::sum);
                 }
             }
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (body % WRITERS == 0) {
                 failed.values().forEach(totals.failed()::addAndGet);
                 checkEveryReportedCommitIsInTheTable(round, path, reported, failed);

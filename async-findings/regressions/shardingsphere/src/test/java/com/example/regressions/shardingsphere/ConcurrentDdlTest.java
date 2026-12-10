@@ -2,12 +2,11 @@ package com.example.regressions.shardingsphere;
 
 // caught-by #2005: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -64,9 +63,9 @@ class ConcurrentDdlTest {
             throws Throwable {
         AtomicInteger tables = new AtomicInteger();
         ReentrantLock lock = new ReentrantLock();
-        AsyncTestRunner.run(config(THREADS, rounds).timeoutMs(timeoutMs).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).timeoutMs(timeoutMs).build(), () -> {
             String table = "t_ddl_" + tables.getAndIncrement();
-            AsyncTestContext.rendezvous(); // the round's 8 cycles start together
+            Usefulness.meet(); // the round's 8 cycles start together
             if (wholeCycleLocked) {
                 lock.lock();
             }

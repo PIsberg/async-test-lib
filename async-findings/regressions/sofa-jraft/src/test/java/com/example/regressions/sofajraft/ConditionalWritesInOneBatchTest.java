@@ -2,13 +2,12 @@ package com.example.regressions.sofajraft;
 
 // caught-by #1916: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.alipay.sofa.jraft.rhea.client.RheaKVStore;
 import com.alipay.sofa.jraft.rhea.storage.StorageType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.Objects;
@@ -131,17 +130,17 @@ class ConditionalWritesInOneBatchTest {
         AtomicInteger bodies = new AtomicInteger();
         AtomicInteger checked = new AtomicInteger();
         Map<Integer, Map<String, Boolean>> winners = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             String key = prefix + round;
             String me = "worker" + body;
             Map<String, Boolean> won = winners.computeIfAbsent(round, r -> new ConcurrentHashMap<>());
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (op.wins(kv, key, me)) {
                 won.put(me, Boolean.TRUE);
             }
-            AsyncTestContext.rendezvous(); // every call of the round has returned
+            Usefulness.meet(); // every call of the round has returned
             if (body % THREADS == 0) {
                 if (won.size() != 1) {
                     throw new AssertionError(won.size() + " of " + THREADS + " " + op.call

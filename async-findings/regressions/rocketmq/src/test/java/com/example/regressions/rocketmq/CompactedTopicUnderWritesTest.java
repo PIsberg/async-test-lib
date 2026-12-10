@@ -2,6 +2,7 @@ package com.example.regressions.rocketmq;
 
 // caught-by #1918: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.rocketmq.client.consumer.DefaultLitePullConsumer;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendStatus;
@@ -11,8 +12,6 @@ import org.apache.rocketmq.common.message.MessageExt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -83,11 +82,11 @@ class CompactedTopicUnderWritesTest {
                 Map<String, Long> acked = new ConcurrentHashMap<>();
                 AtomicLong sends = new AtomicLong();
                 AtomicInteger bodies = new AtomicInteger();
-                AsyncTestRunner.run(config(WRITERS, 1).build(), () -> {
+                Usefulness.run(config(WRITERS, 1).build(), () -> {
                     int writer = bodies.getAndIncrement();
-                    AsyncTestContext.rendezvous(); // all writers start together
+                    Usefulness.meet(); // all writers start together
                     write(producer, topic, writer, acked, sends, System.currentTimeMillis() + WRITE_SECONDS * 1_000L);
-                    AsyncTestContext.rendezvous(); // all writes have stopped
+                    Usefulness.meet(); // all writes have stopped
                     if (writer == 0) {
                         verify(mq.namesrv, topic, acked, sends.get(), swaps);
                     }

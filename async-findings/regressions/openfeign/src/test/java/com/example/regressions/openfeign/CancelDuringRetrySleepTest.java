@@ -2,6 +2,7 @@ package com.example.regressions.openfeign;
 
 // caught-by #2025: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import feign.AsyncFeign;
 import feign.FeignException;
 import feign.Param;
@@ -11,7 +12,6 @@ import feign.Retryer;
 import feign.codec.ErrorDecoder;
 import feign.http2client.Http2Client;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,7 +80,7 @@ class CancelDuringRetrySleepTest {
         AtomicInteger bodies = new AtomicInteger();
         try (EchoServer server = new EchoServer()) {
             Http2Client client = new Http2Client();
-            AsyncTestRunner.run(config(THREADS, 3).build(), () -> {
+            Usefulness.run(config(THREADS, 3).build(), () -> {
                 int body = bodies.getAndIncrement();
                 String id = "call-" + body;
                 String path = "/unavailable/" + id;

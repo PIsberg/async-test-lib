@@ -2,9 +2,8 @@ package com.example.regressions.cxf;
 
 // caught-by #1995: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -129,11 +128,11 @@ class ContentLengthAfterCloseTest {
         AtomicLong reads = new AtomicLong();
         Map<Integer, Round> perRound = new ConcurrentHashMap<>();
         try {
-            AsyncTestRunner.run(config(2, rounds).build(), () -> {
+            Usefulness.run(config(2, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / 2;
                 Round r = perRound.computeIfAbsent(round, n -> new Round(newPublisher(n)));
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (body % 2 == 0) {
                     long calls = 0;
                     try {

@@ -2,12 +2,11 @@ package com.example.regressions.jedis;
 
 // caught-by #1988: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import com.github.fppt.jedismock.RedisServer;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPubSub;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.net.InetAddress;
 import java.util.Map;
@@ -100,12 +99,12 @@ class ConcurrentSubscribeTest {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Subscription> subscriptions = new ConcurrentHashMap<>();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 Subscription s = subscriptions.computeIfAbsent(round, r -> new Subscription(server));
                 s.awaitListening();
-                AsyncTestContext.rendezvous(); // every worker holds the live subscription
+                Usefulness.meet(); // every worker holds the live subscription
                 int thrown = 0;
                 for (int i = 0; i < CALLS; i++) {
                     String channel = "c" + body + "-" + i;
@@ -121,7 +120,7 @@ class ConcurrentSubscribeTest {
                         thrown++;
                     }
                 }
-                AsyncTestContext.rendezvous(); // every subscribe call of the round has returned
+                Usefulness.meet(); // every subscribe call of the round has returned
                 if (body % THREADS == 0) {
                     try {
                         boolean complete = s.all.await(20, TimeUnit.SECONDS);
