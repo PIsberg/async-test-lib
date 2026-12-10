@@ -130,3 +130,12 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   parallel stream's subtasks, say) has that work counted as the run's, which can only add a
   finding. A thread started in unwoven code is never attributed: telling it apart would need a
   check on every access or an inherited attribution that pool threads would carry into later runs.
+  The same holds for a task that unwoven code hands to a pool: the JDK's `HttpClient` hands a
+  request body publisher to its executor inside the JDK, so Apache CXF 4.2.4's
+  `HttpClientBodyPublisher.contentLength`, which reads a field with no lock while the synchronized
+  `close()` nulls it, drew no finding in a stress test that hit the resulting
+  `NullPointerException` once in 4,800 async GETs in each of two runs (under
+  `fields=true;collections=true`; 0 with the agent off or default). The same calls made on the
+  workers are reported as an unlocked read in a round where another thread wrote under a lock
+  (#1997), with the released 1.15.0 agent on CXF's own class as on a fixture, and
+  `NullCheckThenDereferenceWeavingTest` pins both that and the miss (#2096).
