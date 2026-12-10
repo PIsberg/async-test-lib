@@ -96,7 +96,18 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
     /** Takes the method's retrying handlers, as the method start named them, and the restoring handler's location (#2009). */
     static final String RETRIED_HOOK = "interruptRetryingFlagRestored";
 
+    /** Takes what a catch of InterruptedException, Exception or Throwable caught, and the loop its catch leaves, or null (#1964). */
+    static final String CAUGHT_HOOK = "interruptCaught";
+
+    /** Takes where a {@code Thread.currentThread().interrupt()} ran (#1964). */
+    static final String SET_HOOK = "interruptSetOnThisThread";
+
+    /** Runs after each {@code Thread.interrupted()} (#1964). */
+    static final String CLEARED_HOOK = "interruptFlagCleared";
+
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/String;)V";
+
+    private static final String CAUGHT_DESCRIPTOR = "(Ljava/lang/Throwable;Ljava/lang/String;)V";
 
     private static final String RETRIED_DESCRIPTOR = "(Ljava/lang/String;Ljava/lang/String;)V";
 
@@ -124,6 +135,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, HOOK, String.class);
         requireHook(hooks, RETRYING_HOOK, String.class);
         requireHook(hooks, RETRIED_HOOK, String.class, String.class);
+        requireHook(hooks, CAUGHT_HOOK, Throwable.class, String.class);
+        requireHook(hooks, SET_HOOK, String.class);
+        requireHook(hooks, CLEARED_HOOK);
         return new InterruptHandlerWeaver(hooks);
     }
 
@@ -215,6 +229,16 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final Map<Label, Integer> labelAt = new HashMap<>();
         private final Map<Label, Integer> lineOf = new HashMap<>();
         private final List<Block> blocks = new ArrayList<>();
+        /** The starts of catches that can take an InterruptedException (#1964). */
+        private final Set<Label> catchStarts = new HashSet<>();
+        /** Indexes of the instructions that start such a catch, while buffering (#1964). */
+        private final BitSet catchAt = new BitSet();
+        /** A catch start was visited and its first instruction has not been yet (#1964). */
+        private boolean atCatchStart;
+        /** The last line number visited, for a location outside the walk (#1964). */
+        private int line;
+        /** The previous instruction was {@code Thread.currentThread()} (#1964). */
+        private boolean afterCurrentThread;
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
                               boolean threadRun, TypePool typePool) {
@@ -267,10 +291,34 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     flush();
                 }
             }
+            afterCurrentThread = false;
+            if (atCatchStart) {
+                atCatchStart = false;
+                if (buffering) {
+                    catchAt.set(insns.size());
+                } else {
+                    caught(target, null);
+                }
+            }
             if (buffering) {
                 insns.add(new Insn(opcode, targets, owner, name, operand));
                 actionOf.add(actions.size());
             }
+        }
+
+        /**
+         * Inserts the call that hands the hook what a catch caught (#1964): at the catch's first
+         * instruction the stack holds only the exception, so a copy and a constant pushed and taken
+         * by the call leave it as it was.
+         */
+        private void caught(MethodVisitor mv, @org.jspecify.annotations.Nullable String loopExit) {
+            mv.visitInsn(Opcodes.DUP);
+            if (loopExit == null) {
+                mv.visitInsn(Opcodes.ACONST_NULL);
+            } else {
+                mv.visitLdcInsn(loopExit);
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, CAUGHT_HOOK, CAUGHT_DESCRIPTOR, false);
         }
 
         private void flush() {
@@ -335,6 +383,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (buffering) {
                 blocks.add(new Block(start, end, handler, type == null ? "" : type));
             }
+            if (INTERRUPTED_EXCEPTION.equals(type) || "java/lang/Exception".equals(type)
+                    || "java/lang/Throwable".equals(type)) {
+                catchStarts.add(handler);
+            }
             action(mv -> mv.visitTryCatchBlock(start, end, handler, type));
         }
 
@@ -370,6 +422,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (buffering) {
                 labelAt.put(label, insns.size());
             }
+            if (catchStarts.contains(label)) {
+                atCatchStart = true;
+            }
             action(mv -> mv.visitLabel(label));
         }
 
@@ -378,6 +433,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (buffering) {
                 lineOf.put(start, line);
             }
+            this.line = line;
             action(mv -> mv.visitLineNumber(line, start));
         }
 
@@ -414,8 +470,26 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            boolean thread = "java/lang/Thread".equals(owner);
+            boolean setsTheFlag = afterCurrentThread && thread && opcode == Opcodes.INVOKEVIRTUAL
+                    && "interrupt".equals(name) && "()V".equals(descriptor);
+            boolean clearsTheFlag = thread && opcode == Opcodes.INVOKESTATIC
+                    && "interrupted".equals(name) && "()Z".equals(descriptor);
             instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
             action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
+            if (clearsTheFlag) {
+                // After a call that leaves a boolean: one taking nothing and returning nothing.
+                action(mv -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, CLEARED_HOOK, "()V", false));
+            }
+            if (setsTheFlag) {
+                // After interrupt(), which returns nothing: a constant pushed and taken by the call.
+                String location = methodName + ":" + line;
+                action(mv -> {
+                    mv.visitLdcInsn(location);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_HOOK, HOOK_DESCRIPTOR, false);
+                });
+            }
+            afterCurrentThread = thread && opcode == Opcodes.INVOKESTATIC && "currentThread".equals(name);
         }
 
         @Override
@@ -519,7 +593,16 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 for (Map.Entry<Integer, String> restore : restoresOf.entrySet()) {
                     restoreAtAction.put(actionOf.get(restore.getKey()), restore.getValue());
                 }
+                Map<Integer, String> loopExits = loopExits();
+                Map<Integer, Integer> catchAtAction = new HashMap<>();
+                for (int at = catchAt.nextSetBit(0); at >= 0; at = catchAt.nextSetBit(at + 1)) {
+                    catchAtAction.put(actionOf.get(at), at);
+                }
                 for (int i = 0; i < actions.size(); i++) {
+                    Integer catchStart = catchAtAction.get(i);
+                    if (catchStart != null) {
+                        caught(target, loopExits.get(catchStart));
+                    }
                     if (i == prologue && swallowing != null) {
                         target.visitLdcInsn(swallowing);
                         target.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK,
@@ -661,6 +744,84 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
             }
             return restores;
+        }
+
+        /**
+         * {@return the catches of InterruptedException that leave the loop around the call they
+         * caught from, by the index of their first instruction, each with its location} (#1964)
+         * A loop that takes an interrupt as its stop signal ends there; whether the interrupt was
+         * a stop is for the hook to judge from where the flag came from.
+         */
+        Map<Integer, String> loopExits() {
+            Map<Integer, String> found = new HashMap<>();
+            if (!sawInterruptHandler || insns.isEmpty()) {
+                return found;
+            }
+            for (Block block : blocks) {
+                if (!INTERRUPTED_EXCEPTION.equals(block.type())) {
+                    continue;
+                }
+                Integer handler = labelAt.get(block.handler());
+                Integer start = labelAt.get(block.start());
+                Integer end = labelAt.get(block.end());
+                if (handler == null || start == null || end == null || found.containsKey(handler)) {
+                    continue;
+                }
+                if (inALoop(start, end) && leavesTheRange(handler, start, end)) {
+                    found.put(handler, methodName + ":" + lineAt(handler));
+                }
+            }
+            return found;
+        }
+
+        /** {@return whether a backward jump spans part of the range {@code [start, end)}} */
+        private boolean inALoop(int start, int end) {
+            for (int at = 0; at < insns.size(); at++) {
+                for (Label label : insns.get(at).targets()) {
+                    Integer target = labelAt.get(label);
+                    if (target != null && target <= at && target < end && at >= start) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /**
+         * {@return whether every path from {@code handler} ends in a return or a throw without
+         * coming back into {@code [start, end)}} A path that reads the flag, or a walk past its
+         * bound, makes it no.
+         */
+        private boolean leavesTheRange(int handler, int start, int end) {
+            Set<Visit> seen = new HashSet<>();
+            Deque<Visit> work = new ArrayDeque<>();
+            work.push(new Visit(handler, knownOnEveryPathTo(handler)));
+            int steps = 0;
+            while (!work.isEmpty()) {
+                steps++;
+                if (steps > MAX_WALK) {
+                    return false;
+                }
+                Visit visit = work.pop();
+                int at = visit.at();
+                if (at < 0 || at >= insns.size() || !seen.add(visit)) {
+                    continue;
+                }
+                if (at >= start && at < end || readsTheFlag(insns.get(at))) {
+                    return false;
+                }
+                Insn insn = insns.get(at);
+                int opcode = insn.opcode();
+                if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN
+                        || throwsItsArgument(insn)) {
+                    continue;
+                }
+                long known = at == handler ? caughtInto(at, visit.knownTrue()) : knownAfter(at, visit.knownTrue());
+                for (int next : feasibleSuccessors(at, known)) {
+                    work.push(new Visit(next, known));
+                }
+            }
+            return true;
         }
 
         /** {@return whether the instruction at {@code at} is {@code Thread.currentThread().interrupt()}} */

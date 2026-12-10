@@ -729,6 +729,81 @@ public class InterruptHandlingShapes {
         calls++;
     }
 
+    /**
+     * A dispatcher loop (#1964): it takes a task and runs it, and takes an interrupt as its stop
+     * signal, restoring the flag and returning. The first task sets the flag itself, so the next
+     * {@code take} throws at once and the loop ends with a task still queued, as MBassador's
+     * dispatcher did.
+     *
+     * @return how many tasks ran before the loop stopped
+     */
+    public int dispatchUntilInterrupted() {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(InterruptHandlingShapes::interruptThisThread);
+        tasks.add(() -> calls++);
+        int ran = 0;
+        while (true) {
+            try {
+                tasks.take().run();
+                ran++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ran;
+            }
+        }
+    }
+
+    /**
+     * The same loop, clearing a flag a task left after each task, as the fix for MBassador does
+     * (#1964): both tasks run, and the loop ends when the queue is empty.
+     *
+     * @return how many tasks ran
+     */
+    public int dispatchClearingTheFlag() {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(InterruptHandlingShapes::interruptThisThread);
+        tasks.add(() -> calls++);
+        int ran = 0;
+        while (!tasks.isEmpty()) {
+            try {
+                tasks.take().run();
+                Thread.interrupted();
+                ran++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ran;
+            }
+        }
+        return ran;
+    }
+
+    /** Restores the flag a sleep threw for and returns, with no loop to stop (#1964). */
+    public void restoreAfterASleepOutsideALoop() {
+        interruptThisThread();
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        calls++;
+    }
+
+    /** Catches the interrupt a sleep threw as an {@code Exception}, in a method with no other catch (#1964). */
+    public void catchAnExceptionAroundASleep() {
+        interruptThisThread();
+        try {
+            Thread.sleep(1);
+        } catch (Exception e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Sets this thread's interrupt flag, as a task that restores one would. */
+    private static void interruptThisThread() {
+        Thread.currentThread().interrupt();
+    }
+
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */
     public static class Worker implements Runnable {
 

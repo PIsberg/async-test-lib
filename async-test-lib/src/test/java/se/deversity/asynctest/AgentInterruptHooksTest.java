@@ -129,6 +129,127 @@ class AgentInterruptHooksTest {
         }
     }
 
+    private static final String LOOP = "com.example.Dispatcher.run:20";
+    private static final String TASK = "com.example.Handler.on:7";
+
+    private static List<String> loopExits() {
+        InterruptMonitor.InterruptReport report = AsyncTestContext.interruptMonitor().analyze();
+        return report.toString().lines().filter(line -> line.contains(LOOP)).toList();
+    }
+
+    @Test
+    @DisplayName("a loop that stops on the flag its own task set is reported, naming both places (#1964)")
+    void aLoopStoppedByItsOwnTasksInterruptIsAFact() {
+        installed();
+        try {
+            AgentThreadHooks.interruptSetOnThisThread(TASK);          // the task restores the flag
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP); // take() throws at once
+
+            InterruptMonitor.InterruptReport report = AsyncTestContext.interruptMonitor().analyze();
+            assertTrue(report.hasIssues(), report.toString());
+            String text = report.toString();
+            assertTrue(text.contains(LOOP) && text.contains(TASK)
+                            && text.contains(Thread.currentThread().getName()),
+                    "the finding names the loop, the code that set the flag and the thread: " + text);
+            assertEquals(List.of(TrustTier.FACT), tiers(report),
+                    "the loop was seen to stop on a flag this thread set: " + report);
+            assertEquals(1, report.structuredViolations.size(), report.structuredViolations.toString());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a loop stopped by an interrupt from outside is its shutdown, not a finding (#1964)")
+    void aLoopStoppedFromOutsideIsSilent() {
+        installed();
+        try {
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "nothing on this thread set the flag");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a task that passes on a shutdown interrupt it caught does not make the stop its own (#1964)")
+    void aRestoredOutsideInterruptStaysOutside() {
+        installed();
+        try {
+            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // the task's sleep, interrupted by shutdown
+            AgentThreadHooks.interruptSetOnThisThread(TASK);                    // the task restores it, correctly
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(),
+                    "the restored flag came from the interrupt the task caught, which nothing here sent");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a flag this thread set, caught and restored again, still stops the loop as its own (#1964)")
+    void aRestoredOwnInterruptStaysOwn() {
+        installed();
+        try {
+            AgentThreadHooks.interruptSetOnThisThread(TASK);
+            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // the task's next sleep throws
+            AgentThreadHooks.interruptSetOnThisThread("com.example.Handler.on:9"); // and it restores
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            List<String> exits = loopExits();
+            assertEquals(1, exits.size(), AsyncTestContext.interruptMonitor().analyze().toString());
+            assertTrue(exits.get(0).contains(TASK), "the origin is where the flag was first set: " + exits);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a flag the task's own catch consumed, or Thread.interrupted() cleared, is gone before the loop stops (#1964)")
+    void aConsumedOrClearedFlagIsGone() {
+        installed();
+        try {
+            AgentThreadHooks.interruptSetOnThisThread(TASK);
+            AgentThreadHooks.interruptCaught(new InterruptedException(), null); // swallowed by the task
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP); // later, the shutdown
+            AgentThreadHooks.interruptSetOnThisThread(TASK);
+            AgentThreadHooks.interruptFlagCleared();                            // the loop clears after each task
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "neither stop came from a flag still set by this thread");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a catch of Exception that took something else leaves the flag as it was (#1964)")
+    void anotherExceptionDoesNotConsumeTheFlag() {
+        installed();
+        try {
+            AgentThreadHooks.interruptSetOnThisThread(TASK);
+            AgentThreadHooks.interruptCaught(new IllegalStateException(), null);
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            assertEquals(1, loopExits().size(), AsyncTestContext.interruptMonitor().analyze().toString());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a flag set before this run is not this run's (#1964)")
+    void aFlagSetInAnEarlierRunIsForgotten() {
+        installed();
+        AgentThreadHooks.interruptSetOnThisThread(TASK);
+        AsyncTestContext.uninstall();
+        AgentThreadHooks.interruptSetOnThisThread(TASK); // outside any run
+        installed();
+        try {
+            AgentThreadHooks.interruptCaught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the flag was set while another run, or none, was in place");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
     private static List<TrustTier> tiers(InterruptMonitor.InterruptReport report) {
         return report.grades().stream().map(GradedFindings.Grade::tier).toList();
     }

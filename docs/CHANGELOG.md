@@ -111,6 +111,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   condition, a local stop flag the handler sets, a restore followed by `break` or `throw`, and a
   call that only names an interrupt or interrupts another thread are not named, and a multi-catch
   counts only the runs that restored (`InterruptHandlerWeaverTest`).
+- **`INTERRUPT_MISHANDLING` reports a loop that stops on an interrupt its own thread set (#1964).**
+  With `collections=true`, a `catch (InterruptedException e)` that leaves the loop around the call
+  it caught from is a fact when the interrupt it took was set by the same thread, in code the loop
+  ran, rather than sent from outside. MBassador 1.3.2's dispatcher takes any interrupt from
+  `take()` as shutdown, so a handler that restores the flag ended both dispatchers and 0 of 100
+  later messages were delivered; 1.15.0 reported nothing under any agent configuration, and this
+  build names the dispatcher's catch and the handler line that set the flag (probe
+  `async-findings/probes/mbassador`, JDK 21; its control, where only `bus.shutdown()` interrupts,
+  stays silent). The agent follows where the flag came from per thread: a
+  `Thread.currentThread().interrupt()` sets it there, a catch of `InterruptedException`,
+  `Exception` or `Throwable` that takes an interrupt clears it, a restore after such a catch keeps
+  the caught one's origin, and `Thread.interrupted()` clears it. A dispatcher stopped from outside,
+  and one that clears the flag after each task, stay silent (`LoopStoppedByItsOwnInterruptTest`,
+  `AgentInterruptHooksTest`). A clear in code the agent does not weave is not seen, so a stop from
+  outside after it reads as the thread's own (#2098).
 - **`perturb = true` treats a map key read then written by one worker as a race window (#2072).**
   With `collections=true`, a `put`, `putIfAbsent`, `remove`, `compute` or `merge` of a key after
   the same worker's `get`, `getOrDefault` or `containsKey` of it in the same map may pause, as a

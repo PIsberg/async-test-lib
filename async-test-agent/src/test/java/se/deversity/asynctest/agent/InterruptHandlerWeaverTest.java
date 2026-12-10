@@ -36,6 +36,15 @@ class InterruptHandlerWeaverTest {
     /** The method locations the restore call was handed alongside, once per restore (#2009). */
     static final ConcurrentLinkedQueue<String> RETRIED_METHODS = new ConcurrentLinkedQueue<>();
 
+    /** What the call inserted at a catch's start was handed: the caught type and the loop it stops, or null (#1964). */
+    static final ConcurrentLinkedQueue<String> CAUGHT = new ConcurrentLinkedQueue<>();
+
+    /** Where a {@code Thread.currentThread().interrupt()} ran, once per run of it (#1964). */
+    static final ConcurrentLinkedQueue<String> SET = new ConcurrentLinkedQueue<>();
+
+    /** How often a {@code Thread.interrupted()} ran (#1964). */
+    static final java.util.concurrent.atomic.AtomicInteger CLEARED = new java.util.concurrent.atomic.AtomicInteger();
+
     /** Stands in for {@link AgentThreadHooks}, with the methods the weaver resolves. */
     public static class StubHooks {
         public static void interruptSwallowingMethodEntered(String locations) {
@@ -50,6 +59,18 @@ class InterruptHandlerWeaverTest {
             RETRIED.add(location);
             RETRIED_METHODS.add(methodLocations);
         }
+
+        public static void interruptCaught(Throwable caught, String loopExit) {
+            CAUGHT.add(caught.getClass().getName() + "|" + loopExit);
+        }
+
+        public static void interruptSetOnThisThread(String location) {
+            SET.add(location);
+        }
+
+        public static void interruptFlagCleared() {
+            CLEARED.incrementAndGet();
+        }
     }
 
     @BeforeEach
@@ -58,6 +79,9 @@ class InterruptHandlerWeaverTest {
         RETRYING.clear();
         RETRIED.clear();
         RETRIED_METHODS.clear();
+        CAUGHT.clear();
+        SET.clear();
+        CLEARED.set(0);
     }
 
     private static Class<?> woven(Class<?> type) {
@@ -274,5 +298,70 @@ class InterruptHandlerWeaverTest {
         assertEquals(1, RETRYING.size(), "the interrupt path restores and retries: " + RETRYING);
         assertTrue(RETRIED.isEmpty(), "three timeouts took the catch and restored nothing, so no retry "
                 + "threw at once: " + RETRIED);
+    }
+    private static Object invokeAndClearTheFlag(Object sample, String method) throws Exception {
+        try {
+            return sample.getClass().getMethod(method).invoke(sample);
+        } finally {
+            Thread.interrupted(); // the shape left it set; this test's thread must not keep it
+        }
+    }
+
+    @Test
+    @DisplayName("a loop's catch that leaves the loop is named at its start; the flag a task set is named where it was set (#1964)")
+    void aLoopThatStopsOnAnInterruptIsNamed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+
+        assertEquals(1, invokeAndClearTheFlag(sample, "dispatchUntilInterrupted"),
+                "the first task set the flag, so the next take threw at once");
+        assertEquals(1, CAUGHT.size(), CAUGHT.toString());
+        String caught = CAUGHT.peek();
+        assertTrue(caught.startsWith("java.lang.InterruptedException|" + owner + ".dispatchUntilInterrupted:"),
+                "the catch returns out of the loop around the take, so it names its location: " + caught);
+        assertTrue(SET.stream().anyMatch(s -> s.startsWith(owner + ".interruptThisThread:")),
+                "the task's interrupt() is named where it ran: " + SET);
+        assertTrue(SET.stream().anyMatch(s -> s.startsWith(owner + ".dispatchUntilInterrupted:")),
+                "so is the catch's own restore, after the catch was named: " + SET);
+    }
+
+    @Test
+    @DisplayName("Thread.interrupted() is counted, and a loop that clears the flag runs every task (#1964)")
+    void clearingTheFlagIsCounted() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        assertEquals(2, invokeAndClearTheFlag(sample, "dispatchClearingTheFlag"));
+        assertEquals(2, CLEARED.get(), "one Thread.interrupted() per task");
+        assertTrue(CAUGHT.isEmpty(), "nothing threw: " + CAUGHT);
+    }
+
+    @Test
+    @DisplayName("a catch outside a loop, a retrying catch and a catch of Exception are named with no loop to stop (#1964)")
+    void aCatchThatStopsNoLoopIsNamedWithoutOne() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        invokeAndClearTheFlag(sample, "restoreAfterASleepOutsideALoop");
+        invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
+        Thread.currentThread().interrupt();
+        assertEquals(0, invokeAndClearTheFlag(sample, "restoreAndRetryInALoop"));
+        assertEquals(List.of("java.lang.InterruptedException|null", "java.lang.InterruptedException|null",
+                        "java.lang.InterruptedException|null", "java.lang.InterruptedException|null",
+                        "java.lang.InterruptedException|null"),
+                List.copyOf(CAUGHT), "one catch each for the first two, three for the retrying loop, none stopping a loop");
+    }
+
+    @Test
+    @DisplayName("a thread's run loop that returns on an interrupt names its catch as a loop exit (#1964)")
+    void aRunLoopThatReturnsIsALoopExit() throws Exception {
+        Runnable worker = (Runnable) woven(InterruptHandlingShapes.Worker.class).getConstructor().newInstance();
+        Thread.currentThread().interrupt();
+        try {
+            worker.run();
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(1, CAUGHT.size(), CAUGHT.toString());
+        assertTrue(CAUGHT.peek().startsWith("java.lang.InterruptedException|"
+                + InterruptHandlingShapes.Worker.class.getName() + ".run:"), CAUGHT.toString());
     }
 }

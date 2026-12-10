@@ -192,6 +192,36 @@ public class InterruptMonitor {
                 + "restoring the flag", location, thread);
     }
 
+    /** Per loop that stopped on its own thread's interrupt, where the flag was set and the thread's name (#1964). */
+    private final Map<String, String[]> ownInterruptLoopExits = new ConcurrentHashMap<>();
+
+    /**
+     * Records that a catch which leaves the loop around the call it caught from took an
+     * interrupt this same thread had set itself, in code the loop ran (#1964). A loop that takes an
+     * interrupt as its stop signal, as MBassador's dispatcher does, then ends with no stop asked
+     * for, and the work it was there to do waits for ever. That is a fact about this run.
+     *
+     * @param loopExit the catch, {@code Owner.method:line} (null-safe)
+     * @param setAt    where the thread set the flag, {@code Owner.method:line} (null-safe)
+     * @param thread   the thread (null-safe)
+     * @since 1.15.2
+     */
+    public void recordLoopStoppedByOwnInterrupt(String loopExit, String setAt, Thread thread) {
+        if (!enabled || loopExit == null || setAt == null || thread == null) {
+            return;
+        }
+        ownInterruptLoopExits.putIfAbsent(loopExit, new String[] {setAt, thread.getName()});
+    }
+
+    private static String ownInterruptLoopExitFinding(String loopExit, String setAt, String thread) {
+        return String.format("The catch of InterruptedException at %s left its loop on thread '%s' "
+                + "for an interrupt the thread set itself at %s: code the loop ran set the flag, and "
+                + "the loop took it as its stop signal, so the thread stopped with no stop asked for "
+                + "and the work it was there for waits. Clear the flag after each task "
+                + "(Thread.interrupted()) unless the loop is stopping, or stop the loop with a flag "
+                + "of its own", loopExit, thread, setAt);
+    }
+
     /** Locations of swallowing handlers a run's worker entered (#1612). */
     private final Set<String> workerHandlerLocations = ConcurrentHashMap.newKeySet();
 
@@ -301,6 +331,10 @@ public class InterruptMonitor {
                 report.retryingPrompts.add(finding);
             }
         }
+        for (Map.Entry<String, String[]> exit : Map.copyOf(ownInterruptLoopExits).entrySet()) {
+            report.ownInterruptLoopExits.add(
+                    ownInterruptLoopExitFinding(exit.getKey(), exit.getValue()[0], exit.getValue()[1]));
+        }
         report.blockingWithoutHandling.addAll(blockingWithoutHandling);
         if (report.hasIssues()) {
             // The severity the failOn gate read from this text before #801: a marker in it,
@@ -316,6 +350,10 @@ public class InterruptMonitor {
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.retryingHandlers) {
+                report.structuredViolations.add(new Violation("InterruptMonitor", severity,
+                        finding, List.of(), Map.of(), Instant.now()));
+            }
+            for (String finding : report.ownInterruptLoopExits) {
                 report.structuredViolations.add(new Violation("InterruptMonitor", severity,
                         finding, List.of(), Map.of(), Instant.now()));
             }
@@ -350,6 +388,7 @@ public class InterruptMonitor {
         retryingHandlerLocations.clear();
         retryingSeen.clear();
         retriedHandlerLocations.clear();
+        ownInterruptLoopExits.clear();
     }
     /**
      * Disable.
@@ -375,6 +414,8 @@ public class InterruptMonitor {
         final Set<String> retryingHandlers = new HashSet<>();
         /** Those of {@link #retryingHandlers} not seen to run twice in one call, a prompt each. */
         final Set<String> retryingPrompts = new HashSet<>();
+        /** Loops that stopped on an interrupt their own thread set (#1964). */
+        final Set<String> ownInterruptLoopExits = new HashSet<>();
 
         /**
          * One grade per finding, in the order {@link #toString()} lists them (#1612): a handler
@@ -405,6 +446,9 @@ public class InterruptMonitor {
                         ? new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC)
                         : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
+            for (String finding : ownInterruptLoopExits) {
+                out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
             for (String finding : blockingWithoutHandling) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
@@ -424,6 +468,7 @@ public class InterruptMonitor {
             return !ignoredInterrupts.isEmpty()
                 || !repeatedIgnoredInterrupts.isEmpty()
                 || !retryingHandlers.isEmpty()
+                || !ownInterruptLoopExits.isEmpty()
                 || !blockingWithoutHandling.isEmpty();
         }
 
@@ -462,6 +507,12 @@ public class InterruptMonitor {
                 sb.append("\nCatches that restore the flag and retry the call it fails:\n");
                 for (String handler : retryingHandlers) {
                     sb.append("  - ").append(handler).append('\n');
+                }
+            }
+            if (!ownInterruptLoopExits.isEmpty()) {
+                sb.append("\nLoops stopped by an interrupt their own thread set:\n");
+                for (String exit : ownInterruptLoopExits) {
+                    sb.append("  - ").append(exit).append('\n');
                 }
             }
             if (!blockingWithoutHandling.isEmpty()) {
