@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs that caught it; for #1892 plain threads are faster, 6 against 18. `docs/analysis/async-findings-usefulness.md` is generated, and
   `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
   `@Tag("async-finding-N")`, a finding the page lacks, a summary that disagrees with the rows, and a
-  bodies table whose dashes disagree with them. The two agent pairs, JGroups #1885 and MINA #1886, run through
+  bodies table whose dashes disagree with them. A "Test code per finding" section gives each defect's
+  test method and class size in code lines and what a plain test would add (#2083): methods run 3 to 32
+  lines, classes 29 to 209, and the gate fails a finding the section lacks. The two agent pairs, JGroups #1885 and MINA #1886, run through
   `AgentPairLibraryDefectTest`: 10 of 10 as pinned and 0 of 10 in every other mode. Both are
   detector findings, which plain threads cannot report and the agent-off modes cannot see, so their
   rows measure the detector, not whether a hand-written check would catch the defect. The

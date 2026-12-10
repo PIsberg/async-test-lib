@@ -96,6 +96,37 @@ How many bodies had started when the defect's test caught it: those started by t
 | #1914 | - | - | - | - | 180 |
 | #1928 | 30 | 180 | 180 | 180 | 180 |
 
+## Test code per finding
+
+Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 39-line runner above. Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does there is no check it could write in its place; neither is measured here.
+
+| Finding | Test method | Test class | What a plain test adds |
+|---|---|---|---|
+| #1874 | 14 | 149 | the runner; no check of its own reads the finding |
+| #1876 | 4 | 49 | the runner, and its own check in place of the ready-made one |
+| #1877 | 4 | 29 | the runner |
+| #1878 | 9 | 149 | the runner; no check of its own reads the finding |
+| #1879 | 8 | 47 | the runner |
+| #1880 | 5 | 40 | the runner |
+| #1881 | 11 | 149 | the runner; no check of its own reads the finding |
+| #1882 | 4 | 38 | the runner |
+| #1883 | 4 | 36 | the runner |
+| #1885 | 6 | 86 | the runner; no check of its own reads the finding |
+| #1886 | 6 | 86 | the runner; no check of its own reads the finding |
+| #1887 | 3 | 209 | the runner, and its own check in place of the ready-made one |
+| #1888 | 3 | 209 | the runner, and its own check in place of the ready-made one |
+| #1889 | 32 | 149 | the runner; no check of its own reads the finding |
+| #1890 | 4 | 47 | the runner |
+| #1891 | 13 | 149 | the runner; no check of its own reads the finding |
+| #1892 | 4 | 57 | the runner |
+| #1895 | 4 | 201 | the runner, and its own check in place of the ready-made one |
+| #1896 | 13 | 201 | the runner |
+| #1898 | 4 | 201 | the runner, and its own check in place of the ready-made one |
+| #1908 | 4 | 94 | the runner, and its own check in place of the ready-made one |
+| #1913 | 5 | 69 | the runner; no check of its own reads the finding |
+| #1914 | 7 | 63 | the runner; no check of its own reads the finding |
+| #1928 | 15 | 115 | the runner |
+
 ## Twins
 
 The same bodies made correct; a cell is how many runs passed. A twin that asserts a detector stays silent can fail only in a mode that reports that detector's findings, so under plain threads, and with the agent off for a detector the agent feeds, it passes by construction.
@@ -126,5 +157,5 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 ## Not measured here
 
 - The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.
-- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.
+- The lines a plain test would need to replace a ready-made check: neither written nor counted.
 - The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.

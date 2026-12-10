@@ -43,6 +43,7 @@ class AsyncFindingsUsefulnessTableTest {
             + "( " + CELL + " \\|){5}$");
     private static final Pattern TWIN = Pattern.compile("^\\| ([A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]*) \\|( " + CELL + " \\|){5}$");
     private static final Pattern BODIES = Pattern.compile("^\\| #(\\d+) \\|( (\\d+|-) \\|){5}$");
+    private static final Pattern SIZE = Pattern.compile("^\\| #(\\d+) \\| (\\d+) \\| (\\d+) \\| [^|]+ \\|$");
     private static final List<String> MODES = List.of("1 thread", "Plain threads", "@AsyncTest defaults",
             "Defaults + agent", "As pinned");
 
@@ -64,6 +65,7 @@ class AsyncFindingsUsefulnessTableTest {
         List<String> lines = Files.readAllLines(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
         Map<String, String[]> rows = new TreeMap<>();
         Map<String, String[]> bodies = new TreeMap<>();
+        Map<String, Integer> sizes = new TreeMap<>();
         List<String[]> twins = new ArrayList<>();
         String section = "";
         for (String line : lines) {
@@ -79,6 +81,11 @@ class AsyncFindingsUsefulnessTableTest {
             if (section.equals("## Bodies until the catch") && BODIES.matcher(line).matches()) {
                 bodies.put(line.split(" \\| ")[0].replace("| #", "").trim(), cells(line, 2));
             }
+            Matcher size = SIZE.matcher(line);
+            if (section.equals("## Test code per finding") && size.matches()) {
+                assertTrue(Integer.parseInt(size.group(2)) > 0, "#" + size.group(1) + "'s test method has lines");
+                sizes.put(size.group(1), Integer.parseInt(size.group(2)));
+            }
             Matcher twin = TWIN.matcher(line);
             if (section.equals("## Twins") && twin.matches()) {
                 twins.add(cells(line, 2));
@@ -89,6 +96,8 @@ class AsyncFindingsUsefulnessTableTest {
         assertTrue(!twins.isEmpty(), PAGE + " lists no twins");
         assertEquals(rows.keySet(), bodies.keySet(), PAGE + " must give the bodies until the catch for every finding"
                 + " (#2083); rerun async-findings/usefulness-compare.sh");
+        assertEquals(rows.keySet(), sizes.keySet(), PAGE + " must give each finding's test code size (#2083);"
+                + " rerun async-findings/usefulness-compare.sh");
         for (Map.Entry<String, String[]> row : rows.entrySet()) {
             for (int m = 0; m < MODES.size(); m++) {
                 String caught = row.getValue()[m];

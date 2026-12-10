@@ -278,6 +278,24 @@ public final class UsefulnessComparison {
             md.append('\n');
         }
 
+        long runner = plainLines(sources);
+        md.append("\n## Test code per finding\n\nLines of each defect's test method and of its whole test class, not")
+          .append(" counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the")
+          .append(" class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the ")
+          .append(runner).append("-line runner above. Where a ready-made check catches the defect it would also need its own")
+          .append(" check in place of that one, and where a detector does there is no check it could write in its place;")
+          .append(" neither is measured here.\n\n| Finding | Test method | Test class | What a plain test adds |\n|---|---|---|---|\n");
+        for (Row r : defects) {
+            Path source = sources.resolve(r.cls() + ".java");
+            String adds = switch (kinds.getOrDefault(r.finding(), "?")) {
+                case "SPEC" -> "the runner, and its own check in place of the ready-made one";
+                case "DETECTOR" -> "the runner; no check of its own reads the finding";
+                default -> "the runner";
+            };
+            md.append("| #").append(r.finding()).append(" | ").append(methodLines(source, r.method())).append(" | ")
+              .append(classLines(source)).append(" | ").append(adds).append(" |\n");
+        }
+
         md.append("\n## Twins\n\nThe same bodies made correct; a cell is how many runs passed. A twin that asserts a detector stays"
           + " silent can fail only in a mode that reports that detector's findings, so under plain threads, and with the agent"
           + " off for a detector the agent feeds, it passes by construction.\n\n| Test |");
@@ -294,7 +312,7 @@ public final class UsefulnessComparison {
         }
         md.append("\n## Not measured here\n\n")
           .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.\n")
-          .append("- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.\n")
+          .append("- The lines a plain test would need to replace a ready-made check: neither written nor counted.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
     }
@@ -314,6 +332,50 @@ public final class UsefulnessComparison {
     /** A table cell: passes of runs, or "no check" when the library's check could not run without its runner. */
     private static String cell(int[] c) {
         return c[2] > 0 ? "no check" : c[0] + "/" + c[1];
+    }
+
+    /** Whether a line counts as code: not blank and not a comment line. */
+    private static boolean code(String line) {
+        String t = line.strip();
+        return !t.isEmpty() && !t.startsWith("//") && !t.startsWith("/*") && !t.startsWith("*");
+    }
+
+    /** {@return the code lines of {@code method} in {@code source}, from its signature to its closing brace} */
+    static long methodLines(Path source, String method) throws IOException {
+        List<String> lines = Files.readAllLines(source);
+        Pattern signature = Pattern.compile("^\\s+(?:public |protected |private )?(?:static )?void " + Pattern.quote(method) + "\\(");
+        for (int i = 0; i < lines.size(); i++) {
+            if (!signature.matcher(lines.get(i)).find()) {
+                continue;
+            }
+            int depth = 0;
+            boolean opened = false;
+            long count = 0;
+            for (int j = i; j < lines.size(); j++) {
+                String l = lines.get(j);
+                if (code(l)) {
+                    count++;
+                }
+                for (char c : l.toCharArray()) {
+                    if (c == '{') {
+                        depth++;
+                        opened = true;
+                    } else if (c == '}') {
+                        depth--;
+                    }
+                }
+                if (opened && depth == 0) {
+                    return count;
+                }
+            }
+        }
+        throw new IllegalStateException("no method " + method + " in " + source);
+    }
+
+    /** {@return the code lines of {@code source}, without the package line and imports} */
+    static long classLines(Path source) throws IOException {
+        return Files.readAllLines(source).stream().filter(UsefulnessComparison::code)
+                .filter(l -> !l.startsWith("package ") && !l.startsWith("import ")).count();
     }
 
     private static long plainLines(Path sources) throws IOException {
