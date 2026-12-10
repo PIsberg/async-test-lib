@@ -10,6 +10,7 @@ import org.apache.cayenne.access.OptimisticLockException;
 import org.apache.cayenne.configuration.server.ServerRuntime;
 import org.apache.cayenne.log.JdbcEventLogger;
 import org.h2.jdbcx.JdbcConnectionPool;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -165,6 +166,7 @@ class StaleSnapshotTest {
     }
 
     @Test
+    @Tag("async-finding-1905")
     void aLookupOverlappingACommitLeavesAnOldRowCachedThatCanNoLongerBeWritten() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("cayenne-shared"));
         assertTrue(causeChain(thrown).contains("and 20 of 20 further increments failed with OptimisticLockException"),

@@ -42,7 +42,10 @@ the same `-Dasyncfindings.mode` switch as corpus-eval's `LibraryDefectRuns`. Wit
 are `AsyncTestRunner.run` and `AsyncTestContext.rendezvous()`. A new regression build adds the same
 plugin block to its `pom.xml`, and one that attaches the agent names its own package in `includes=`
 (as `lmdbjava` does): the default include, the test class's first three package segments
-(`com.example.regressions`), would also weave `Usefulness`.
+(`com.example.regressions`), would also weave `Usefulness`. Each method that pins a defect carries
+`@Tag("async-finding-N")`, so a runner can tell it from its twin; a build may tag several variants of one
+defect, and `AsyncFindingsUsefulnessTableTest` fails a caught-by line with no tagged method, a tag with
+no caught-by line, or a test class with no untagged twin.
 
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|

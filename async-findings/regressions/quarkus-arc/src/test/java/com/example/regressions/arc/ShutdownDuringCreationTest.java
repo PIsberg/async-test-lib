@@ -5,6 +5,7 @@ package com.example.regressions.arc;
 import com.example.regressions.usefulness.Usefulness;
 import io.quarkus.arc.Arc;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -91,6 +92,7 @@ class ShutdownDuringCreationTest {
     }
 
     @Test
+    @Tag("async-finding-2011")
     void anApplicationScopedBeanStillInPostConstructAtShutdownIsNeverDestroyed() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(Beans.App.class, true, 10));
         assertTrue(causeChain(thrown).contains("@ApplicationScoped bean created while the container shut down never got @PreDestroy"),
@@ -98,6 +100,7 @@ class ShutdownDuringCreationTest {
     }
 
     @Test
+    @Tag("async-finding-2011")
     void aSingletonStillInPostConstructAtShutdownIsNeverDestroyed() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(Beans.Sing.class, true, 10));
         assertTrue(causeChain(thrown).contains("@Singleton bean created while the container shut down never got @PreDestroy"),

@@ -9,6 +9,7 @@ import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageExt;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -183,6 +184,7 @@ class CompactedTopicUnderWritesTest {
     }
 
     @Test
+    @Tag("async-finding-1918")
     @EnabledOnOs(OS.LINUX)
     void compactingWhileProducersWriteLosesTheNewestAcknowledgedValueOfKeys() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("buggy", false));

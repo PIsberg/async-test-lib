@@ -13,7 +13,7 @@ import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventstreaming.EventCriteria;
-import org.axonframework.messaging.eventstreaming.Tag;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -45,7 +45,8 @@ class ClosedStreamTest {
 
     private static final int THREADS = 4;
     private static final int ROUNDS = 10;
-    private static final Tag ACCOUNT = Tag.of("account", "a");
+    private static final org.axonframework.messaging.eventstreaming.Tag ACCOUNT =
+            org.axonframework.messaging.eventstreaming.Tag.of("account", "a");
 
     private static void run(boolean closeBeforeCommit) throws Throwable {
         InMemoryEventStorageEngine engine = new InMemoryEventStorageEngine();
@@ -92,6 +93,7 @@ class ClosedStreamTest {
     }
 
     @Test
+    @Tag("async-finding-1893")
     void aClosedStreamIsStillCalledBackByEveryLaterCommit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         assertTrue(causeChain(thrown).contains("a closed stream was called back"), causeChain(thrown));

@@ -4,6 +4,7 @@ package com.example.regressions.integrationjdbc;
 
 import com.example.regressions.usefulness.Usefulness;
 import org.h2.jdbcx.JdbcConnectionPool;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.integration.jdbc.lock.JdbcLockRegistry;
 
@@ -126,6 +127,7 @@ class InterruptedTryLockTest {
     }
 
     @Test
+    @Tag("async-finding-1901")
     void anInterruptedTimedTryLockThrowsCannotAcquireLockExceptionAndClearsTheFlag() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

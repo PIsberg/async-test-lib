@@ -12,6 +12,7 @@ import org.janusgraph.core.SchemaViolationException;
 import org.janusgraph.core.schema.JanusGraphManagement;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -123,6 +124,7 @@ class ThreadedTransactionSchemaTest {
     }
 
     @Test
+    @Tag("async-finding-1927")
     void firstUseOfANameInAThreadedTransactionThrows() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, false));
         String chain = causeChain(thrown);
@@ -130,6 +132,7 @@ class ThreadedTransactionSchemaTest {
     }
 
     @Test
+    @Tag("async-finding-1927")
     void aThreadedTransactionCommitsVerticesFromCallsThatThrew() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, true));
         String chain = causeChain(thrown);

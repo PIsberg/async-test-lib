@@ -7,6 +7,7 @@ import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.OutOfMemoryException;
 import org.apache.arrow.memory.RootAllocator;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -87,6 +88,7 @@ class RefusedAllocationTest {
     }
 
     @Test
+    @Tag("async-finding-2035")
     void aRefusedRequestMakesRequestsThatFitFail() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 100));
         String chain = causeChain(thrown);

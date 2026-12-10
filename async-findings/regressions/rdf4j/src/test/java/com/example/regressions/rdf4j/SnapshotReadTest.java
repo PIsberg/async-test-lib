@@ -12,6 +12,7 @@ import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.RepositoryException;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.nativerdf.NativeStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -110,6 +111,7 @@ class SnapshotReadTest {
     }
 
     @Test
+    @Tag("async-finding-1924")
     void snapshotReadersSeeTheOldAndTheNewValue() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(IsolationLevels.SNAPSHOT, 400));
         String chain = causeChain(thrown);        assertTrue(chain.contains("read saw 2 values") && chain.contains("not exactly one"), chain);

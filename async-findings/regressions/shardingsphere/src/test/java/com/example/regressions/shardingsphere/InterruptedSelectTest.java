@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
@@ -124,6 +125,7 @@ class InterruptedSelectTest {
     }
 
     @Test
+    @Tag("async-finding-2007")
     @Order(2)
     void anInterruptedCallerGetsAShortResultAndNoError() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 100, new AtomicInteger(), new AtomicInteger()));

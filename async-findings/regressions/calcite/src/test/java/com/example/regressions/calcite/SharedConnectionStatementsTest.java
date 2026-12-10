@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.apache.calcite.adapter.java.ReflectiveSchema;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.jdbc.CalciteConnection;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -131,6 +132,7 @@ public class SharedConnectionStatementsTest {
     }
 
     @Test
+    @Tag("async-finding-2020")
     void statementsCreatedOnOneSharedConnectionCollide() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, 1_000));
         String chain = causeChain(thrown);

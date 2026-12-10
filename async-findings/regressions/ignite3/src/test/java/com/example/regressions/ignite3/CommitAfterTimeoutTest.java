@@ -9,6 +9,7 @@ import org.apache.ignite.tx.Transaction;
 import org.apache.ignite.tx.TransactionOptions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.RunOutcomes;
 
@@ -110,6 +111,7 @@ class CommitAfterTimeoutTest {
     }
 
     @Test
+    @Tag("async-finding-1917")
     void commitAfterTheTimeoutReportsSuccessForAWriteIgniteRolledBack() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("late", 1_000));
         String chain = causeChain(thrown);

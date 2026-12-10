@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.CircuitBreakerState;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.temporal.ChronoUnit;
@@ -131,6 +132,7 @@ class CircuitBreakerObserverTest {
     }
 
     @Test
+    @Tag("async-finding-2019")
     void transitionsInQuickSuccessionReachTheObserverInAnImpossibleOrder() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("delay-0", 0, 300));
         assertTrue(causeChain(thrown).contains("an order the breaker cannot take"), causeChain(thrown));

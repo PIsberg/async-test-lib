@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import opennlp.tools.sentdetect.SentenceDetectorME;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -148,6 +149,7 @@ class ConcurrentModelDownloadTest {
     }
 
     @Test
+    @Tag("async-finding-2031")
     void aSecondCallerDuringTheDownloadFails() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 5));
         String chain = causeChain(thrown);

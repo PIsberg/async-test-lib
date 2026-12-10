@@ -7,6 +7,7 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.Externalizable;
@@ -179,6 +180,7 @@ class InterruptedPutOfNewClassTest {
     }
 
     @Test
+    @Tag("async-finding-2014")
     void anInterruptedPutOfANewExternalizableClassIsACriticalCorruptedTreeError() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

@@ -8,6 +8,7 @@ import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -108,6 +109,7 @@ class AutoCommitDuplicateIdTest {
     }
 
     @Test
+    @Tag("async-finding-1894")
     void autoCommitSendsWithOneDuplicateIdAtOnceAreDeliveredMoreThanOnce() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

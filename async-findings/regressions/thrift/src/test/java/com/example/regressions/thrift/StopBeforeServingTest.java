@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.apache.thrift.server.TThreadPoolServer;
 import org.apache.thrift.transport.TServerSocket;
 import org.apache.thrift.transport.TTransportException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetAddress;
@@ -72,6 +73,7 @@ class StopBeforeServingTest {
     }
 
     @Test
+    @Tag("async-finding-2037")
     void aStopBeforeServeReachesPreServeIsLostAndServeNeverReturns() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));        assertTrue(causeChain(thrown).contains("serve() still running 2 s after stop(), isServing=true"),
                 causeChain(thrown));

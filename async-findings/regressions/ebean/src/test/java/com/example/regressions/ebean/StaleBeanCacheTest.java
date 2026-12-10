@@ -8,6 +8,7 @@ import io.ebean.Database;
 import io.ebean.datasource.DataSourceBuilder;
 import io.ebean.event.BeanPostLoad;
 import jakarta.persistence.OptimisticLockException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -119,6 +120,7 @@ class StaleBeanCacheTest {
     }
 
     @Test
+    @Tag("async-finding-1903")
     void aCacheMissThatOverlapsACommitLeavesTheOldRowCachedAndLaterUpdatesAreRefused() {
         Database db = open("bean-cache-on");
         Throwable thrown;

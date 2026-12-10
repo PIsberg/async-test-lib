@@ -4,6 +4,7 @@ package com.example.regressions.helidon;
 
 import com.example.regressions.usefulness.Usefulness;
 import io.helidon.common.context.Context;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -134,6 +135,7 @@ class ContextSupplierTest {
     }
 
     @Test
+    @Tag("async-finding-2003")
     void aSupplierThatRegistersIntoItsOwnContextNeverReturns() {
         Throwable thrown = assertThrows(AssertionError.class, () -> supplierRegistering(false));
         assertTrue(causeChain(thrown).contains("Context.get did not return within"), causeChain(thrown));
@@ -145,6 +147,7 @@ class ContextSupplierTest {
     }
 
     @Test
+    @Tag("async-finding-2003")
     void aSlowSupplierHoldsUpRegisterOnAnotherThread() {
         Throwable thrown = assertThrows(AssertionError.class, () -> registerDuringSupplier(false));
         assertTrue(causeChain(thrown).contains("Context.register on another thread waited"), causeChain(thrown));

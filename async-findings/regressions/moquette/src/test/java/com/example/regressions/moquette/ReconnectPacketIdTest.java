@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -100,6 +101,7 @@ class ReconnectPacketIdTest {
     }
 
     @Test
+    @Tag("async-finding-1911")
     void aPublishAfterAReconnectReusesThePacketIdOfAnUnacknowledgedOneAndReplacesIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 3));
         String chain = causeChain(thrown);

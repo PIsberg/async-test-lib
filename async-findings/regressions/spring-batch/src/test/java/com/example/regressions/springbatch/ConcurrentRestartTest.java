@@ -7,6 +7,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecutionException;
@@ -182,6 +183,7 @@ class ConcurrentRestartTest {
     }
 
     @Test
+    @Tag("async-finding-1899")
     void twoConcurrentRestartsOfAFailedJobBothRunIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("settle", null));
         String chain = causeChain(thrown);

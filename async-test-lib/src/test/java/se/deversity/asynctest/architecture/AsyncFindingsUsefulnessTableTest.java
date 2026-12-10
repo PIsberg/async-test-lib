@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 class AsyncFindingsUsefulnessTableTest {
 
     private static final Path PAGE = Path.of("docs", "analysis", "async-findings-usefulness.md");
+    private static final Path REGRESSIONS = Path.of("async-findings", "regressions");
     private static final Path CORPUS = Path.of("corpus-eval", "src", "test", "java", "com", "example", "corpus");
     private static final Pattern MARK = Pattern.compile("(?m)^// caught-by #(\\d+): ([A-Z]+)");
     private static final Pattern TAG = Pattern.compile("@Tag\\(\"async-finding-(\\d+)\"\\)");
@@ -168,6 +169,50 @@ class AsyncFindingsUsefulnessTableTest {
             cells[i] = parts[from - 1 + i].replace("|", "").trim();
         }
         return cells;
+    }
+
+    @Test
+    @DisplayName("every regression-build defect test tags its finding, and keeps a twin")
+    void everyRegressionDefectMethodIsTagged() throws IOException {
+        // A regression build may pin several variants of one defect (sofa-jraft's three conditional
+        // writes), so a finding needs at least one tagged method there, not exactly one (#2083).
+        List<String> problems = new ArrayList<>();
+        int marked = 0;
+        Path regressions = repoRoot().resolve(REGRESSIONS);
+        List<Path> tests;
+        try (Stream<Path> walk = Files.walk(regressions)) {
+            tests = walk.filter(p -> p.toString().endsWith("Test.java"))
+                    .filter(p -> p.toString().replace('\\', '/').contains("/src/test/java/")).sorted().toList();
+        }
+        for (Path f : tests) {
+            String src = Files.readString(f, StandardCharsets.UTF_8);
+            String name = regressions.relativize(f).toString().replace('\\', '/');
+            Matcher m = MARK.matcher(src);
+            List<String> marks = new ArrayList<>();
+            while (m.find()) {
+                marks.add(m.group(1));
+            }
+            List<String> tags = TAG.matcher(src).results().map(r -> r.group(1)).toList();
+            for (String mark : marks) {
+                marked++;
+                if (!tags.contains(mark)) {
+                    problems.add(name + ": #" + mark + " has no @Tag(\"async-finding-" + mark
+                            + "\") on a method that pins it");
+                }
+            }
+            for (String tag : tags) {
+                if (!marks.contains(tag)) {
+                    problems.add(name + ": @Tag(\"async-finding-" + tag + "\") has no caught-by line");
+                }
+            }
+            if (!tags.isEmpty() && TEST.matcher(src).results().count() <= tags.size()) {
+                problems.add(name + ": every @Test is a tagged defect; keep the twin that must stay green");
+            }
+        }
+        assertTrue(marked >= 60, "expected the regression builds' caught-by lines, found " + marked);
+        if (!problems.isEmpty()) {
+            fail(String.join("\n", problems));
+        }
     }
 
     /** Finding number to its caught-by kind, for every tagged defect method; problems collects the gaps. */

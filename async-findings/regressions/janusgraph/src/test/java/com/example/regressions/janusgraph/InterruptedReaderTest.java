@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.janusgraph.core.JanusGraph;
 import org.janusgraph.core.JanusGraphFactory;
 import org.janusgraph.core.JanusGraphTransaction;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -113,6 +114,7 @@ class InterruptedReaderTest {
     }
 
     @Test
+    @Tag("async-finding-1926")
     void oneInterruptedReadMakesEveryLaterCommitFail() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         String chain = causeChain(thrown);

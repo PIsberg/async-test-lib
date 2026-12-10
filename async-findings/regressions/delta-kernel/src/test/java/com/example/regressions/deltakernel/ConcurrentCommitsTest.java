@@ -4,6 +4,7 @@ package com.example.regressions.deltakernel;
 
 import com.example.regressions.usefulness.Usefulness;
 import io.delta.kernel.engine.Engine;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -141,6 +142,7 @@ class ConcurrentCommitsTest {
     }
 
     @Test
+    @Tag("async-finding-1909")
     @EnabledOnOs(OS.LINUX)
     void concurrentCommitsOnTheLocalFilesystemLoseReportedCommits() {
         // 60 rounds is a cap: the runner stops at the first broken round. Pinned to 4 cores under WSL a

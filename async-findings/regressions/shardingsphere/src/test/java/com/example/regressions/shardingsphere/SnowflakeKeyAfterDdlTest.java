@@ -5,6 +5,7 @@ package com.example.regressions.shardingsphere;
 import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
@@ -138,6 +139,7 @@ class SnowflakeKeyAfterDdlTest {
     }
 
     @Test
+    @Tag("async-finding-2006")
     @Order(2)
     void aRuleRebuildDuringInsertsHandsOutDuplicateKeys() throws Exception {
         Map<String, AtomicInteger> failures = new ConcurrentHashMap<>();

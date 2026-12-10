@@ -10,6 +10,7 @@ import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
 import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.memory.MemoryStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -86,6 +87,7 @@ class SerializableClaimTest {
     }
 
     @Test
+    @Tag("async-finding-1923")
     void serializableClaimsOfOneNameBothCommit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 200));
         String chain = causeChain(thrown);        assertTrue(chain.contains("the name has") && chain.contains("not exactly one")

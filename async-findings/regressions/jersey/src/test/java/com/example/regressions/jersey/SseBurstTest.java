@@ -17,6 +17,7 @@ import jakarta.ws.rs.sse.SseEventSource;
 import org.glassfish.grizzly.http.server.HttpServer;
 import org.glassfish.jersey.grizzly2.httpserver.GrizzlyHttpServerFactory;
 import org.glassfish.jersey.server.ResourceConfig;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -154,6 +155,7 @@ class SseBurstTest {
     }
 
     @Test
+    @Tag("async-finding-2029")
     void aBurstOfBroadcastsClosesAHealthyClientsSinkAndDropsItsEvents() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 5));
         String chain = causeChain(thrown);

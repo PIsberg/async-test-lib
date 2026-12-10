@@ -10,6 +10,7 @@ import org.cojen.tupl.Index;
 import org.cojen.tupl.Transaction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -91,6 +92,7 @@ class RolledBackLargeValueTest {
     }
 
     @Test
+    @Tag("async-finding-1933")
     void aRollbackOverAShortValueOfTheDescriptorsLengthReplacesTheRecord() {
         Throwable thrown = assertThrows(Throwable.class,
                 () -> Usefulness.run(config(4, 5).build(), () -> rollBack(DESCRIPTOR_LENGTH)));

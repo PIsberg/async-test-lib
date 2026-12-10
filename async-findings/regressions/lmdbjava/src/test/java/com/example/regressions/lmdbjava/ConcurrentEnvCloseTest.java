@@ -3,6 +3,7 @@ package com.example.regressions.lmdbjava;
 // caught-by #1991: INVARIANT
 
 import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lmdbjava.Env;
 
@@ -119,6 +120,7 @@ class ConcurrentEnvCloseTest {
     }
 
     @Test
+    @Tag("async-finding-1991")
     void concurrentClosesReachTheNativeCloseTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("plain", BUGGY_ROUNDS, false));
         String chain = causeChain(thrown);

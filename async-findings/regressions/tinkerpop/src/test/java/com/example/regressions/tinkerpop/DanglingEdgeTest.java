@@ -7,6 +7,7 @@ import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Iterator;
@@ -96,6 +97,7 @@ class DanglingEdgeTest {
     }
 
     @Test
+    @Tag("async-finding-1930")
     void anEdgeToAVertexRemovedByAnotherTransactionIsCommittedWithoutIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(A));
         assertTrue(causeChain(thrown).contains("a committed edge has no out vertex"), causeChain(thrown));

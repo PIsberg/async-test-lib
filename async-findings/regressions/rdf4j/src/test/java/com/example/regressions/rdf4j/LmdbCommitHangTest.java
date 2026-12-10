@@ -9,6 +9,7 @@ import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
 import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.lmdb.LmdbStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -102,6 +103,7 @@ class LmdbCommitHangTest {
     }
 
     @Test
+    @Tag("async-finding-1922")
     @EnabledOnOs(value = OS.WINDOWS, disabledReason = "the report saw both orders commit on Linux (finding 2)")
     void commitAfterRemovalsOnTwoThreadsNeverReturns() throws InterruptedException {
         SailRepository repository = store();

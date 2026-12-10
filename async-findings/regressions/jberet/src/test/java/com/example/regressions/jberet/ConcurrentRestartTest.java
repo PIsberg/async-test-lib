@@ -7,6 +7,7 @@ import jakarta.batch.operations.JobExecutionNotMostRecentException;
 import jakarta.batch.operations.JobOperator;
 import jakarta.batch.runtime.BatchRuntime;
 import jakarta.batch.runtime.BatchStatus;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.RunOutcomes;
 
@@ -129,6 +130,7 @@ class ConcurrentRestartTest {
     }
 
     @Test
+    @Tag("async-finding-1904")
     void twoConcurrentRestartsOfOneFailedExecutionAreBothAcceptedAndRunTheJobTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("ran more than once")

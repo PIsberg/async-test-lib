@@ -3,6 +3,7 @@ package com.example.regressions.statemachine;
 // caught-by #1907: SPEC RunOutcomes.assertRunAtMostOnce
 
 import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.statemachine.StateMachine;
@@ -124,6 +125,7 @@ class PayOrCancelTest {
     }
 
     @Test
+    @Tag("async-finding-1907")
     void bothCallersAreToldAcceptedWhileOneEventIsDropped() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("were accepted and never ran: round "), causeChain(thrown));

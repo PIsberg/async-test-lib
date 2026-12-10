@@ -5,6 +5,7 @@ package com.example.regressions.shardingsphere;
 import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
@@ -113,6 +114,7 @@ class ConcurrentDdlTest {
     }
 
     @Test
+    @Tag("async-finding-2005")
     @Order(2)
     void overlappingDdlCorruptsTheSharedMetadata() throws Exception {
         DataSource ds = Shards.open();

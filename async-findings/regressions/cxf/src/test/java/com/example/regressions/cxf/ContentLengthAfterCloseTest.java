@@ -3,6 +3,7 @@ package com.example.regressions.cxf;
 // caught-by #1995: INVARIANT
 
 import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Constructor;
@@ -170,6 +171,7 @@ class ContentLengthAfterCloseTest {
     }
 
     @Test
+    @Tag("async-finding-1995")
     void contentLengthRacingCloseThrowsNullPointerException() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 20_000));
         String chain = causeChain(thrown);

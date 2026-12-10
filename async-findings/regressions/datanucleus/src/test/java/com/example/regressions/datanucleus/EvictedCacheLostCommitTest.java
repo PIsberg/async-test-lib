@@ -10,6 +10,7 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
@@ -214,6 +215,7 @@ class EvictedCacheLostCommitTest {
     }
 
     @Test
+    @Tag("async-finding-1906")
     void evictingTheSecondLevelCacheBesideWritesLosesCommittedIncrements() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         assertTrue(causeChain(thrown).contains("committed increments missing from account"), causeChain(thrown));

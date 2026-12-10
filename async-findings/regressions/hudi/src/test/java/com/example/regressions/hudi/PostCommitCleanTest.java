@@ -5,6 +5,7 @@ package com.example.regressions.hudi;
 import com.example.regressions.usefulness.Usefulness;
 import org.apache.hudi.client.HoodieJavaWriteClient;
 import org.apache.hudi.common.model.HoodieAvroPayload;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -105,6 +106,7 @@ class PostCommitCleanTest {
     }
 
     @Test
+    @Tag("async-finding-1920")
     @EnabledOnOs(value = OS.LINUX, disabledReason = "Hadoop's local file system needs winutils.exe on Windows,"
             + " which is not on Maven Central; without it no table can be created")
     void aCommitThatThrowsAfterCommittingMakesTheRerunDuplicateRows() {

@@ -7,6 +7,7 @@ import com.alipay.sofa.jraft.rhea.client.RheaKVStore;
 import com.alipay.sofa.jraft.rhea.storage.StorageType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -164,16 +165,19 @@ class ConditionalWritesInOneBatchTest {
     }
 
     @Test
+    @Tag("async-finding-1916")
     void severalCompareAndPutCallersWinOneKeyOnRocksDb() {
         assertSeveralWinners(Op.COMPARE_AND_PUT);
     }
 
     @Test
+    @Tag("async-finding-1916")
     void severalPutIfAbsentCallersCreateOneKeyOnRocksDb() {
         assertSeveralWinners(Op.PUT_IF_ABSENT);
     }
 
     @Test
+    @Tag("async-finding-1916")
     void severalGetAndPutCallersSeeTheSameOldValueOnRocksDb() {
         assertSeveralWinners(Op.GET_AND_PUT);
     }

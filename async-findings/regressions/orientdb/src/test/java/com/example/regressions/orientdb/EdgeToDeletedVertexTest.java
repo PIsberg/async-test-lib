@@ -10,6 +10,7 @@ import com.orientechnologies.orient.core.record.OEdge;
 import com.orientechnologies.orient.core.record.OElement;
 import com.orientechnologies.orient.core.record.OVertex;
 import com.orientechnologies.orient.core.sql.executor.OResultSet;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -97,6 +98,7 @@ class EdgeToDeletedVertexTest {
     }
 
     @Test
+    @Tag("async-finding-1915")
     void anEdgeToAVertexAnotherTransactionDeletedCommitsAndDangles() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         assertTrue(causeChain(thrown).contains("a committed edge points at a deleted vertex"), causeChain(thrown));

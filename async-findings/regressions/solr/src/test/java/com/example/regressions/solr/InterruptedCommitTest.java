@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.apache.solr.client.solrj.embedded.EmbeddedSolrServer;
 import org.apache.solr.common.SolrInputDocument;
 import org.apache.solr.common.params.MapSolrParams;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -130,6 +131,7 @@ class InterruptedCommitTest {
     }
 
     @Test
+    @Tag("async-finding-1996")
     void anInterruptedCommitReturnsNormallyWithTheFlagCleared() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

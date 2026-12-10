@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.id.ORID;
 import com.orientechnologies.orient.core.record.OElement;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.RunOutcomes;
 
@@ -107,6 +108,7 @@ class UpdateOfDeletedRecordTest {
     }
 
     @Test
+    @Tag("async-finding-1915")
     void anUpdateOfARecordAnotherTransactionDeletedCommitsAndIsDiscarded() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         String chain = causeChain(thrown);

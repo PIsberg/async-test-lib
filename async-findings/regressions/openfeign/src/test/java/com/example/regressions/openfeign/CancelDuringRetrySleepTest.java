@@ -11,6 +11,7 @@ import feign.RetryableException;
 import feign.Retryer;
 import feign.codec.ErrorDecoder;
 import feign.http2client.Http2Client;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
@@ -118,6 +119,7 @@ class CancelDuringRetrySleepTest {
     }
 
     @Test
+    @Tag("async-finding-2025")
     void aCancelDuringTheRetrySleepStillSendsAnotherRequest() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("after cancel() at request"), causeChain(thrown));

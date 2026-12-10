@@ -9,6 +9,7 @@ import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryMetadata;
 import io.r2dbc.spi.Statement;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -133,6 +134,7 @@ class ValidationThrowTest {
     }
 
     @Test
+    @Tag("async-finding-2017")
     void aSynchronousThrowWhileValidatingStrandsTheSlot() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, new AtomicInteger(), new AtomicInteger()));
         String chain = causeChain(thrown);

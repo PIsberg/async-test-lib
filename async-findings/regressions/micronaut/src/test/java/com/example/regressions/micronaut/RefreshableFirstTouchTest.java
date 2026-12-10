@@ -5,6 +5,7 @@ package com.example.regressions.micronaut;
 import com.example.regressions.usefulness.Usefulness;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.runtime.context.scope.refresh.RefreshEvent;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -72,6 +73,7 @@ class RefreshableFirstTouchTest {
     }
 
     @Test
+    @Tag("async-finding-2001")
     void threadsFirstTouchingARefreshableBeanEachBuildATarget() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 50));
         assertTrue(causeChain(thrown).contains("targets for one @Refreshable bean"), causeChain(thrown));

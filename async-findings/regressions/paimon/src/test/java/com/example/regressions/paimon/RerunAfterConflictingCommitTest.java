@@ -17,6 +17,7 @@ import org.apache.paimon.table.sink.BatchTableWrite;
 import org.apache.paimon.table.sink.BatchWriteBuilder;
 import org.apache.paimon.table.source.ReadBuilder;
 import org.apache.paimon.types.DataTypes;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -137,6 +138,7 @@ class RerunAfterConflictingCommitTest {
     }
 
     @Test
+    @Tag("async-finding-1919")
     void aJobRunAgainAfterACommitThatThrewDoublesItsRows() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(false, 20));
         String chain = causeChain(thrown);

@@ -5,6 +5,7 @@ package com.example.regressions.angusmail;
 import com.example.regressions.usefulness.Usefulness;
 import jakarta.mail.Session;
 import org.eclipse.angus.mail.imap.IdleManager;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Properties;
@@ -92,6 +93,7 @@ class StopBeforeStartTest {
     }
 
     @Test
+    @Tag("async-finding-2027")
     void aStopBeforeTheSelectTaskStartsIsLost() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, new AtomicInteger()));
         String chain = causeChain(thrown);

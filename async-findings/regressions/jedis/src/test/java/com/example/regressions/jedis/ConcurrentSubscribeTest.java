@@ -4,6 +4,7 @@ package com.example.regressions.jedis;
 
 import com.example.regressions.usefulness.Usefulness;
 import com.github.fppt.jedismock.RedisServer;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPubSub;
@@ -146,6 +147,7 @@ class ConcurrentSubscribeTest {
     }
 
     @Test
+    @Tag("async-finding-1988")
     void concurrentSubscribeCallsOnOneSubscriptionLoseChannels() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 20));
         String chain = causeChain(thrown);

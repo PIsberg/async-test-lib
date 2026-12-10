@@ -8,6 +8,7 @@ import feign.Param;
 import feign.Request;
 import feign.RequestLine;
 import feign.http2client.Http2Client;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpClient;
@@ -111,6 +112,7 @@ class RacingFirstCallersTest {
     }
 
     @Test
+    @Tag("async-finding-2026")
     void racingFirstCallersBuildOneHttpClientEach() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 20));
         String chain = causeChain(thrown);

@@ -7,6 +7,7 @@ import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -109,6 +110,7 @@ class SavedGraphTest {
     }
 
     @Test
+    @Tag("async-finding-1931")
     void closingAGraphWithADanglingEdgeEmptiesItsSavedFile() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         String chain = causeChain(thrown);

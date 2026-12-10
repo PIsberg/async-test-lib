@@ -5,6 +5,7 @@ package com.example.regressions.faulttolerance;
 import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.TimeoutException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.temporal.ChronoUnit;
@@ -127,6 +128,7 @@ class TimeoutEdgeInterruptTest {
     }
 
     @Test
+    @Tag("async-finding-2018")
     void aCallFinishingAtItsTimeoutIsInterruptedAfterItReturned() {
         Throwable thrown = assertThrows(Throwable.class,
                 () -> run(SPIN_MS, 60, true, edge -> System.out.println("Timeout edge: " + edge)));

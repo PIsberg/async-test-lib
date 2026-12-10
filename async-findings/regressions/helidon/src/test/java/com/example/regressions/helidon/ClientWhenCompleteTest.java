@@ -8,6 +8,7 @@ import io.helidon.webclient.spi.WebClientService;
 import io.helidon.webserver.WebServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -126,6 +127,7 @@ class ClientWhenCompleteTest {
     }
 
     @Test
+    @Tag("async-finding-2004")
     void whenCompleteIsNeverCompletedAfterAReadTimeout() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(endsFromWhenComplete()));
         assertTrue(causeChain(thrown).contains("whenComplete() still pending"), causeChain(thrown));

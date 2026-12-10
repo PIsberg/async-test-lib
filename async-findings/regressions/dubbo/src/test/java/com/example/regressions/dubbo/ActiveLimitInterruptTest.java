@@ -8,6 +8,7 @@ import org.apache.dubbo.config.ReferenceConfig;
 import org.apache.dubbo.config.RegistryConfig;
 import org.apache.dubbo.config.ServiceConfig;
 import org.apache.dubbo.config.bootstrap.DubboBootstrap;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.Semaphore;
@@ -131,6 +132,7 @@ class ActiveLimitInterruptTest {
     }
 
     @Test
+    @Tag("async-finding-2012")
     void aCallerInterruptedWhileWaitingForAnActivesSlotRunsTheCallAnyway() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, new AtomicInteger(), new AtomicInteger(), new AtomicInteger()));
         String chain = causeChain(thrown);

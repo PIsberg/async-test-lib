@@ -3,6 +3,7 @@ package com.example.regressions.neo4j;
 // caught-by #1990: INVARIANT
 
 import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.neo4j.configuration.GraphDatabaseInternalSettings;
 import org.neo4j.configuration.GraphDatabaseSettings;
@@ -189,6 +190,7 @@ class InterruptedBeginTxTest {
     }
 
     @Test
+    @Tag("async-finding-1990")
     void anInterruptedBeginTxOnAnUnavailableDatabaseTimesOutAndClearsTheFlag() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(false));
         String chain = causeChain(thrown);

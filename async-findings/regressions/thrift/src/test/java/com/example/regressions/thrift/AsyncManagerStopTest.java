@@ -10,6 +10,7 @@ import org.apache.thrift.server.TThreadedSelectorServer;
 import org.apache.thrift.transport.TNonblockingServerSocket;
 import org.apache.thrift.transport.TNonblockingSocket;
 import org.apache.thrift.transport.layered.TFramedTransport;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -142,6 +143,7 @@ class AsyncManagerStopTest {
     }
 
     @Test
+    @Tag("async-finding-2038")
     void aCallAcceptedWhileStopRacesItNeverGetsACallback() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));        assertTrue(causeChain(thrown).contains("call() accepted add(20, 22) but stop() left it without onComplete or onError"),
                 causeChain(thrown));

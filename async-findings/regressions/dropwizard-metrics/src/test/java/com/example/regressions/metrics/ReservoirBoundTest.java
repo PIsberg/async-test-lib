@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import com.codahale.metrics.ExponentiallyDecayingReservoir;
 import com.codahale.metrics.Histogram;
 import com.codahale.metrics.Snapshot;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -91,6 +92,7 @@ class ReservoirBoundTest {
     }
 
     @Test
+    @Tag("async-finding-1875")
     void concurrentUpdatesOfANewReservoirHoldMoreSamplesThanItsBound() {
         AtomicInteger checked = new AtomicInteger();
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, ROUNDS, checked));

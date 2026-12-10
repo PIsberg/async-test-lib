@@ -9,6 +9,7 @@ import com.tangosol.util.filter.AlwaysFilter;
 import com.tangosol.util.processor.NumberIncrementor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -104,6 +105,7 @@ class InvokeAllLostUpdateTest {
     }
 
     @Test
+    @Tag("async-finding-1994")
     void concurrentInvokeAllOnAWorkerPoolLosesUpdatesOnOneKey() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("pooled-counters"));
         String chain = causeChain(thrown);

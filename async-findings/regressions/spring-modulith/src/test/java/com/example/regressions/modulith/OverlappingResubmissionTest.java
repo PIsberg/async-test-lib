@@ -3,6 +3,7 @@ package com.example.regressions.modulith;
 // caught-by #1902: SPEC RunOutcomes.assertRunAtMostOnce
 
 import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.modulith.events.FailedEventPublications;
@@ -105,6 +106,7 @@ class OverlappingResubmissionTest {
     }
 
     @Test
+    @Tag("async-finding-1902")
     void overlappingResubmissionsHandleAPublicationTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

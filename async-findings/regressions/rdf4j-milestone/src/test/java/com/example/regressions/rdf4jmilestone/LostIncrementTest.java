@@ -13,6 +13,7 @@ import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.NotifyingSail;
 import org.eclipse.rdf4j.sail.lmdb.LmdbStore;
 import org.eclipse.rdf4j.sail.nativerdf.NativeStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -112,6 +113,7 @@ class LostIncrementTest {
     }
 
     @Test
+    @Tag("async-finding-1925")
     void nativeStoreLosesSerializableIncrements() {
         assertLost(assertThrows(Throwable.class, () -> run(new NativeStore(dir.toFile()), false, 200)));
     }
@@ -122,6 +124,7 @@ class LostIncrementTest {
     }
 
     @Test
+    @Tag("async-finding-1925")
     void lmdbStoreLosesSerializableIncrements() {
         assertLost(assertThrows(Throwable.class, () -> run(new LmdbStore(dir.toFile()), false, 200)));
     }

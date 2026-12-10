@@ -5,6 +5,7 @@ package com.example.regressions.micronaut;
 import com.example.regressions.usefulness.Usefulness;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.ConcurrentModificationException;
@@ -87,6 +88,7 @@ class ConcurrentRegistrationTest {
     }
 
     @Test
+    @Tag("async-finding-2000")
     void registeringSingletonsWhileOthersLookUpTheTypeCorruptsTheBeanIndex() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 200));
         assertTrue(causeChain(thrown).contains("the bean index was corrupted by a concurrent registration"),

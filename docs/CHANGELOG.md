@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the peers already waiting, so a peer meeting later waited out the round and the comparison read a
   timeout where the test's own check had failed (`PlainRunnerTest`, 20 s to 0.3 s). A
   timed-out round keeps a recorded failure, and a worker a timed-out run left behind can no longer
-  join the next run's barrier.
+  join the next run's barrier. The 74 methods that pin a defect in the 68 regression test classes
+  now carry `@Tag("async-finding-N")`, held by `AsyncFindingsUsefulnessTableTest` as corpus-eval's
+  are, so the comparison can tell a defect's test from its twin.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own

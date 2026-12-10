@@ -7,6 +7,7 @@ import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -97,6 +98,7 @@ class IndexUnderConcurrentCommitsTest {
     }
 
     @Test
+    @Tag("async-finding-1932")
     void concurrentCommitsOfDifferentVerticesBreakTheIndex() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 3000));
         String chain = causeChain(thrown);

@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -112,6 +113,7 @@ class StaleQueryAfterOwnCommitTest {
     }
 
     @Test
+    @Tag("async-finding-1897")
     void withTheQueryCacheOnAQueryReturnsAValueOlderThanTheCallersOwnCommit() {
         EntityManagerFactory factory = open(true, "query-cache-on");
         Throwable thrown;

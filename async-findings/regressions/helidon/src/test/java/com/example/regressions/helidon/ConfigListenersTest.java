@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import io.helidon.config.Config;
 import io.helidon.config.ConfigSources;
 import io.helidon.config.PollingStrategies;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -100,6 +101,7 @@ class ConfigListenersTest {
     }
 
     @Test
+    @Tag("async-finding-2002")
     void listenersRegisteredConcurrentlyAreLostAndNeverCalled() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("Config.onChange listeners lost"), causeChain(thrown));

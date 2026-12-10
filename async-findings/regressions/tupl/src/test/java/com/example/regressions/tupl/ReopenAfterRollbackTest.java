@@ -8,6 +8,7 @@ import org.cojen.tupl.DatabaseConfig;
 import org.cojen.tupl.DurabilityMode;
 import org.cojen.tupl.Index;
 import org.cojen.tupl.Transaction;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -164,6 +165,7 @@ class ReopenAfterRollbackTest {
     }
 
     @Test
+    @Tag("async-finding-1934")
     void aCheckpointDuringARollbackLeavesADatabaseThatNeverOpens() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, 200));
         assertTrue(causeChain(thrown).contains("Database.open had not returned"), causeChain(thrown));

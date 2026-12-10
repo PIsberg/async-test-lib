@@ -10,6 +10,7 @@ import jakarta.jms.MessageConsumer;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.RunOutcomes;
 
@@ -158,6 +159,7 @@ class RejectedInTransactionTest {
     }
 
     @Test
+    @Tag("async-finding-1929")
     void aCommitThatReturnsDeliversTheDebitWithoutTheRejectedCredit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("", 10, false));
         // every commit returned and every debit arrived, yet credits are missing: usually CAPACITY of

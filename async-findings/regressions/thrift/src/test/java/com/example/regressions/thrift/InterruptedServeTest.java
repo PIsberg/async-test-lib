@@ -6,6 +6,7 @@ import com.example.regressions.usefulness.Usefulness;
 import org.apache.thrift.server.TThreadedSelectorServer;
 import org.apache.thrift.transport.TNonblockingServerSocket;
 import org.apache.thrift.transport.layered.TFramedTransport;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetAddress;
@@ -94,6 +95,7 @@ class InterruptedServeTest {
     }
 
     @Test
+    @Tag("async-finding-2039")
     void anInterruptedServeReturnsWhileItsIoThreadsKeepRunning() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));        assertTrue(causeChain(thrown).contains("serve() returned after an interrupt, isServing=false, but "),
                 causeChain(thrown));
