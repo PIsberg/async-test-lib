@@ -42,7 +42,11 @@ hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` 
 `gh workflow run findings-regressions.yml --ref <branch> -f usefulness-runs=3`), and each leg runs
 `usefulness-regressions.sh BUILD RUNS` under four runners (no defaults-with-agent run: the builds do not
 carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) limits the measurement
-to the legs a run lost, and the rest only build the library. Download them into one directory
+to the legs a run lost, and the rest only build the library. To merge such a rerun, delete the lost
+leg's `usefulness-<build>` directory from the first download before adding the rerun's: the page
+refuses two directories for one build rather than sum a lost leg's runs with its rerun. Rows a full
+disk cut short, tests whose class failed before they ran (`ERROR`) and skipped tests are listed
+under the tables and not counted. Download them into one directory
 (`gh run download <run> -p 'usefulness-*' -D <dir>`), then pass it as `REGRESSION_ROWS=<dir>` to
 `usefulness-compare.sh`, or render without rerunning corpus-eval with
 `UsefulnessComparison report <corpus rows> <page> <corpus sources> <dir> async-findings/regressions`.

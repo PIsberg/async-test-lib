@@ -170,7 +170,7 @@ class InterruptInjectionTest {
     void aTargetThatOutlivesItsRoundTimeoutLeavesWithoutSpinning() throws Exception {
         java.util.Set<Thread> workers = java.util.concurrent.ConcurrentHashMap.newKeySet();
         long bodyNanos = 1_500_000_000L;
-        assertThrows(Throwable.class, () -> AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1)
+        Throwable thrown = assertThrows(Throwable.class, () -> AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1)
                 .useVirtualThreads(false).injectInterrupts(true).timeoutMs(300).licenseMockMode(true).build(), () -> {
             workers.add(Thread.currentThread());
             long end = System.nanoTime() + bodyNanos;
@@ -178,6 +178,9 @@ class InterruptInjectionTest {
                 Thread.onSpinWait(); // runnable, so never interrupted, and past the round's timeout
             }
         }));
+        // The round timed out with both bodies running, not "no interrupt delivered": that is the case.
+        assertTrue(String.valueOf(thrown.getMessage()).contains("timed out"), String.valueOf(thrown));
+        assertEquals(2, workers.size(), "both workers entered their body before the timeout");
         Thread.sleep(3_000); // the bodies have ended and their cleanup has had time to finish
         for (Thread w : workers) {
             boolean inLeave = java.util.Arrays.stream(w.getStackTrace())

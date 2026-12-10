@@ -86,16 +86,19 @@ class AgentJarPremainIT {
      * map in the JVM threw it from then on: 139 of 173 agent pairs on JDK 27 in one corpus run.
      */
     @Test
-    void threadLocalRandomIsLoadedBeforeTheTransformerCanRun() throws Exception {
+    void theClassesTheTransformersLockResolvesLazilyAreLoadedBeforeIt() throws Exception {
         String output = assertChildJvmCompletes(
                 List.of("-javaagent:" + packagedAgentJar(), "-Xlog:class+load=info:stdout"),
                 PremainChildMain.class.getName(), PremainChildMain.MARKER);
-        int random = output.indexOf(" java.util.concurrent.ThreadLocalRandom source:");
-        int main = output.indexOf(" " + PremainChildMain.class.getName() + " source:");
-        assertTrue(main >= 0, "the child's main class load was not logged:\n" + output);
-        assertTrue(random >= 0 && random < main,
-                "ThreadLocalRandom was not loaded before main, so its first load can run the transformer"
-                        + " (logged at " + random + ", main at " + main + ")");
+        // The transformer's class loads while installOn registers it, before it can run.
+        int transformer = output.indexOf("AgentBuilder$Default$ExecutingTransformer source:");
+        assertTrue(transformer >= 0, "the transformer's class load was not logged:\n" + output);
+        for (String lazy : List.of("ThreadLocalRandom", "ConcurrentHashMap$ForwardingNode",
+                "ConcurrentHashMap$TreeBin", "ConcurrentHashMap$TreeNode")) {
+            int loaded = output.indexOf(" java.util.concurrent." + lazy + " source:");
+            assertTrue(loaded >= 0 && loaded < transformer, lazy + " was not loaded before the transformer, so its"
+                    + " first load can run it (logged at " + loaded + ", the transformer at " + transformer + ")");
+        }
     }
 
     /**

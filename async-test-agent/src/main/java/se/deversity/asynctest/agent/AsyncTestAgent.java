@@ -321,6 +321,10 @@ public final class AsyncTestAgent {
      * @param inst        the instrumentation handle to install on
      * @param retransform whether to re-weave already-loaded classes
      */
+    /** ConcurrentHashMap's nested classes it resolves only on a resize or a long bin (#2093). */
+    private static final List<String> CHM_LAZY_CLASSES = List.of("java.util.concurrent.ConcurrentHashMap$ForwardingNode",
+            "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode");
+
     private static void installUnguarded(@Nullable String agentArgs, Instrumentation inst,
                                          boolean retransform) {
         // Loaded before the transformer exists: the first load of a class runs the transformer on
@@ -328,8 +332,17 @@ public final class AsyncTestAgent {
         // counter, under contention, resolves ThreadLocalRandom. When the class being loaded was
         // ThreadLocalRandom itself, that resolution failed with ClassCircularityError, the JVM
         // cached the failure in ConcurrentHashMap's constant pool, and every contended map in the
-        // JVM threw it from then on (139 of 173 corpus agent pairs on JDK 27, #2093).
+        // JVM threw it from then on (139 of 173 corpus agent pairs on JDK 27, #2093). A resize of that
+        // map, with more than 12 threads inside the transformer, needs ForwardingNode the same way,
+        // and a plain JVM loads none of these before main.
         ThreadLocalRandom.current();
+        for (String lazy : CHM_LAZY_CLASSES) {
+            try {
+                Class.forName(lazy, false, null);
+            } catch (ClassNotFoundException e) { // NOPMD EmptyCatchBlock - a JDK that renamed it needs none
+                // nothing to load
+            }
+        }
         TelemetryRegistry.start();
         // The handle the stale-caller re-weave needs, before any class is woven (#715). Only a
         // JVM that can retransform is any use to it, and premain's can: the classes it re-weaves

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestWatcher;
+import org.opentest4j.TestAbortedException;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,15 +24,16 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Writes one row per test method for the usefulness comparison (#2083), in the format corpus-eval's
  * {@code UsefulnessComparison run} writes: class, method, finding ({@code @Tag("async-finding-N")},
- * or {@code twin}), PASS, FAIL or SKIP, milliseconds, bodies until the first failure, and the first
+ * or {@code twin}), PASS, FAIL, SKIP or ERROR, milliseconds, bodies until the first failure, and the first
  * line of what failed it or of what the first body threw.
  *
  * <p>Off unless the comparison asks for it: JUnit loads it only with
  * {@code -Djunit.jupiter.extensions.autodetection.enabled=true} (the services file in
  * {@code usefulness-support/src/test/resources}), and it writes only with {@code -D}{@value #OUT}
  * naming the file. Rows are appended, so the forks of one build share one file. A test disabled or
- * aborted where it runs is SKIP, not a miss; a class whose {@code @BeforeAll} failed gets a FAIL row
- * for every test method it never ran, so the run still counts.
+ * aborted where it runs is SKIP, not a miss; a class whose {@code @BeforeAll} failed gets an ERROR
+ * row for every test method it never ran (SKIP when an assumption aborted it), which the page lists
+ * and does not count as a run: the test checked nothing.
  */
 public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher, AfterAllCallback {
 
@@ -80,7 +82,9 @@ public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher
             if (m.isAnnotationPresent(Test.class) && !recorded.contains(m.getName())) {
                 String finding = Arrays.stream(m.getAnnotationsByType(Tag.class)).map(Tag::value)
                         .filter(t -> t.startsWith(TAG)).map(t -> t.substring(TAG.length())).findFirst().orElse("twin");
-                write(context.getRequiredTestClass().getSimpleName(), m.getName(), finding, "FAIL", 0, 0,
+                // Neither a catch nor a miss: the test never ran. An assumption is a skip.
+                write(context.getRequiredTestClass().getSimpleName(), m.getName(), finding,
+                        failed.get() instanceof TestAbortedException ? "SKIP" : "ERROR", 0, 0,
                         "the class failed before this test ran: " + firstLine(failed.get()));
             }
         }

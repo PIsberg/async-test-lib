@@ -63,9 +63,18 @@ final class RegressionUsefulness {
         Map<String, String> jdkOf = new TreeMap<>();
         String host = "";
         java.util.Set<String> skipped = new java.util.TreeSet<>();
+        java.util.Set<String> errored = new java.util.TreeSet<>();
+        int truncated = 0;
         List<Path> buildDirs = buildDirs(rows);
+        Map<String, Path> seen = new TreeMap<>();
         for (Path dir : buildDirs) {
             String build = dir.getFileName().toString();
+            Path twice = seen.put(build, dir);
+            if (twice != null) {
+                // A leg measured again sits beside the lost one; summing both counts the lost runs.
+                throw new IllegalArgumentException("two row directories for " + build + ": " + twice + " and " + dir
+                        + "; delete the one from the run that lost the leg");
+            }
             List<Path> files;
             try (Stream<Path> list = Files.list(dir)) {
                 files = list.sorted().toList();
@@ -88,6 +97,14 @@ final class RegressionUsefulness {
                         continue;
                     }
                     String[] cell = line.split("\t", -1);
+                    if (cell.length < 7) {
+                        truncated++; // a row cut short, as by a full disk
+                        continue;
+                    }
+                    if ("ERROR".equals(cell[3])) {
+                        errored.add(build + " " + cell[0] + "." + cell[1]);
+                        continue; // its class failed before it ran: not a run of it
+                    }
                     if ("SKIP".equals(cell[3])) {
                         skipped.add("twin".equals(cell[2]) ? build + " " + cell[0] + "." + cell[1] : "#" + cell[2]);
                         continue; // disabled or aborted where it ran: neither a catch nor a miss
@@ -216,6 +233,19 @@ final class RegressionUsefulness {
                 }
                 md.append('\n');
             }
+        }
+        List<String> skippedTwins = skipped.stream().filter(s -> !s.startsWith("#")).toList();
+        if (!skippedTwins.isEmpty()) {
+            md.append("\nTwins disabled or aborted in some run, so not counted there: ")
+              .append(String.join(", ", skippedTwins)).append(".\n");
+        }
+        if (!errored.isEmpty()) {
+            md.append("\nNot run in some run because their class failed first (a `@BeforeAll`), so not counted there: ")
+              .append(String.join(", ", errored)).append(".\n");
+        }
+        if (truncated > 0) {
+            md.append("\n").append(truncated).append(" row").append(truncated == 1 ? " was" : "s were")
+              .append(" cut short, as a full disk leaves them, and not counted.\n");
         }
         if (!skippedOnly.isEmpty()) {
             md.append("\nDisabled or aborted where measured, so not counted: ")

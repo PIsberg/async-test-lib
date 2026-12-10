@@ -88,7 +88,7 @@ final class InterruptInjection {
             this.round = round;
             this.injector = new Thread(this::inject, "asynctest-interrupt-injector");
             injector.setDaemon(true);
-            injector.start(); // here, before the barrier, so the target pays an unpark and not a thread start
+            injector.start(); // here, before the barrier, so the target pays two volatile writes and not a thread start
         }
 
         /**
