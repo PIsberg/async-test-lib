@@ -66,6 +66,7 @@ class AsyncFindingsUsefulnessTableTest {
         Map<String, String[]> rows = new TreeMap<>();
         Map<String, String[]> bodies = new TreeMap<>();
         Map<String, Integer> sizes = new TreeMap<>();
+        Map<String, String> tests = new TreeMap<>();
         List<String[]> twins = new ArrayList<>();
         String section = "";
         for (String line : lines) {
@@ -77,14 +78,25 @@ class AsyncFindingsUsefulnessTableTest {
             if (section.equals("## Every finding") && row.matches()) {
                 assertEquals(kinds.get(row.group(1)), row.group(3), "#" + row.group(1) + "'s kind on the page");
                 rows.put(row.group(1), cells(line, 4));
+                tests.put(row.group(1), row.group(2));
             }
             if (section.equals("## Bodies until the catch") && BODIES.matcher(line).matches()) {
                 bodies.put(line.split(" \\| ")[0].replace("| #", "").trim(), cells(line, 2));
             }
             Matcher size = SIZE.matcher(line);
             if (section.equals("## Test code per finding") && size.matches()) {
-                assertTrue(Integer.parseInt(size.group(2)) > 0, "#" + size.group(1) + "'s test method has lines");
-                sizes.put(size.group(1), Integer.parseInt(size.group(2)));
+                String f = size.group(1);
+                int method = Integer.parseInt(size.group(2));
+                int cls = Integer.parseInt(size.group(3));
+                assertTrue(method > 0 && cls >= method, "#" + f + ": a test method has lines, and its class at least as many");
+                assertEquals(classLines(tests.get(f)), cls, "#" + f + "'s class lines: rerun async-findings/usefulness-compare.sh");
+                String adds = line.substring(line.lastIndexOf(" | ") + 3, line.length() - 2);
+                String kind = kinds.get(f);
+                assertTrue(adds.startsWith("nothing") || !"SPEC".equals(kind) || adds.contains("ready-made"),
+                        "#" + f + " is SPEC, so a plain test needs its own check: " + adds);
+                assertTrue(adds.startsWith("nothing") || !"DETECTOR".equals(kind) || adds.contains("cannot read the finding"),
+                        "#" + f + " is DETECTOR, so a plain test cannot read the finding: " + adds);
+                assertTrue(sizes.put(f, method) == null, "#" + f + " has two test code rows");
             }
             Matcher twin = TWIN.matcher(line);
             if (section.equals("## Twins") && twin.matches()) {
@@ -133,6 +145,20 @@ class AsyncFindingsUsefulnessTableTest {
                     + fails + " of " + runs + " |";
             assertTrue(lines.contains(summary), PAGE + "'s summary must be its rows: expected " + summary);
         }
+    }
+
+    /**
+     * The code lines of a corpus-eval test class, counted as {@code UsefulnessComparison.classLines} counts
+     * them: not blank, not a comment line, not the package line or an import.
+     */
+    private static int classLines(String test) throws IOException {
+        Path source = repoRoot().resolve("corpus-eval/src/test/java/com/example/corpus")
+                .resolve(test.substring(0, test.indexOf('.')) + ".java");
+        return (int) Files.readAllLines(source, StandardCharsets.UTF_8).stream().filter(l -> {
+            String t = l.strip();
+            return !t.isEmpty() && !t.startsWith("//") && !t.startsWith("/*") && !t.startsWith("*")
+                    && !l.startsWith("package ") && !l.startsWith("import ");
+        }).count();
     }
 
     private static String[] cells(String line, int from) {

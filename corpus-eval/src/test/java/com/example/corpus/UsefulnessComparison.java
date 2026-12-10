@@ -282,16 +282,13 @@ public final class UsefulnessComparison {
         md.append("\n## Test code per finding\n\nLines of each defect's test method and of its whole test class, not")
           .append(" counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the")
           .append(" class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the ")
-          .append(runner).append("-line runner above. Where a ready-made check catches the defect it would also need its own")
-          .append(" check in place of that one, and where a detector does there is no check it could write in its place;")
-          .append(" neither is measured here.\n\n| Finding | Test method | Test class | What a plain test adds |\n|---|---|---|---|\n");
+          .append(runner).append("-line runner above, and a barrier for a body that meets its peers (`LibraryDefectRuns.meet`).")
+          .append(" Where a ready-made check catches the defect it would also need its own check in place of that one, and")
+          .append(" where a detector does it would need a check its author has not written (a count, say, where the body")
+          .append(" returns one); neither is measured here.\n\n| Finding | Test method | Test class | What a plain test adds |\n|---|---|---|---|\n");
         for (Row r : defects) {
             Path source = sources.resolve(r.cls() + ".java");
-            String adds = switch (kinds.getOrDefault(r.finding(), "?")) {
-                case "SPEC" -> "the runner, and its own check in place of the ready-made one";
-                case "DETECTOR" -> "the runner; no check of its own reads the finding";
-                default -> "the runner";
-            };
+            String adds = adds(r, kinds.getOrDefault(r.finding(), "?"));
             md.append("| #").append(r.finding()).append(" | ").append(methodLines(source, r.method())).append(" | ")
               .append(classLines(source)).append(" | ").append(adds).append(" |\n");
         }
@@ -332,6 +329,20 @@ public final class UsefulnessComparison {
     /** A table cell: passes of runs, or "no check" when the library's check could not run without its runner. */
     private static String cell(int[] c) {
         return c[2] > 0 ? "no check" : c[0] + "/" + c[1];
+    }
+
+    /** What a plain test would add to catch {@code r}'s defect, from how it is caught and what each mode caught. */
+    static String adds(Row r, String kind) {
+        int[] single = r.byMode().get("single");
+        int[] plain = r.byMode().get("plain");
+        if (single[0] == single[1]) {
+            return "nothing: one thread caught it in every run";
+        }
+        return switch (kind) {
+            case "SPEC" -> "the runner, and its own check in place of the ready-made one";
+            case "DETECTOR" -> "the runner, and a check of its own; it cannot read the finding";
+            default -> plain[0] == 0 ? "the runner, which caught it in no run" : "the runner";
+        };
     }
 
     /** Whether a line counts as code: not blank and not a comment line. */

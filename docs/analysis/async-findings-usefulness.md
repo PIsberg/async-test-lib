@@ -98,34 +98,34 @@ How many bodies had started when the defect's test caught it: those started by t
 
 ## Test code per finding
 
-Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 39-line runner above. Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does there is no check it could write in its place; neither is measured here.
+Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 39-line runner above, and a barrier for a body that meets its peers (`LibraryDefectRuns.meet`). Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does it would need a check its author has not written (a count, say, where the body returns one); neither is measured here.
 
 | Finding | Test method | Test class | What a plain test adds |
 |---|---|---|---|
-| #1874 | 14 | 149 | the runner; no check of its own reads the finding |
+| #1874 | 14 | 149 | the runner, and a check of its own; it cannot read the finding |
 | #1876 | 4 | 49 | the runner, and its own check in place of the ready-made one |
 | #1877 | 4 | 29 | the runner |
-| #1878 | 9 | 149 | the runner; no check of its own reads the finding |
+| #1878 | 9 | 149 | the runner, and a check of its own; it cannot read the finding |
 | #1879 | 8 | 47 | the runner |
 | #1880 | 5 | 40 | the runner |
-| #1881 | 11 | 149 | the runner; no check of its own reads the finding |
+| #1881 | 11 | 149 | the runner, and a check of its own; it cannot read the finding |
 | #1882 | 4 | 38 | the runner |
 | #1883 | 4 | 36 | the runner |
-| #1885 | 6 | 86 | the runner; no check of its own reads the finding |
-| #1886 | 6 | 86 | the runner; no check of its own reads the finding |
+| #1885 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
+| #1886 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
 | #1887 | 3 | 209 | the runner, and its own check in place of the ready-made one |
 | #1888 | 3 | 209 | the runner, and its own check in place of the ready-made one |
-| #1889 | 32 | 149 | the runner; no check of its own reads the finding |
+| #1889 | 32 | 149 | the runner, and a check of its own; it cannot read the finding |
 | #1890 | 4 | 47 | the runner |
-| #1891 | 13 | 149 | the runner; no check of its own reads the finding |
+| #1891 | 13 | 149 | the runner, and a check of its own; it cannot read the finding |
 | #1892 | 4 | 57 | the runner |
-| #1895 | 4 | 201 | the runner, and its own check in place of the ready-made one |
-| #1896 | 13 | 201 | the runner |
-| #1898 | 4 | 201 | the runner, and its own check in place of the ready-made one |
+| #1895 | 4 | 201 | nothing: one thread caught it in every run |
+| #1896 | 13 | 201 | the runner, which caught it in no run |
+| #1898 | 4 | 201 | nothing: one thread caught it in every run |
 | #1908 | 4 | 94 | the runner, and its own check in place of the ready-made one |
-| #1913 | 5 | 69 | the runner; no check of its own reads the finding |
-| #1914 | 7 | 63 | the runner; no check of its own reads the finding |
-| #1928 | 15 | 115 | the runner |
+| #1913 | 5 | 69 | the runner, and a check of its own; it cannot read the finding |
+| #1914 | 7 | 63 | the runner, and a check of its own; it cannot read the finding |
+| #1928 | 15 | 115 | nothing: one thread caught it in every run |
 
 ## Twins
 
