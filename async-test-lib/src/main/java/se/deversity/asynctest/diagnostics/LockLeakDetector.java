@@ -55,6 +55,11 @@ public class LockLeakDetector {
     private static final class Hold {
         long since;
         int depth;
+        /**
+         * Releases a close of the lock's owner credited to this hold (#1986) that no
+         * {@code unlock()} has matched yet, so a woven close that also unlocks counts once.
+         */
+        int closeCredit;
     }
 
     private static class LockState {
@@ -95,10 +100,28 @@ public class LockLeakDetector {
          */
         final @Nullable Class<?> owner;
 
-        LockState(String name, UnnamedLabels labels, Object lock) {
+        LockState(String name, UnnamedLabels labels, @Nullable Class<?> owner) {
             this.name = name != null ? name : labels.next("lock");
+            this.owner = owner;
+        }
+
+        /**
+         * {@return the class {@code lock}'s class is declared in, or {@code null} for a JDK lock, a
+         * {@code ReentrantLock}, which analysis asks directly (#837), or a top-level, local or
+         * anonymous class}
+         */
+        static @Nullable Class<?> ownerOf(Object lock) {
             Class<?> type = lock.getClass();
-            this.owner = type.getName().startsWith("java.") ? null : type.getDeclaringClass();
+            if (type.getName().startsWith("java.") || lock instanceof ReentrantLock) {
+                return null;
+            }
+            try {
+                return type.getDeclaringClass();
+            } catch (LinkageError unresolvable) {
+                // A shaded or stripped jar can leave the InnerClasses entry naming a class that is
+                // gone; this runs inside a woven lock() that already succeeded, so it must not throw.
+                return null;
+            }
         }
     }
 
@@ -106,6 +129,13 @@ public class LockLeakDetector {
 
     /** Whether any lock recorded has an {@link LockState#owner}, so a close with none costs a read. */
     private volatile boolean ownedLocks;
+
+    /**
+     * Per thread id, the locks with an {@link LockState#owner} that thread holds, so a close looks
+     * only at those rather than at every lock the run recorded. Each set is touched by its own
+     * thread only.
+     */
+    private final Map<Long, Set<LockState>> ownedHolds = new ConcurrentHashMap<>();
 
     /** A hold longer than this is reported as a deadlock precursor; a threshold, so graded a prompt. */
     private static final long EXCESSIVE_HOLD_MS = 5000;
@@ -126,7 +156,7 @@ public class LockLeakDetector {
         // against the same lock. A put() would install a fresh LockState each time, wiping the
         // acquire/release counts — so an acquire leaked by an earlier invocation would be
         // erased before analysis ever saw it.
-        locks.computeIfAbsent(new IdentityKey(lock), ignored -> new LockState(name, unnamedLabels, lock))
+        locks.computeIfAbsent(new IdentityKey(lock), ignored -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)))
                 .threads.add(Thread.currentThread());
     }
 
@@ -144,7 +174,7 @@ public class LockLeakDetector {
         // and install a LockState, and the loser's increments then land on an orphaned object
         // that analysis never sees.
         LockState state = locks.computeIfAbsent(new IdentityKey(lock),
-                                                ignored -> new LockState(name, unnamedLabels, lock));
+                                                ignored -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         if (state.owner != null && !ownedLocks) {
             ownedLocks = true;
         }
@@ -171,6 +201,10 @@ public class LockLeakDetector {
         }
         if (hold.depth == 0) {
             hold.since = now;
+            hold.closeCredit = 0;
+            if (state.owner != null) {
+                ownedHolds.computeIfAbsent(threadId, ignored -> ConcurrentHashMap.newKeySet()).add(state);
+            }
         }
         hold.depth++;
     }
@@ -187,11 +221,18 @@ public class LockLeakDetector {
         }
         IdentityKey id = new IdentityKey(lock);
         LockState state = locks.get(id);
+        long threadId = Thread.currentThread().threadId();
+        Hold hold = state == null ? null : state.threadHolds.get(threadId);
+        if (hold != null && hold.depth == 0 && hold.closeCredit > 0) {
+            // The owner's close already counted this release (#1986).
+            hold.closeCredit--;
+            return;
+        }
         if (state == null) {
             // Auto-register atomically. get-then-put let two threads racing on the same lock
             // each keep a private state whose releasingThreads held one id, so cross-thread
             // acquire/release imbalance became invisible under contention.
-            state = locks.computeIfAbsent(id, k -> new LockState(name, unnamedLabels, lock));
+            state = locks.computeIfAbsent(id, k -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         }
         state.releaseCount.incrementAndGet();
         state.releasingThreads.add(Thread.currentThread().threadId());
@@ -199,13 +240,17 @@ public class LockLeakDetector {
         state.currentlyHeld = false;
 
         // Time the hold when this release ends it; an inner release of a re-entered lock does not.
-        long threadId = Thread.currentThread().threadId();
-        Hold hold = state.threadHolds.get(threadId);
         if (hold != null && hold.depth > 0) {
             hold.depth--;
             if (hold.depth == 0) {
                 int holdTimeMs = (int) (System.currentTimeMillis() - hold.since);
                 state.maxHoldTimeMs.updateAndGet(max -> Math.max(max, holdTimeMs));
+                if (state.owner != null) {
+                    Set<LockState> owned = ownedHolds.get(threadId);
+                    if (owned != null) {
+                        owned.remove(state);
+                    }
+                }
             }
         }
     }
@@ -224,10 +269,7 @@ public class LockLeakDetector {
             return;
         }
         LockState state = locks.computeIfAbsent(new IdentityKey(lock),
-                                                ignored -> new LockState(name, unnamedLabels, lock));
-        if (state.owner != null && !ownedLocks) {
-            ownedLocks = true;
-        }
+                                                ignored -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         Thread thread = Thread.currentThread();
         state.threads.add(thread);
         state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet();
@@ -240,9 +282,11 @@ public class LockLeakDetector {
      * <p>Chronicle Map's query context releases its write lock in {@code close()} and nothing calls
      * {@code unlock()}, so each acquire was reported leaked at HIGH on code whose every update was
      * right. A lock is matched to its owner by the class it is declared in, as Chronicle's
-     * {@code CompiledMapQueryContext$WriteLock} is in the context, not by instance: a thread holding
-     * the locks of two such contexts and closing one is credited both releases, a missed leak
-     * rather than a false one. A JDK lock and a top-level lock class are never released here.
+     * {@code CompiledMapQueryContext$WriteLock} is in the context, not by instance, so a leak can be
+     * missed and never invented: a thread holding two such contexts' locks and closing one is
+     * credited both, and a hold leaked in one body execution is ended by a close in a later one. A
+     * JDK lock, a {@code ReentrantLock} and a top-level, local or anonymous lock class are never
+     * released here. An {@code unlock()} that follows on this thread is taken as the same release.
      *
      * @param closed the object whose {@code close()} is about to run
      * @since 1.15.2
@@ -251,25 +295,29 @@ public class LockLeakDetector {
         if (!enabled || closed == null || !ownedLocks) {
             return;
         }
-        Thread thread = Thread.currentThread();
-        long threadId = thread.threadId();
-        for (LockState state : locks.values()) {
-            if (state.owner == null || !declaredIn(closed.getClass(), state.owner)) {
+        Set<LockState> owned = ownedHolds.get(Thread.currentThread().threadId());
+        if (owned == null || owned.isEmpty()) {
+            return;
+        }
+        long threadId = Thread.currentThread().threadId();
+        for (java.util.Iterator<LockState> it = owned.iterator(); it.hasNext(); ) {
+            LockState state = it.next();
+            Class<?> owner = state.owner;
+            if (owner == null || !declaredIn(closed.getClass(), owner)) {
                 continue;
             }
+            it.remove();
             Hold hold = state.threadHolds.get(threadId);
-            if (hold != null && hold.depth > 0) {
-                state.releaseCount.addAndGet(hold.depth);
-                state.releasingThreads.add(threadId);
-                state.currentlyHeld = false;
-                hold.depth = 0;
-                int holdTimeMs = (int) (System.currentTimeMillis() - hold.since);
-                state.maxHoldTimeMs.updateAndGet(max -> Math.max(max, holdTimeMs));
+            if (hold == null || hold.depth == 0) {
+                continue;
             }
-            AtomicInteger helper = state.helperHolds.get(thread);
-            if (helper != null) {
-                helper.set(0);
-            }
+            state.releaseCount.addAndGet(hold.depth);
+            state.releasingThreads.add(threadId);
+            state.currentlyHeld = false;
+            hold.closeCredit += hold.depth;
+            hold.depth = 0;
+            int holdTimeMs = (int) (System.currentTimeMillis() - hold.since);
+            state.maxHoldTimeMs.updateAndGet(max -> Math.max(max, holdTimeMs));
         }
     }
 

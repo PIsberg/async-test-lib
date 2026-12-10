@@ -33,6 +33,10 @@ public final class PollShapesBean {
         return queue.poll().id;
     }
 
+    public static void uncheckedClosed(Queue<AutoCloseable> queue) throws Exception {
+        queue.poll().close();
+    }
+
     public static void uncheckedBlocking(BlockingQueue<Runnable> queue) {
         queue.poll().run();
     }

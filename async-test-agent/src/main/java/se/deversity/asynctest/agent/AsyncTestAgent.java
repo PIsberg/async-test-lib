@@ -448,6 +448,11 @@ public final class AsyncTestAgent {
         // from inside somebody's woven test body.
         List<AsmVisitorWrapper> collectionSubstitutions =
                 options.collections() ? collectionSubstitutions() : List.of();
+        // A lock its owner releases in close(), as Chronicle Map's query context does (#1986). Kept
+        // out of the list above because it must be the innermost wrapper: a wrapper visited later
+        // sees what an earlier one inserted, and the poll and store analyses of the tables and the
+        // field weaver read a value handed to a static call as tested (#1278).
+        AsmVisitorWrapper lockOwnerClose = options.collections() ? lockOwnerCloseWeaving() : null;
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
@@ -493,9 +498,10 @@ public final class AsyncTestAgent {
                     // monitor. That weaker duplicate re-merged every instance of a field under
                     // one identity-0 key and is exactly why Guava's cache entries kept a finding
                     // that the per-instance stream had already cleared.
+                    DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? b.visit(fieldWeaving())
-                            : b.visit(Advice.to(ReadAccessAdvice.class)
+                            ? first.visit(fieldWeaving())
+                            : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
                                              .on(ElementMatchers.isSetter()));
@@ -653,6 +659,19 @@ public final class AsyncTestAgent {
         }
     }
 
+    /** {@return the close weaver, its hook resolved by name as {@link #collectionSubstitutions} resolves its own} */
+    private static AsmVisitorWrapper lockOwnerCloseWeaving() {
+        try {
+            return LockOwnerCloseWeaver.of(Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException(
+                    "collections=true needs " + CollectionAccessWeaver.lockHooksClassName()
+                            + " on the classpath; add the async-test-lib dependency, or drop the"
+                            + " collections= option", e);
+        }
+    }
+
     /**
      * Resolves the library-side hook class and builds the collection substitutions.
      *
@@ -701,9 +720,6 @@ public final class AsyncTestAgent {
             // A JPA EntityManager or Hibernate Session two threads use at once (#992): matched by
             // name, since neither type may be on the agent's class path.
             all.add(PersistenceHandleWeaver.of(sharedHooks));
-            // A lock its owner releases in close(), as Chronicle Map's query context does (#1986):
-            // the close is reported, and the library decides which held locks it ends.
-            all.add(LockOwnerCloseWeaver.of(lockHooks));
             // A Kotlin runBlocking entered inside a coroutine (#1007): matched by name, since
             // kotlinx.coroutines may not be on the agent's class path either.
             all.add(RunBlockingWeaver.of(

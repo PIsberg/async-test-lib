@@ -39,7 +39,7 @@ PersistenceHandleWeaver inserts, before a call whose owner is a JPA EntityManage
 
 ## LockOwnerCloseWeaver
 
-LockOwnerCloseWeaver inserts, before an INVOKEVIRTUAL or INVOKEINTERFACE of `close()V` whose owner at the call site is outside the JDK, or is AutoCloseable or Closeable, a DUP of the receiver and a call of `lockOwnerClosing(Object)` (#1986). `LockLeakDetector` then ends the closing thread's holds of each lock from outside the JDK whose class is declared in the closed object's class or a superclass. It runs with collection weaving, beside the lock substitutions.
+LockOwnerCloseWeaver inserts, before an INVOKEVIRTUAL or INVOKEINTERFACE of `close()V` whose owner at the call site is not in `java/`, `javax/`, `jdk/`, `sun/` or `com/sun/`, or is AutoCloseable or Closeable, a DUP of the receiver and a call of `lockOwnerClosing(Object)` (#1986); an INVOKESPECIAL (`super.close()`) is left alone. `LockLeakDetector` then ends the closing thread's holds of each lock whose class is declared in the closed object's class or a superclass and is neither a `java.` class nor a ReentrantLock. It runs with collection weaving and is the innermost wrapper, visited before the field weaving and every table: a wrapper visited later sees what an earlier one inserted, and the poll and store analyses would read the receiver handed to the hook as tested (#1278).
 
 ## RunBlockingWeaver
 

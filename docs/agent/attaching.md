@@ -485,10 +485,19 @@ handle two threads held at once; a `close()` lets it go. Calls with more than tw
 
 A lock its owner releases on close is credited (#1986). Chronicle Map's query context releases its
 write lock in its own `close()` and nothing calls `unlock()`, so `LockOwnerCloseWeaver` hands the
-receiver of each `close()` outside the JDK to `LockLeakDetector`. That ends the closing thread's
-holds of each lock from outside the JDK whose class is declared in the closed object's class
-(`LockOwnerCloseWeavingTest`). The match is by class, not instance, so a thread holding two such
-contexts' locks and closing one is credited both: a leak may be missed, never invented.
+receiver of each `close()` whose call-site owner is outside the JDK, or is `AutoCloseable` or
+`Closeable`, to `LockLeakDetector`. That ends the closing thread's holds of each lock whose class
+is declared in the closed object's class or a superclass, and an `unlock()` that follows counts as
+the same release (`LockOwnerCloseWeavingTest`, `LockOwnerCloseWeaverTest`). It is the innermost
+weaver, so the poll and store analyses never see its call (`UncheckedPollWeavingEndToEndTest`).
+The limits, each a leak missed and never one invented:
+- The match is by class, not instance. A thread holding two such contexts' locks and closing one is
+  credited both, and a hold leaked in one body execution is ended by a close in a later one.
+- The close must be a direct `close()` call in woven code; one made by unwoven code (a framework's
+  close, a method reference) is not seen.
+- A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
+  top-level, local or anonymous lock class are never released this way.
+- `HeldLocks` and `LockOrderValidator` still see the lock as held after the close (#2097).
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by

@@ -305,17 +305,15 @@ public final class AgentLockHooks {
      * release a lock in its owner's {@code close()} rather than through {@code unlock()}, as Chronicle
      * Map's query context does, so {@code LockLeakDetector} is told the owner closed and ends the
      * calling thread's holds of the locks it owns. Called before the close, which keeps the
-     * release-before ordering. The lockset in {@link HeldLocks} is not changed: it keys a hold by
-     * the lock, and a lock no other thread takes guards nothing either way.
+     * release-before ordering. {@link HeldLocks} and {@code LockOrderValidator} are not told yet, so
+     * such a lock stays held there (#2097); Chronicle's lock is one object per thread's context,
+     * which no other thread's access is judged against.
      *
      * @param owner the object being closed
      * @since 1.15.2
      */
     public static void lockOwnerClosing(Object owner) {
         LockLeakDetector leak = AsyncTestContext.currentLockLeakDetector();
-        if (leak == null) {
-            leak = AsyncTestContext.helperLockLeakDetector();
-        }
         if (leak != null) {
             leak.recordOwnerClosed(owner);
         }

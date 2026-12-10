@@ -197,7 +197,8 @@ name does not pin to the thread recorded acquiring it (#843): an unnamed virtual
 another live thread shares, or a thread that never recorded. A lock class from outside the JDK that
 the lock itself did not confirm is a PROMPT, since a library may release it without `unlock()`
 (#1986). With the agent, a `close()` of the object such a lock's class is declared in ends the
-closing thread's holds of it, which is how Chronicle Map's query context releases its write lock. `BLOCKING_QUEUE` has no such
+closing thread's holds of it, which is how Chronicle Map's query context releases its write lock;
+a `ReentrantLock` subclass is left to the lock's own answer at analysis. `BLOCKING_QUEUE` has no such
 probe: a discarded `false` is an event in the past that the queue's state at analysis cannot
 confirm, and a queue that drops on purpose would draw the same finding, so it stays FACT. The
 secondary paths keep their grade: the 5 s hold, 90% of capacity and the auto mode's

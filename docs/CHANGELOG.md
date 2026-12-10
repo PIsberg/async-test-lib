@@ -212,9 +212,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   held", on a probe whose 24,000 updates were all correct. The agent now weaves each `close()` call
   outside the JDK (`LockOwnerCloseWeaver`, hook `AgentLockHooks.lockOwnerClosing`), and the
   detector ends the closing thread's holds of every lock from outside the JDK whose class is
-  declared in the closed object's class or a superclass. A lock whose context is never closed is
-  still reported, and a JDK lock is never released this way (`LockOwnerCloseWeavingTest`,
-  `LockLeakDetectorTest`).
+  declared in the closed object's class or a superclass; an `unlock()` that follows counts as the
+  same release. A lock whose context is never closed is still reported, and a JDK lock or a
+  `ReentrantLock` is never released this way (`LockOwnerCloseWeavingTest`,
+  `LockOwnerCloseWeaverTest`, `LockLeakDetectorTest`). The weaver is the innermost one, so a
+  polled job that is then closed is still judged an unchecked poll. The lockset and
+  `LockOrderValidator` still see such a lock as held after the close (#2097).
 - **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
   `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
   a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still

@@ -37,7 +37,7 @@ class QueuePollAnalysisTest {
     void aPollWhoseResultIsDereferencedUntestedIsUnchecked() throws IOException {
         Map<String, List<Boolean>> all = verdicts();
         for (String method : List.of("uncheckedCall", "uncheckedThroughALocal", "uncheckedField",
-                "uncheckedBlocking")) {
+                "uncheckedBlocking", "uncheckedClosed")) {
             assertEquals(true, unchecked(all, method), method + " dereferences the poll untested");
         }
     }

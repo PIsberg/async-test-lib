@@ -45,6 +45,9 @@ class UncheckedPollWeavingEndToEndTest {
     private static final PollOneQueueBean BLOCKING_CHECKED =
             new PollOneQueueBean(new LinkedBlockingDeque<>(), 1_000);
 
+    private static final PollOneQueueBean UNCHECKED_CLOSED =
+            PollOneQueueBean.ofCloseables(new java.util.concurrent.ArrayBlockingQueue<>(1_000), 1_000);
+
     private static final CyclicBarrier BETWEEN = new CyclicBarrier(THREADS);
 
     @BeforeAll
@@ -80,6 +83,11 @@ class UncheckedPollWeavingEndToEndTest {
     }
 
     @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void uncheckedPollThenClose() throws Exception {
+        UNCHECKED_CLOSED.pollOneUncheckedAndClose(UncheckedPollWeavingEndToEndTest::meet);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
     void checkedPoll() {
         CHECKED.pollOneChecked(UncheckedPollWeavingEndToEndTest::meet);
     }
@@ -107,6 +115,9 @@ class UncheckedPollWeavingEndToEndTest {
                     "isEmpty then an untested poll on a Queue-typed reference: " + findings.violations());
             assertTrue(isEmptyThenPollReportedOn("LinkedBlockingQueue"),
                     "isEmpty then an untested poll on a BlockingQueue-typed reference: " + findings.violations());
+            assertTrue(isEmptyThenPollReportedOn("ArrayBlockingQueue"),
+                    "the polled job's close() hands it to a woven hook (#1986), which must not read "
+                            + "as a test of it: " + findings.violations());
             assertFalse(isEmptyThenPollReportedOn("ConcurrentLinkedDeque"),
                     "a poll tested for null is the safe take: " + findings.violations());
             assertFalse(isEmptyThenPollReportedOn("LinkedBlockingDeque"),

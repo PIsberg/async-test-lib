@@ -55,6 +55,43 @@ public class PollOneQueueBean {
         return 0;
     }
 
+    /** A job with nothing to close; each is its own instance, as each take must be. */
+    private static final class ClosableJob implements AutoCloseable {
+        @Override
+        public void close() {
+            // nothing held
+        }
+    }
+
+    /**
+     * {@return a bean whose jobs can be closed, for {@link #pollOneUncheckedAndClose}}
+     *
+     * @param queue the queue to take from, which also names it in a report
+     * @param jobs  how many jobs to put in it first
+     */
+    public static PollOneQueueBean ofCloseables(BlockingQueue<Object> queue, int jobs) {
+        PollOneQueueBean bean = new PollOneQueueBean(queue, 0);
+        for (int i = 0; i < jobs; i++) {
+            queue.add(new ClosableJob());
+        }
+        return bean;
+    }
+
+    /**
+     * The unchecked take that closes what it took. The close is woven too (#1986), and a hook
+     * handed the polled job must not read as a test of it.
+     *
+     * @param afterCheck run between the check and the poll
+     * @throws Exception what the job's close throws
+     */
+    public void pollOneUncheckedAndClose(Runnable afterCheck) throws Exception {
+        boolean any = !blocking.isEmpty();
+        afterCheck.run();
+        if (any) {
+            ((AutoCloseable) blocking.poll()).close();
+        }
+    }
+
     public int pollOneBlockingUnchecked(Runnable afterCheck) {
         boolean any = !blocking.isEmpty();
         afterCheck.run();
