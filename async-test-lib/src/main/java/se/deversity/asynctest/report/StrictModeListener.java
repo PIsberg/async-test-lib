@@ -33,7 +33,8 @@ import se.deversity.asynctest.AsyncTestListener;
  * <p>A thread or pool alive after {@code @AfterEach} in a class that declares {@code @AfterAll} is
  * reported first as a prompt, which this listener does not fail on, and judged again after
  * {@code @AfterAll}; it fails the class then if still alive, even when the class unregistered this
- * listener in that {@code @AfterAll} (#2080).
+ * listener in that {@code @AfterAll} (#2080). When a {@code @Nested} class and an enclosing class
+ * both declare {@code @AfterAll}, it fails only on the judgement after the outermost one (#2086).
  *
  * @see JUnitXmlReportListener
  */

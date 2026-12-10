@@ -2,7 +2,9 @@ package se.deversity.asynctest.runner;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.DetectorTrust;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
+import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.report.Baseline;
 import se.deversity.asynctest.report.Violation;
@@ -45,6 +47,39 @@ class DeferredTeardownPromptGradesTest {
                     ConcurrencyRunner.promptGrades(text, null, messages, IssueSeverity.MEDIUM));
             assertFalse(prompt.isEmpty(), text);
             assertTrue(afterAll.containsAll(prompt), "prompt " + prompt + " not among " + afterAll);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("an ungraded detector's judgement before an enclosing @AfterAll fingerprints as lines of its own report (#2086)")
+    void aBaselineOfTheFinalReportCoversTheJudgementBeforeAnEnclosingAfterAll() throws Exception {
+        ExecutorShutdownDetector detector = new ExecutorShutdownDetector();
+        detector.holdUnclosedUntilTeardown();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            detector.recordExecutorCreated(pool, "class-pool");
+            pool.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            detector.recordTaskSubmitted(pool);
+            detector.analyze();
+            ExecutorShutdownDetector.ExecutorShutdownReport report = detector.analyzeAfterTeardown();
+            String text = "\n" + report;
+            List<String> messages = report.structuredViolations.stream().map(Violation::message).toList();
+            Baseline baseline = Baseline.fromSystemProperties();
+            List<String> afterAll = baseline.fingerprintsOf(text, List.of());
+            List<GradedFindings.Grade> staged = ConcurrencyRunner.stageGrades(
+                    ConcurrencyRunner.HeldStage.BEFORE_ENCLOSING_AFTER_ALL, "ExecutorShutdownDetector", text, null,
+                    messages, IssueSeverity.MEDIUM);
+            // As judgeHeld reports it: the note appended, graded as stageGrades says.
+            String noted = text + "\n" + ConcurrencyRunner.ENCLOSING_AFTER_ALL_FOLLOWS;
+            List<String> between = baseline.fingerprintsOf(noted, staged == null ? List.of() : staged);
+            assertFalse(between.isEmpty(), noted);
+            assertTrue(afterAll.containsAll(between), "the judgement between the two @AfterAll methods "
+                    + between + " is not among the final report's " + afterAll + ", so a baseline never covers it");
+            assertTrue(staged != null && staged.stream().allMatch(
+                            g -> g.tier() == DetectorTrust.tierOfDetector("ExecutorShutdownDetector")),
+                    "it stays at the detector's own tier, as an enclosing @AfterAll that asserts on it expects: " + staged);
         } finally {
             pool.shutdownNow();
         }

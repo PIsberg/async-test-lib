@@ -28,7 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 5.13 closes only an {@code ExtensionContext.Store.CloseableResource}, later versions an
  * {@code AutoCloseable} as well; if neither close reached the library, the leak below would never be
  * judged again and {@link #onlyTheLeftoverIsReported} would fail. The outer class's {@code @AfterAll}
- * runs after the nested class has finished, store close included, so it sees the final verdicts.
+ * runs after the nested class has finished, store close included, so it sees the judgement made
+ * then: at the detector's tier, ungated, because this outer {@code @AfterAll} may still stop what it
+ * reports (and does stop class-leftover); the gate waits for after it (#2086).
  * The body records its threads as the agent's woven {@code Thread.start} would.
  */
 class ConsumerClassTeardownTest {

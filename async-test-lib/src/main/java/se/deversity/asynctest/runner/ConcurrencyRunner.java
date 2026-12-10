@@ -59,6 +59,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Orchestrates the N-invocations × M-threads test execution pattern for
@@ -1095,49 +1096,99 @@ public class ConcurrencyRunner {
          * {@link #judge} for a test class that declares {@code @AfterAll}, whose methods may still
          * stop a thread or pool the body started for a class-scoped fixture (#2080). What is still
          * alive is reported now, graded PROMPT and never gated, so an {@code @AfterAll} that asserts
-         * on {@code AsyncFindings} still sees it; the returned action, which the extension runs after
-         * the class's {@code @AfterAll} methods, judges again what is alive then, and reports and
-         * gates that as {@link #judge} would. A listener that fails on any report
-         * ({@code StrictModeListener}) does not fail on the prompt: it fails on the judgement after
-         * {@code @AfterAll}, if that still finds the thread or pool.
+         * on {@code AsyncFindings} still sees it. The returned actions, one per class around the test
+         * that declares {@code @AfterAll}, nearest first, are for the extension to run after each
+         * class's {@code @AfterAll} methods; each judges again what is alive then. The last, after the
+         * outermost class, reports and gates that as {@link #judge} would. One before it reports at
+         * the detector's tier with a note that an enclosing {@code @AfterAll} follows, and gates
+         * nothing, because that class may still stop it (#2086). A listener that fails on any report
+         * ({@code StrictModeListener}) fails only on the last, if that still finds the thread or pool.
          *
-         * @return the judgement to run after {@code @AfterAll}, or {@code null} when nothing is
-         *         alive now, so nothing of the run is kept until the class ends
+         * @param classes how many classes around the test declare {@code @AfterAll}, at least 1
+         * @return the judgements to run after each of those classes' {@code @AfterAll}, nearest
+         *         first, or an empty list when nothing is alive now, so nothing of the run is kept
+         *         until the class ends
          */
-        public @Nullable Runnable deferUntilAfterAll() {
-            boolean alive;
-            AssertionError held = null;
-            try {
-                alive = judgeHeld(pending, true);
-            } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, decided below
-                alive = true;
-                held = failure;
+        public List<Runnable> deferUntilAfterAll(int classes) {
+            if (classes < 1) {
+                throw new IllegalArgumentException("classes must be at least 1: " + classes);
             }
-            if (!alive) {
-                return null;
+            AtomicReference<@Nullable AssertionError> held = new AtomicReference<>();
+            if (!judgeCatching(pending, HeldStage.BEFORE_AFTER_ALL, held)) {
+                return List.of();
             }
-            AssertionError onThePrompt = held;
-            // The judgement after @AfterAll repeats both while anything is still alive. A strict
-            // listener unregistered in @AfterAll is gone by then, so what it threw on the prompt is
-            // thrown instead, unless that judgement threw on its own or found everything stopped.
-            return () -> {
-                if (judgeHeld(pending, false) && onThePrompt != null) {
-                    throw onThePrompt;
+            List<Runnable> judgements = new ArrayList<>(classes);
+            for (int i = 1; i < classes; i++) {
+                judgements.add(() -> judgeCatching(pending, HeldStage.BEFORE_ENCLOSING_AFTER_ALL, held));
+            }
+            // The last judgement repeats both while anything is still alive. A strict listener
+            // unregistered in @AfterAll is gone by then, so what it threw before is thrown instead,
+            // unless that judgement threw on its own or found everything stopped.
+            judgements.add(() -> {
+                AssertionError before = held.get();
+                if (judgeHeld(pending, HeldStage.FINAL) && before != null) {
+                    throw before;
                 }
-            };
+            });
+            return List.copyOf(judgements);
         }
     }
+
+    /**
+     * {@link #judgeHeld} for a judgement that gates nothing, keeping what a listener throws for the
+     * judgement that gates, instead of failing on it now.
+     *
+     * @return whether anything was still alive
+     */
+    private static boolean judgeCatching(PendingTeardown pending, HeldStage stage,
+                                         AtomicReference<@Nullable AssertionError> held) {
+        try {
+            return judgeHeld(pending, stage);
+        } catch (AssertionError failure) { // NOPMD - a listener's held assertion or a strict detector check, thrown by the last judgement
+            held.set(failure);
+            return true;
+        }
+    }
+
+    /**
+     * Appended to a report made after a {@code @Nested} class's {@code @AfterAll} when an enclosing
+     * class declares one too, which may still stop what is reported (#2086).
+     */
+    static final String ENCLOSING_AFTER_ALL_FOLLOWS = "  An enclosing class also declares @AfterAll:"
+            + " judged again, and gated, once that has run.";
 
     /** Appended to a report the class's {@code @AfterAll} may still make wrong (#2080). */
     static final String AFTER_ALL_MAY_STOP = "  The test class declares @AfterAll, which may still stop it:"
             + " a prompt now, judged again once @AfterAll has run.";
 
     private static void judgeHeld(PendingTeardown pending) {
-        judgeHeld(pending, false);
+        judgeHeld(pending, HeldStage.FINAL);
     }
 
-    /** {@return whether anything was still alive}, after reporting it as {@link #afterTeardown} does */
-    private static boolean judgeHeld(PendingTeardown pending, boolean beforeAfterAll) {
+    /**
+     * Which judgement of a held run this is, and so how its findings are graded, noted and gated
+     * (#2080, #2086).
+     */
+    enum HeldStage {
+        /** After the last teardown that may stop what is reported: the detector's grades, gated. */
+        FINAL(null),
+        /** After {@code @AfterEach}, an {@code @AfterAll} still to run: every finding PROMPT, nothing gated. */
+        BEFORE_AFTER_ALL(AFTER_ALL_MAY_STOP),
+        /** After a {@code @Nested} class's {@code @AfterAll}, an enclosing one still to run: the detector's tier, nothing gated. */
+        BEFORE_ENCLOSING_AFTER_ALL(ENCLOSING_AFTER_ALL_FOLLOWS);
+
+        private final @Nullable String note;
+
+        HeldStage(@Nullable String note) {
+            this.note = note;
+        }
+    }
+
+    /**
+     * {@return whether anything was still alive}, after reporting it as {@link #afterTeardown} does,
+     * graded, noted and gated as {@code stage} says
+     */
+    private static boolean judgeHeld(PendingTeardown pending, HeldStage stage) {
         Map<String, String> reports = new LinkedHashMap<>();
         Map<String, List<se.deversity.asynctest.diagnostics.GradedFindings.Grade>> grades = new LinkedHashMap<>();
         Map<String, IssueSeverity> severities = new LinkedHashMap<>();
@@ -1169,16 +1220,39 @@ public class ConcurrencyRunner {
         if (reports.isEmpty()) {
             return false;
         }
-        if (beforeAfterAll) {
+        if (stage != HeldStage.FINAL) {
             for (Map.Entry<String, List<String>> e : messages.entrySet()) {
-                grades.put(e.getKey(), promptGrades(reports.getOrDefault(e.getKey(), ""), grades.get(e.getKey()), e.getValue(),
-                        severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM)));
+                List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> staged = stageGrades(stage, e.getKey(),
+                        reports.getOrDefault(e.getKey(), ""), grades.get(e.getKey()), e.getValue(),
+                        severities.getOrDefault(e.getKey(), IssueSeverity.MEDIUM));
+                if (staged != null) {
+                    grades.put(e.getKey(), staged);
+                }
             }
-            reports.replaceAll((name, report) -> report + "\n" + AFTER_ALL_MAY_STOP);
+            reports.replaceAll((name, report) -> report + "\n" + stage.note);
         }
         RunReporter.reportAndGate(pending.config(), pending.testMethod(), reports, grades, severities,
-                messages, pending.gate() && !beforeAfterAll);
+                messages, pending.gate() && stage == HeldStage.FINAL);
         return true;
+    }
+
+    /**
+     * {@return the grades one detector's held report carries at {@code stage}}, or {@code own}
+     * unchanged. A judgement made while an {@code @AfterAll} is still to run is never gated, so it is
+     * never what a baseline is recorded from: an ungraded detector's report there gets grades whose
+     * summaries are the report lines that name its findings, the lines its final report, ungraded, is
+     * fingerprinted by, so a baseline recorded from that report covers this one too (#2080, #2086).
+     */
+    static @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> stageGrades(HeldStage stage,
+            String detector, String report, @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own,
+            List<String> messages, IssueSeverity severity) {
+        return switch (stage) {
+            case FINAL -> own;
+            case BEFORE_AFTER_ALL -> lineGrades(report, own, messages, severity,
+                    se.deversity.asynctest.diagnostics.TrustTier.PROMPT);
+            case BEFORE_ENCLOSING_AFTER_ALL -> own != null ? own : lineGrades(report, null, messages, severity,
+                    se.deversity.asynctest.diagnostics.DetectorTrust.tierOfDetector(detector));
+        };
     }
 
     /**
@@ -1190,16 +1264,22 @@ public class ConcurrencyRunner {
     static List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> promptGrades(
             String report, @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own,
             List<String> messages, IssueSeverity severity) {
-        se.deversity.asynctest.diagnostics.TrustTier prompt = se.deversity.asynctest.diagnostics.TrustTier.PROMPT;
+        return lineGrades(report, own, messages, severity, se.deversity.asynctest.diagnostics.TrustTier.PROMPT);
+    }
+
+    /** {@link #promptGrades} at {@code tier} instead of PROMPT. */
+    private static List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> lineGrades(
+            String report, @Nullable List<se.deversity.asynctest.diagnostics.GradedFindings.Grade> own,
+            List<String> messages, IssueSeverity severity, se.deversity.asynctest.diagnostics.TrustTier tier) {
         if (own != null) {
             return own.stream().map(g -> new se.deversity.asynctest.diagnostics.GradedFindings.Grade(
-                    g.severity(), prompt, g.summary())).toList();
+                    g.severity(), tier, g.summary())).toList();
         }
         return messages.stream().map(m -> {
             String first = m.lines().findFirst().orElse(m).strip();
             String line = report.lines().map(String::strip).filter(l -> l.equals("- " + first) || l.equals(first))
                     .findFirst().orElse(first);
-            return new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, prompt, line);
+            return new se.deversity.asynctest.diagnostics.GradedFindings.Grade(severity, tier, line);
         }).toList();
     }
 

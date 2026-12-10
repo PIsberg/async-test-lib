@@ -134,7 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what the body started once the test's `@AfterEach` had run, so a server or client started once
   per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
   and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself or, for a
-  `@Nested` test, on an enclosing class (the nearest that declares one), including a class
+  `@Nested` test, on an enclosing class (see #2086 for both), including a class
   template such as `@ParameterizedClass`, what is alive
   after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
   `StrictModeListener` either (which fails the class on the judgement after `@AfterAll` instead,
@@ -157,6 +157,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   detectors do, for a pool teardown shut down without `awaitTermination` to terminate: a pool
   winding down at that moment read as "its tasks outlive the test" (red once on CI's JDK 21 leg,
   and in `aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning` before the change).
+
+- **A thread an enclosing class's `@AfterAll` stops no longer fails a `@Nested` class that declares
+  its own (#2086).** Since #2080 a thread or pool the body left running was judged, and gated,
+  after the nearest class's `@AfterAll`, so one the enclosing class's `@AfterAll` stops failed
+  `failOn` in between. It is now judged after every class around the test that declares
+  `@AfterAll`. A judgement while an enclosing one is still to run stays at the detector's tier, so
+  an enclosing `@AfterAll` that asserts on findings still sees it (the `ConsumerClassTeardownTest`
+  shape), but its report ends in a note that an enclosing class also declares `@AfterAll`, it gates
+  nothing, and `StrictModeListener` fails only on the judgement after the outermost class.
+  `HeldTeardown.deferUntilAfterAll(int)` returns one judgement per such class.
+  `ThreadStoppedInTeardownTest` pins both directions: the enclosing-stops shape failed the nested
+  class before the change, and a leak no `@AfterAll` stops now fails the outermost class.
 
 - **A leak held for teardown is reported under `@Timeout(threadMode = SEPARATE_THREAD)` (#2087).**
   The "never shut down" and "still alive" verdicts of `ExecutorShutdownDetector`,

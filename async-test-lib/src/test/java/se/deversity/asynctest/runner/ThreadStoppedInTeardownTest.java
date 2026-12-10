@@ -184,6 +184,70 @@ class ThreadStoppedInTeardownTest {
         }
     }
 
+    /**
+     * {@link OuterStopsInAfterAll} with an {@code @AfterAll} on the {@code @Nested} class too, which
+     * stops nothing: the enclosing one still stops the fixture after it (#2086).
+     */
+    public static class OuterStopsPastANestedAfterAll {
+        static volatile CountDownLatch STOP = new CountDownLatch(1);
+        static final List<Thread> WORKERS = new CopyOnWriteArrayList<>();
+
+        @BeforeAll
+        static void arm() {
+            STOP = new CountDownLatch(1);
+            WORKERS.clear();
+        }
+
+        @AfterAll
+        static void stopTheWorkers() throws InterruptedException {
+            STOP.countDown();
+            for (Thread worker : WORKERS) {
+                worker.join(2_000);
+            }
+        }
+
+        @Nested
+        class Inner {
+            @AsyncTest(threads = 2, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.HIGH)
+            void body() {
+                WORKERS.add(startWorker(STOP, "outer-fixture-worker"));
+            }
+
+            @AfterAll
+            static void closeSomethingElse() {
+                // The nested class's own teardown, which does not own the fixture.
+            }
+        }
+    }
+
+    /** Both classes declare {@code @AfterAll} and neither stops the body's worker (#2086). */
+    public static class NeitherAfterAllStops {
+        static volatile CountDownLatch STOP = new CountDownLatch(1);
+
+        @BeforeAll
+        static void arm() {
+            STOP = new CountDownLatch(1);
+        }
+
+        @AfterAll
+        static void closeSomethingElse() {
+            // The enclosing class's teardown, which forgets the worker.
+        }
+
+        @Nested
+        class Inner {
+            @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.THREAD_LEAKS, failOn = FailOn.HIGH)
+            void body() {
+                startWorker(STOP, "unowned-worker");
+            }
+
+            @AfterAll
+            static void closeSomethingElseToo() {
+                // The nested class's teardown, which forgets it too.
+            }
+        }
+    }
+
     /** Two invocations of a class template; its {@code @AfterAll} runs after both invocations' contexts close. */
     static final class OneInvocation implements ClassTemplateInvocationContextProvider {
         @Override
@@ -381,6 +445,54 @@ class ThreadStoppedInTeardownTest {
     }
 
     @Test
+    @DisplayName("a thread the enclosing @AfterAll stops is not gated when the @Nested class declares @AfterAll too (#2086)")
+    void stoppedInTheEnclosingAfterAllPastANestedOneIsNotGated() {
+        var results = runAll(OuterStopsPastANestedAfterAll.class);
+        assertEquals(0, results.failed().count(),
+                "the enclosing @AfterAll stopped the workers after the nested one ran: " + results.list());
+        List<Violation> judgedAfterEverything = VIOLATIONS.stream()
+                .filter(v -> DETECTOR.equals(v.detector()) && !isPrompt(v) && !beforeAnEnclosingAfterAll(v)).toList();
+        assertEquals(List.of(), judgedAfterEverything,
+                "after the enclosing @AfterAll nothing is alive, so nothing is judged then");
+    }
+
+    @Test
+    @DisplayName("strict mode does not fail between a nested and an enclosing @AfterAll (#2086)")
+    void strictModeWaitsForTheOutermostAfterAll() {
+        org.junit.platform.testkit.engine.Events stopped;
+        org.junit.platform.testkit.engine.Events leaked;
+        try (AsyncTestListenerRegistry.Registration s = AsyncTestListenerRegistry.registerScoped(new StrictModeListener())) {
+            stopped = runAll(OuterStopsPastANestedAfterAll.class);
+            try {
+                leaked = runAll(NeitherAfterAllStops.class);
+            } finally {
+                NeitherAfterAllStops.STOP.countDown();
+            }
+        }
+        assertEquals(0, stopped.failed().count(),
+                "strict mode failed on a judgement the enclosing @AfterAll made wrong: " + stopped.list());
+        assertEquals(1, leaked.failed().count(), "strict mode must fail once on the leak no @AfterAll stopped: " + leaked.list());
+    }
+
+    @Test
+    @DisplayName("a thread no @AfterAll stops fails the outermost class that declares one (#2086)")
+    void neitherAfterAllStoppingFailsTheOutermostClass() {
+        org.junit.platform.testkit.engine.Events events;
+        try {
+            events = runAll(NeitherAfterAllStops.class);
+        } finally {
+            NeitherAfterAllStops.STOP.countDown();
+        }
+        assertEquals(1, events.failed().count(), "the leak must fail one class at failOn = HIGH: " + events.list());
+        org.junit.platform.engine.TestDescriptor failed = events.failed().stream().findFirst().orElseThrow().getTestDescriptor();
+        assertTrue(failed.getUniqueId().toString().endsWith("NeitherAfterAllStops]"),
+                "the gate waits for the outermost @AfterAll, so the enclosing class fails, not the nested one: " + failed);
+        assertTrue(VIOLATIONS.stream().anyMatch(v -> DETECTOR.equals(v.detector()) && beforeAnEnclosingAfterAll(v)
+                        && String.valueOf(v).contains("unowned-worker")),
+                "between the two @AfterAll methods the leak is reported at the detector's tier, ungated: " + VIOLATIONS);
+    }
+
+    @Test
     @DisplayName("a class template's @AfterAll, which runs after its invocation closes, is waited for (#2080)")
     void stoppedInAClassTemplateAfterAllIsSilent() {
         var results = runAll(TemplateStopsInAfterAll.class);
@@ -454,6 +566,11 @@ class ThreadStoppedInTeardownTest {
     private static boolean isPrompt(Violation v) {
         return String.valueOf(v.attributes().get("report")).contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP)
                 && String.valueOf(v.attributes().get("findingTiers")).matches("PROMPT(,PROMPT)*");
+    }
+
+    /** Whether a finding is the judgement made between a {@code @Nested} class's {@code @AfterAll} and an enclosing one (#2086). */
+    private static boolean beforeAnEnclosingAfterAll(Violation v) {
+        return String.valueOf(v.attributes().get("report")).contains(ConcurrencyRunner.ENCLOSING_AFTER_ALL_FOLLOWS);
     }
 
     /** The class failed once, on the strict listener's error, not on a gate. */
