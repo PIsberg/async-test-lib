@@ -345,7 +345,7 @@ public final class Perturbation {
      * A woven map call on the calling thread, before the call runs: a write of a key this thread
      * read in that map since its last write of it is a window, like a field's (#2072).
      *
-     * @param map   the map
+     * @param map   the receiver of the woven call; its identity, not its contents, names the window
      * @param key   the key, or {@code null}
      * @param write whether the call stores or removes the key
      */
