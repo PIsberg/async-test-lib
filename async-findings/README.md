@@ -35,17 +35,30 @@ thread, a plain threaded test written without the library, `@AsyncTest` defaults
 agent, and the test's own settings), RUNS times each in a fresh JVM, and regenerates
 [the usefulness comparison](../docs/analysis/async-findings-usefulness.md) (#1936). It takes about 4
 minutes per run on 16 cores; install the branch's library first, since corpus-eval resolves it from the
-Maven repository. The regression builds here are not in it yet (#2083), but they are ready for it: each
-runs its bodies through `Usefulness.run` and meets its peers through `Usefulness.meet()`
-(`usefulness-support/`, compiled into every build as a test source by `build-helper-maven-plugin`),
-the same `-Dasyncfindings.mode` switch as corpus-eval's `LibraryDefectRuns`. With the mode unset they
-are `AsyncTestRunner.run` and `AsyncTestContext.rendezvous()`. A new regression build adds the same
-plugin block to its `pom.xml`, and one that attaches the agent names its own package in `includes=`
-(as `lmdbjava` does): the default include, the test class's first three package segments
-(`com.example.regressions`), would also weave `Usefulness`. Each method that pins a defect carries
-`@Tag("async-finding-N")`, so a runner can tell it from its twin; a build may tag several variants of one
-defect, and `AsyncFindingsUsefulnessTableTest` fails a caught-by line with no tagged method, a tag with
-no caught-by line, or a test class with no untagged twin.
+Maven repository.
+
+The regression builds are measured on CI, since several start a database, a broker or a node and need
+hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example
+`gh workflow run findings-regressions.yml --ref <branch> -f usefulness-runs=3`), and each leg runs
+`usefulness-regressions.sh BUILD RUNS` under four runners (no defaults-with-agent run: the builds do not
+carry the agent) and uploads its rows as `usefulness-<build>`. Download them into one directory
+(`gh run download <run> -p 'usefulness-*' -D <dir>`), then pass it as `REGRESSION_ROWS=<dir>` to
+`usefulness-compare.sh`, or render without rerunning corpus-eval with
+`UsefulnessComparison report <corpus rows> <page> <corpus sources> <dir> async-findings/regressions`.
+The script can run one build locally too. Each build runs its bodies through `Usefulness.run` and
+meets its peers through `Usefulness.meet()` (`usefulness-support/`, compiled into every build as a test
+source by `build-helper-maven-plugin`), the same `-Dasyncfindings.mode` switch as corpus-eval's
+`LibraryDefectRuns`; with the mode unset they are `AsyncTestRunner.run` and
+`AsyncTestContext.rendezvous()`. `UsefulnessRecorder`, a JUnit extension that loads only with
+`-Djunit.jupiter.extensions.autodetection.enabled=true` and writes only with `-Dasyncfindings.out`,
+records each test's outcome and bodies in corpus-eval's row format. A new regression build adds the same
+plugin block (a test source and a test resource root) to its `pom.xml`, and one that attaches the agent
+names its own package in `includes=` (as `lmdbjava` does): the default include, the test class's first
+three package segments (`com.example.regressions`), would also weave `Usefulness`. Each method that pins
+a defect carries `@Tag("async-finding-N")` on the line after its `@Test`, so a runner can tell it from
+its twin; a build may tag several variants of one defect, and `AsyncFindingsUsefulnessTableTest` fails a
+caught-by line with no tagged method, a tag with no caught-by line or off a `@Test`, or a test class with
+no untagged twin.
 
 | build | JDK | issues | what each test asserts |
 |---|---|---|---|

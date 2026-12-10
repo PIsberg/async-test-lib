@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The runner every async-findings regression build puts its bodies under (#2083), so the
@@ -36,6 +37,61 @@ public final class Usefulness {
     /** Which runner {@link #run} puts a body under; unset is the library as the tests pin it. */
     public static final String MODE = System.getProperty("asyncfindings.mode", "library");
 
+    /** Whether {@link #run} counts bodies: only when the comparison records a run ({@link UsefulnessRecorder}). */
+    static final boolean COUNTING = System.getProperty(UsefulnessRecorder.OUT) != null;
+
+    /**
+     * One test method's count. {@link #resetCount} swaps in a new one, and each run keeps the one it
+     * started with, so a body of an earlier method that throws late cannot change the next count.
+     */
+    private static final class Count {
+        final AtomicLong bodies = new AtomicLong();
+        final AtomicLong atFirstThrow = new AtomicLong();
+        volatile String firstThrow = "";
+    }
+
+    private static volatile Count count = new Count();
+
+    /** Starts a new count, before the next test method. */
+    static void resetCount() {
+        count = new Count();
+    }
+
+    /**
+     * {@return the bodies started by the time the first body threw, or every body started when none
+     * threw}: the bodies a defect's test needed to catch its defect. A test that runs more than once
+     * counts every run.
+     */
+    static long bodiesToFailure() {
+        Count c = count;
+        long first = c.atFirstThrow.get();
+        return first > 0 ? first : c.bodies.get();
+    }
+
+    /** {@return the first line of what the first body threw, or empty when none threw} */
+    static String firstThrow() {
+        return count.firstThrow;
+    }
+
+    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body) {
+        if (!COUNTING) {
+            return body;
+        }
+        Count c = count;
+        return () -> {
+            c.bodies.incrementAndGet();
+            try {
+                body.run();
+            } catch (Throwable failure) {
+                // Every body started by now counts, not the thrower's own place among them.
+                if (c.atFirstThrow.compareAndSet(0, c.bodies.get())) {
+                    c.firstThrow = String.valueOf(failure).lines().findFirst().orElse("");
+                }
+                throw failure;
+            }
+        };
+    }
+
     /**
      * The round's meeting, set only on a plain-mode worker while it runs a body, and {@code null} on
      * every other thread: a worker a timed-out run left behind keeps its own round's meeting and
@@ -54,7 +110,8 @@ public final class Usefulness {
      * @return what the run found
      * @throws Throwable what the run threw
      */
-    public static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body body) throws Throwable {
+    public static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
+        AsyncTestRunner.Body body = counted(test);
         return switch (MODE) {
             case "library" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)

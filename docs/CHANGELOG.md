@@ -44,7 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@Tag("async-finding-N")`, the line after their `@Test`; `AsyncFindingsUsefulnessTableTest` wants at
   least one per caught-by line there (corpus-eval: exactly one), so the comparison can tell a defect's
   test from its twin. smallrye's `TimeoutEdgeInterruptTest` gets 150 rounds instead of 60: with 60 it
-  missed the race in 3 of 23 CI runs.
+  missed the race in 3 of 23 CI runs. The regression builds can now be measured: dispatching
+  `findings-regressions.yml` with `usefulness-runs` runs each build under four runners
+  (`async-findings/usefulness-regressions.sh`, rows written by the opt-in `UsefulnessRecorder`
+  extension) and uploads the rows, which `usefulness-compare.sh` (`REGRESSION_ROWS`) renders as a
+  regression section of the page.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own

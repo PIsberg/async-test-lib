@@ -6,6 +6,8 @@
 #
 # Usage: async-findings/usefulness-compare.sh [RUNS]     (default 10)
 # MAVEN_ARGS is passed to mvn, e.g. a local repository holding this branch's library build.
+# REGRESSION_ROWS names the regression builds' rows (one directory per build, from the usefulness-<build>
+# artifacts of findings-regressions.yml dispatched with usefulness-runs; #2083), adding their section.
 # The library and agent resolve from the Maven repository, so install the branch first.
 set -euo pipefail
 
@@ -57,7 +59,11 @@ for i in $(seq 1 "$runs"); do
     done
 done
 
+regressions=()
+if [ -n "${REGRESSION_ROWS:-}" ]; then
+    regressions=("$(native "$REGRESSION_ROWS")" "$(native "$root/async-findings/regressions")")
+fi
 java -cp "$cp" com.example.corpus.UsefulnessComparison report "$(native "$out")" \
     "$(native "$root/docs/analysis/async-findings-usefulness.md")" \
-    "$(native "$root/corpus-eval/src/test/java/com/example/corpus")"
+    "$(native "$root/corpus-eval/src/test/java/com/example/corpus")" "${regressions[@]}"
 echo "wrote docs/analysis/async-findings-usefulness.md"

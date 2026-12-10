@@ -66,9 +66,12 @@ public final class UsefulnessComparison {
         if (args.length == 2 && "run".equals(args[0])) {
             run(Path.of(args[1]));
         } else if (args.length == 4 && "report".equals(args[0])) {
-            report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), null, null);
+        } else if (args.length == 6 && "report".equals(args[0])) {
+            report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), Path.of(args[4]), Path.of(args[5]));
         } else {
-            throw new IllegalArgumentException("usage: run <out.tsv> | report <dir> <page.md> <source dir>");
+            throw new IllegalArgumentException("usage: run <out.tsv> | report <dir> <page.md> <source dir>"
+                    + " [<regression rows dir> <async-findings/regressions>]");
         }
     }
 
@@ -132,7 +135,8 @@ public final class UsefulnessComparison {
     private record Row(String cls, String method, String finding, Map<String, int[]> byMode,
                        Map<String, List<Long>> bodiesWhenCaught) { }
 
-    private static void report(Path dir, Path page, Path sources) throws IOException {
+    private static void report(Path dir, Path page, Path sources, Path regressionRows, Path regressions)
+            throws IOException {
         Map<String, Row> rows = new TreeMap<>();
         Map<String, Integer> runs = new LinkedHashMap<>();
         String machine = "";
@@ -307,8 +311,14 @@ public final class UsefulnessComparison {
             }
             md.append('\n');
         }
-        md.append("\n## Not measured here\n\n")
-          .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.\n")
+        if (regressionRows != null) {
+            md.append('\n').append(RegressionUsefulness.section(regressionRows, regressions));
+        }
+        md.append("\n## Not measured here\n\n");
+        if (regressionRows == null) {
+            md.append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.\n");
+        }
+        md
           .append("- The lines a plain test would need to replace a ready-made check: neither written nor counted.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);

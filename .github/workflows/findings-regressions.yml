@@ -27,6 +27,14 @@ on:
   schedule:
     - cron: '15 5 * * *'
   workflow_dispatch:
+    inputs:
+      usefulness-runs:
+        # The usefulness comparison of the regression builds (#2083): each leg runs its build under four
+        # runners this many times (async-findings/usefulness-regressions.sh) and uploads the rows, which
+        # usefulness-compare.sh renders into docs/analysis/async-findings-usefulness.md. 0 is a normal run.
+        description: 'Runs per runner for the usefulness comparison; 0 runs the builds as usual'
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -39,7 +47,9 @@ jobs:
   regression:
     name: Findings Regression (${{ matrix.build }}, Java ${{ matrix.java-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A comparison leg runs its build 4 x usefulness-runs times, and a runner that misses a hang waits
+    # out its round timeout; a normal run keeps the 45 minutes.
+    timeout-minutes: ${{ inputs.usefulness-runs > 0 && 330 || 45 }}
 
     # Each build on the JDK async-findings/README.md lists for it: the report's JDK where the library
     # needs a newer one, otherwise 21, the oldest async-test-lib supports.
@@ -205,7 +215,23 @@ jobs:
         run: mvn -DskipTests clean install
 
       - name: Run the regression build
+        if: ${{ !(inputs.usefulness-runs > 0) }}
         run: mvn -f async-findings/regressions/${{ matrix.build }}/pom.xml test
+
+      - name: Run the usefulness comparison
+        if: ${{ inputs.usefulness-runs > 0 }}
+        env:
+          BUILD: ${{ matrix.build }}
+          RUNS: ${{ inputs.usefulness-runs }}
+        run: bash async-findings/usefulness-regressions.sh "$BUILD" "$RUNS" "$RUNNER_TEMP/usefulness"
+
+      - name: Upload the usefulness rows
+        if: ${{ always() && inputs.usefulness-runs > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: usefulness-${{ matrix.build }}
+          path: ${{ runner.temp }}/usefulness/
+          retention-days: 30
 
       - name: Check skipped tests against the baseline
         # A skip is a pass to the build tool; this fails on one .github/skipped-tests.txt does not list (#905). The baseline lists the one conditional test: rdf4j's LmdbCommitHangTest defect half runs on Windows only (#1922); delta-kernel, hudi and rocketmq are Linux-only and run here.
