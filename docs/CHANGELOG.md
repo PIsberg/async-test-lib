@@ -206,6 +206,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A lock released by closing its owner is no longer reported as leaked (#1986).** Chronicle Map's
+  query context hands out a write lock and releases it in its own `close()`; nothing calls
+  `unlock()`, so `LockLeakDetector` reported 3,000 leaks per worker, and every lock "currently
+  held", on a probe whose 24,000 updates were all correct. The agent now weaves each `close()` call
+  outside the JDK (`LockOwnerCloseWeaver`, hook `AgentLockHooks.lockOwnerClosing`), and the
+  detector ends the closing thread's holds of every lock from outside the JDK whose class is
+  declared in the closed object's class or a superclass. A lock whose context is never closed is
+  still reported, and a JDK lock is never released this way (`LockOwnerCloseWeavingTest`,
+  `LockLeakDetectorTest`).
 - **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
   `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
   a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still

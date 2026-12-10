@@ -701,6 +701,9 @@ public final class AsyncTestAgent {
             // A JPA EntityManager or Hibernate Session two threads use at once (#992): matched by
             // name, since neither type may be on the agent's class path.
             all.add(PersistenceHandleWeaver.of(sharedHooks));
+            // A lock its owner releases in close(), as Chronicle Map's query context does (#1986):
+            // the close is reported, and the library decides which held locks it ends.
+            all.add(LockOwnerCloseWeaver.of(lockHooks));
             // A Kotlin runBlocking entered inside a coroutine (#1007): matched by name, since
             // kotlinx.coroutines may not be on the agent's class path either.
             all.add(RunBlockingWeaver.of(

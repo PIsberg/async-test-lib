@@ -793,4 +793,82 @@ public class LockLeakDetectorTest {
 
         assertTrue(detector.analyze().grades().stream().allMatch(g -> g.tier() == TrustTier.FACT));
     }
+
+    /** Chronicle Map's query context shape (#1986): its close() releases the lock it declares. */
+    private static class QueryContext implements AutoCloseable {
+        final EntryLock lock = new EntryLock();
+
+        @Override
+        public void close() { }
+
+        final class EntryLock implements java.util.concurrent.locks.Lock {
+            public void lock() { }
+            public void lockInterruptibly() { }
+            public boolean tryLock() { return true; }
+            public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            public void unlock() { }
+            public java.util.concurrent.locks.Condition newCondition() { throw new UnsupportedOperationException(); }
+        }
+    }
+
+    /** A context subclass, as a library may hand out: its close() is still the owner's. */
+    private static final class CompiledQueryContext extends QueryContext { }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("closing the object a lock is declared in ends the closing thread's holds, re-entered ones too (#1986)")
+    void closingTheLocksOwnerEndsTheHold() {
+        LockLeakDetector detector = new LockLeakDetector();
+        QueryContext ctx = new CompiledQueryContext();
+        detector.recordLockAcquired(ctx.lock, "entry-lock");
+        detector.recordLockAcquired(ctx.lock, "entry-lock");
+
+        detector.recordOwnerClosed(ctx);
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        assertFalse(report.hasIssues(), report.toString());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("closing anything else leaves the leak reported")
+    void closingAnUnrelatedObjectLeavesTheLeak() {
+        LockLeakDetector detector = new LockLeakDetector();
+        QueryContext ctx = new QueryContext();
+        detector.recordLockAcquired(ctx.lock, "entry-lock");
+
+        detector.recordOwnerClosed(new java.io.StringReader(""));
+        detector.recordOwnerClosed(new Object());
+
+        assertFalse(detector.analyze().lockLeaks.isEmpty());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("another thread closing the owner does not end this thread's hold")
+    void anotherThreadsCloseLeavesThisThreadsHold() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        QueryContext ctx = new QueryContext();
+        detector.recordLockAcquired(ctx.lock, "entry-lock");
+
+        Thread closer = new Thread(() -> detector.recordOwnerClosed(ctx));
+        closer.start();
+        closer.join();
+
+        assertFalse(detector.analyze().lockLeaks.isEmpty());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("a JDK lock is never released by a close")
+    void aJdkLockIsNotReleasedByAClose() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        try {
+            detector.recordLockAcquired(lock, "jdk-lock");
+            detector.recordOwnerClosed(new QueryContext());
+            detector.recordOwnerClosed(lock);
+
+            assertFalse(detector.analyze().lockLeaks.isEmpty());
+        } finally {
+            lock.unlock();
+        }
+    }
 }

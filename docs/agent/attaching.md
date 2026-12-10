@@ -483,6 +483,13 @@ handle two threads held at once; a `close()` lets it go. Calls with more than tw
 `long` or `double` one, are left alone (`PersistenceHandleWeavingTest`,
 `PersistenceHandleSparesOnePerThreadTest`).
 
+A lock its owner releases on close is credited (#1986). Chronicle Map's query context releases its
+write lock in its own `close()` and nothing calls `unlock()`, so `LockOwnerCloseWeaver` hands the
+receiver of each `close()` outside the JDK to `LockLeakDetector`. That ends the closing thread's
+holds of each lock from outside the JDK whose class is declared in the closed object's class
+(`LockOwnerCloseWeavingTest`). The match is by class, not instance, so a thread holding two such
+contexts' locks and closing one is credited both: a leak may be missed, never invented.
+
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by
 kotlinx 1.11 and `runBlocking` or `runBlocking$default` by older releases, and none of those types

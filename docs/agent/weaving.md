@@ -37,6 +37,10 @@ InterruptHandlerWeaver inserts an LDC of the locations of a method's Interrupted
 
 PersistenceHandleWeaver inserts, before a call whose owner is a JPA EntityManager or Hibernate Session by name, a stack-neutral copy of the receiver (DUP; SWAP, DUP_X1; or DUP2_X1, POP2, DUP_X2 for zero, one or two one-slot arguments) and a call, and leaves calls with more or wider arguments alone (#992).
 
+## LockOwnerCloseWeaver
+
+LockOwnerCloseWeaver inserts, before an INVOKEVIRTUAL or INVOKEINTERFACE of `close()V` whose owner at the call site is outside the JDK, or is AutoCloseable or Closeable, a DUP of the receiver and a call of `lockOwnerClosing(Object)` (#1986). `LockLeakDetector` then ends the closing thread's holds of each lock from outside the JDK whose class is declared in the closed object's class or a superclass. It runs with collection weaving, beside the lock substitutions.
+
 ## RunBlockingWeaver
 
 RunBlockingWeaver inserts, before a static call of kotlinx.coroutines.BuildersKt.runBlockingK, runBlocking or their $default bridges by name, one call of a ()V hook that takes and leaves nothing, in every woven class outside kotlinx.coroutines (#1007).

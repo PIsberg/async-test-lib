@@ -89,13 +89,23 @@ public class LockLeakDetector {
          * hold is a finding only when the lock confirms it at analysis.
          */
         final Map<Thread, AtomicInteger> helperHolds = new ConcurrentHashMap<>();
+        /**
+         * The class a lock from outside the JDK is declared in, whose {@code close()} may release
+         * it (#1986), or {@code null} for a JDK lock or a top-level class.
+         */
+        final @Nullable Class<?> owner;
 
-        LockState(String name, UnnamedLabels labels) {
+        LockState(String name, UnnamedLabels labels, Object lock) {
             this.name = name != null ? name : labels.next("lock");
+            Class<?> type = lock.getClass();
+            this.owner = type.getName().startsWith("java.") ? null : type.getDeclaringClass();
         }
     }
 
     private final Map<IdentityKey, LockState> locks = new ConcurrentHashMap<>();
+
+    /** Whether any lock recorded has an {@link LockState#owner}, so a close with none costs a read. */
+    private volatile boolean ownedLocks;
 
     /** A hold longer than this is reported as a deadlock precursor; a threshold, so graded a prompt. */
     private static final long EXCESSIVE_HOLD_MS = 5000;
@@ -116,7 +126,7 @@ public class LockLeakDetector {
         // against the same lock. A put() would install a fresh LockState each time, wiping the
         // acquire/release counts — so an acquire leaked by an earlier invocation would be
         // erased before analysis ever saw it.
-        locks.computeIfAbsent(new IdentityKey(lock), ignored -> new LockState(name, unnamedLabels))
+        locks.computeIfAbsent(new IdentityKey(lock), ignored -> new LockState(name, unnamedLabels, lock))
                 .threads.add(Thread.currentThread());
     }
 
@@ -134,7 +144,10 @@ public class LockLeakDetector {
         // and install a LockState, and the loser's increments then land on an orphaned object
         // that analysis never sees.
         LockState state = locks.computeIfAbsent(new IdentityKey(lock),
-                                                ignored -> new LockState(name, unnamedLabels));
+                                                ignored -> new LockState(name, unnamedLabels, lock));
+        if (state.owner != null && !ownedLocks) {
+            ownedLocks = true;
+        }
         state.acquireCount.incrementAndGet();
         state.acquiringThreads.add(Thread.currentThread().threadId());
         state.threads.add(Thread.currentThread());
@@ -178,7 +191,7 @@ public class LockLeakDetector {
             // Auto-register atomically. get-then-put let two threads racing on the same lock
             // each keep a private state whose releasingThreads held one id, so cross-thread
             // acquire/release imbalance became invisible under contention.
-            state = locks.computeIfAbsent(id, k -> new LockState(name, unnamedLabels));
+            state = locks.computeIfAbsent(id, k -> new LockState(name, unnamedLabels, lock));
         }
         state.releaseCount.incrementAndGet();
         state.releasingThreads.add(Thread.currentThread().threadId());
@@ -211,10 +224,63 @@ public class LockLeakDetector {
             return;
         }
         LockState state = locks.computeIfAbsent(new IdentityKey(lock),
-                                                ignored -> new LockState(name, unnamedLabels));
+                                                ignored -> new LockState(name, unnamedLabels, lock));
+        if (state.owner != null && !ownedLocks) {
+            ownedLocks = true;
+        }
         Thread thread = Thread.currentThread();
         state.threads.add(thread);
         state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet();
+    }
+
+    /**
+     * Internal: {@code closed} is being closed on this thread, which ends this thread's holds of
+     * every lock from outside the JDK declared in its class or a superclass (#1986).
+     *
+     * <p>Chronicle Map's query context releases its write lock in {@code close()} and nothing calls
+     * {@code unlock()}, so each acquire was reported leaked at HIGH on code whose every update was
+     * right. A lock is matched to its owner by the class it is declared in, as Chronicle's
+     * {@code CompiledMapQueryContext$WriteLock} is in the context, not by instance: a thread holding
+     * the locks of two such contexts and closing one is credited both releases, a missed leak
+     * rather than a false one. A JDK lock and a top-level lock class are never released here.
+     *
+     * @param closed the object whose {@code close()} is about to run
+     * @since 1.15.2
+     */
+    public void recordOwnerClosed(Object closed) {
+        if (!enabled || closed == null || !ownedLocks) {
+            return;
+        }
+        Thread thread = Thread.currentThread();
+        long threadId = thread.threadId();
+        for (LockState state : locks.values()) {
+            if (state.owner == null || !declaredIn(closed.getClass(), state.owner)) {
+                continue;
+            }
+            Hold hold = state.threadHolds.get(threadId);
+            if (hold != null && hold.depth > 0) {
+                state.releaseCount.addAndGet(hold.depth);
+                state.releasingThreads.add(threadId);
+                state.currentlyHeld = false;
+                hold.depth = 0;
+                int holdTimeMs = (int) (System.currentTimeMillis() - hold.since);
+                state.maxHoldTimeMs.updateAndGet(max -> Math.max(max, holdTimeMs));
+            }
+            AtomicInteger helper = state.helperHolds.get(thread);
+            if (helper != null) {
+                helper.set(0);
+            }
+        }
+    }
+
+    /** {@return whether {@code type} is {@code owner} or extends it} */
+    private static boolean declaredIn(Class<?> type, Class<?> owner) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            if (c == owner) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -460,8 +526,10 @@ public class LockLeakDetector {
          * {@link TrustTier#VERDICT} on {@link DetectorTrust.Evidence#OBSERVED} evidence. The
          * correct twin, {@code unlock()} in a {@code finally}, leaves the lock free and the counts
          * balanced, and draws neither. A lock whose class is not the JDK's and that nothing confirmed
-         * is a {@link TrustTier#PROMPT}: a library may release it when its owner closes, as Chronicle
-         * Map's query context does, and no recording sees that (#1986).
+         * is a {@link TrustTier#PROMPT}: a library may release it in a way no recording sees. With the
+         * agent, a {@code close()} of the object a lock's class is declared in ends the closing
+         * thread's holds, as Chronicle Map's query context releases its lock (#1986, see
+         * {@link LockLeakDetector#recordOwnerClosed}).
          */
         @Override
         public List<GradedFindings.Grade> grades() {

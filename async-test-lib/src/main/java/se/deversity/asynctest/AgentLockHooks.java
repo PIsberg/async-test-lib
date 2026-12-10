@@ -301,6 +301,27 @@ public final class AgentLockHooks {
     }
 
     /**
+     * Woven before a {@code close()} call outside the JDK, with its receiver (#1986). A library may
+     * release a lock in its owner's {@code close()} rather than through {@code unlock()}, as Chronicle
+     * Map's query context does, so {@code LockLeakDetector} is told the owner closed and ends the
+     * calling thread's holds of the locks it owns. Called before the close, which keeps the
+     * release-before ordering. The lockset in {@link HeldLocks} is not changed: it keys a hold by
+     * the lock, and a lock no other thread takes guards nothing either way.
+     *
+     * @param owner the object being closed
+     * @since 1.15.2
+     */
+    public static void lockOwnerClosing(Object owner) {
+        LockLeakDetector leak = AsyncTestContext.currentLockLeakDetector();
+        if (leak == null) {
+            leak = AsyncTestContext.helperLockLeakDetector();
+        }
+        if (leak != null) {
+            leak.recordOwnerClosed(owner);
+        }
+    }
+
+    /**
      * Hands an acquisition to the detectors whose whole input is the acquire/release stream.
      *
      * <p>Until this existed the stream stopped at {@link HeldLocks}, which answers only "is this
