@@ -2,8 +2,12 @@ package se.deversity.asynctest;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.InterruptMonitor;
+import se.deversity.asynctest.diagnostics.TrustTier;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -71,5 +75,39 @@ class AgentInterruptHooksTest {
         } finally {
             AsyncTestContext.uninstall();
         }
+    }
+
+    @Test
+    @DisplayName("a retrying handler's method is a prompt; the handler running twice in one call is a fact (#2009)")
+    void aRetryingHandlerIsAPromptUntilItRetries() {
+        installed();
+        try {
+            String location = "com.example.Engine.collect:31";
+            AgentThreadHooks.interruptRetryingMethodEntered(location);
+            AgentThreadHooks.interruptRetryingHandlerEntered(location); // one interrupt, one run: a restore
+            AgentThreadHooks.interruptRetryingMethodEntered(location);
+            AgentThreadHooks.interruptRetryingHandlerEntered(location);
+
+            InterruptMonitor.InterruptReport once = AsyncTestContext.interruptMonitor().analyze();
+            assertTrue(once.toString().contains(location), once.toString());
+            assertEquals(List.of(TrustTier.PROMPT), tiers(once),
+                    "each call ran the handler once, which a loop that restores and stops would too: "
+                            + once);
+
+            AgentThreadHooks.interruptRetryingMethodEntered(location);
+            AgentThreadHooks.interruptRetryingHandlerEntered(location);
+            AgentThreadHooks.interruptRetryingHandlerEntered(location); // the retried call threw at once
+
+            InterruptMonitor.InterruptReport twice = AsyncTestContext.interruptMonitor().analyze();
+            assertEquals(List.of(TrustTier.FACT), tiers(twice),
+                    "the handler ran again in the same call: the retry threw at once and the loop "
+                            + "went on without it. One finding, the prompt replaced: " + twice);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    private static List<TrustTier> tiers(InterruptMonitor.InterruptReport report) {
+        return report.grades().stream().map(GradedFindings.Grade::tier).toList();
     }
 }

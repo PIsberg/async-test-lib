@@ -27,16 +27,32 @@ class InterruptHandlerWeaverTest {
     /** What the inserted call was handed, in order. */
     static final ConcurrentLinkedQueue<String> ENTERED = new ConcurrentLinkedQueue<>();
 
-    /** Stands in for {@link AgentThreadHooks}, with the one method the weaver resolves. */
+    /** What the inserted call at the start of a method with a retrying handler was handed (#2009). */
+    static final ConcurrentLinkedQueue<String> RETRYING = new ConcurrentLinkedQueue<>();
+
+    /** What the inserted call at the start of a retrying handler was handed, once per run of it (#2009). */
+    static final ConcurrentLinkedQueue<String> RETRIED = new ConcurrentLinkedQueue<>();
+
+    /** Stands in for {@link AgentThreadHooks}, with the methods the weaver resolves. */
     public static class StubHooks {
         public static void interruptSwallowingMethodEntered(String locations) {
             ENTERED.add(locations);
+        }
+
+        public static void interruptRetryingMethodEntered(String locations) {
+            RETRYING.add(locations);
+        }
+
+        public static void interruptRetryingHandlerEntered(String location) {
+            RETRIED.add(location);
         }
     }
 
     @BeforeEach
     void clear() {
         ENTERED.clear();
+        RETRYING.clear();
+        RETRIED.clear();
     }
 
     private static Class<?> woven(Class<?> type) {
@@ -190,6 +206,56 @@ class InterruptHandlerWeaverTest {
             assertTrue(entered(sample, method)
                             .startsWith(InterruptHandlingShapes.class.getName() + "." + method + ":"),
                     method + " returns from its helper with the interrupt lost; got " + ENTERED);
+        }
+    }
+
+    @Test
+    @DisplayName("a handler that restores the flag and goes round the loop again is named at its method's start (#2009)")
+    void aRestoreThatRetriesIsNamed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+
+        assertEquals(3, sample.getClass().getMethod("restoreAndRetryInALoop").invoke(sample),
+                "no interrupt arrived, so every permit was taken");
+        assertEquals(1, RETRYING.size(), "one retrying handler, named once per call: " + RETRYING);
+        String location = RETRYING.peek();
+        assertTrue(location.startsWith(owner + ".restoreAndRetryInALoop:"), location);
+        assertTrue(Integer.parseInt(location.substring(location.lastIndexOf(':') + 1)) > 0, location);
+        assertEquals("", String.join(";", ENTERED),
+                "the handler restores the flag, so it is not a swallowing one");
+        assertTrue(RETRIED.isEmpty(), "no interrupt arrived, so the handler never ran: " + RETRIED);
+    }
+
+    @Test
+    @DisplayName("a retrying handler announces each run of it, so a second one in a call shows the retry threw at once (#2009)")
+    void aRetriedHandlerAnnouncesEachRun() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        Thread.currentThread().interrupt();
+        Object got;
+        try {
+            got = sample.getClass().getMethod("restoreAndRetryInALoop").invoke(sample);
+        } finally {
+            Thread.interrupted(); // the handler restored it; this test's thread must not keep it
+        }
+        assertEquals(0, got, "with the flag restored every retried acquire threw at once");
+        assertEquals(3, RETRIED.size(), "the handler ran once per element: " + RETRIED);
+        assertEquals(1, RETRIED.stream().distinct().count(), RETRIED.toString());
+        assertEquals(RETRYING.peek(), RETRIED.peek(), "the handler names the location its method start named");
+    }
+
+    @Test
+    @DisplayName("a handler that restores and leaves the loop, or a handler outside one, is not named (#2009)")
+    void aRestoreThatLeavesIsNotNamedRetrying() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        for (String method : List.of("restoreAndBreakOutOfTheLoop", "restoreAndThrowOutOfTheLoop",
+                "restoreAndLetTheLoopConditionStop",
+                "restoreTheFlag", "restoreThroughAHelper", "restoreLaterInFinally",
+                "retryInsideTheHandlerRestoresInFinally")) {
+            RETRYING.clear();
+            sample.getClass().getMethod(method).invoke(sample);
+            assertTrue(RETRYING.isEmpty(), method + " does not go back into the call it caught from "
+                    + "with the flag set; got " + RETRYING);
         }
     }
 }

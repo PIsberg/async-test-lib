@@ -50,6 +50,15 @@ class InterruptFeedWeavingTest {
     void callsOneSwallowingAndOneRestoringShape() {
         SHAPES.swallowLogged();
         SHAPES.restoreTheFlag();
+        SHAPES.restoreAndBreakOutOfTheLoop();
+        // The loop restores the flag and goes back into acquire(), which then throws at once: with an
+        // interrupt delivered here its handler runs three times in one call (#2009).
+        Thread.currentThread().interrupt();
+        try {
+            SHAPES.restoreAndRetryInALoop();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     private static boolean named(String detector, String method) {
@@ -71,6 +80,15 @@ class InterruptFeedWeavingTest {
             assertTrue(named("InterruptMonitor", "swallowLogged"),
                     "INTERRUPT_MISHANDLING, which the default preset runs, must hear it too. "
                             + "Findings were: " + findings.violations());
+            assertTrue(named("InterruptMonitor", "restoreAndRetryInALoop"),
+                    "restoreAndRetryInALoop restores the flag and goes back into acquire(), which "
+                            + "throws at once; INTERRUPT_MISHANDLING must name it (#2009). Findings were: "
+                            + findings.violations());
+            assertFalse(named("InterruptMonitor", "restoreAndBreakOutOfTheLoop"),
+                    "restoreAndBreakOutOfTheLoop leaves the loop after restoring. Findings were: "
+                            + findings.violations());
+            assertFalse(named("InterruptSwallowing", "restoreAndRetryInALoop"),
+                    "it restores the flag, so it swallows nothing. Findings were: " + findings.violations());
             assertFalse(named("InterruptSwallowing", "restoreTheFlag")
                             || named("InterruptMonitor", "restoreTheFlag"),
                     "restoreTheFlag calls Thread.currentThread().interrupt(); naming it reports "

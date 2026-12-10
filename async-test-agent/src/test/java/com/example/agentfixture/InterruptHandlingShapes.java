@@ -175,6 +175,89 @@ public class InterruptHandlingShapes {
         calls++;
     }
 
+    private final java.util.concurrent.Semaphore permits = new java.util.concurrent.Semaphore(10);
+
+    /**
+     * Restores the flag and goes round the loop, back into the call that threw: with the flag set
+     * every later {@code acquire} throws at once, so the loop returns fewer than it was asked for as
+     * if it had finished (#2009, ShardingSphere's {@code ExecutorEngine.getGroupResults}).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndRetryInALoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and leaves the loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndBreakOutOfTheLoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and lets the loop's own check of it stop the loop, the idiom for a
+     * worker loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndLetTheLoopConditionStop() {
+        int got = 0;
+        for (int i = 0; i < 3 && !Thread.currentThread().isInterrupted(); i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and throws, ending the loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndThrowOutOfTheLoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted after " + got, e);
+            }
+        }
+        return got;
+    }
+
     /** Handled: a catch of something else entirely is not this rule's concern. */
     public void catchesSomethingElse() {
         try {

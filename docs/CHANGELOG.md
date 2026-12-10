@@ -90,6 +90,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where `parkNanos` stretches every pause to the 1 ms timer tick; on Linux a short pause stays
   short, and CI's JDK 21 leg measured 39 against 2 once); before this change, perturbed was no
   better than plain (7 against 17, 3 against 2).
+- **`INTERRUPT_MISHANDLING` names a handler that restores the flag and retries the call it caught
+  from (#2009).** With the agent, a `catch (InterruptedException e)` that restores the flag and goes
+  round its loop back into that call, with no `break`, `return`, `throw` or read of the flag,
+  is a prompt when its method runs, and a fact when the handler runs twice in one call: the retried
+  call threw at once and the loop went on without that element. ShardingSphere 5.5.3 returned 20 of
+  40 rows this way, and no detector said anything under any agent configuration. A fixture loop of 3
+  `Semaphore.acquire()` calls interrupted once took 0 permits and was reported as a fact through the
+  real agent (`InterruptFeedWeavingTest`); the worker-loop idiom that checks the flag in its loop
+  condition, and a restore followed by `break` or `throw`, are not named (`InterruptHandlerWeaverTest`).
 - **`perturb = true` treats a map key read then written by one worker as a race window (#2072).**
   With `collections=true`, a `put`, `putIfAbsent`, `remove`, `compute` or `merge` of a key after
   the same worker's `get`, `getOrDefault` or `containsKey` of it in the same map may pause, as a

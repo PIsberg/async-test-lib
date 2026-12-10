@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -74,7 +75,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered replaces nothing either, runs on every entry of the method it was inserted into, and must cost one set lookup once a run has seen its locations. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, and of interruptRetryingMethodEntered and interruptRetryingHandlerEntered, which it inserts at the start of a method holding a handler that restores the flag and goes round its loop into the call it caught from, and at that handler's first instruction (#2009), are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered and interruptRetryingMethodEntered replace nothing either, run on every entry of the method they were inserted into, and must cost one set lookup once a run has seen their locations; interruptRetryingHandlerEntered replaces nothing and must not throw. threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
 public final class AgentThreadHooks {
 
     /** Explicit {@code setDaemon} decisions seen by a woven call site, by thread identity. */
@@ -584,6 +585,56 @@ public final class AgentThreadHooks {
         InterruptMonitor mishandling = AsyncTestContext.currentInterruptMonitor();
         if (mishandling != null) {
             mishandling.recordSwallowingHandlers(locations, onAWorker);
+        }
+    }
+
+    /**
+     * Calls of a method with a retrying handler this thread has entered, so a handler can tell a
+     * second run in the same call from one in the next (#2009); one cell per thread.
+     */
+    private static final ThreadLocal<long[]> RETRYING_CALL = ThreadLocal.withInitial(() -> new long[1]);
+
+    /** Per retrying handler, the call it last ran in on this thread and how often it ran there. */
+    private static final ThreadLocal<Map<String, long[]>> RETRIED = ThreadLocal.withInitial(HashMap::new);
+
+    /**
+     * Inserted by {@code InterruptHandlerWeaver} at the start of a method holding an
+     * {@code InterruptedException} handler that restores the flag and goes round its loop, back
+     * into the call it caught from (#2009). Replaces nothing, must not throw, and costs one set
+     * lookup once a run has seen the locations.
+     *
+     * @param locations the handlers, {@code Owner.method:line} joined by commas
+     */
+    public static void interruptRetryingMethodEntered(String locations) {
+        InterruptMonitor mishandling = AsyncTestContext.currentInterruptMonitor();
+        if (mishandling != null) {
+            RETRYING_CALL.get()[0]++;
+            mishandling.recordRetryingHandlers(locations);
+        }
+    }
+
+    /**
+     * Inserted by {@code InterruptHandlerWeaver} at the first instruction of each handler
+     * {@link #interruptRetryingMethodEntered} names, so it runs once per caught interrupt. A second
+     * run in one call of the method means the call it went back into threw at once (#2009).
+     * Replaces nothing and must not throw.
+     *
+     * @param location the handler, {@code Owner.method:line}
+     */
+    public static void interruptRetryingHandlerEntered(String location) {
+        InterruptMonitor mishandling = AsyncTestContext.currentInterruptMonitor();
+        if (mishandling == null) {
+            return;
+        }
+        long call = RETRYING_CALL.get()[0];
+        long[] seen = RETRIED.get().computeIfAbsent(location, k -> new long[2]);
+        if (seen[0] != call) {
+            seen[0] = call;
+            seen[1] = 0;
+        }
+        seen[1]++;
+        if (seen[1] == 2) {
+            mishandling.recordRetriedHandler(location, Thread.currentThread());
         }
     }
 }
