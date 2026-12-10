@@ -90,12 +90,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where `parkNanos` stretches every pause to the 1 ms timer tick; on Linux a short pause stays
   short, and CI's JDK 21 leg measured 39 against 2 once); before this change, perturbed was no
   better than plain (7 against 17, 3 against 2).
-- **`NON_ATOMIC_CONCURRENT_MAP_UPDATE` names a value built on a miss that lost its `putIfAbsent`
+- **`CONCURRENT_MAP_CHECK_THEN_ACT` names a value built on a miss that lost its `putIfAbsent`
   (#2008).** With `collections=true`, a `get` or `containsKey` that found the key absent and a
-  refused `putIfAbsent` of that key on the same thread is a prompt naming the map, the key and the
-  number of builds that lost. Micronaut 5.3.0's `RefreshScope.getOrCreate` built 16 beans for 16
-  threads this way, and no detector said anything. A fixture racing two workers per round is reported
-  and its `computeIfAbsent` twin is not (`CheckThenActWeavingEndToEndTest`).
+  refused `putIfAbsent` of that key on the same thread is a `MEDIUM` prompt, one per map, naming
+  the keys, the losing threads and the number of builds that lost. Micronaut 5.3.0's
+  `RefreshScope.getOrCreate` built 16 beans for 16 threads this way, and no detector said anything.
+  A refusal of the instance the map already holds, of the key itself (an interner) or of a box or an
+  enum constant (a claim) built nothing and is not counted, and one thread refused by its own earlier
+  entry is no race (`AgentMapCheckThenActHooksTest`). A fixture racing two workers per round is
+  reported and its `computeIfAbsent` twin is not (`CheckThenActWeavingEndToEndTest`). The
+  detector's advice for a fill on a miss now says `computeIfAbsent`, which builds once.
 - **`INTERRUPT_MISHANDLING` names a handler that restores the flag and retries the call it caught
   from (#2009).** With the agent, a `catch (InterruptedException e)` that restores the flag and goes
   round its loop back into that call, with no `break`, `return`, `throw` or read of the flag,
@@ -4340,7 +4344,7 @@ tier, which is now `PROMPT`.
   A library taking the pipe itself in unwoven code stays unobservable without weaving the JDK's own
   pipe classes, which the agent never does. `waitForWithUntakenPipesIsReported` asserts the hint and
   was red before it.
-- **`NON_ATOMIC_CONCURRENT_MAP_UPDATE`: racers that put one cached box or one enum constant are
+- **`CONCURRENT_MAP_CHECK_THEN_ACT`: racers that put one cached box or one enum constant are
   reported (#996, item 1).** The agent-fed check-then-act excused a round whose callers all put the
   same instance, for the idiom of installing one shared object after a `get`. That also excused
   `put(k, get(k) + 1)` when every racer computed `Integer.valueOf(1)`, and `IDLE` to `STARTED`

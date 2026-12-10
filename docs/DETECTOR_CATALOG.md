@@ -436,8 +436,11 @@ the same thread is counted too (#2008): the thread built its own value on the mi
 thread's won, so the loser's value was built for nothing. Micronaut 5.3.0's
 `RefreshScope.getOrCreate` built 16 beans and ran 16 `@PostConstruct` for 16 threads this way. A
 cache of a cheap, pure value only builds it twice, and the agent cannot see whether the build had
-side effects, so the finding is a prompt naming the map, the key and how many builds lost.
-`computeIfAbsent` builds once and stays silent.
+side effects, so the finding is a `MEDIUM` prompt, one per map, naming the keys, the losing
+threads and how many builds lost. This path has no round-wide same-instance excuse; each refusal is
+judged alone, and one of the instance the map already holds, of the key itself (an interner) or of
+a box or an enum constant (a claim) built nothing and is not counted. `computeIfAbsent` builds
+once and stays silent.
 
 `ExecutorShutdownDetector` and `FutureIgnoredDetector` joined in the same change.
 `ExecutorShutdownDetector` reports only an executor it was told the code created, which is what

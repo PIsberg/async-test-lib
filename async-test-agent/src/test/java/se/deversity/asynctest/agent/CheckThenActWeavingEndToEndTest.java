@@ -147,7 +147,7 @@ class CheckThenActWeavingEndToEndTest {
         return findings.violationsFrom("NonAtomicConcurrentMapUpdate").stream()
                 .map(v -> String.valueOf(v.attributes().get("report")))
                 .anyMatch(report -> report.contains("get-then-putIfAbsent")
-                        && report.contains("for key '" + prefix));
+                        && report.contains("'" + prefix));
     }
 
     /** {@return whether an isEmpty-then-remove finding was reported on a queue of type {@code queueType}} */

@@ -292,17 +292,21 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Hands a refused {@code putIfAbsent} on a self-synchronized map to the check-then-act detector,
-     * which counts a value built on this thread's miss of that key that lost (#2008).
+     * Hands a {@code putIfAbsent} on a self-synchronized map to the check-then-act detector, which
+     * consumes this thread's miss of that key and, when the call was refused, counts the value built
+     * on it that lost (#2008).
      *
      * @param receiver the map
      * @param key      the key offered
+     * @param value    the value offered
+     * @param present  what the call returned, {@code null} when it stored {@code value}
      */
-    private static void refusedFill(Map<Object, Object> receiver, @Nullable Object key) {
+    private static void putIfAbsentHalf(Map<Object, Object> receiver, @Nullable Object key,
+                                        @Nullable Object value, @Nullable Object present) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null && selfSynchronized(receiver)) {
-            detector.agentFillRefused(receiver, key);
+            detector.agentPutIfAbsent(receiver, key, value, present);
         }
     }
 
@@ -655,8 +659,8 @@ public final class AgentCollectionHooks {
                 storedFuture(receiver, key, value);
             } else {
                 droppedFuture(present, value);
-                refusedFill(receiver, key);
             }
+            putIfAbsentHalf(receiver, key, value, present);
             return received(receiver, present);
         } finally {
             if (!stored) {

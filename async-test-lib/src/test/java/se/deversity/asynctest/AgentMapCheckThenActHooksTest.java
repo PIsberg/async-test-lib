@@ -600,4 +600,71 @@ class AgentMapCheckThenActHooksTest {
         assertFalse(reportOf(context).hasIssues(),
                 "a plain map races on every call, which SHARED_COLLECTIONS reports");
     }
+
+    @Test
+    @DisplayName("a get that missed, a value built, a putIfAbsent another thread won: reported through the hooks (#2008)")
+    void aBuildThatLostItsPutIfAbsentIsReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> beans = new ConcurrentHashMap<>();
+
+        together(context, meet -> {
+            Object bean = AgentCollectionHooks.mapGet(beans, "scope");
+            if (bean == null) {
+                Object mine = new Object();
+                meet.run();
+                AgentCollectionHooks.mapPutIfAbsent(beans, "scope", mine);
+            }
+        });
+
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertEquals(1, report.violations.size(), report.toString());
+        assertTrue(report.violations.get(0).contains("get-then-putIfAbsent")
+                && report.violations.get(0).contains("'scope'"), report.violations.toString());
+    }
+
+    @Test
+    @DisplayName("racers offering one shared instance, the key itself or a box build nothing of their own (#2008)")
+    void aPutIfAbsentOfNothingBuiltIsNotReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> classes = new ConcurrentHashMap<>();
+        Map<Object, Object> interned = new ConcurrentHashMap<>();
+        Map<Object, Object> claimed = new ConcurrentHashMap<>();
+        Object loaded = new Object();
+        String name = "com.example.Shared";
+
+        together(context, meet -> {
+            if (AgentCollectionHooks.mapGet(classes, "c") == null) { // a class loaded once, cached
+                meet.run();
+                AgentCollectionHooks.mapPutIfAbsent(classes, "c", loaded);
+            }
+            if (AgentCollectionHooks.mapGet(interned, name) == null) { // an interner
+                meet.run();
+                AgentCollectionHooks.mapPutIfAbsent(interned, name, name);
+            }
+            if (!AgentCollectionHooks.mapContainsKey(claimed, "job")) { // a claim
+                meet.run();
+                AgentCollectionHooks.mapPutIfAbsent(claimed, "job", Boolean.TRUE);
+            }
+        });
+
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "no caller built a value of its own that the map dropped: " + report);
+    }
+
+    @Test
+    @DisplayName("one thread's miss, its own stored putIfAbsent, then a refused one, is no race (#2008)")
+    void aThreadRefusedByItsOwnEntryIsNotReported() {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> registry = new ConcurrentHashMap<>();
+        AsyncTestContext.install(context);
+        try {
+            assertNull(AgentCollectionHooks.mapGet(registry, "listener"));
+            assertNull(AgentCollectionHooks.mapPutIfAbsent(registry, "listener", new Object()));
+            AgentCollectionHooks.mapPutIfAbsent(registry, "listener", new Object()); // an idempotent register
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "one thread and no other: nothing raced. " + report);
+    }
 }

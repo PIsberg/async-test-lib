@@ -618,9 +618,10 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         // putIfAbsent won; the loser's value was built for nothing.
         var d = new NonAtomicConcurrentMapUpdateDetector();
         ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object winner = new Object();
         Runnable loser = () -> {
             d.agentCheck(map, "bean", true, true);
-            d.agentFillRefused(map, "bean");
+            d.agentPutIfAbsent(map, "bean", new Object(), winner);
         };
         loser.run();
         Thread other = new Thread(loser, "second-loser");
@@ -630,24 +631,69 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var report = d.analyze();
         assertEquals(1, report.violations.size(), report.toString());
         String msg = report.violations.get(0);
-        assertTrue(msg.contains("get-then-putIfAbsent") && msg.contains("for key 'bean'"), msg);
+        assertTrue(msg.contains("get-then-putIfAbsent") && msg.contains("for key(s) 'bean'"), msg);
         assertTrue(msg.contains("2 time(s)") && msg.contains("second-loser"), msg);
         assertTrue(msg.contains("computeIfAbsent"), msg);
         assertEquals(List.of(TrustTier.PROMPT),
                 report.grades().stream().map(GradedFindings.Grade::tier).toList(),
                 "a cache of a cheap, pure value only builds it twice: whether a loser's build "
                         + "mattered is what the agent cannot see");
+        assertEquals(DetectorTrust.Evidence.HEURISTIC, report.grades().get(0).evidence());
+        assertEquals(IssueSeverity.MEDIUM, report.structuredViolations.get(0).severity());
+        assertEquals(2, report.structuredViolations.get(0).attributes().get("lostBuilds"));
     }
 
     @Test
     void aRefusedPutIfAbsentWithoutAMissOnThatKeyIsNotALostBuild() {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        ConcurrentMap<String, Object> other = new ConcurrentHashMap<>();
+        Object winner = new Object();
         d.agentCheck(map, "bean", false, true); // found it: nothing was built
-        d.agentFillRefused(map, "bean");
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
         d.agentCheck(map, "other", true, true); // a miss on another key
-        d.agentFillRefused(map, "bean");
-        d.agentFillRefused(map, "bean"); // no check at all
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        d.agentCheck(other, "bean", true, true); // a miss on another map
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
         assertFalse(d.analyze().hasIssues(), d.analyze().toString());
+    }
+
+    @Test
+    void oneMissIsConsumedByTheFirstPutIfAbsent() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object winner = new Object();
+        d.agentCheck(map, "bean", true, false); // containsKey found it absent
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        d.agentPutIfAbsent(map, "bean", new Object(), winner); // no second miss before this one
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        assertTrue(report.violations.get(0).contains("containsKey-then-putIfAbsent")
+                && report.violations.get(0).contains("1 time(s)"), report.violations.toString());
+    }
+
+    @Test
+    void aStoredPutIfAbsentConsumesTheMissToo() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object mine = new Object();
+        d.agentCheck(map, "bean", true, true);
+        d.agentPutIfAbsent(map, "bean", mine, null); // stored
+        d.agentPutIfAbsent(map, "bean", new Object(), mine); // refused by its own entry
+        assertFalse(d.analyze().hasIssues(), d.analyze().toString());
+    }
+
+    @Test
+    void manyKeysOnOneMapAreOneFinding() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        for (int i = 0; i < 8; i++) {
+            d.agentCheck(map, "k" + i, true, true);
+            d.agentPutIfAbsent(map, "k" + i, new Object(), new Object());
+        }
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        assertTrue(report.violations.get(0).contains("8 time(s)")
+                && report.violations.get(0).contains("and others"), report.violations.toString());
     }
 }
