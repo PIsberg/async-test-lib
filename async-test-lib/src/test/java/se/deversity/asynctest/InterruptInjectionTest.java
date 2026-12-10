@@ -131,4 +131,28 @@ class InterruptInjectionTest {
             // only the annotation is read
         }
     }
+
+    /**
+     * The injector must not delay its target: started on the target after the barrier, it made the
+     * target reach its body about 100 microseconds after its peer, so a body that hands out roles by
+     * arrival gave the target the second role in nearly every round and the first role was never
+     * interrupted (#2092).
+     */
+    @Test
+    void bothRolesHandedOutByArrivalAreInterrupted() throws Throwable {
+        AtomicInteger arrivals = new AtomicInteger();
+        java.util.Set<String> interrupted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(30).useVirtualThreads(false)
+                .injectInterrupts(true).timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            String role = arrivals.getAndIncrement() % 2 == 0 ? "first" : "second";
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                interrupted.add(role);
+                Thread.currentThread().interrupt(); // passes the interrupt on
+            }
+        });
+        assertEquals(java.util.Set.of("first", "second"), interrupted,
+                "over 30 rounds only these roles, by arrival order, were ever interrupted");
+    }
 }

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A measured comparison against a test written without the library (#1936).** Each corpus-eval
   test that pins an async-findings defect now runs its body through `LibraryDefectRuns.run` and
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
-  run the same body on one thread, under a 39-line fixed-pool test with no library, under
+  run the same body on one thread, under a fixed-pool test with no library (61 code lines since #2083), under
   `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
   for the 24 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
   pinned settings all 24; no twin failed outside the one-thread mode, where 2 twins depend on their
@@ -160,6 +160,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tests pass on 0.7.0.
 
 ### Fixed
+
+- **`injectInterrupts` no longer delays the worker it targets (#2092).** The injector thread was
+  started on the target worker after the round's barrier, right before its body, so the target reached
+  its body about 100 microseconds after its peers. A body that hands out roles by arrival (a shared
+  counter, a first-come latch) then gave the target the same role in nearly every round, and the other
+  role was never interrupted: Dubbo's twin interrupted its waiter in 10 of 10 rounds in 3 of 5 runs.
+  The injector now starts when the round opens, before the workers are released, and waits parked
+  until the target's `enter()` unparks it. `InterruptInjectionTest` hands two roles out by arrival
+  over 30 rounds and requires both to be interrupted: red in 2 of 3 runs before, green in 6 of 6 after.
 
 - **A thread a class-scoped fixture stops in `@AfterAll` is no longer a `VERDICT` (#2080).**
   `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged

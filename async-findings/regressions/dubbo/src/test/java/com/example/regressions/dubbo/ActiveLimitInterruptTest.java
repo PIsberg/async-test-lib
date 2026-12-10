@@ -75,9 +75,9 @@ class ActiveLimitInterruptTest {
             Slow slow = reference.get();
             slow.slow("warm", 0);
             Semaphore permit = new Semaphore(1);
-            // One role per worker thread for the whole run. Roles by arrival order each round would
-            // hand the waiter's role to whichever worker the library is about to interrupt, since
-            // starting its injector delays that worker (#2092).
+            // One role per worker thread for the whole run. Up to #2092, starting the injector delayed
+            // the worker the library was about to interrupt, so roles by arrival order each round gave
+            // it the waiter's role every time; fixed roles keep the test independent of arrival order.
             AtomicInteger firstArrivals = new AtomicInteger();
             java.util.Map<Thread, Boolean> holders = new java.util.concurrent.ConcurrentHashMap<>();
             Usefulness.run(config(2, ROUNDS).injectInterrupts(true).build(), () -> {
