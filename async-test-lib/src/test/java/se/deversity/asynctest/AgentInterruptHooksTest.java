@@ -84,9 +84,9 @@ class AgentInterruptHooksTest {
         try {
             String location = "com.example.Engine.collect:31";
             AgentThreadHooks.interruptRetryingMethodEntered(location);
-            AgentThreadHooks.interruptRetryingHandlerEntered(location); // one interrupt, one run: a restore
+            AgentThreadHooks.interruptRetryingFlagRestored(location, location); // one interrupt, one run: a restore
             AgentThreadHooks.interruptRetryingMethodEntered(location);
-            AgentThreadHooks.interruptRetryingHandlerEntered(location);
+            AgentThreadHooks.interruptRetryingFlagRestored(location, location);
 
             InterruptMonitor.InterruptReport once = AsyncTestContext.interruptMonitor().analyze();
             assertTrue(once.toString().contains(location), once.toString());
@@ -95,13 +95,35 @@ class AgentInterruptHooksTest {
                             + once);
 
             AgentThreadHooks.interruptRetryingMethodEntered(location);
-            AgentThreadHooks.interruptRetryingHandlerEntered(location);
-            AgentThreadHooks.interruptRetryingHandlerEntered(location); // the retried call threw at once
+            AgentThreadHooks.interruptRetryingFlagRestored(location, location);
+            AgentThreadHooks.interruptRetryingFlagRestored(location, location); // the retried call threw at once
 
             InterruptMonitor.InterruptReport twice = AsyncTestContext.interruptMonitor().analyze();
             assertEquals(List.of(TrustTier.FACT), tiers(twice),
-                    "the handler ran again in the same call: the retry threw at once and the loop "
+                    "the handler restored again in the same call: the retry threw at once and the loop "
                             + "went on without it. One finding, the prompt replaced: " + twice);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("another woven method entered between two restores does not start a new call of the first (#2009)")
+    void anotherMethodBetweenTwoRestoresKeepsTheCall() {
+        installed();
+        try {
+            String outer = "com.example.Engine.collect:31";
+            String inner = "com.example.Shard.fetch:12";
+            AgentThreadHooks.interruptRetryingMethodEntered(outer);
+            AgentThreadHooks.interruptRetryingFlagRestored(outer, outer);
+            AgentThreadHooks.interruptRetryingMethodEntered(inner); // the loop body calls another one
+            AgentThreadHooks.interruptRetryingFlagRestored(outer, outer);
+
+            InterruptMonitor.InterruptReport report = AsyncTestContext.interruptMonitor().analyze();
+            assertTrue(report.toString().contains(outer + " restored"), report.toString());
+            assertEquals(List.of(TrustTier.FACT, TrustTier.PROMPT), tiers(report),
+                    "the outer handler restored twice in one call of its method; the inner one only "
+                            + "ran: " + report);
         } finally {
             AsyncTestContext.uninstall();
         }

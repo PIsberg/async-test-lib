@@ -33,6 +33,9 @@ class InterruptHandlerWeaverTest {
     /** What the inserted call at the start of a retrying handler was handed, once per run of it (#2009). */
     static final ConcurrentLinkedQueue<String> RETRIED = new ConcurrentLinkedQueue<>();
 
+    /** The method locations the restore call was handed alongside, once per restore (#2009). */
+    static final ConcurrentLinkedQueue<String> RETRIED_METHODS = new ConcurrentLinkedQueue<>();
+
     /** Stands in for {@link AgentThreadHooks}, with the methods the weaver resolves. */
     public static class StubHooks {
         public static void interruptSwallowingMethodEntered(String locations) {
@@ -43,8 +46,9 @@ class InterruptHandlerWeaverTest {
             RETRYING.add(locations);
         }
 
-        public static void interruptRetryingHandlerEntered(String location) {
+        public static void interruptRetryingFlagRestored(String methodLocations, String location) {
             RETRIED.add(location);
+            RETRIED_METHODS.add(methodLocations);
         }
     }
 
@@ -53,6 +57,7 @@ class InterruptHandlerWeaverTest {
         ENTERED.clear();
         RETRYING.clear();
         RETRIED.clear();
+        RETRIED_METHODS.clear();
     }
 
     private static Class<?> woven(Class<?> type) {
@@ -238,7 +243,7 @@ class InterruptHandlerWeaverTest {
             Thread.interrupted(); // the handler restored it; this test's thread must not keep it
         }
         assertEquals(0, got, "with the flag restored every retried acquire threw at once");
-        assertEquals(3, RETRIED.size(), "the handler ran once per element: " + RETRIED);
+        assertEquals(3, RETRIED.size(), "the handler restored once per element: " + RETRIED);
         assertEquals(1, RETRIED.stream().distinct().count(), RETRIED.toString());
         assertEquals(RETRYING.peek(), RETRIED.peek(), "the handler names the location its method start named");
     }
@@ -249,7 +254,8 @@ class InterruptHandlerWeaverTest {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
 
         for (String method : List.of("restoreAndBreakOutOfTheLoop", "restoreAndThrowOutOfTheLoop",
-                "restoreAndLetTheLoopConditionStop",
+                "restoreAndLetTheLoopConditionStop", "restoreAndSetALocalStop",
+                "countTheInterruptAndRetry", "interruptAPeerAndRetry",
                 "restoreTheFlag", "restoreThroughAHelper", "restoreLaterInFinally",
                 "retryInsideTheHandlerRestoresInFinally")) {
             RETRYING.clear();
@@ -257,5 +263,16 @@ class InterruptHandlerWeaverTest {
             assertTrue(RETRYING.isEmpty(), method + " does not go back into the call it caught from "
                     + "with the flag set; got " + RETRYING);
         }
+    }
+
+    @Test
+    @DisplayName("a catch shared with other exceptions counts only the runs that restored the flag (#2009)")
+    void aMultiCatchCountsOnlyRestores() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        assertEquals(0, sample.getClass().getMethod("restoreOnlyAnInterruptInAMultiCatch").invoke(sample));
+        assertEquals(1, RETRYING.size(), "the interrupt path restores and retries: " + RETRYING);
+        assertTrue(RETRIED.isEmpty(), "three timeouts took the catch and restored nothing, so no retry "
+                + "threw at once: " + RETRIED);
     }
 }

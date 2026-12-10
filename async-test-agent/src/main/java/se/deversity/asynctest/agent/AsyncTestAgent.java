@@ -531,7 +531,7 @@ public final class AsyncTestAgent {
                                 && !construction.reachableFrom(wovenModule)) {
                             continue;
                         }
-                        // The same for the method-entry call a swallowing interrupt handler gets.
+                        // The same for the calls the interrupt handler weaver inserts.
                         if (substitution instanceof InterruptHandlerWeaver handlers
                                 && !handlers.reachableFrom(wovenModule)) {
                             continue;

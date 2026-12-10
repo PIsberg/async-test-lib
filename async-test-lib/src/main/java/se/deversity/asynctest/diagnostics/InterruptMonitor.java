@@ -133,7 +133,10 @@ public class InterruptMonitor {
     /** Locations of handlers that restore the flag and go round their loop again, whose method ran (#2009). */
     private final Set<String> retryingHandlerLocations = ConcurrentHashMap.newKeySet();
 
-    /** Of those, the ones seen to run twice in one call of their method, and the thread each did on. */
+    /** The comma-joined locations {@link #recordRetryingHandlers} has taken, so a repeat costs one lookup. */
+    private final Set<String> retryingSeen = ConcurrentHashMap.newKeySet();
+
+    /** Of those, the ones seen to restore twice in one call of their method, and the thread each did on. */
     private final Map<String, String> retriedHandlerLocations = new ConcurrentHashMap<>();
 
     /**
@@ -148,7 +151,7 @@ public class InterruptMonitor {
      * @since 1.15.2
      */
     public void recordRetryingHandlers(String locations) {
-        if (!enabled || locations == null || !wovenLocations.add("r|" + locations)) {
+        if (!enabled || locations == null || !retryingSeen.add(locations)) {
             return;
         }
         for (String location : locations.split(",", -1)) {
@@ -157,8 +160,8 @@ public class InterruptMonitor {
     }
 
     /**
-     * Records that a handler {@link #recordRetryingHandlers} named ran a second time in one call of
-     * its method: the call it went back into threw at once, as the restored flag makes it, and the
+     * Records that a handler {@link #recordRetryingHandlers} named restored the flag a second time in
+     * one call of its method: the call it went back into threw at once, as the restored flag makes it, and the
      * loop went on without that element (#2009). That is a fact about this run.
      *
      * @param location the handler, {@code Owner.method:line} (null-safe)
@@ -182,8 +185,8 @@ public class InterruptMonitor {
     }
 
     private static String retriedHandlerFinding(String location, String thread) {
-        return String.format("The catch of InterruptedException at %s restored the interrupt flag and "
-                + "went round its loop, and ran again in the same call on thread '%s': the call it "
+        return String.format("The catch of InterruptedException at %s restored the interrupt flag, "
+                + "went round its loop and restored it again in the same call on thread '%s': the call it "
                 + "went back into threw at once, and the loop went on without that element, so the "
                 + "method could return a short result as a success. Break, return or throw after "
                 + "restoring the flag", location, thread);
@@ -286,11 +289,13 @@ public class InterruptMonitor {
                 report.ownThreadFindings.add(finding);
             }
         }
-        for (Map.Entry<String, String> retried : retriedHandlerLocations.entrySet()) {
-            report.retryingHandlers.add(retriedHandlerFinding(retried.getKey(), retried.getValue()));
+        // One snapshot, so a handler that restores twice while this runs is in one loop or the other.
+        Map<String, String> retried = Map.copyOf(retriedHandlerLocations);
+        for (Map.Entry<String, String> twice : retried.entrySet()) {
+            report.retryingHandlers.add(retriedHandlerFinding(twice.getKey(), twice.getValue()));
         }
         for (String location : retryingHandlerLocations) {
-            if (!retriedHandlerLocations.containsKey(location)) {
+            if (!retried.containsKey(location)) {
                 String finding = retryingHandlerFinding(location);
                 report.retryingHandlers.add(finding);
                 report.retryingPrompts.add(finding);
@@ -343,6 +348,7 @@ public class InterruptMonitor {
         workerHandlerLocations.clear();
         ownThreadHandlerLocations.clear();
         retryingHandlerLocations.clear();
+        retryingSeen.clear();
         retriedHandlerLocations.clear();
     }
     /**
@@ -372,8 +378,9 @@ public class InterruptMonitor {
 
         /**
          * One grade per finding, in the order {@link #toString()} lists them (#1612): a handler
-         * entered on a thread outside the run's workers is a prompt, every other finding the
-         * detector's fact.
+         * entered on a thread outside the run's workers is a prompt, and so is a handler that
+         * restores the flag and retries until it is seen to restore twice in one call (#2009);
+         * every other finding is the detector's fact.
          */
         @Override
         public List<GradedFindings.Grade> grades() {
@@ -463,7 +470,13 @@ public class InterruptMonitor {
                     sb.append("  - ").append(blocking).append('\n');
                 }
             }
-            sb.append("\nFix: propagate InterruptedException or restore status with Thread.currentThread().interrupt()");
+            if (!repeatedIgnoredInterrupts.isEmpty() || !ignoredInterrupts.isEmpty()
+                    || !blockingWithoutHandling.isEmpty()) {
+                sb.append("\nFix: propagate InterruptedException or restore status with Thread.currentThread().interrupt()");
+            }
+            if (!retryingHandlers.isEmpty()) {
+                sb.append("\nFix for a catch that retries: break, return or throw after restoring the flag");
+            }
             return sb.toString();
         }
     }

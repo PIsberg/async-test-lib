@@ -199,6 +199,100 @@ public class InterruptHandlingShapes {
     }
 
     /**
+     * Handled: restores the flag and sets a local the loop condition reads, so the loop ends there
+     * (#2009 review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndSetALocalStop() {
+        int got = 0;
+        boolean done = false;
+        while (!done) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+                if (got == 3) {
+                    done = true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                done = true;
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Restores the flag and retries only for an interrupt, in a catch shared with the timeouts a
+     * future that never completes gives three times: a timeout restores nothing (#2009 review).
+     *
+     * @return how many of the 3 waits completed
+     */
+    public int restoreOnlyAnInterruptInAMultiCatch() {
+        java.util.concurrent.CompletableFuture<Integer> never = new java.util.concurrent.CompletableFuture<>();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                got += never.get(1, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        return got;
+    }
+
+    private int interruptsNoted;
+
+    private void noteInterrupt() {
+        interruptsNoted++;
+    }
+
+    /**
+     * Not a restore: a call whose name mentions an interrupt and only counts it, then the loop goes
+     * round (#2009 review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int countTheInterruptAndRetry() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                noteInterrupt();
+            }
+        }
+        return got;
+    }
+
+    private final Thread peer = new Thread(() -> { });
+
+    /**
+     * Not a restore: interrupts another thread, not this one, then the loop goes round (#2009
+     * review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptAPeerAndRetry() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                peer.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
      * Handled: restores the flag and leaves the loop.
      *
      * @return how many of the 3 permits it took and gave back

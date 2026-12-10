@@ -31,7 +31,7 @@ ConstructionWeaver inserts a call that consumes and returns the order argument b
 
 ## InterruptHandlerWeaver
 
-InterruptHandlerWeaver inserts an LDC of the locations of a method's InterruptedException handlers that neither rethrow nor restore the flag, and a call, before the first instruction of a method that declares one. For handlers that restore the flag and then go round their loop back into the range they protect, with no throw, return or read of the flag on the way (#2009), it inserts an LDC of their locations and a call of `interruptRetryingMethodEntered` there too, and an LDC of the handler's location and a call of `interruptRetryingHandlerEntered` before each such handler's first instruction, where the caught exception is on the stack and stays there. It leaves alone a class in a named module that cannot read the library.
+InterruptHandlerWeaver inserts an LDC of the locations of a method's InterruptedException handlers that neither rethrow nor restore the flag, and a call, before the first instruction of a method that declares one. For handlers that restore the flag and then go round their loop back into the range they protect, with no throw, return or read of the flag on the way (#2009), it inserts an LDC of their locations and a call of `interruptRetryingMethodEntered` there too, and, right after each `Thread.currentThread().interrupt()` on such a path, an LDC of the same locations, an LDC of the handler's location and a call of `interruptRetryingFlagRestored`. Only that call counts as the restore there, and a local set on the way decides the branch that reads it, so `done = true` under `while (!done)` ends the walk. It leaves alone a class in a named module that cannot read the library.
 
 ## PersistenceHandleWeaver
 

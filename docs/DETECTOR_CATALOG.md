@@ -504,12 +504,15 @@ A handler that restores the flag and then goes round its loop, back into the cal
 with no `break`, `return` or `throw`, loses the rest of the loop instead (#2009): with the flag
 set that call throws at once, every remaining iteration takes the handler, and the method returns
 what it gathered as if it had finished. ShardingSphere 5.5.3's `ExecutorEngine.getGroupResults`
-returned 20 of a 40-row `SELECT` this way. The same walk finds this shape, ending a path at a
-throw, a return or a read of the flag (`isInterrupted`, `interrupted`), so the worker-loop idiom
-`while (!Thread.currentThread().isInterrupted())` stays silent. When such a method runs,
+returned 20 of a 40-row `SELECT` this way. A second walk from each handler finds this shape: a
+`Thread.currentThread().interrupt()` and then the protected range again, with no throw, return or
+read of the flag (`isInterrupted`, `interrupted`) on the way, so the worker-loop idiom
+`while (!Thread.currentThread().isInterrupted())` stays silent, and so does a local stop flag the
+handler sets (`done = true` under `while (!done)`). When such a method runs,
 `INTERRUPT_MISHANDLING` names the handler as a prompt, since a cleanup loop that should stop waiting
-does the same on purpose; when the handler runs twice in one call of its method, the retried call
-threw at once, and the finding is a fact.
+does the same on purpose; when the handler restores the flag twice in one call of its method, the
+retried call threw at once, and the finding is a fact. A catch shared with other exceptions counts
+only the runs that restored.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
