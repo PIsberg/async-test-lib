@@ -25,15 +25,17 @@ fails a pinned test that has none, and derives the table below and the row table
 
 | Caught by | Tests | Findings |
 |---|---|---|
-| DETECTOR | 9 | 9 |
+| DETECTOR | 11 | 9 |
 | SPEC | 13 | 13 |
 | INVARIANT | 66 | 65 |
 | EXCEPTION | 4 | 4 |
 | MISS | 1 | 1 |
-| all | 93 | 91 |
+| all | 95 | 91 |
 
-Two findings have two tests each, so 93 tests pin 91 findings: #1894 (both `INVARIANT`) and #1915 (one
-`INVARIANT`, one `SPEC`), which is why the per-kind findings add up to 92. Read as a whole:
+Four findings have two tests each, so 95 tests pin 91 findings: #1894 (both `INVARIANT`), #1915 (one
+`INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
+defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083), which is why the per-kind
+findings add up to 92. Read as a whole:
 
 - **Detectors catch 9 of 91 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
@@ -88,7 +90,9 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #1882 | corpus-eval | `QuartzLibraryDefectTest` | EXCEPTION | deleteJob throws |
 | #1883 | corpus-eval | `DropwizardMetricsLibraryDefectTest` | EXCEPTION | counter racing remove throws a false type error |
 | #1884 | corpus-eval | `LibraryDefectKnownMissTest` | MISS | compact() throws and no detector reports it |
+| #1885 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | AtomicityValidator |
 | #1885 | corpus-eval | `Corpus` | DETECTOR | ATOMICITY_VIOLATIONS |
+| #1886 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | SharedCharsetCoderDetector |
 | #1886 | corpus-eval | `Corpus` | DETECTOR | SHARED_CHARSET_CODER |
 | #1887 | corpus-eval | `LinearizabilityLibraryDefectTest` | SPEC | SequentialSpec.latestWrite |
 | #1888 | corpus-eval | `LinearizabilityLibraryDefectTest` | SPEC | SequentialSpec.latestWrite |

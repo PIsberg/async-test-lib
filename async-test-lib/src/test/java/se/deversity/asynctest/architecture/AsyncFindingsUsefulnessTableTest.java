@@ -39,9 +39,9 @@ class AsyncFindingsUsefulnessTableTest {
     private static final Pattern TAG = Pattern.compile("@Tag\\(\"async-finding-(\\d+)\"\\)");
     private static final Pattern TEST = Pattern.compile("(?m)^    @Test$");
     private static final String CELL = "(\\d+/\\d+|no check)";
-    private static final Pattern ROW = Pattern.compile("^\\| #(\\d+) \\| ([A-Za-z]+\\.[A-Za-z]+) \\| ([A-Z]+) \\|"
+    private static final Pattern ROW = Pattern.compile("^\\| #(\\d+) \\| ([A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]*) \\| ([A-Z]+) \\|"
             + "( " + CELL + " \\|){5}$");
-    private static final Pattern TWIN = Pattern.compile("^\\| ([A-Za-z]+\\.[A-Za-z]+) \\|( " + CELL + " \\|){5}$");
+    private static final Pattern TWIN = Pattern.compile("^\\| ([A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]*) \\|( " + CELL + " \\|){5}$");
     private static final Pattern BODIES = Pattern.compile("^\\| #(\\d+) \\|( (\\d+|-) \\|){5}$");
     private static final List<String> MODES = List.of("1 thread", "Plain threads", "@AsyncTest defaults",
             "Defaults + agent", "As pinned");

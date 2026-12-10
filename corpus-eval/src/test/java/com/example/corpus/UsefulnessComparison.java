@@ -291,8 +291,7 @@ public final class UsefulnessComparison {
             md.append('\n');
         }
         md.append("\n## Not measured here\n\n")
-          .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings, and the two")
-          .append(" agent pairs in `Corpus.java` (#1885, #1886): #2083.\n")
+          .append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.\n")
           .append("- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
