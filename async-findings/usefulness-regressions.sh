@@ -35,7 +35,9 @@ for i in $(seq 1 "$runs"); do
         start=$(date +%s)
         # Failing tests are the data (a defect not caught, a twin that failed), so they must not stop the run.
         # shellcheck disable=SC2086
-        if ! mvn -B -f "$(native "$pom")" test -Dasyncfindings.mode="$switch" \
+        # clean: a build's tests may leave data under target/ (tupl's hung rounds), and twelve runs of it
+        # filled a CI runner's disk.
+        if ! mvn -B -f "$(native "$pom")" clean test -Dasyncfindings.mode="$switch" \
                 -Dasyncfindings.out="$(native "$out/$mode-$i.tsv")" \
                 -Djunit.jupiter.extensions.autodetection.enabled=true -Dmaven.test.failure.ignore=true \
                 ${MAVEN_ARGS:-} > "$out/$mode-$i.log" 2>&1; then

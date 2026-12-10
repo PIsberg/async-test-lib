@@ -41,7 +41,8 @@ The regression builds are measured on CI, since several start a database, a brok
 hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example
 `gh workflow run findings-regressions.yml --ref <branch> -f usefulness-runs=3`), and each leg runs
 `usefulness-regressions.sh BUILD RUNS` under four runners (no defaults-with-agent run: the builds do not
-carry the agent) and uploads its rows as `usefulness-<build>`. Download them into one directory
+carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) limits the measurement
+to the legs a run lost, and the rest only build the library. Download them into one directory
 (`gh run download <run> -p 'usefulness-*' -D <dir>`), then pass it as `REGRESSION_ROWS=<dir>` to
 `usefulness-compare.sh`, or render without rerunning corpus-eval with
 `UsefulnessComparison report <corpus rows> <page> <corpus sources> <dir> async-findings/regressions`.
