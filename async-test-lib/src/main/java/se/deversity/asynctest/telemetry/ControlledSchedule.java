@@ -1347,12 +1347,6 @@ public final class ControlledSchedule {
         return true;
     }
 
-    /**
-     * {@code slot} took {@code held}, which the table had handed to a waiter that has not woken
-     * with it yet: the JVM let {@code slot} in first, as it may, so which of the two runs first was
-     * its choice and not the seed's. The waiter escapes, and takes the monitor, when it gets it, as
-     * an escaped worker would (#2112). Lock held.
-     */
     /** Escapes every worker still recorded blocked on {@code held}. Lock held. */
     @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
     private void escapeWaitersOn(Object held) {
@@ -1367,6 +1361,12 @@ public final class ControlledSchedule {
         }
     }
 
+    /**
+     * {@code slot} took {@code held}, which the table had handed to a waiter that has not woken
+     * with it yet: the JVM let {@code slot} in first, as it may, so which of the two runs first was
+     * its choice and not the seed's. The waiter escapes, and takes the monitor, when it gets it, as
+     * an escaped worker would (#2112). Lock held.
+     */
     @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
     private void displaceWaiter(int slot, Object held) {
         int[] owner = owners.get(held);
