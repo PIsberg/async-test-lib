@@ -73,6 +73,8 @@ class LoopbackLinkTest {
         s.setSoTimeout(2_000);
         try {
             return s.getInputStream().read() < 0;
+        } catch (java.net.SocketTimeoutException alive) {
+            return false;
         } catch (SocketException e) {
             return true;
         }
@@ -109,9 +111,10 @@ class LoopbackLinkTest {
              Socket a = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
             assertEquals("a", roundTrip(a, "a"));
             Socket[] during = new Socket[1];
+            java.util.concurrent.atomic.AtomicInteger counted = new java.util.concurrent.atomic.AtomicInteger(-1);
             Thread cutter = Thread.ofPlatform().start(() -> {
                 try {
-                    assertEquals(1, link.cut(Duration.ofMillis(800)));
+                    counted.set(link.cut(Duration.ofMillis(1_500)));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -124,6 +127,7 @@ class LoopbackLinkTest {
             }
             assertEquals(serverSawBefore, accepted.get(), "the server was reached while it was meant to be unreachable");
             cutter.join();
+            assertEquals(1, counted.get(), "the timed cut counted the wrong number of connections");
             assertTrue(closedByPeer(a), "a survived the cut");
             try (Socket after = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
                 assertEquals("after", roundTrip(after, "after"));
@@ -144,6 +148,69 @@ class LoopbackLinkTest {
                     roundTrip(late, "late");
                 }
             });
+        }
+    }
+
+    @Test
+    void aConnectionNotYetAcceptedIsCutToo() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            for (int i = 0; i < 50; i++) {
+                try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                    int cut = link.cut();
+                    assertEquals(1, cut, "try " + i + ": a connection made just before the cut was not counted");
+                    assertTrue(closedByPeer(s), "try " + i + ": a connection made just before the cut survived it");
+                }
+            }
+        }
+    }
+
+    @Test
+    void anOverlappingShorterCutDoesNotEndALongerWindow() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            Thread longCut = Thread.ofPlatform().start(() -> {
+                try {
+                    link.cut(Duration.ofMillis(2_000));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Thread.sleep(200);
+            link.cut(Duration.ofMillis(100));
+            Thread.sleep(200);
+            try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                assertTrue(closedByPeer(s), "the short cut ended the long one's window");
+            }
+            longCut.join();
+            try (Socket after = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                assertEquals("after", roundTrip(after, "after"));
+            }
+        }
+    }
+
+    @Test
+    void badArgumentsAreRefused() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> LoopbackLink.to(null));
+        assertThrows(IllegalArgumentException.class,
+                () -> LoopbackLink.to(java.net.InetSocketAddress.createUnresolved("nowhere.invalid", 80)));
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            assertThrows(IllegalArgumentException.class, () -> link.cut(null));
+            assertThrows(IllegalArgumentException.class, () -> link.cut(Duration.ofMillis(-1)));
+        }
+    }
+
+    @Test
+    void anInterruptedTimedCutThrowsAndItsWindowStillEndsOnTime() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            Thread.currentThread().interrupt();
+            assertThrows(InterruptedException.class, () -> link.cut(Duration.ofMillis(500)));
+            assertTrue(!Thread.currentThread().isInterrupted(), "InterruptedException leaves the flag clear");
+            try (Socket during = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                assertTrue(closedByPeer(during), "the window ended with the interrupt");
+            }
+            Thread.sleep(700);
+            try (Socket after = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                assertEquals("after", roundTrip(after, "after"));
+            }
         }
     }
 

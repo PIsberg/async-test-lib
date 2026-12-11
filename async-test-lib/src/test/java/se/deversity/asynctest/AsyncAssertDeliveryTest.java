@@ -26,17 +26,58 @@ class AsyncAssertDeliveryTest {
 
     @Test
     void aDeliveryThatRecoversPassesAndReturnsTheTimeAfter() {
-        Duration after = AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> { }, arrivingAfter(20, 40));
-        assertTrue(after.toMillis() >= 40 && after.toMillis() < BOUND.toMillis(), after.toString());
+        Duration after = AsyncAssert.assertDeliveryRecovers("the event", Duration.ofSeconds(2), () -> { }, arrivingAfter(0, 40));
+        assertTrue(after.toMillis() >= 40 && after.toMillis() < 2_000, after.toString());
     }
 
     @Test
-    void aLateDeliveryAfterTheDisruptionFailsWithBothTimes() {
+    void aLateDeliveryAfterTheDisruptionFailsWithBothTimesInTheirPlaces() {
         AssertionError e = assertThrows(AssertionError.class,
-                () -> AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> { }, arrivingAfter(20, 700)));
-        String m = e.getMessage();
-        assertTrue(m.startsWith("the event sent after the disruption arrived after "), m);
-        assertTrue(m.contains(" ms, over the bound of 300 ms; sent before the disruption it arrived after "), m);
+                () -> AsyncAssert.assertDeliveryRecovers("the event", Duration.ofMillis(500), () -> { }, arrivingAfter(0, 1_200)));
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^the event sent after the disruption arrived after (\\d+) ms, over the bound of 500 ms;"
+                        + " sent before the disruption it arrived after (\\d+) ms$").matcher(e.getMessage());
+        assertTrue(m.matches(), e.getMessage());
+        assertTrue(Long.parseLong(m.group(1)) >= 1_200, "the time after: " + e.getMessage());
+        assertTrue(Long.parseLong(m.group(2)) < 500, "the time before: " + e.getMessage());
+    }
+
+    @Test
+    void aBaselineThatNeverArrivesFailsBeforeTheDisruption() {
+        List<String> calls = new ArrayList<>();
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> AsyncAssert.assertDeliveryRecovers("the event", Duration.ofMillis(50), () -> calls.add("disrupt"),
+                        attempt -> () -> false));
+        assertTrue(e.getMessage().startsWith("the event sent before the disruption did not arrive within 500 ms"), e.getMessage());
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
+    void anInterruptWhileWaitingFailsAndKeepsTheFlag() {
+        Thread.currentThread().interrupt();
+        try {
+            AssertionError e = assertThrows(AssertionError.class,
+                    () -> AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> { }, attempt -> () -> false));
+            assertTrue(e.getMessage().contains("interrupted"), e.getMessage());
+            assertTrue(Thread.currentThread().isInterrupted(), "the interrupt flag was cleared");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void aCheckThatThrewOnceAndThenJustNeverArrivedIsNotBlamedOnTheThrow() {
+        AtomicLong calls = new AtomicLong();
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> AsyncAssert.assertDeliveryRecovers("the event", Duration.ofMillis(50), () -> { },
+                        attempt -> () -> {
+                            if (calls.incrementAndGet() == 1) {
+                                throw new IllegalStateException("once");
+                            }
+                            return false;
+                        }));
+        assertTrue(!e.getMessage().contains("threw"), e.getMessage());
+        assertEquals(null, e.getCause());
     }
 
     @Test
@@ -55,7 +96,7 @@ class AsyncAssertDeliveryTest {
     void aSlowDeliveryBeforeTheDisruptionFailsAsABoundThatMeasuresNothing() {
         List<String> calls = new ArrayList<>();
         AssertionError e = assertThrows(AssertionError.class,
-                () -> AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> calls.add("disrupt"), arrivingAfter(500, 10)));
+                () -> AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> calls.add("disrupt"), arrivingAfter(900, 10)));
         String m = e.getMessage();
         assertTrue(m.startsWith("the event sent before the disruption arrived after "), m);
         assertTrue(m.contains("already over the bound of 300 ms"), m);
@@ -112,6 +153,9 @@ class AsyncAssertDeliveryTest {
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers(null, BOUND, () -> { }, arrivingAfter(0, 0)));
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", null, () -> { }, arrivingAfter(0, 0)));
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", Duration.ZERO, () -> { }, arrivingAfter(0, 0)));
+        assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", Duration.ofMillis(-5), () -> { }, arrivingAfter(0, 0)));
+        assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", Duration.ofNanos(500_000), () -> { }, arrivingAfter(0, 0)));
+        assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", Duration.ofSeconds(Long.MAX_VALUE), () -> { }, arrivingAfter(0, 0)));
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", BOUND, null, arrivingAfter(0, 0)));
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", BOUND, () -> { }, null));
         assertThrows(IllegalArgumentException.class, () -> AsyncAssert.assertDeliveryRecovers("x", BOUND, () -> { }, attempt -> null));

@@ -36,6 +36,9 @@ import java.util.concurrent.atomic.AtomicReference;
 @API(status = Status.STABLE)
 public class AsyncAssert {
 
+    /** The longest bound {@link #assertDeliveryRecovers} takes; ten times it still fits a long of nanoseconds. */
+    private static final Duration MAX_DELIVERY_BOUND = Duration.ofDays(1);
+
     /** Poll interval used by the {@code awaitUntil} overloads that do not take one. */
     private static final Duration DEFAULT_POLL_INTERVAL = Duration.ofMillis(10);
 
@@ -357,16 +360,16 @@ public class AsyncAssert {
     @FunctionalInterface
     public interface Delivery {
         /**
-         * Sends delivery {@code attempt} and returns the check that is true once it has arrived.
+         * Sends delivery {@code phase} and returns the check that is true once it has arrived.
          *
-         * @param attempt 0 for the delivery before the disruption, 1 for the one after it, so each
-         *                can carry its own payload
+         * @param phase 0 for the delivery before the disruption, 1 for the one after it, so each can
+         *              carry its own payload
          * @return polled until it returns {@code true}; an exception it throws counts as not yet
          * @throws Exception if the delivery cannot be sent, which fails the check
          */
         @SuppressFBWarnings(value = "THROWS_METHOD_THROWS_CLAUSE_BASIC_EXCEPTION",
                 justification = "the caller's own client and server calls run here, as in a Callable; any exception fails the check")
-        Callable<Boolean> send(int attempt) throws Exception;
+        Callable<Boolean> send(int phase) throws Exception;
     }
 
     /**
@@ -374,19 +377,22 @@ public class AsyncAssert {
      * work queued for a connection outlives it and a later delivery waits behind it (#1948).
      *
      * <p>Times one delivery before the disruption, runs the disruption, then times one after it.
-     * Each is timed from its send until its check returns {@code true}, polled every 5 ms, and is
-     * waited for at most ten times {@code bound}, so a late delivery is measured, not only flagged.
+     * Each is timed from the start of its send until its check returns {@code true}, polled every
+     * 5 ms, and polled for at most ten times {@code bound}, so a late delivery is measured, not only
+     * flagged. A send or a check that blocks is not cut short: keep both quick, and let the check
+     * return {@code false} until the delivery is there.
      * The failure names both times, so a delay the disruption caused reads apart from a system that
      * is slow anyway. When the delivery before the disruption is already over the bound, the check
      * fails without running the disruption, since the bound would then measure nothing.
      *
      * @param what       what is delivered, for the failure message, e.g. {@code "the event"}
-     * @param bound      the longest a delivery may take, before or after the disruption
+     * @param bound      the longest a delivery may take, before or after the disruption, from 1 ms
+     *                   to 1 day; milliseconds are the unit
      * @param disruption what happens between the two deliveries
-     * @param delivery   sends delivery 0 or 1 and returns how to see it arrive
+     * @param delivery   sends delivery 0 (before) or 1 (after) and returns how to see it arrive
      * @return how long the delivery after the disruption took
-     * @throws IllegalArgumentException if an argument is null, the bound is not positive, or
-     *                                  {@code delivery} returns a null check
+     * @throws IllegalArgumentException if an argument is null, the bound is under 1 ms or over a
+     *                                  day, or {@code delivery} returns a null check
      * @throws AssertionError           if either delivery takes longer than {@code bound}, never
      *                                  arrives, cannot be sent, the disruption throws, or the
      *                                  calling thread is interrupted
@@ -396,13 +402,14 @@ public class AsyncAssert {
     public static Duration assertDeliveryRecovers(String what, Duration bound, Disruption disruption,
                                                   Delivery delivery) {
         if (what == null) throw new IllegalArgumentException("what must not be null");
-        if (bound == null || bound.isZero() || bound.isNegative()) {
-            throw new IllegalArgumentException("bound must be positive, was " + bound);
+        if (bound == null || bound.compareTo(Duration.ofMillis(1)) < 0 || bound.compareTo(MAX_DELIVERY_BOUND) > 0) {
+            throw new IllegalArgumentException("bound must be from 1 ms to " + MAX_DELIVERY_BOUND.toDays()
+                    + " days, was " + bound);
         }
         if (disruption == null) throw new IllegalArgumentException("disruption must not be null");
         if (delivery == null) throw new IllegalArgumentException("delivery must not be null");
         long boundMillis = bound.toMillis();
-        long giveUpMillis = Math.multiplyExact(boundMillis, 10);
+        long giveUpMillis = boundMillis * 10;
         String before = what + " sent before the disruption";
         long beforeMillis = timeDelivery(delivery, 0, giveUpMillis, before, "");
         if (beforeMillis > boundMillis) {
@@ -431,11 +438,11 @@ public class AsyncAssert {
      * Sends one delivery and returns the milliseconds until it arrived, or fails past
      * {@code giveUpMillis} with {@code context} appended to the message.
      */
-    private static long timeDelivery(Delivery delivery, int attempt, long giveUpMillis, String label, String context) {
+    private static long timeDelivery(Delivery delivery, int phase, long giveUpMillis, String label, String context) {
         long start = System.nanoTime();
         Callable<Boolean> arrived;
         try {
-            arrived = delivery.send(attempt);
+            arrived = delivery.send(phase);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AssertionError(label + " was interrupted while sending", e);
@@ -443,7 +450,7 @@ public class AsyncAssert {
             throw new AssertionError(label + " could not be sent: " + e + context, e);
         }
         if (arrived == null) {
-            throw new IllegalArgumentException("delivery " + attempt + " returned no arrival check");
+            throw new IllegalArgumentException("delivery " + phase + " returned no arrival check");
         }
         long giveUpNanos = TimeUnit.MILLISECONDS.toNanos(giveUpMillis);
         Exception last = null;
@@ -452,6 +459,7 @@ public class AsyncAssert {
                 if (Boolean.TRUE.equals(arrived.call())) {
                     return (System.nanoTime() - start) / 1_000_000;
                 }
+                last = null;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError(label + " was interrupted while waiting", e);

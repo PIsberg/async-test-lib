@@ -21,17 +21,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Eclipse Milo 1.1.8: after a short reconnect, the next notification of a quiet subscription
- * arrives about 20 s late (async-findings report 91, #1948). The server keeps the Publish requests
+ * arrives 10 to 20 s late (async-findings report 91, #1948). The server keeps the Publish requests
  * of the dropped connection in the session's {@code PublishQueue} when {@code ActivateSession}
  * moves the session to the new secure channel, so the next event answers a request on the closed
- * channel, a keep-alive answers the second 10 s later, and only then does the client notice the
- * gap and republish. The report measured 20,336 to 21,569 ms in 6 of 6 trials, against 62 to
- * 153 ms with no cut.
+ * channel. Each dead request in front of the live ones holds the event back by one keep-alive
+ * period (10 s): the report measured 20,336 to 21,569 ms in 6 of 6 trials with two of them, and
+ * three trials near 11 s it did not trace. This build measures about 10 s, which fits one dead
+ * request; that was not traced either, and the test asserts only the delay, not how many.
  *
  * <p>The check is {@link AsyncAssert#assertDeliveryRecovers}: one event before a 300 ms cut of
  * every connection through a {@link LoopbackLink}, one 2 s after the client has reactivated its
- * session, each within 5 s. The twin cuts the same way but then closes the old session and opens a
- * new one, whose queue holds nothing from the old connection.
+ * session, each within 5 s. The twin cuts the same way, then opens a new session with its own
+ * subscription; a new session's queue holds nothing from the old connection. Both check that the
+ * cut closed the client's connection, so a client that bypassed the link fails instead of passing.
  */
 class ReconnectDelayTest {
 
@@ -59,7 +61,9 @@ class ReconnectDelayTest {
                     AsyncAssert.assertDeliveryRecovers("the event", BOUND, () -> {
                         Subscriber before = current.get();
                         before.expectReconnect();
-                        link.cut(Duration.ofMillis(300));
+                        if (link.cut(Duration.ofMillis(300)) == 0) {
+                            throw new IllegalStateException("the cut closed no connection: the client is not connected through the link");
+                        }
                         if (freshSession) {
                             before.disconnect();
                             current.set(new Subscriber(opc.client(link.port())));
@@ -67,8 +71,8 @@ class ReconnectDelayTest {
                             before.awaitReconnected();
                         }
                         Thread.sleep(2_000);
-                    }, attempt -> {
-                        String message = run + attempt;
+                    }, phase -> {
+                        String message = run + phase;
                         opc.fire(message);
                         Subscriber to = current.get();
                         return () -> to.received(message);
@@ -82,7 +86,7 @@ class ReconnectDelayTest {
 
     @Test
     @Tag("async-finding-1948")
-    void theFirstEventAfterAReconnectAnswersAPublishRequestOfTheDeadConnection() {
+    void theFirstEventAfterAShortReconnectArrivesLate() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);
         assertTrue(chain.contains("the event sent after the disruption arrived after ")

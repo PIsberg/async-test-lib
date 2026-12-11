@@ -84,10 +84,38 @@ final class Opc implements AutoCloseable {
         }
     }
 
+    /** A started server, before it is assigned to the fields. */
+    private record Started(OpcUaServer server, Namespace namespace, String url, int port) { }
+
+    /**
+     * Starts the server on a free loopback port. The port is found by binding and releasing it,
+     * so another process can take it before the server binds; a start that fails is retried on a
+     * new port, twice.
+     */
     public Opc() throws Exception {
-        try (var s = new ServerSocket(0)) {
-            port = s.getLocalPort();
+        Started started = null;
+        Exception failed = null;
+        for (int tries = 0; tries < 3 && started == null; tries++) {
+            int candidate;
+            try (var s = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
+                candidate = s.getLocalPort();
+            }
+            try {
+                started = start(candidate);
+            } catch (Exception e) {
+                failed = e;
+            }
         }
+        if (started == null) {
+            throw failed;
+        }
+        server = started.server();
+        namespace = started.namespace();
+        url = started.url();
+        port = started.port();
+    }
+
+    private static Started start(int port) throws Exception {
         KeyPair keys = SelfSignedCertificateGenerator.generateRsaKeyPair(2048);
         X509Certificate certificate = new SelfSignedCertificateBuilder(keys).setCommonName("probe").setApplicationUri(URI).build();
         var quarantine = new MemoryCertificateQuarantine();
@@ -113,11 +141,21 @@ final class Opc implements AutoCloseable {
                 .setProductUri("urn:example:probe:product").setEndpoints(Set.of(endpoint))
                 .setCertificateManager(new DefaultCertificateManager(quarantine, group))
                 .setIdentityValidator(AnonymousIdentityValidator.INSTANCE).build();
-        server = new OpcUaServer(config, profile -> new OpcTcpServerTransport(OpcTcpServerTransportConfig.newBuilder().build()));
-        namespace = new Namespace(server);
-        namespace.startup();
-        server.startup().get(30, TimeUnit.SECONDS);
-        url = endpoint.getEndpointUrl();
+        var server = new OpcUaServer(config, profile -> new OpcTcpServerTransport(OpcTcpServerTransportConfig.newBuilder().build()));
+        var namespace = new Namespace(server);
+        try {
+            namespace.startup();
+            server.startup().get(30, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            try {
+                namespace.shutdown();
+                server.shutdown().get(5, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // it never fully started
+            }
+            throw e;
+        }
+        return new Started(server, namespace, endpoint.getEndpointUrl(), port);
     }
 
     /** A connected client; through {@code viaPort} when that is not the server port, as through a proxy. */
@@ -128,7 +166,16 @@ final class Opc implements AutoCloseable {
                                 e.getTransportProfileUri(), e.getSecurityLevel())),
                 transport -> {
                 }, c -> c.setApplicationName(LocalizedText.english("probe client")).setApplicationUri("urn:example:client").setRequestTimeout(uint(10_000)));
-        client.connect();
+        try {
+            client.connect();
+        } catch (Exception e) {
+            try {
+                client.disconnect();
+            } catch (Exception ignored) {
+                // it never connected
+            }
+            throw e;
+        }
         clients.add(client);
         return client;
     }

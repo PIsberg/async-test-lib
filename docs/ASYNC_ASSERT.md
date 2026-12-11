@@ -91,17 +91,20 @@ try (LoopbackLink link = LoopbackLink.to(server.port())) {
     Client client = Client.connect("localhost", link.port());   // through the link
     AsyncAssert.assertDeliveryRecovers("the event", Duration.ofSeconds(5),
             () -> { link.cut(Duration.ofMillis(300)); client.awaitReconnected(); },
-            attempt -> {
-                server.fire("event-" + attempt);                 // 0 before the cut, 1 after it
-                return () -> client.received("event-" + attempt);
+            phase -> {
+                server.fire("event-" + phase);                   // 0 before the cut, 1 after it
+                return () -> client.received("event-" + phase);
             });
 }
 ```
 
 `LoopbackLink` forwards every connection made to its loopback port to the target, and `cut()`
-closes all of them, as a network that drops them would; `cut(Duration)` also refuses new
-connections for that long. A delivery is timed from its send until its check returns `true`,
-polled every 5 ms, and waited for up to ten times the bound, so the failure gives the real delay:
+closes all of them, including one the client has made but the link has not yet taken up. The
+client sees its connection closed or reset; a link that goes silent is not simulated.
+`cut(Duration)` also refuses new connections for that long: a connect succeeds and the connection
+is closed at once. Overlapping windows end with the last. A delivery is timed from the start of its
+send until its check returns `true`, polled every 5 ms for up to ten times the bound, so the
+failure gives the real delay. A send or check that blocks is not cut short, so keep both quick:
 
 ```
 the event sent after the disruption arrived after 10135 ms, over the bound of 5000 ms;
@@ -111,9 +114,9 @@ sent before the disruption it arrived after 119 ms
 That is Eclipse Milo 1.1.8 (#1948): the server keeps the Publish requests of the dropped connection
 queued when the client reactivates its session, so the first event after the reconnect answers a
 request nobody is listening on. When the delivery before the disruption is already over the bound,
-the check fails without disrupting anything, since the bound would then measure nothing. Each
-forwarded connection costs two platform daemon threads, and a half-closed connection is closed in
-full.
+the check fails without disrupting anything, since the bound would then measure nothing. The bound
+is whole milliseconds, from 1 ms to a day. Each forwarded connection costs two platform daemon
+threads, and a half-closed connection is closed in full.
 
 ## Asserting on detector findings: `AsyncFindings` (1.9.0)
 

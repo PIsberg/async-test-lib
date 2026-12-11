@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loopback port and cuts them all at once; the check times one delivery before a disruption and one
   after it, and fails naming both times when either is over the bound. A new regression build,
   `async-findings/regressions/milo/`, pins Eclipse Milo 1.1.8 with it: the first event after a
-  300 ms cut arrived after 10,135 to 10,249 ms in 4 of 4 runs, against 119 to 161 ms before the
+  300 ms cut arrived after 10,135 to 10,251 ms in 6 of 6 runs, against 118 to 161 ms before the
   cut, because the server answers it on a Publish request of the dropped connection. Its twin,
-  which opens a new session after the cut, passed 4 of 4.
+  which opens a new session after the cut, passed 6 of 6.
 
 - `MISSED_SIGNAL` reports a work-in-progress drain that returned with work still counted (#1950):
   with `fields=true,collections=true`, an `AtomicInteger` whose add from 0 is followed by an
