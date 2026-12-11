@@ -99,7 +99,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     record Published(long id, long threadId, String threadName, int valueIdentity, String valueLabel) { }
 
     /** Which publication a field access belongs to, and the field. */
-    record PublicationKey(long publishedId, int ownerIdentity, String field) { }
+    record PublicationKey(long publishedId, IdentityKey owner, String field) { }
 
     /** One reader's first read of a field after one publication. */
     record ReaderKey(long readerId, PublicationKey key) { }
@@ -125,9 +125,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         @Nullable WeakReference<Object> judgedOwner;
         boolean judgedHolds;
         @Nullable String slotField;
-        /** The last field read in this window and its owner, so a repeated read costs nothing. */
+        /** The last field read in this window, of {@link #judgedOwner}, so a repeated read costs nothing. */
         @Nullable String lastReadField;
-        int lastReadOwner;
 
         PublicationWindow(AtomicNonAtomicUpdateDetector detector, Object slot, String stateName,
                           Published published, boolean publisher, int round) {
@@ -539,7 +538,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     public static void volatileWritten(@Nullable Object owner, String field) {
         if (!windowsOpened) return;
         PublicationWindow window = liveWindow();
-        if (window == null || !window.publisher || window.writes >= MAX_WRITES_PER_WINDOW
+        if (owner == null || window == null || !window.publisher || window.writes >= MAX_WRITES_PER_WINDOW
                 || !holdsSlot(window, owner)) {
             return;
         }
@@ -551,7 +550,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
             d.droppedPublicationAccesses.increment();
             return;
         }
-        PublicationKey key = new PublicationKey(window.published.id(), System.identityHashCode(owner), field);
+        PublicationKey key = new PublicationKey(window.published.id(), new IdentityKey(owner), field);
         if (d.publishedWrites.putIfAbsent(key, order) == null) {
             d.publicationWriteCount.incrementAndGet();
         }
@@ -569,20 +568,20 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         if (!windowsOpened) return;
         PublicationWindow window = liveWindow();
         if (window == null || window.publisher || owner == null) return;
-        int ownerIdentity = System.identityHashCode(owner);
-        if (same(field, window.lastReadField) && ownerIdentity == window.lastReadOwner) return;
+        WeakReference<Object> judged = window.judgedOwner;
+        if (same(field, window.lastReadField) && judged != null && same(judged.get(), owner)) return;
         AtomicNonAtomicUpdateDetector d = window.detector.get();
         if (d == null) return;
         long order = d.publicationOrder.incrementAndGet(); // after the read returned
+        boolean holds = holdsSlot(window, owner); // judges owner, so the memo above compares it
         window.lastReadField = field;
-        window.lastReadOwner = ownerIdentity;
-        if (!holdsSlot(window, owner)) return;
+        if (!holds) return;
         if (d.publicationReadCount.get() >= MAX_PUBLICATION_READS) {
             d.droppedPublicationAccesses.increment();
             return;
         }
         Thread thread = Thread.currentThread();
-        PublicationKey key = new PublicationKey(window.published.id(), ownerIdentity, field);
+        PublicationKey key = new PublicationKey(window.published.id(), new IdentityKey(owner), field);
         if (d.readSeen.putIfAbsent(new ReaderKey(thread.threadId(), key), Boolean.TRUE) != null) return;
         d.publicationReadCount.incrementAndGet();
         d.publicationReads.add(new PublicationRead(key, order, thread.getName(), window.published,
