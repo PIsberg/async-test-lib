@@ -239,18 +239,24 @@ Two costs come with the schedule, both measured on the async-findings corpus
 ([#2107](https://github.com/PIsberg/async-test-lib/issues/2107)):
 
 - **A body that spends its time in woven code runs slower.** Every point is a hand-off through the
-  schedule's lock. Liquibase 5.0.4 updating six H2 databases took 103 s for 20 rounds under the
-  schedule, against 28 s free-running (JDK 27, 16 cores). Two thread dumps 10 s apart showed every
-  worker moving through scheduling points at H2's field accesses: slow, not stuck. Give such a test
-  a larger `timeoutMs`.
-- **The schedule's own choices drop two priorities per round** (PCT at depth 3). A window that needs
-  one worker switched out twice, with other workers' work in both gaps, is reached only through
-  switches the schedule did not choose. Dropwizard Metrics 4.2.40's `counter(name)` racing
-  `remove(name)` is one: the loser of `putIfAbsent` must be switched out before that call and
-  again before its second `get`. Once its priority drops, it runs again only when every worker
-  above it has finished, so no remover is left for the second gap. All 6 catches measured came in
-  rounds with 1 to 5 escapes, while free-running threads caught it in all 10 runs of the
-  usefulness comparison ([async-findings usefulness](analysis/async-findings-usefulness.md)).
+  schedule's lock. Liquibase 5.0.4 updating six H2 databases a round took 103 s for 20 rounds under
+  the schedule, against 28 s free-running (JDK 27, 16 cores). Two thread dumps 10 s apart showed
+  every worker moving through scheduling points at H2's and Liquibase's field accesses: slow, not
+  stuck. Give such a test a larger `timeoutMs`. A longer budget does not make the schedule find
+  this defect: both runs that finished missed it
+  ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)).
+- **The schedule makes few switches of its own.** It is PCT at depth 3: two random priority drops
+  per round, plus a drop to the lowest priority for a worker chosen 1,000 steps in a row
+  (`SPIN_LIMIT`, which keeps a spinning worker from starving the one it waits for). It also
+  switches when a lock a passed-over worker needs is released, when a worker starts a thread, and
+  at a rendezvous. A window that needs one worker switched out twice, the two switches a few points
+  apart, in code with no tracked lock, started thread or rendezvous, is reached only through
+  switches the schedule did not choose (escapes). Dropwizard Metrics 4.2.40's `counter(name)`
+  racing `remove(name)` is one: the loser of `putIfAbsent` must be switched out before that
+  call, while another worker registers, and again before its second `get`, while another removes.
+  The 6 catches whose escapes were read all came in rounds with 1 to 5 escapes, while free-running
+  threads caught it in all 10 runs of the usefulness comparison
+  ([async-findings usefulness](analysis/async-findings-usefulness.md)).
 
 ## Checking that results are linearizable: `OperationHistory` (1.13.0, experimental)
 

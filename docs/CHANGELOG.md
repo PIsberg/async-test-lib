@@ -21,10 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it in some round too, so the runs cannot tell. 16 printed none: 9 are caught by a detector's report,
   with no failing round, and 7 by a check made after the run returns (#2106). Liquibase #1892 timed out
   under the schedule (#2107): two thread dumps 10 s apart show a slow round, every worker moving
-  through scheduling points at H2's field accesses (103 s for 20 rounds against 28 s free-running),
-  not a stuck one, so the comparison now gives runs under the schedule a 480 s timeout instead of
-  120 s. Dropwizard #1883 needs its `putIfAbsent` loser switched out twice in one round, which the
-  schedule's two priority drops cannot do; all 6 catches came in rounds with escapes (#2111).
+  through scheduling points at H2's and Liquibase's field accesses (103 s for 20 rounds against 28 s
+  free-running), not a stuck one, so the comparison now gives every defect test under the schedule
+  a 480 s timeout instead of 120 s. Both runs that finished still missed it (#2112). Dropwizard
+  #1883 needs its `putIfAbsent` loser switched out twice, a few points apart, in code with no
+  lock, started thread or rendezvous, where the schedule's own switches (two priority drops and
+  one every 1,000 steps a worker keeps the round) do not land; the 6 catches whose escapes were
+  read all came in rounds with escapes (#2111).
   `docs/ASYNC_ASSERT.md` lists both costs. The corpus bodies that chose at random drew from `ThreadLocalRandom`,
   which no seed controls; they now draw from `LibraryDefectRuns.random()`, which the round's seed
   decides, and `AsyncFindingsUsefulnessTableTest` fails a defect test that draws otherwise or builds
