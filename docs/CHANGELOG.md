@@ -9,15 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The usefulness comparison measures whether the printed replay seed replays each corpus-eval
-  async-finding (#1943). `async-findings/usefulness-compare.sh` runs each defect once more under
-  `controlledSchedule = true` and, when a round failed, 10 more times on the seed the runner printed.
-  Of 24 defects, the 7 that printed a seed replayed 10 of 10 in 6 cases, and 6 of 10 for Dropwizard
-  (#1883), whose line already reported an escape. 16 printed none: 9 are caught by a detector's
-  report, with no failing round, and 7 by a check made after the run returns (#2106); Liquibase
-  (#1892) timed out under the controlled schedule (#2107). `ReplaySeedTapTest` pins the seed line
-  the measurement reads, and `AsyncFindingsUsefulnessTableTest` the new section and that every
-  defect test takes its builder from `LibraryDefectRuns`.
+- The usefulness comparison measures whether the printed replay seed replays the failing round of
+  each corpus-eval async-finding (#1943). `async-findings/replay-compare.sh`, which
+  `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`
+  and, when a round failed, 10 times with every round on the printed seed and 10 times on other
+  seeds; a run counts when its first round fails with the original exception type. Of 24 defects,
+  6 printed a seed: Quartz #1882 and Spring Security #1890 replay 10 of 10 (other seeds 1 of 10),
+  #1877 and #1880 3 and 1 of 10, and #1879 and #1896 no better than other seeds (#2108, #2109).
+  16 printed none: 9 are caught by a detector's report, with no failing round, and 7 by a check
+  made after the run returns (#2106). Liquibase #1892 timed out and Dropwizard #1883 went uncaught
+  under the schedule (#2107). `ReplaySeedTapTest` pins that the seed line is read and that one
+  round on it fails again (one round on another seed turns it red), `ConcurrencyRunnerLogContractTest`
+  the two phrases the measurement parses, and `AsyncFindingsUsefulnessTableTest` the new section
+  and that every defect test takes its builder from `LibraryDefectRuns`.
 - `AsyncAssert.assertDeliveryRecovers` and `LoopbackLink` (experimental, #1948): a ready-made check for
   work queued on behalf of a connection that outlives it. `LoopbackLink` forwards connections on a
   loopback port and cuts them all at once; the check times one delivery before a disruption and one

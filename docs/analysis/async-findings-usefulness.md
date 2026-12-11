@@ -154,38 +154,38 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 | SpringSecurityLibraryDefectTest.oneLoginAtATimeKeepsTheLimit | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | VelocityLibraryDefectTest.renderingUnderALockDrawsNoDuckTypeFinding | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 
-## Does the printed seed replay the catch
+## Does the printed seed replay the failing round
 
-A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`; when a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, jdk=27.0.1.1 cores=16 os=Windows 11.
+A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed. A run counts when a body throws in its first round with the exception type that failed the original: every round of a replay runs the printed seed's schedule, so a seed that replays fails at once, and the other seeds say how often a first round fails that way anyway. A round whose failure needs state that earlier rounds left cannot fail first in a replay, whatever the seed does. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-11 jdk=27.0.1.1 cores=16 os=Windows 11.
 
-Of 24 defects, the controlled run missed 1, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed, and of the 7 that printed one, 6 replayed in every run, 1 in some and 0 in none.
+Of 24 defects, the controlled run missed 2, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed. Of the 6 that printed one, 2 failed first in every replay and less often on other seeds, 2 more often than on other seeds but not every time, and 2 no more often than on other seeds.
 
-| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that run | Replays that caught it | Escapes over the replays |
-|---|---|---|---|---|---|---|---|
-| #1874 | InterruptSwallowingLibraryDefectTest.hdrHistogramFlipPhaseIsReported | DETECTOR | yes | none | - | - | - |
-| #1876 | CommonsJcsLibraryDefectTest.putSafeLetsTwoCallersWinOneKey | SPEC | yes | none | - | - | - |
-| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | 10/10 | 0 |
-| #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | yes | none | - | - | - |
-| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | 10/10 | 0 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 0 | 10/10 | 0 |
-| #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | yes | none | - | - | - |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | 10/10 | 0 |
-| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | yes | yes | 1 | 6/10 | 16 |
-| #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | yes | none | - | - | - |
-| #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | yes | none | - | - | - |
-| #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | yes | none | - | - | - |
-| #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | yes | none | - | - | - |
-| #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | yes | none | - | - | - |
-| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 4 | 10/10 | 40 |
-| #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | yes | none | - | - | - |
-| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | no | none | - | - | - |
-| #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | yes | none | - | - | - |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 5 | 10/10 | 50 |
-| #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | yes | none | - | - | - |
-| #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | yes | none | - | - | - |
-| #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | yes | none | - | - | - |
-| #1914 | CamelLibraryDefectTest.routeCountersAreReported | DETECTOR | yes | none | - | - | - |
-| #1928 | HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved | INVARIANT | yes | none | - | - | - |
+| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round | Replays failing first | Other seeds failing first |
+|---|---|---|---|---|---|---|---|---|
+| #1874 | InterruptSwallowingLibraryDefectTest.hdrHistogramFlipPhaseIsReported | DETECTOR | yes | none | - | - | - | - |
+| #1876 | CommonsJcsLibraryDefectTest.putSafeLetsTwoCallersWinOneKey | SPEC | yes | none | - | - | - | - |
+| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 1 | 3/10 | 0/10 |
+| #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | yes | none | - | - | - | - |
+| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 1 | 7/10 | 7/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 0 | run 1, round 88 | 1/10 | 0/10 |
+| #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | yes | none | - | - | - | - |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 44 | 10/10 | 1/10 |
+| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | no | none | - | - | - | - |
+| #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | yes | none | - | - | - | - |
+| #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | yes | none | - | - | - | - |
+| #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | yes | none | - | - | - | - |
+| #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | yes | none | - | - | - | - |
+| #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | yes | none | - | - | - | - |
+| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 0 | run 1, round 6 | 10/10 | 1/10 |
+| #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | yes | none | - | - | - | - |
+| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | timed out | none | - | - | - | - |
+| #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | yes | none | - | - | - | - |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 5 | run 1, round 9 | 0/10 | 0/10 |
+| #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | yes | none | - | - | - | - |
+| #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | yes | none | - | - | - | - |
+| #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | yes | none | - | - | - | - |
+| #1914 | CamelLibraryDefectTest.routeCountersAreReported | DETECTOR | yes | none | - | - | - | - |
+| #1928 | HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved | INVARIANT | yes | none | - | - | - | - |
 
 ## Not measured here
 

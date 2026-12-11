@@ -151,8 +151,10 @@ class AsyncFindingsUsefulnessTableTest {
         }
     }
 
+    private static final String REPLAY_SECTION = "## Does the printed seed replay the failing round";
     private static final Pattern REPLAY = Pattern.compile("^\\| #(\\d+) \\| [A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]* \\| ([A-Z]+)"
-            + " \\| (yes|no) \\| (yes|none) \\| (\\d+|-) \\| ((\\d+)/(\\d+)|-) \\| (\\d+|-) \\|$");
+            + " \\| (yes|no|timed out) \\| (yes|none) \\| (\\d+|-) \\| (run \\d+, round \\d+|-)"
+            + " \\| ((\\d+)/(\\d+)|-) \\| ((\\d+)/(\\d+)|-) \\|$");
 
     @Test
     @DisplayName("the replay section has one row per tagged finding, and its sentence is its rows")
@@ -169,7 +171,7 @@ class AsyncFindingsUsefulnessTableTest {
                 continue;
             }
             Matcher row = REPLAY.matcher(line);
-            if (section.equals("## Does the printed seed replay the catch") && row.matches()) {
+            if (section.equals(REPLAY_SECTION) && row.matches()) {
                 assertEquals(kinds.get(row.group(1)), row.group(2), "#" + row.group(1) + "'s kind in the replay section");
                 assertTrue(rows.put(row.group(1), row) == null, "#" + row.group(1) + " has two replay rows");
             }
@@ -184,8 +186,13 @@ class AsyncFindingsUsefulnessTableTest {
         int never = 0;
         for (Matcher r : rows.values()) {
             boolean seed = r.group(4).equals("yes");
-            assertEquals(seed, !r.group(6).equals("-"), "#" + r.group(1) + ": replays exactly where a seed was printed");
-            if (r.group(3).equals("no")) {
+            assertEquals(seed, !r.group(7).equals("-"), "#" + r.group(1) + ": replays exactly where a seed was printed");
+            assertEquals(seed, !r.group(10).equals("-"), "#" + r.group(1) + ": other seeds exactly where a seed was printed");
+            if (seed) {
+                assertEquals(r.group(9), r.group(12), "#" + r.group(1) + ": as many runs on other seeds as replays");
+                assertTrue(Integer.parseInt(r.group(9)) >= 10, "#" + r.group(1) + ": at least 10 replays, found " + r.group(9));
+            }
+            if (!r.group(3).equals("yes")) {
                 missed++;
             } else if (!seed) {
                 if (r.group(2).equals("DETECTOR")) {
@@ -193,9 +200,9 @@ class AsyncFindingsUsefulnessTableTest {
                 } else {
                     afterRun++;
                 }
-            } else if (r.group(7).equals(r.group(8))) {
+            } else if (r.group(8).equals(r.group(9)) && Integer.parseInt(r.group(11)) < Integer.parseInt(r.group(9))) {
                 every++;
-            } else if (!r.group(7).equals("0")) {
+            } else if (Integer.parseInt(r.group(8)) > Integer.parseInt(r.group(11))) {
                 some++;
             } else {
                 never++;
@@ -203,8 +210,9 @@ class AsyncFindingsUsefulnessTableTest {
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
                 + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-                + " printed, and of the " + (every + some + never) + " that printed one, " + every + " replayed in every run, "
-                + some + " in some and " + never + " in none.";
+                + " printed. Of the " + (every + some + never) + " that printed one, " + every + " failed first in every"
+                + " replay and less often on other seeds, " + some + " more often than on other seeds but not every time,"
+                + " and " + never + " no more often than on other seeds.";
         assertTrue(lines.contains(sentence), PAGE + "'s replay sentence must be its rows: expected " + sentence);
     }
 
@@ -329,7 +337,8 @@ class AsyncFindingsUsefulnessTableTest {
                         problems.add(name + ": @Tag(\"async-finding-" + tag + "\") has no caught-by line");
                     }
                 }
-                if (src.contains("AsyncTestConfig.builder()")) {
+                if (src.lines().map(String::strip).filter(l -> !l.startsWith("//") && !l.startsWith("*"))
+                        .anyMatch(l -> l.contains("AsyncTestConfig.builder()"))) {
                     problems.add(name + ": builds its config with AsyncTestConfig.builder(); take it from"
                             + " LibraryDefectRuns.builder() or config(), or the replay measurement (#1943) runs it"
                             + " without the controlled schedule and the seed it measures");

@@ -61,6 +61,10 @@ final class LibraryDefectRuns {
         final AtomicLong bodies = new AtomicLong();
         final AtomicLong atFirstThrow = new AtomicLong();
         volatile String firstThrow = "";
+        /** Runs started, so the first throw can say which run it came from (#1943). */
+        final java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
+        volatile int throwRun = -1;
+        volatile long throwRound = -1;
     }
 
     private static volatile Count count = new Count();
@@ -86,19 +90,38 @@ final class LibraryDefectRuns {
         return count.firstThrow;
     }
 
-    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body) {
+    /** {@return which of the method's runs the first body threw in, from 0, or -1 when none threw} */
+    static int failingRun() {
+        return count.throwRun;
+    }
+
+    /**
+     * {@return the round of {@link #failingRun} the first body threw in, from 0, or -1 when none
+     * threw}: the bodies that run had started, less one, over its thread count, which holds while
+     * one round's bodies all start before the next round's, as the runner's barrier makes them (#1943)
+     */
+    static long failingRound() {
+        return count.throwRound;
+    }
+
+    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body, int threads) {
         if (!counting) {
             return body;
         }
         Count c = count;
+        int run = c.runs.getAndIncrement();
+        AtomicLong started = new AtomicLong();
         return () -> {
             c.bodies.incrementAndGet();
+            started.incrementAndGet();
             try {
                 body.run();
             } catch (Throwable failure) {
                 // Every body started by now counts, not the thrower's own place among them.
                 if (c.atFirstThrow.compareAndSet(0, c.bodies.get())) {
                     c.firstThrow = String.valueOf(failure).lines().findFirst().orElse("");
+                    c.throwRun = run;
+                    c.throwRound = (started.get() - 1) / threads;
                 }
                 throw failure;
             }
@@ -119,7 +142,7 @@ final class LibraryDefectRuns {
      * library nothing reports one.
      */
     static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
-        AsyncTestRunner.Body body = counted(test);
+        AsyncTestRunner.Body body = counted(test, "single".equals(mode) ? 1 : config.threads);
         return switch (mode) {
             case "library", "controlled", "replay" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)

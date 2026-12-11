@@ -2,8 +2,8 @@
 # Usefulness comparison (#1936): runs every corpus-eval test that pins an async-findings defect,
 # and its twin, under five runners (one thread, a plain threaded test, @AsyncTest defaults with and
 # without the agent, and the test's own settings), RUNS times each in a fresh JVM, and regenerates
-# docs/analysis/async-findings-usefulness.md from the results. Then it runs each defect once under a
-# controlled schedule and, when a round failed, RUNS more times on the seed it printed (#1943).
+# docs/analysis/async-findings-usefulness.md from the results, through replay-compare.sh, which adds
+# whether each defect's printed seed replays its failing round (#1943).
 #
 # Usage: async-findings/usefulness-compare.sh [RUNS]     (default 10)
 # MAVEN_ARGS is passed to mvn, e.g. a local repository holding this branch's library build.
@@ -60,20 +60,5 @@ for i in $(seq 1 "$runs"); do
     done
 done
 
-start=$(date +%s)
-# shellcheck disable=SC2046
-if ! java "${common[@]}" $(mode_args pinned) -cp "$cp" com.example.corpus.UsefulnessComparison \
-        replay "$(native "$out/replay.tsv")" "$runs" > "$out/replay.log" 2>&1; then
-    echo "the replay step failed; see $out/replay.log" >&2
-    exit 1
-fi
-echo "replay: $(grep -vc '^#' "$out/replay.tsv") defects, $(( $(date +%s) - start )) s"
-
-regressions=()
-if [ -n "${REGRESSION_ROWS:-}" ]; then
-    regressions=("$(native "$REGRESSION_ROWS")" "$(native "$root/async-findings/regressions")")
-fi
-java -cp "$cp" com.example.corpus.UsefulnessComparison report "$(native "$out")" \
-    "$(native "$root/docs/analysis/async-findings-usefulness.md")" \
-    "$(native "$root/corpus-eval/src/test/java/com/example/corpus")" "${regressions[@]}"
-echo "wrote docs/analysis/async-findings-usefulness.md"
+# The replay step (#1943) reads the rows above, and renders the page with them.
+exec "$root/async-findings/replay-compare.sh" "$runs"

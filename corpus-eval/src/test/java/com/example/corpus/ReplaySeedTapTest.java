@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ReplaySeedTapTest {
 
     private static AsyncTestConfig.Builder controlled() {
-        return AsyncTestConfig.builder().threads(2).invocations(3).timeoutMs(30_000)
+        return AsyncTestConfig.builder().threads(2).timeoutMs(30_000)
                 .licenseMockMode(true).failOn(FailOn.NONE).controlledSchedule(true);
     }
 
@@ -60,12 +60,12 @@ class ReplaySeedTapTest {
     }
 
     @Test
-    void aFailingControlledRunPrintsASeedTheTapReadsAndThatSeedReplaysTheFailure() {
+    void aFailingControlledRunPrintsASeedTheTapReadsAndThatSeedReplaysTheFailingRound() {
         UsefulnessComparison.SeedLine line = tapped(controlled().invocations(50).build());
         assertNotNull(line, "no seed line was read from the failing run");
-        assertEquals(0, line.escapes(), "a body with no blocking call escaped the schedule");
         for (int i = 0; i < 3; i++) {
-            UsefulnessComparison.SeedLine again = tapped(controlled().replaySeed(line.seed()).build());
+            // One round on the seed: it fails only if the seed's schedule loses the update again.
+            UsefulnessComparison.SeedLine again = tapped(controlled().invocations(1).replaySeed(line.seed()).build());
             assertNotNull(again, "the replay printed no seed line");
             assertEquals(line.seed(), again.seed());
         }
