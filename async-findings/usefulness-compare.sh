@@ -61,4 +61,4 @@ for i in $(seq 1 "$runs"); do
 done
 
 # The replay step (#1943) reads the rows above, and renders the page with them.
-exec "$root/async-findings/replay-compare.sh" "$runs"
+exec "$root/async-findings/replay-compare.sh"

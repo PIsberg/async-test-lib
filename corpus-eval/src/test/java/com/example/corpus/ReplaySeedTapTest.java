@@ -63,11 +63,16 @@ class ReplaySeedTapTest {
     void aFailingControlledRunPrintsASeedTheTapReadsAndThatSeedReplaysTheFailingRound() {
         UsefulnessComparison.SeedLine line = tapped(controlled().invocations(50).build());
         assertNotNull(line, "no seed line was read from the failing run");
+        for (int retry = 0; retry < 3 && line.escapes() > 0; retry++) {
+            line = tapped(controlled().invocations(50).build()); // a stalled worker escaped: that seed need not replay
+            assertNotNull(line, "no seed line was read from the failing run");
+        }
+        UsefulnessComparison.SeedLine failing = line;
         for (int i = 0; i < 3; i++) {
             // One round on the seed: it fails only if the seed's schedule loses the update again.
-            UsefulnessComparison.SeedLine again = tapped(controlled().invocations(1).replaySeed(line.seed()).build());
+            UsefulnessComparison.SeedLine again = tapped(controlled().invocations(1).replaySeed(failing.seed()).build());
             assertNotNull(again, "the replay printed no seed line");
-            assertEquals(line.seed(), again.seed());
+            assertEquals(failing.seed(), again.seed());
         }
     }
 

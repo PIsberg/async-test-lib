@@ -6,7 +6,6 @@ import io.prometheus.metrics.core.metrics.Counter;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.ThreadLocalRandom;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -26,9 +25,10 @@ class PrometheusClientLibraryDefectTest {
         Counter counter = Counter.builder().name("corpus_clear_total").build();
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(6); // a replay draws what the failing round drew (#1943)
             // ten calls a body: one per body missed the race in 1 of 3 runs pinned to 4 cores
             for (int i = 0; i < 10; i++) {
-                boolean clear = ThreadLocalRandom.current().nextInt(8) == 0;
+                boolean clear = random.nextInt(8) == 0;
                 if (locked) {
                     synchronized (lock) {
                         step(counter, clear);

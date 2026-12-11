@@ -4,7 +4,8 @@
 # round on that seed and REPLAYS times on other seeds, then renders
 # docs/analysis/async-findings-usefulness.md with the rows usefulness-compare.sh left in
 # corpus-eval/target/usefulness. usefulness-compare.sh ends by running it; run it alone to remeasure
-# the replays without the five runners (about 20 minutes for 10 on 16 cores).
+# the replays without the five runners (about 15 minutes for 10 on 16 cores). The page's table test
+# wants at least 10.
 #
 # Usage: async-findings/replay-compare.sh [REPLAYS]     (default 10)
 # MAVEN_ARGS and REGRESSION_ROWS as for usefulness-compare.sh. Install the branch first.

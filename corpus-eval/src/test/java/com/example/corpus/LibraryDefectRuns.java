@@ -282,6 +282,27 @@ final class LibraryDefectRuns {
         return b;
     }
 
+    /** Each seed's bodies in the order they started, so a draw can say which of its round's bodies it is. */
+    private static final java.util.Map<Long, java.util.concurrent.atomic.AtomicInteger> BODIES_ON_SEED =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * A random source for one body's choices that the round's replay seed decides (#1943): the
+     * seed, and which of the round's {@code threads} bodies this is in the order they started.
+     * Every round on one seed numbers its bodies the same way, so a replay draws what the failing
+     * round drew, which {@code ThreadLocalRandom} never does. Outside a round, where there is no
+     * seed (the {@code plain} mode), each body draws at random as before.
+     */
+    static java.util.SplittableRandom random(int threads) {
+        long seed = AsyncTestContext.replaySeed();
+        if (seed == 0L) {
+            return new java.util.SplittableRandom(java.util.concurrent.ThreadLocalRandom.current().nextLong());
+        }
+        int body = BODIES_ON_SEED.computeIfAbsent(seed, k -> new java.util.concurrent.atomic.AtomicInteger())
+                .getAndIncrement() % threads;
+        return new java.util.SplittableRandom(seed * 0x9E3779B97F4A7C15L + body);
+    }
+
     /** Every throwable in the cause chain, one per line, so an assertion can search all of them. */
     static String causeChain(Throwable thrown) {
         StringBuilder all = new StringBuilder();

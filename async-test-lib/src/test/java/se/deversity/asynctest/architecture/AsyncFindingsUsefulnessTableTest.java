@@ -152,9 +152,10 @@ class AsyncFindingsUsefulnessTableTest {
     }
 
     private static final String REPLAY_SECTION = "## Does the printed seed replay the failing round";
+    private static final String RATIO = " \\| ((\\d+)/(\\d+)|-)";
     private static final Pattern REPLAY = Pattern.compile("^\\| #(\\d+) \\| [A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]* \\| ([A-Z]+)"
             + " \\| (yes|no|timed out) \\| (yes|none) \\| (\\d+|-) \\| (run \\d+, round \\d+|-)"
-            + " \\| ((\\d+)/(\\d+)|-) \\| ((\\d+)/(\\d+)|-) \\|$");
+            + RATIO + RATIO + RATIO + RATIO + " \\|$");
 
     @Test
     @DisplayName("the replay section has one row per tagged finding, and its sentence is its rows")
@@ -181,16 +182,25 @@ class AsyncFindingsUsefulnessTableTest {
         int missed = 0;
         int byReport = 0;
         int afterRun = 0;
-        int every = 0;
-        int some = 0;
-        int never = 0;
+        int round = 0;
+        int later = 0;
+        int not = 0;
         for (Matcher r : rows.values()) {
             boolean seed = r.group(4).equals("yes");
-            assertEquals(seed, !r.group(7).equals("-"), "#" + r.group(1) + ": replays exactly where a seed was printed");
-            assertEquals(seed, !r.group(10).equals("-"), "#" + r.group(1) + ": other seeds exactly where a seed was printed");
+            int[] counts = new int[4];
+            for (int c = 0; c < 4; c++) {
+                String cell = r.group(7 + 3 * c);
+                assertEquals(seed, !cell.equals("-"), "#" + r.group(1) + ": replay counts exactly where a seed was printed");
+                if (seed) {
+                    counts[c] = Integer.parseInt(r.group(8 + 3 * c));
+                    assertEquals(r.group(9), r.group(9 + 3 * c), "#" + r.group(1) + ": as many runs in every column");
+                }
+            }
             if (seed) {
-                assertEquals(r.group(9), r.group(12), "#" + r.group(1) + ": as many runs on other seeds as replays");
-                assertTrue(Integer.parseInt(r.group(9)) >= 10, "#" + r.group(1) + ": at least 10 replays, found " + r.group(9));
+                int runs = Integer.parseInt(r.group(9));
+                assertTrue(runs >= 10, "#" + r.group(1) + ": at least 10 replays, found " + runs);
+                assertTrue(counts[0] <= counts[2] && counts[1] <= counts[3],
+                        "#" + r.group(1) + ": a catch in round 1 is a catch");
             }
             if (!r.group(3).equals("yes")) {
                 missed++;
@@ -200,19 +210,22 @@ class AsyncFindingsUsefulnessTableTest {
                 } else {
                     afterRun++;
                 }
-            } else if (r.group(8).equals(r.group(9)) && Integer.parseInt(r.group(11)) < Integer.parseInt(r.group(9))) {
-                every++;
-            } else if (Integer.parseInt(r.group(8)) > Integer.parseInt(r.group(11))) {
-                some++;
             } else {
-                never++;
+                int runs = Integer.parseInt(r.group(9));
+                // The page's rule (UsefulnessComparison.replayVerdict): every replay, at most half the other seeds.
+                if (counts[0] == runs && counts[1] * 2 <= runs) {
+                    round++;
+                } else if (counts[2] == runs && counts[3] * 2 <= runs) {
+                    later++;
+                } else {
+                    not++;
+                }
             }
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
                 + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-                + " printed. Of the " + (every + some + never) + " that printed one, " + every + " failed first in every"
-                + " replay and less often on other seeds, " + some + " more often than on other seeds but not every time,"
-                + " and " + never + " no more often than on other seeds.";
+                + " printed. Of the " + (round + later + not) + " that printed one, " + round + " replay their failing round, "
+                + later + " replay the catch in a later round, and " + not + " do not replay.";
         assertTrue(lines.contains(sentence), PAGE + "'s replay sentence must be its rows: expected " + sentence);
     }
 

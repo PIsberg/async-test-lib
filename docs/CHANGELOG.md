@@ -13,12 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each corpus-eval async-finding (#1943). `async-findings/replay-compare.sh`, which
   `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`
   and, when a round failed, 10 times with every round on the printed seed and 10 times on other
-  seeds; a run counts when its first round fails with the original exception type. Of 24 defects,
-  6 printed a seed: Quartz #1882 and Spring Security #1890 replay 10 of 10 (other seeds 1 of 10),
-  #1877 and #1880 3 and 1 of 10, and #1879 and #1896 no better than other seeds (#2108, #2109).
-  16 printed none: 9 are caught by a detector's report, with no failing round, and 7 by a check
-  made after the run returns (#2106). Liquibase #1892 timed out and Dropwizard #1883 went uncaught
-  under the schedule (#2107). `ReplaySeedTapTest` pins that the seed line is read and that one
+  seeds, counting runs that catch the defect in round 1 and in any round. Of 24 defects, 7 printed
+  a seed: #1879, Quartz #1882 and Spring Security #1890 replay their failing round 10 of 10 (other
+  seeds 0 to 4 of 10); #1880 and #1896 replay the catch only in a later round, 10 of 10 against 1
+  and 0, because their failures need state earlier rounds left and a replay runs every round on
+  one seed (#2108); #1877 and Liquibase #1892 do not replay. 16 printed none: 9 are caught by a
+  detector's report, with no failing round, and 7 by a check made after the run returns (#2106).
+  Dropwizard #1883 went uncaught under the schedule (#2107). The four corpus bodies that chose at
+  random drew from `ThreadLocalRandom`, which no seed controls; they now draw from
+  `LibraryDefectRuns.random`, which the round's seed decides (the five-runner columns were
+  measured before that change). `ReplaySeedTapTest` pins that the seed line is read and that one
   round on it fails again (one round on another seed turns it red), `ConcurrencyRunnerLogContractTest`
   the two phrases the measurement parses, and `AsyncFindingsUsefulnessTableTest` the new section
   and that every defect test takes its builder from `LibraryDefectRuns`.

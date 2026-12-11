@@ -240,19 +240,13 @@ public final class UsefulnessComparison {
      */
     private record Attempt(boolean caught, SeedLine line, String why, String thrown, int run, long round) {
 
-        /** Whether the first body failure came in the first round of the first run. */
-        boolean failedFirst() {
-            return run == 0 && round == 0;
-        }
-
-        /** Whether a body failed with the same exception type as {@code other}'s first failure. */
-        boolean sameFailure(Attempt other) {
-            return !thrown.isEmpty() && type(thrown).equals(type(other.thrown));
-        }
-
-        private static String type(String failure) {
-            int colon = failure.indexOf(':');
-            return colon < 0 ? failure : failure.substring(0, colon);
+        /**
+         * Whether the test caught the defect and a body failed in the first round of the first run:
+         * every round of a replay runs the printed seed, so a seed that replays fails at once. The
+         * test's own verdict decides what counts as the defect, as it does for every other mode.
+         */
+        boolean caughtFirst() {
+            return caught && run == 0 && round == 0;
         }
     }
 
@@ -283,10 +277,10 @@ public final class UsefulnessComparison {
 
     /**
      * Runs every defect once under a controlled schedule and, when it printed a seed, {@code times}
-     * more with every round on that seed and {@code times} on other seeds. A replay counts when its
-     * first round fails as the original did, since every round of it runs the printed seed's
-     * schedule; the other seeds say how often that happens anyway. Rows are written as they come,
-     * so a failure part way keeps the rows before it.
+     * more with every round on that seed and {@code times} on other seeds, counting for each how
+     * many caught the defect in their first round and how many in any; the other seeds say how
+     * often either happens anyway. Rows are written as they come, so a failure part way keeps the
+     * rows before it.
      */
     private static void replay(Path out, int times) throws Exception {
         Files.writeString(out, "# replay date=" + java.time.LocalDate.now() + " jdk=" + System.getProperty("java.version")
@@ -304,8 +298,10 @@ public final class UsefulnessComparison {
                 }
                 m.setAccessible(true);
                 Attempt first = attempt(ctor, m, "controlled", 0);
-                int replayed = 0;
-                int control = 0;
+                int replayedFirst = 0;
+                int controlFirst = 0;
+                int replayedAny = 0;
+                int controlAny = 0;
                 int replays = 0;
                 if (first.line() != null) {
                     long seed = first.line().seed();
@@ -315,9 +311,11 @@ public final class UsefulnessComparison {
                             throw new IllegalStateException(m.getName() + ": a replay on " + seed
                                     + " printed seed " + again.line().seed() + "; the seed did not reach the run");
                         }
-                        replayed += again.failedFirst() && again.sameFailure(first) ? 1 : 0;
+                        replayedFirst += again.caughtFirst() ? 1 : 0;
+                        replayedAny += again.caught() ? 1 : 0;
                         Attempt other = attempt(ctor, m, "replay", seed + (replays + 1) * CONTROL_STEP);
-                        control += other.failedFirst() && other.sameFailure(first) ? 1 : 0;
+                        controlFirst += other.caughtFirst() ? 1 : 0;
+                        controlAny += other.caught() ? 1 : 0;
                     }
                 }
                 String outcome = first.caught() ? "CAUGHT"
@@ -327,7 +325,8 @@ public final class UsefulnessComparison {
                         first.line() == null ? "" : Long.toString(first.line().seed()),
                         first.line() == null ? "" : Integer.toString(first.line().escapes()),
                         first.round() < 0 ? "" : first.run() + ":" + first.round(),
-                        Integer.toString(replays), Integer.toString(replayed), Integer.toString(control),
+                        Integer.toString(replays), Integer.toString(replayedFirst), Integer.toString(controlFirst),
+                        Integer.toString(replayedAny), Integer.toString(controlAny),
                         first.caught() ? first.thrown() : first.why());
                 Files.writeString(out, row + "\n", StandardOpenOption.APPEND);
                 System.out.println(row);
@@ -537,8 +536,8 @@ public final class UsefulnessComparison {
 
     /**
      * The replay section (#1943): for each defect, whether a controlled schedule caught it, the seed
-     * its failing round printed, and how many replays on that seed failed in their first round as it
-     * did, beside how many runs on other seeds did.
+     * its failing round printed, and how many replays on that seed caught it, in their first round
+     * and in any, beside how many runs on other seeds did.
      */
     static String replaySection(Path rows, Map<String, String> kinds) throws IOException {
         List<String[]> cells = new ArrayList<>();
@@ -551,9 +550,9 @@ public final class UsefulnessComparison {
             }
         }
         cells.sort(Comparator.comparing((String[] cell) -> cell[2]));
-        int every = 0;
-        int some = 0;
-        int never = 0;
+        int round = 0;
+        int later = 0;
+        int not = 0;
         int byReport = 0;
         int afterRun = 0;
         int missed = 0;
@@ -563,7 +562,6 @@ public final class UsefulnessComparison {
             boolean caught = "CAUGHT".equals(cell[3]);
             boolean seed = !cell[4].isEmpty();
             int runs = Integer.parseInt(cell[7]);
-            int again = Integer.parseInt(cell[8]);
             replays = Math.max(replays, runs);
             if (!caught) {
                 missed++;
@@ -571,43 +569,61 @@ public final class UsefulnessComparison {
                 byReport++;
             } else if (!seed) {
                 afterRun++;
-            } else if (again == runs && Integer.parseInt(cell[9]) < runs) {
-                every++;
-            } else if (again > Integer.parseInt(cell[9])) {
-                some++;
             } else {
-                never++;
+                switch (replayVerdict(runs, Integer.parseInt(cell[8]), Integer.parseInt(cell[9]),
+                        Integer.parseInt(cell[10]), Integer.parseInt(cell[11]))) {
+                    case 2 -> round++;
+                    case 1 -> later++;
+                    default -> not++;
+                }
             }
-            String round = cell[6].isEmpty() ? "-" : "run " + (Integer.parseInt(cell[6].split(":")[0]) + 1)
+            String at = cell[6].isEmpty() ? "-" : "run " + (Integer.parseInt(cell[6].split(":")[0]) + 1)
                     + ", round " + (Long.parseLong(cell[6].split(":")[1]) + 1);
             table.append("| #").append(cell[2]).append(" | ").append(cell[0]).append('.').append(cell[1]).append(" | ")
                  .append(kinds.getOrDefault(cell[2], "?")).append(" | ")
                  .append(caught ? "yes" : "TIMEOUT".equals(cell[3]) ? "timed out" : "no").append(" | ")
                  .append(seed ? "yes" : "none").append(" | ").append(seed ? cell[5] : "-").append(" | ")
-                 .append(seed ? round : "-").append(" | ")
-                 .append(seed ? again + "/" + runs : "-").append(" | ")
-                 .append(seed ? cell[9] + "/" + runs : "-").append(" |\n");
+                 .append(seed ? at : "-");
+            for (int i = 8; i <= 11; i++) {
+                table.append(" | ").append(seed ? cell[i] + "/" + runs : "-");
+            }
+            table.append(" |\n");
         }
         return "## Does the printed seed replay the failing round\n\n"
             + "A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into"
             + " `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and"
             + " agent plus `controlledSchedule = true`. When a round failed, the test ran " + replays + " more times with every"
             + " round on the printed seed, as a user pasting the line would, and " + replays + " times with every round on"
-            + " another seed. A run counts when a body throws in its first round with the exception type that failed the"
-            + " original: every round of a replay runs the printed seed's schedule, so a seed that replays fails at once,"
-            + " and the other seeds say how often a first round fails that way anyway. A round whose failure needs state"
-            + " that earlier rounds left cannot fail first in a replay, whatever the seed does. A defect caught by a"
-            + " detector's report, with no round failing, prints no seed, and neither does a check the test makes after"
-            + " the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An"
-            + " escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the"
-            + " schedule; the printed line says so when its round had any. One run, " + machine + ".\n\n"
+            + " another seed; each run counts when the test catches the defect, in its first round (a body throws there)"
+            + " or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round"
+            + " fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed"
+            + " replays its failing round when every replay catches the defect in round 1 and at most half the other"
+            + " seeds do, and replays the catch when every replay catches it in some round and at most half the other"
+            + " seeds do. Bodies that choose at random draw from `LibraryDefectRuns.random`, which the round's seed"
+            + " decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no"
+            + " round failing, prints no seed, and neither does a check the test makes after the run returns (a"
+            + " ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a"
+            + " worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed"
+            + " line says so when its round had any. One run, " + machine + ".\n\n"
             + "Of " + cells.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
             + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-            + " printed. Of the " + (every + some + never) + " that printed one, " + every + " failed first in every"
-            + " replay and less often on other seeds, " + some + " more often than on other seeds but not every time,"
-            + " and " + never + " no more often than on other seeds.\n\n"
-            + "| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round | Replays failing first | Other seeds failing first |\n"
-            + "|---|---|---|---|---|---|---|---|---|\n" + table;
+            + " printed. Of the " + (round + later + not) + " that printed one, " + round + " replay their failing round, "
+            + later + " replay the catch in a later round, and " + not + " do not replay.\n\n"
+            + "| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round"
+            + " | Replays caught in round 1 | Other seeds caught in round 1 | Replays caught | Other seeds caught |\n"
+            + "|---|---|---|---|---|---|---|---|---|---|---|\n" + table;
+    }
+
+    /**
+     * {@return 2 when a seed replays its failing round, 1 when it replays the catch in a later round,
+     * 0 when it does not}: every replay catches it (in round 1, or at all) and at most half the runs
+     * on other seeds do, so one run more or less on either side cannot turn chance into a replay.
+     */
+    static int replayVerdict(int runs, int replayedFirst, int controlFirst, int replayedAny, int controlAny) {
+        if (replayedFirst == runs && controlFirst * 2 <= runs) {
+            return 2;
+        }
+        return replayedAny == runs && controlAny * 2 <= runs ? 1 : 0;
     }
 
     /** The median bodies of a mode's catching runs, or a dash when it caught none. */
