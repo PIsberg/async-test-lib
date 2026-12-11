@@ -106,8 +106,8 @@ public class LockLeakDetector {
         }
 
         /**
-         * {@return the class whose {@code close()} may release {@code lock}, or {@code null}}, by
-         * the rule {@link HeldLocks} and {@code LockOrderValidator} apply too (#2097).
+         * {@return the class whose {@code close()} may release {@code lock}, or {@code null}}, the
+         * class match {@link HeldLocks} and {@code LockOrderValidator} apply too (#2097).
          */
         static @Nullable Class<?> ownerOf(Object lock) {
             return HeldLocks.closingOwnerOf(lock);

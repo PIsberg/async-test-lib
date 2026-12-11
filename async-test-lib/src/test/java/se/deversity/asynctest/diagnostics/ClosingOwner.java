@@ -50,6 +50,66 @@ class ClosingOwner implements AutoCloseable {
         }
     }
 
+    /** An object of a class nested in the owner that is no lock: a monitor, released by its block. */
+    final class Token {
+    }
+
+    /** A JDK read-write lock subclassed inside the owner: its unlock() is seen, so a close keeps it. */
+    static final class OwnedReadWrite extends java.util.concurrent.locks.ReentrantReadWriteLock {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /** A read-write lock that is its own closeable context, the lockset identity behind its views. */
+    static final class ClosingReadWrite implements java.util.concurrent.locks.ReadWriteLock, AutoCloseable {
+        @Override
+        public Lock readLock() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Lock writeLock() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    /** A lock that releases itself on close. */
+    static final class SelfClosingLock implements Lock, AutoCloseable {
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public void lock() {
+        }
+
+        @Override
+        public void lockInterruptibly() {
+        }
+
+        @Override
+        public boolean tryLock() {
+            return true;
+        }
+
+        @Override
+        public boolean tryLock(long time, TimeUnit unit) {
+            return true;
+        }
+
+        @Override
+        public void unlock() {
+        }
+
+        @Override
+        public Condition newCondition() {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     /** A subclass's close is the inherited one, so it releases the same locks. */
     static final class Subclass extends ClosingOwner {
     }

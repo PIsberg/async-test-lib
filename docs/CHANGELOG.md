@@ -324,10 +324,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ReentrantLock` is never released this way (`LockOwnerCloseWeavingTest`,
   `LockOwnerCloseWeaverTest`, `LockLeakDetectorTest`). The weaver is the innermost one, so a
   polled job that is then closed is still judged an unchecked poll. The same close ends the hold
-  in `HeldLocks` and `LockOrderValidator` too (#2097): kept, a lock shared across threads made a
-  write after the close look guarded, which hid the race, and nested the next lock taken, which
-  invented an inversion (`LockOwnerCloseLocksetWeavingTest`, red on both before the fix;
-  `HeldLocksTest`, `LockOrderValidatorTest`).
+  in `HeldLocks` and `LockOrderValidator` too (#2097), and so does closing the lock itself: kept,
+  a lock shared across threads made a write after the close look guarded, which hid the race, and
+  nested the next lock taken, which invented an inversion (`LockOwnerCloseLocksetWeavingTest`,
+  red on both before the fix; `HeldLocksTest`, `LockOrderValidatorTest`). A close the agent does
+  not see still keeps the hold there, and the access inside `close()` itself now reads as
+  unguarded; both are in `docs/agent/attaching.md`.
 - **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
   `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
   a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still

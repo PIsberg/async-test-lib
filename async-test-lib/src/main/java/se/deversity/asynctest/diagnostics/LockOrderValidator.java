@@ -384,10 +384,10 @@ public class LockOrderValidator {
             return holds;
         }
 
-        /** Ends every hold that closing an instance of {@code closedType} may release (#2097). */
-        void releaseOwnedBy(Class<?> closedType) {
+        /** Ends every hold that closing {@code closed} may release (#2097). */
+        void releaseOwnedBy(Object closed) {
             for (int i = size - 1; i >= 0; i--) {
-                if (HeldLocks.closes(closedType, heldLocks[i])) {
+                if (HeldLocks.closes(closed, heldLocks[i])) {
                     removeAt(i);
                 }
             }
@@ -447,6 +447,12 @@ public class LockOrderValidator {
     }
 
     private final Map<Long, LockSequence> threadLockOrders = new ConcurrentHashMap<>();
+
+    /**
+     * Set once a lock a {@code close()} may release was acquired (#2097), so a run that holds none
+     * pays one volatile read per woven close rather than a lookup and a monitor.
+     */
+    private volatile boolean closableLocks;
     private volatile boolean enabled = true;
 
     /** {@return the calling thread's sequence, or {@code null} when it has recorded nothing}. */
@@ -503,6 +509,9 @@ public class LockOrderValidator {
      */
     public void recordLockAcquisition(Object lock, boolean blocking, boolean shared) {
         if (!enabled || lock == null) return;
+        if (!closableLocks && HeldLocks.closable(lock)) {
+            closableLocks = true;
+        }
         LockSequence sequence = sequence();
         synchronized (sequence) {
             sequence.acquire(lock, blocking, false, shared);
@@ -551,11 +560,11 @@ public class LockOrderValidator {
      * @since 1.15.2
      */
     public void recordOwnerClosed(Object closed) {
-        if (!enabled || closed == null) return;
+        if (!enabled || closed == null || !closableLocks) return;
         LockSequence sequence = existingSequence();
         if (sequence != null) {
             synchronized (sequence) {
-                sequence.releaseOwnedBy(closed.getClass());
+                sequence.releaseOwnedBy(closed);
             }
         }
     }

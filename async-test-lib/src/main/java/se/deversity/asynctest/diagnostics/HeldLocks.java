@@ -180,7 +180,8 @@ public final class HeldLocks {
      * Declares that the calling thread is closing {@code closed}, which may release locks declared
      * in its class without calling {@code unlock()}, as Chronicle Map's query context does (#2097).
      * Every hold of such a lock on this thread leaves the set: one whose class is declared in the
-     * closed object's class or a superclass of it, as {@link #closes(Class, Object)} decides.
+     * closed object's class or a superclass of it, or the closed object itself, as
+     * {@link #closes(Object, Object)} decides.
      *
      * <p>The match is by class, not instance: nothing says which lock an owner's close releases.
      * Dropping a hold the close did not end is the under-claiming side, which at worst reports a
@@ -195,42 +196,80 @@ public final class HeldLocks {
         if (closed != null) {
             Frame frame = FRAMES.get();
             if (frame.depth > 0) {
-                frame.dropOwnedBy(closed.getClass());
+                frame.dropOwnedBy(closed);
             }
         }
     }
 
     /**
-     * {@return the class whose {@code close()} may release {@code lock} (#1986, #2097): the class
-     * the lock's class is declared in, or {@code null} for a JDK lock, a {@code ReentrantLock},
-     * whose release is an {@code unlock()} the agent sees, anything that is not a lock, or a lock
+     * The class whose {@code close()} may release a lock of each class: the class it is declared in,
+     * or {@code Void.class} for none. Cached, since every woven {@code close()} asks for each custom
+     * lock its thread holds (#2097).
+     */
+    private static final ClassValue<Class<?>> CLOSING_OWNERS = new ClassValue<>() {
+        @Override
+        protected Class<?> computeValue(Class<?> type) {
+            try {
+                Class<?> declaring = type.getDeclaringClass();
+                return declaring != null ? declaring : Void.class;
+            } catch (RuntimeException | LinkageError unresolvable) {
+                // A shaded or stripped jar can leave the InnerClasses entry naming a class that is
+                // gone, and a closed loader can refuse; this runs inside woven code that must not throw.
+                return Void.class;
+            }
+        }
+    };
+
+    /**
+     * {@return whether {@code lock} is a lock a {@code close()} may release without {@code unlock()}:
+     * a {@link java.util.concurrent.locks.Lock} or the {@link java.util.concurrent.locks.ReadWriteLock}
+     * behind a view, other than a JDK class, a {@code ReentrantLock} or a {@code ReentrantReadWriteLock},
+     * whose release is an {@code unlock()} the agent sees}
+     */
+    static boolean closable(Object lock) {
+        return (lock instanceof java.util.concurrent.locks.Lock
+                        || lock instanceof java.util.concurrent.locks.ReadWriteLock)
+                && !(lock instanceof java.util.concurrent.locks.ReentrantLock)
+                && !(lock instanceof java.util.concurrent.locks.ReentrantReadWriteLock)
+                && !lock.getClass().getName().startsWith("java.");
+    }
+
+    /**
+     * {@return the class whose {@code close()} may release {@code lock} (#1986): the class the
+     * lock's class is declared in, or {@code null} for a lock that is not {@link #closable}, or one
      * whose class is top-level, local or anonymous}
      *
      * @param lock a lockset identity: a {@link java.util.concurrent.locks.Lock}, or the
      *             {@link java.util.concurrent.locks.ReadWriteLock} behind a view
      */
     static @Nullable Class<?> closingOwnerOf(Object lock) {
-        if (!(lock instanceof java.util.concurrent.locks.Lock)
-                && !(lock instanceof java.util.concurrent.locks.ReadWriteLock)) {
+        if (!closable(lock)) {
             return null;
         }
-        Class<?> type = lock.getClass();
-        if (type.getName().startsWith("java.") || lock instanceof java.util.concurrent.locks.ReentrantLock) {
-            return null;
-        }
-        try {
-            return type.getDeclaringClass();
-        } catch (LinkageError unresolvable) {
-            // A shaded or stripped jar can leave the InnerClasses entry naming a class that is
-            // gone; this runs inside woven code that must not throw.
-            return null;
-        }
+        Class<?> owner = CLOSING_OWNERS.get(lock.getClass());
+        return owner == Void.class ? null : owner;
     }
 
-    /** {@return whether closing an instance of {@code closedType} may release {@code lock} (#2097)} */
-    static boolean closes(Class<?> closedType, Object lock) {
-        Class<?> owner = closingOwnerOf(lock);
-        return owner != null && declaredIn(closedType, owner);
+    /**
+     * {@return whether closing {@code closed} may release {@code lock} (#2097)}: the lock is
+     * {@link #closable} and is the closed object itself, or, for the {@code ReadWriteLock} behind a
+     * view, of the closed object's class, or its class is declared in the closed object's class or
+     * a superclass of it
+     */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // a lock closing itself, by identity
+    static boolean closes(Object closed, Object lock) {
+        if (!closable(lock)) {
+            return false;
+        }
+        if (closed == lock) {
+            return true;
+        }
+        Class<?> type = closed.getClass();
+        if (lock instanceof java.util.concurrent.locks.ReadWriteLock && declaredIn(type, lock.getClass())) {
+            return true;
+        }
+        Class<?> owner = CLOSING_OWNERS.get(lock.getClass());
+        return owner != Void.class && declaredIn(type, owner);
     }
 
     /** {@return whether {@code type} is {@code owner} or extends it} */
@@ -956,12 +995,12 @@ public final class HeldLocks {
         }
 
         /**
-         * Removes every entry, other than a {@code synchronized} method's monitor, that closing an
-         * instance of {@code closedType} may release (#2097).
+         * Removes every entry, other than a {@code synchronized} method's monitor, that closing
+         * {@code closed} may release (#2097).
          */
-        void dropOwnedBy(Class<?> closedType) {
+        void dropOwnedBy(Object closed) {
             for (int i = depth - 1; i >= 0; i--) {
-                if (!ofMethod[i] && closes(closedType, locks[i])) {
+                if (!ofMethod[i] && closes(closed, locks[i])) {
                     removeAt(i);
                 }
             }

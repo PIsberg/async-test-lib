@@ -537,10 +537,18 @@ The limits, each a leak missed and never one invented:
   top-level, local or anonymous lock class are never released this way.
 
 The same close ends the hold in `HeldLocks`, the lockset every race verdict reads, and in
-`LockOrderValidator` (#2097), by the same class match (`LockOwnerCloseLocksetWeavingTest`). There
-the limit points the other way: a close that did not in fact release the lock ends a hold that
-was real, so an access made under it can be reported as a race. That is the side the lockset
-takes on purpose, since a hold kept past its release hides a race instead.
+`LockOrderValidator` (#2097), by the same class match, and also when the lock, or the
+`ReadWriteLock` behind a view, is the object closed (`LockOwnerCloseLocksetWeavingTest`). A
+`ReentrantReadWriteLock` is exempt like a `ReentrantLock`, and a monitor is never dropped. For
+these two the limits cut both ways:
+- A close that ends a hold too early, one that did not release the lock, the outer of two
+  same-class contexts, or the body of `close()` itself, which still holds the lock when the hook
+  runs before it, makes an access under the lock read as unguarded: a race can be reported on
+  guarded code, and a hand-off published under the lock is not credited. In `LockOrderValidator`
+  a hold dropped early is a missed inversion, never an invented one.
+- A close the agent does not see, the limits listed above, keeps the hold: on this thread every
+  later access looks guarded by a lock nobody holds, which hides a race, the direction this
+  library otherwise never takes.
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by

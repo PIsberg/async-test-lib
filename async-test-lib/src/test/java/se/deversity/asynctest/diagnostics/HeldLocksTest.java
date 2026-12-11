@@ -102,6 +102,37 @@ class HeldLocksTest {
     }
 
     @Test
+    @DisplayName("a close leaves a monitor of the owner's nested class and a JDK read-write subclass held (#2097)")
+    void closingKeepsANestedMonitorAndAJdkReadWriteLock() {
+        ClosingOwner owner = new ClosingOwner();
+        ClosingOwner.Token token = owner.new Token();
+        ClosingOwner.OwnedReadWrite readWrite = new ClosingOwner.OwnedReadWrite();
+        HeldLocks.acquired(token);
+        HeldLocks.acquired(readWrite, true);
+
+        HeldLocks.ownerClosed(owner);
+
+        assertTrue(HeldLocks.holds(token), "a monitor is no lock a close releases, whatever class declares it");
+        assertTrue(HeldLocks.holds(readWrite), "a ReentrantReadWriteLock's unlock() is seen, so a close is not its release");
+    }
+
+    @Test
+    @DisplayName("a lock, or the read-write lock behind a view, released by closing itself leaves the set (#2097)")
+    void closingTheLockItselfReleasesIt() {
+        ClosingOwner.SelfClosingLock self = new ClosingOwner.SelfClosingLock();
+        ClosingOwner.ClosingReadWrite readWrite = new ClosingOwner.ClosingReadWrite();
+        HeldLocks.acquired(self);
+        HeldLocks.acquired(readWrite, false);
+
+        HeldLocks.ownerClosed(self);
+        HeldLocks.ownerClosed(new ClosingOwner.ClosingReadWrite());
+
+        assertFalse(HeldLocks.holds(self), "the lock closed itself");
+        assertFalse(HeldLocks.holds(readWrite),
+                "the views' owner is a closeable of the class closed, as LockLeakDetector matches the views");
+    }
+
+    @Test
     @DisplayName("a declared lock is held until the guard closes")
     void holdingTracksTheLockForTheScope() {
         Object lock = new Object();
