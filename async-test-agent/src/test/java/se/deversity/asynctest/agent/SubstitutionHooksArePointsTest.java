@@ -64,6 +64,7 @@ class SubstitutionHooksArePointsTest {
             "atomicRead", "atomicStored", "atomicSwapped", "atomicReferenceStored",
             "atomicIncremented", // (#1249)
             "atomicPublished", "atomicObserved", "atomicReplaced", // (#1961)
+            "counterAdded", // (#1950)
             "updaterRead", "updaterStored", "updaterSwapped", "updaterIncremented", // (#1275)
             // Inserted at the entry of a pool's beforeExecute or afterExecute, or a handler's
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the

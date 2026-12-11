@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MISSED_SIGNAL` reports a work-in-progress drain that returned with work still counted (#1950):
+  with `fields=true,collections=true`, an `AtomicInteger` whose add from 0 is followed by an
+  `Executor.execute` on the same thread gates that task, and a run whose threads added to the
+  counter is told, at analysis, when the counter is above 0, nothing has taken from it for 2 s and
+  the thread that last took is not inside the task. The finding names the task, the executor, what
+  is counted and where the drain was scheduled. On the HiveMQ MQTT client 1.4.2 failover probe,
+  where the outgoing handler stops at a smaller send window and its acknowledgement path
+  reschedules it only while resends remain, three runs named `MqttOutgoingQosHandler` with 3
+  publishes counted; with the acknowledgement rescheduling it while the counter is above 0, two runs
+  completed 40 of 40 publishes and reported nothing. Graded PROMPT, as `MISSED_SIGNAL` is.
+
 - `CONCURRENT_MAP_CHECK_THEN_ACT` reports a member lost when another thread unlinks the live
   collection holding it (#1955): with `collections=true`, a thread that adds to a collection it
   read out of a JDK concurrent map and reads it back from the map, and a conditional

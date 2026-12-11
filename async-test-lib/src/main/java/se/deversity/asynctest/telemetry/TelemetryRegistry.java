@@ -3125,7 +3125,9 @@ public final class TelemetryRegistry {
     public static int incrementAndGetAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
-        return addPublishing(count, 1);
+        int current = addPublishing(count, 1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - 1, 1);
+        return current;
     }
 
     /**
@@ -3138,7 +3140,9 @@ public final class TelemetryRegistry {
     public static int getAndIncrementAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
-        return addPublishing(count, 1) - 1;
+        int previous = addPublishing(count, 1) - 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, 1);
+        return previous;
     }
 
     /**
@@ -3636,7 +3640,9 @@ public final class TelemetryRegistry {
     public static int incrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return addPublishing(count, 1);
+        int current = addPublishing(count, 1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - 1, 1);
+        return current;
     }
 
     /**
@@ -3649,7 +3655,9 @@ public final class TelemetryRegistry {
     public static int getAndIncrementAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return addPublishing(count, 1) - 1;
+        int previous = addPublishing(count, 1) - 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, 1);
+        return previous;
     }
 
     /**
@@ -3664,6 +3672,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int current = addPublishing(count, -1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current + 1, -1);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -3682,6 +3691,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int previous = addPublishing(count, -1) + 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, -1);
         if (previous != 2) {
             SpinLocks.release(count);
         }
@@ -3701,6 +3711,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int current = addPublishing(count, delta);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - delta, delta);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -3720,6 +3731,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int previous = addPublishing(count, delta) - delta;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, delta);
         if (previous + delta != 1) {
             SpinLocks.release(count);
         }
@@ -4422,6 +4434,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int previous = addPublishing(count, delta) - delta;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, delta);
         if (previous + delta != 1) {
             SpinLocks.release(count);
         }
@@ -4440,6 +4453,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int current = addPublishing(count, delta);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - delta, delta);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -4457,6 +4471,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int previous = addPublishing(count, -1) + 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, -1);
         if (previous != 2) {
             SpinLocks.release(count);
         }
@@ -4474,6 +4489,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int current = addPublishing(count, -1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current + 1, -1);
         if (current != 1) {
             SpinLocks.release(count);
         }

@@ -390,6 +390,19 @@ a marked loop; the same `do`/`while` behind an entry guard on its predicate,
 predicate after each wait and is closed by another test, such as a deadline (#1725). A `SpuriousWakeupDetector` finding
 names five of its threads and counts the rest.
 
+The same detector reports a lost wakeup with no monitor in it (#1950): the work-in-progress
+drain, where only the add that finds a counter at 0 schedules the drain and every other add trusts
+the running drain to come back for its work. With `fields=true` the `AtomicInteger` add forms are
+woven and with `collections=true` `Executor.execute` is, so an add from 0 followed on the same
+thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
+taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
+is above 0, nothing has taken from it for 2 s, and the thread that last did is not inside the task:
+the drain returned with work counted and nothing will schedule it again. On the HiveMQ MQTT client
+1.4.2 failover probe (`FailoverTest`), three runs named `MqttOutgoingQosHandler` with 3 counted,
+5 of 40 publishes completing; with the acknowledgement rescheduling the drain while the counter is
+above 0, two runs completed 40 of 40 and reported nothing. A drain never seen taking anything is
+not reported, since a stuck executor reads the same, and neither is one still running its task.
+
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
 them apart. The agent already substituted every `AtomicReference` `get`, `set` and

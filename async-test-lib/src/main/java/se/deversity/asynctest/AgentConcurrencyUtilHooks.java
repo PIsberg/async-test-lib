@@ -96,6 +96,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -106,6 +107,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
@@ -4900,6 +4902,16 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.4
      */
     public static void execute(Executor receiver, Runnable command) {
+        // Ahead of the call, unlike the records above: an executor that runs the task inline
+        // drains before execute returns, and the drain's own add would replace the add this
+        // schedule answers (#1950). A gate opened for a schedule the executor refuses is never
+        // drained, and an undrained gate is never reported.
+        if (command != null) {
+            AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(receiver, command);
+            if (gated != null) {
+                watchDrain(gated);
+            }
+        }
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
@@ -9007,6 +9019,30 @@ public final class AgentConcurrencyUtilHooks {
         AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
         if (detector != null) {
             detector.agentStore(atomic);
+        }
+    }
+
+    /**
+     * A woven add to an {@code AtomicInteger}, made (#1950): an add that found 0 may open a
+     * work-in-progress gate for the schedule that follows it, and a negative add on a gated
+     * counter is its drain taking work off. Not an operation: the add hook that calls this has
+     * already made it, and this records it from any thread, run or not.
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     */
+    public static void counterAdded(AtomicInteger counter, int previous, int delta) {
+        if (MissedSignalDetector.agentCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /** Has the run of the calling thread, if it has one, judge a gated counter at its analysis. */
+    private static void watchDrain(AtomicInteger counter) {
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentWatch(counter);
         }
     }
 

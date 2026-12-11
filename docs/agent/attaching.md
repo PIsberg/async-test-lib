@@ -457,6 +457,19 @@ collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
 back, which is a multimap race of its own. Up to 4,096 collections, held weakly, and 256 threads per
 collection are followed per run; a finding names how many collections went unfollowed past that.
 
+A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
+`AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
+`getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`.
+An add that finds a counter at 0, followed on the same thread by an `execute` with no other counter
+add between them, marks the counter as that task's gate; from then on every add to it is noted, from
+any thread, so a Netty event loop started before the run still counts. `MISSED_SIGNAL` reports the
+counter when a run's threads added to it and, at analysis, it is above 0, no add has taken from it
+for 2 s, and the thread that last took is not inside the task (`AbandonedDrainWeavingTest`, whose
+twin reschedules on acknowledgement). Not followed: `AtomicLong` and field-updater counters,
+`submit` and `schedule`, a drain started some other way than `execute`, and an add that finds 0 on
+one thread whose schedule is made by another. Up to 64 counters are followed at once, held weakly; the
+oldest is let go past that, and a counter let go is not judged.
+
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never

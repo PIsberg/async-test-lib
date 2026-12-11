@@ -2,15 +2,20 @@ package se.deversity.asynctest.diagnostics;
 
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
+import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
@@ -92,6 +97,18 @@ import org.jspecify.annotations.Nullable;
  * time, so a record always wins over the weave. What the weave cannot see: a loop in one method
  * around a bare {@code wait()} in another reads as an {@code if}, and {@code do { wait(); }
  * while (!ready)}, which waits before it tests, reads as a loop.
+ *
+ * <p><strong>A drain with work still counted (#1950).</strong> The agent also feeds a lost wakeup
+ * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
+ * schedules the drain, and every other add trusts the running drain to come back for its work. An
+ * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute} makes
+ * the counter that task's gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative
+ * add on it is the drain taking work off, from whatever thread. A run whose threads added to the
+ * counter reports it at analysis when the counter is above 0, nothing has taken from it for
+ * {@link #DRAIN_STALLED_AFTER}, and the thread that last took is not inside the task. A gate never
+ * drained is a stuck executor, not this bug, and is not reported. The gates are static, since the
+ * drain usually runs on an executor no run started, and held weakly, at most
+ * {@link #MAX_DRAIN_GATES} at once.
  *
  * <p>Usage:
  * <pre>{@code
@@ -486,8 +503,18 @@ public class MissedSignalDetector implements RoundScoped {
      * await by the same rule.
      */
     MissedSignalDetector(String waitWord, String signalWord) {
+        this(waitWord, signalWord, DRAIN_STALLED_AFTER);
+    }
+
+    /** Creates a detector that calls a counted drain abandoned after {@code drainStalledAfter} (#1950). */
+    MissedSignalDetector(Duration drainStalledAfter) {
+        this("wait", "notify", drainStalledAfter);
+    }
+
+    private MissedSignalDetector(String waitWord, String signalWord, Duration drainStalledAfter) {
         this.waitWord = waitWord;
         this.signalWord = signalWord;
+        this.drainStalledAfterNanos = drainStalledAfter.toNanos();
     }
     /** Bumped at the start of every invocation round; read on the recording threads. */
     private final AtomicLong invocationEpoch = new AtomicLong();
@@ -828,6 +855,219 @@ public class MissedSignalDetector implements RoundScoped {
         }
     }
 
+
+    // ---- Drains that gave up with work counted (#1950) ---------------------
+
+    /** How long a counted drain must go untouched before the analysis calls it abandoned. */
+    static final Duration DRAIN_STALLED_AFTER = Duration.ofSeconds(2);
+    /** At most this many counters are followed at once; past it the oldest is let go. */
+    static final int MAX_DRAIN_GATES = 64;
+    /** The counters whose add from 0 was followed by a schedule; replaced whole, read lock-free. */
+    private static volatile List<DrainGate> drainGates = List.of();
+    private static final Object DRAIN_GATES_LOCK = new Object();
+    /** Per thread, the counter its last add found at 0, until the thread's next counter add or schedule. */
+    private static final ThreadLocal<OpenedBy> OPENED = ThreadLocal.withInitial(OpenedBy::new);
+
+    /** A thread's own slot, reused, so recording allocates nothing after the first add. */
+    private static final class OpenedBy {
+        @Nullable AtomicInteger counter;
+    }
+
+    /**
+     * One work-in-progress counter: an {@code AtomicInteger} that a producer adds to and that
+     * schedules a drain only when the add found it at 0. Held weakly, so an object the run dropped
+     * is not kept alive by the detector.
+     */
+    private static final class DrainGate {
+        final WeakReference<AtomicInteger> counter;
+        final String task;
+        final String taskClass;
+        final String executor;
+        final SiteCapture.@Nullable Site scheduledAt;
+        private boolean drained;
+        private boolean evicted;
+        private long lastDrainNanos;
+        private int lastDrainLeft;
+        private int addsSinceDrain;
+        private @Nullable WeakReference<Thread> drainer;
+
+        DrainGate(AtomicInteger counter, Executor executor, Runnable task) {
+            this.counter = new WeakReference<>(counter);
+            String name = task.getClass().getName();
+            int lambda = name.indexOf("$Lambda");
+            this.taskClass = lambda < 0 ? name : name.substring(0, lambda);
+            String simple = taskClass.substring(taskClass.lastIndexOf('.') + 1);
+            this.task = lambda < 0 ? simple : "a lambda in " + simple;
+            this.executor = executor.getClass().getSimpleName().isEmpty()
+                    ? executor.getClass().getName() : executor.getClass().getSimpleName();
+            this.scheduledAt = SiteCapture.capture().orElse(null);
+        }
+
+        synchronized void added() {
+            addsSinceDrain++;
+        }
+
+        synchronized void drained(int left, Thread thread) {
+            drained = true;
+            lastDrainNanos = System.nanoTime();
+            lastDrainLeft = left;
+            addsSinceDrain = 0;
+            WeakReference<Thread> previous = drainer;
+            if (previous == null || previous.get() != thread) { // NOPMD CompareObjectsWithEquals - the same thread
+                drainer = new WeakReference<>(thread);
+            }
+        }
+
+        synchronized void evict() {
+            evicted = true;
+        }
+
+        /** {@return the finding, or {@code null} while the counter is drained, unseen or still being drained} */
+        @Nullable String describe(long now, long stalledAfterNanos) {
+            AtomicInteger live = counter.get();
+            long idle;
+            int left;
+            int adds;
+            @Nullable Thread thread;
+            synchronized (this) {
+                if (live == null || evicted || !drained) {
+                    return null;
+                }
+                idle = now - lastDrainNanos;
+                left = lastDrainLeft;
+                adds = addsSinceDrain;
+                thread = drainer == null ? null : drainer.get();
+            }
+            int counted = live.get();
+            if (counted <= 0 || idle < stalledAfterNanos || stillDraining(thread)) {
+                return null;
+            }
+            String since = adds == 0 ? ""
+                    : String.format(Locale.ROOT, " (%d %s since, none of which scheduled it)",
+                            adds, adds == 1 ? "add" : "adds");
+            return String.format(Locale.ROOT,
+                    "%s stopped draining with work still counted: the AtomicInteger that schedules it on %s"
+                            + " only when an add finds it at 0 holds %d, its last drain left %d and returned,"
+                            + " and nothing has drained it for %.1f s%s",
+                    task, executor, counted, left, idle / 1e9, since);
+        }
+
+        /** Whether the thread that drained last is inside the task right now, so more may come off. */
+        private boolean stillDraining(@Nullable Thread thread) {
+            if (thread == null || !thread.isAlive()) {
+                return false;
+            }
+            for (StackTraceElement frame : thread.getStackTrace()) {
+                if (frame.getClassName().equals(taskClass)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /** How long this run's analysis waits before calling a counted drain abandoned. */
+    private final long drainStalledAfterNanos;
+    /** The counters this run's threads added to: only those are judged here. */
+    private final Set<DrainGate> watchedDrains = ConcurrentHashMap.newKeySet();
+
+    @SuppressWarnings("ReferenceEquality") // the counter's identity is the key, not its value
+    private static @Nullable DrainGate drainGate(AtomicInteger counter) {
+        List<DrainGate> gates = drainGates;
+        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator on every add
+            DrainGate gate = gates.get(i);
+            if (gate.counter.get() == counter) { // NOPMD CompareObjectsWithEquals - identity is the key
+                return gate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A woven add to an {@code AtomicInteger} (#1950), from any thread: an add that finds 0 is
+     * remembered on the thread for the schedule that may follow it, and on a counter already known
+     * to gate a drain, a negative add is the drain taking work off.
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     * @return whether a positive add landed on a gated counter, which the run of the calling
+     *         thread should then {@linkplain #agentWatch watch}
+     */
+    public static boolean agentCounterAdded(AtomicInteger counter, int previous, int delta) {
+        OpenedBy opened = OPENED.get();
+        opened.counter = delta > 0 && previous == 0 ? counter : null;
+        if (drainGates.isEmpty()) {
+            return false;
+        }
+        DrainGate gate = drainGate(counter);
+        if (gate == null) {
+            return false;
+        }
+        if (delta > 0) {
+            gate.added();
+            return true;
+        }
+        if (delta < 0) {
+            gate.drained(previous + delta, Thread.currentThread());
+        }
+        return false;
+    }
+
+    /**
+     * A woven {@code Executor.execute} (#1950): right after the calling thread's add found a
+     * counter at 0, the counter gates this task, the work-in-progress drain.
+     *
+     * @param executor the receiver of the woven call; a finding names its class
+     * @param task     the task scheduled
+     * @return the counter the schedule was gated by, which the run of the calling thread should
+     *         then {@linkplain #agentWatch watch}, or {@code null}
+     */
+    public static @Nullable AtomicInteger agentTaskScheduled(Executor executor, Runnable task) {
+        OpenedBy opened = OPENED.get();
+        AtomicInteger counter = opened.counter;
+        opened.counter = null;
+        if (counter == null || counter.get() <= 0) {
+            return null;
+        }
+        synchronized (DRAIN_GATES_LOCK) {
+            if (drainGate(counter) != null) {
+                return counter;
+            }
+            List<DrainGate> kept = new ArrayList<>(drainGates.size() + 1);
+            for (DrainGate gate : drainGates) {
+                if (gate.counter.get() != null) {
+                    kept.add(gate);
+                } else {
+                    gate.evict();
+                }
+            }
+            while (kept.size() >= MAX_DRAIN_GATES) {
+                kept.remove(0).evict();
+            }
+            kept.add(new DrainGate(counter, executor, task));
+            drainGates = List.copyOf(kept);
+        }
+        return counter;
+    }
+
+    /**
+     * Judges a gated counter in this run's analysis, because a thread of the run added to it.
+     *
+     * @param counter a counter the calling thread added to; nothing happens unless it gates a drain
+     */
+    public void agentWatch(AtomicInteger counter) {
+        DrainGate gate = drainGate(counter);
+        if (gate != null) {
+            watchedDrains.add(gate);
+        }
+    }
+
+    /** {@return how many counters are followed}; for the memory-bound test. */
+    static int drainGates() {
+        return drainGates.size();
+    }
+
     // ---- Analysis ----------------------------------------------------------
 
     /**
@@ -840,6 +1080,16 @@ public class MissedSignalDetector implements RoundScoped {
         MissedSignalReport report = new MissedSignalReport();
         for (ConditionState state : conditions.values()) {
             state.describeInto(report.missedConditions, report.waitedAt, waitWord, signalWord);
+        }
+        long now = System.nanoTime();
+        for (DrainGate gate : watchedDrains) {
+            String finding = gate.describe(now, drainStalledAfterNanos);
+            if (finding != null) {
+                report.abandonedDrains.add(finding);
+                if (gate.scheduledAt != null) {
+                    report.scheduledAt.put(finding, gate.scheduledAt);
+                }
+            }
         }
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);
@@ -888,6 +1138,10 @@ public class MissedSignalDetector implements RoundScoped {
         final List<String> missedConditions = new ArrayList<>();
         /** Where the first wait of each finding was made, after a lost notify (#1727). */
         final Map<String, SiteCapture.Site> waitedAt = new HashMap<>();
+        /** Drains that returned with work still counted and were never scheduled again (#1950). */
+        final List<String> abandonedDrains = new ArrayList<>();
+        /** Where each abandoned drain was first scheduled from. */
+        final Map<String, SiteCapture.Site> scheduledAt = new HashMap<>();
 
         /**
          * Returns {@code true} when at least one condition suffered a missed signal.
@@ -895,7 +1149,7 @@ public class MissedSignalDetector implements RoundScoped {
          * @return {@code true} when this detector recorded something worth reporting
          */
         public boolean hasIssues() {
-            return !missedConditions.isEmpty();
+            return !missedConditions.isEmpty() || !abandonedDrains.isEmpty();
         }
 
         /** The findings as Violations, at the severity the text resolved to (#801). */
@@ -911,6 +1165,11 @@ public class MissedSignalDetector implements RoundScoped {
             IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
             for (String entry : missedConditions) {
                 SiteCapture.Site site = waitedAt.get(entry);
+                structuredViolations.add(new Violation("MissedSignal", severity,
+                        entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
+            }
+            for (String entry : abandonedDrains) {
+                SiteCapture.Site site = scheduledAt.get(entry);
                 structuredViolations.add(new Violation("MissedSignal", severity,
                         entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
@@ -930,8 +1189,33 @@ public class MissedSignalDetector implements RoundScoped {
                                 .append(site.render()).append('\n');
                     }
                 }
-            } else {
+            } else if (abandonedDrains.isEmpty()) {
                 sb.append("  No missed signals detected.\n");
+            }
+            if (!abandonedDrains.isEmpty()) {
+                sb.append("  Drains that returned with work still counted:\n");
+                for (String entry : abandonedDrains) {
+                    sb.append("    - ").append(entry).append("\n");
+                    SiteCapture.Site site = scheduledAt.get(entry);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("scheduled ")
+                                .append(site.render()).append('\n');
+                    }
+                }
+                sb.append("""
+  Why: A work-in-progress counter lets only the add that finds it at 0 schedule the drain; every other
+     add counts its work and trusts the running drain to come back for it. A drain that returns with the
+     counter above 0 and does not schedule itself again leaves that work counted and unscheduled, and
+     every later add finds the counter above 0 too, so nothing schedules the drain again.
+  Fix:
+    - Loop until the counter reaches 0 before returning (missed = wip.addAndGet(-missed) while missed != 0),
+      or schedule the drain again before returning with work still counted
+    - When the drain stops for a window or backpressure, have the event that reopens it (an ack, the channel
+      becoming writable) schedule the drain whenever the counter is above 0
+""");
+            }
+            if (missedConditions.isEmpty() && !abandonedDrains.isEmpty()) {
+                return sb.toString();
             }
 
             sb.append("""
