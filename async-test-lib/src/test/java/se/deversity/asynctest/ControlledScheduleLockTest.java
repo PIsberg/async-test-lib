@@ -472,6 +472,37 @@ class ControlledScheduleLockTest {
         assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
     }
 
+    @Test
+    void aRoundOfThreeWithNoEscapeReplaysTheSameOrderOfCriticalSections() throws Throwable {
+        // With three workers two can be blocked on the monitor when its holder lets it go, and the
+        // JVM, not the hand-over, picks which one gets it: such a round must count an escape, and
+        // every round that counts none must replay.
+        int compared = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            List<Integer> first = null;
+            for (int run = 0; run < 3; run++) {
+                TracingCounter counter = new TracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                AsyncTestRunner.run(controlled(3, seed).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    AsyncTestContext.schedulePoint();
+                    counter.enter(me);
+                });
+                if (escapesOfLastRound() > 0) {
+                    continue;
+                }
+                List<Integer> order = counter.order();
+                if (first == null) {
+                    first = order;
+                } else {
+                    compared++;
+                    assertEquals(first, order, "seed " + seed + " replayed with no escape, in another order");
+                }
+            }
+        }
+        assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
+    }
+
     /** Entries per body in the test below: each is another chance to enter ahead of the waiter. */
     private static final int ENTRIES = 6;
 
@@ -504,6 +535,76 @@ class ControlledScheduleLockTest {
         // Without the fix 11 of these 40 rounds took 510 ms or more on 16 cores; three slow rounds
         // are left to a busy runner.
         assertTrue(slowRounds <= 3, "rounds held up by a waiter granted while still blocked:" + slow);
+    }
+
+    /** Records its entry like {@link TracingCounter}, then leaves by an exception: no woven exit. */
+    static final class ThrowingTracingCounter {
+        private final List<Integer> order = new java.util.ArrayList<>();
+
+        synchronized void enterThenThrow(int worker) {
+            TelemetryRegistry.methodMonitorEntered(this);
+            order.add(worker);
+            AsyncTestContext.schedulePoint();   // paused here, holding the monitor
+            order.add(worker);
+            throw new IllegalStateException("leaves the monitor by an exception");
+        }
+
+        synchronized void enter(int worker) {
+            TelemetryRegistry.methodMonitorEntered(this);
+            order.add(worker);
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+
+        synchronized List<Integer> order() {
+            return List.copyOf(order);
+        }
+    }
+
+    @Test
+    void aMonitorLeftByAnExceptionToARecordedWaiterIsCountedWhoeverGetsItNext() throws Throwable {
+        // The throw frees the monitor at once, with no woven exit, while a peer is recorded waiting
+        // on it. The thrower enters again after its catch, with no point between: which of the two
+        // gets the monitor first is the JVM's choice, so it must count as an escape either way.
+        int compared = 0;
+        for (long seed = 1; seed <= 40; seed++) {
+            List<Integer> first = null;
+            for (int run = 0; run < 3; run++) {
+                ThrowingTracingCounter counter = new ThrowingTracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                long pauseNanos = run == 0 ? 0 : 2_000_000;
+                AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    AsyncTestContext.schedulePoint();
+                    try {
+                        counter.enterThenThrow(me);
+                    } catch (IllegalStateException expected) { // NOPMD - the throw is the scenario
+                        // the monitor is free, unseen by the table
+                    }
+                    long until = System.nanoTime() + pauseNanos;
+                    while (System.nanoTime() < until) {
+                        Thread.onSpinWait();
+                    }
+                    counter.enter(me);
+                });
+                List<Integer> order = counter.order();
+                // The thrower enters again with no point in between, so a peer entering in that gap
+                // was already blocked on the monitor and won the JVM's race for it.
+                if (!order.get(2).equals(order.get(0))) {
+                    assertTrue(escapesOfLastRound() > 0, "seed " + seed + ": the waiter got the monitor the"
+                            + " throw let go, ahead of the thrower, and no escape was counted: " + order);
+                }
+                if (escapesOfLastRound() > 0) {
+                    continue;
+                }
+                if (first == null) {
+                    first = order;
+                } else {
+                    compared++;
+                    assertEquals(first, order, "seed " + seed + " replayed with no escape, in another order");
+                }
+            }
+        }
+        assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
     }
 
     @Test

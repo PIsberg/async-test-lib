@@ -1131,7 +1131,8 @@ public final class ControlledSchedule {
         monitorWait[slot] = null;
         blockedFrames[slot] = null;
         int[] owner = owners.get(held);
-        if (!sameEntry || owner == null || owner[0] != slot) {
+        boolean handed = owner != null && owner[0] == slot;
+        if (!sameEntry || !handed) {
             // Not the entry it blocked at: a nested one, inside code nobody wove that took the
             // monitor first, so this is a second hold. Or the entry arrived before the holder's
             // release was seen, which only a release no woven call reported can do (an exception
@@ -1140,12 +1141,9 @@ public final class ControlledSchedule {
             take(slot, held);
         }
         pending[slot] = null;
-        if (sameEntry && anotherWaitsOn(slot, held)) {
-            // Its holder left it unseen with two recorded on it, so the JVM, not a hand-over,
-            // picked this one: the others escape when they get it, as escaped workers.
-            sameEntry = false;
-        }
-        if (!sameEntry) {
+        if (!sameEntry || !handed) {
+            // Not its own entry, or not handed the monitor: its holder let it go unseen (an
+            // exception out of a synchronized method), and the JVM, not the table, chose this one.
             escapes++;
             status[slot] = Status.ESCAPED;
             if (running == slot) {
@@ -1159,17 +1157,6 @@ public final class ControlledSchedule {
             grantIfIdle();
         }
         awaitTurn(worker);
-    }
-
-    /** Whether a worker other than {@code slot} is still recorded blocked on {@code held}. Lock held. */
-    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
-    private boolean anotherWaitsOn(int slot, Object held) {
-        for (int i = 0; i < count; i++) {
-            if (i != slot && monitorWait[i] == held && pending[i] == held) { // NOPMD - identity
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1295,7 +1282,9 @@ public final class ControlledSchedule {
             }
         }
         if (dropped != null) {
-            dropped.forEach(this::handOver);
+            // Let go unseen, at the throw: the JVM handed it on then, to a recorded waiter or to the
+            // holder entering again, whichever came first, and the table cannot say which.
+            dropped.forEach(this::escapeWaitersOn);
         }
     }
 
@@ -1364,6 +1353,20 @@ public final class ControlledSchedule {
      * its choice and not the seed's. The waiter escapes, and takes the monitor, when it gets it, as
      * an escaped worker would (#2112). Lock held.
      */
+    /** Escapes every worker still recorded blocked on {@code held}. Lock held. */
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
+    private void escapeWaitersOn(Object held) {
+        for (int i = 0; i < count; i++) {
+            if (monitorWait[i] == held && pending[i] == held) { // NOPMD CompareObjectsWithEquals
+                monitorWait[i] = null;
+                blockedFrames[i] = null;
+                pending[i] = null;
+                status[i] = Status.ESCAPED;
+                escapes++;
+            }
+        }
+    }
+
     @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
     private void displaceWaiter(int slot, Object held) {
         int[] owner = owners.get(held);
