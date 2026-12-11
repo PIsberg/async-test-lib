@@ -9097,6 +9097,32 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * A woven {@code AtomicReference.compareAndSet} that succeeded, storing {@code value} (#1961).
+     *
+     * @param slot  the reference the call site swapped
+     * @param value what it stored
+     */
+    public static void atomicPublished(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentPublished(slot, value);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference} read that returned {@code value} (#1961).
+     *
+     * @param slot  the reference the call site read
+     * @param value what it returned
+     */
+    public static void atomicObserved(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentObserved(slot, value);
+        }
+    }
+
+    /**
      * A woven atomic update of one of those atomics, which needs no read before it (#1157).
      *
      * @param atomic the atomic the call site updated

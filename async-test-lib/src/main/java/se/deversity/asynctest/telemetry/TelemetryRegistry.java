@@ -7,6 +7,7 @@ import org.apiguardian.api.API.Status;
 import se.deversity.asynctest.AgentMonitorHooks;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
+import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.SelfGuard;
@@ -341,6 +342,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, int value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
     }
 
@@ -353,6 +355,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, long value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
     }
 
@@ -365,6 +368,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, float value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
     }
 
@@ -377,6 +381,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, double value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
     }
 
@@ -390,6 +395,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, @Nullable Object value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatileReference(staticOwner(owner, field), field, value);
     }
 
@@ -410,6 +416,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, int value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -422,6 +429,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, long value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -434,6 +442,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, float value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -446,6 +455,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, double value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -459,6 +469,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, @Nullable Object value, String field) {
         HappensBefore.acquireVolatileReference(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -5858,6 +5869,7 @@ public final class TelemetryRegistry {
                 // A read that returns the value before this lands finds the swap announced above,
                 // waits for it to end below, and then finds the release (#1328).
                 slotStored(slot, update);
+                AgentConcurrencyUtilHooks.atomicPublished(slot, update);
             }
             return swapped;
         } finally {
@@ -5919,6 +5931,7 @@ public final class TelemetryRegistry {
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.get() : aba.get(slot);
         HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, value, released);
+        AgentConcurrencyUtilHooks.atomicObserved(slot, value);
         return value;
     }
 
@@ -5937,6 +5950,7 @@ public final class TelemetryRegistry {
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.getAcquire() : aba.getAcquire(slot);
         HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, value, released);
+        AgentConcurrencyUtilHooks.atomicObserved(slot, value);
         return value;
     }
 

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ATOMIC_NON_ATOMIC_UPDATE` reports a state published by `compareAndSet` before the field its
+  readers depend on (#1961): with `fields=true`, a thread that swaps an `AtomicReference` and then
+  writes a volatile field of the object holding it, and another thread that saw the new state and
+  read that field before the write, are named with the reference, the field and the stored value.
+  On Sentinel 1.8.10's circuit breaker (`OPEN`, then `nextRetryTimestamp`), three runs of the
+  async-findings probe (`EarlyTest`, 8 threads, 200 rounds) reported 4, 18 and 9 such reads, with 15,
+  16 and 20 breakers half-opened early. With the timestamp written before the swap, no breaker
+  half-opened early and nothing was reported. Graded PROMPT at HIGH severity.
+
 - `LOCK_ORDER` reports a lock held through a wait that another thread blocked on (#1972): with
   `collections=true`, a thread that waits on a `Condition` or a monitor while holding another
   lock, and a thread that blocks in `lock()` or `lockInterruptibly()` on that lock until the wait

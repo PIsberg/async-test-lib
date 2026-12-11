@@ -635,6 +635,18 @@ update was compound, and one thread is enough. On an `AtomicReference`, storing 
 `null` ends the read instead: those are statuses, like Jackson's `drainStatus`, which is read in one
 method and set to a constant in another, and they were the rule's false positive.
 
+With `fields=true` it also reports a state published too early (#1961). A thread swaps an
+`AtomicReference` with `compareAndSet` and only then writes a volatile field of an object that holds
+that reference, and another thread that read the new state reads the field before the write, so it sees
+the new state with the field's old value. Sentinel 1.8.10's circuit breaker swaps to `OPEN` and then
+stamps `nextRetryTimestamp`, and a caller in between half-opens a breaker that should stay open. On the
+async-findings probe (`EarlyTest`, 8 threads, 200 rounds) three runs reported 4, 18 and 9 such reads,
+with 15, 16 and 20 early half-opens; with the timestamp written before the swap, no early half-open and no
+finding. The order is exact: the read is numbered after it returned and the write before it stored.
+A thread's window lasts from its swap, or from its read of another thread's swap, to its next operation
+on the same reference. Only volatile fields of an object with an `AtomicReference` field holding the
+swapped reference count. Graded `PROMPT`: whether the reader acts on the field is not observed.
+
 `LockUpgradeDeadlockDetector` joined in 1.14.3 (#1255). The agent had woven every
 `ReentrantReadWriteLock` write acquire for the lockset since collection weaving shipped, and the
 lock answers `getReadHoldCount()` for the calling thread, so the hook asks it before each write
