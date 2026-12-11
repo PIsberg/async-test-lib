@@ -67,6 +67,7 @@ class ReplaySeedTapTest {
             line = tapped(controlled().invocations(50).build()); // a stalled worker escaped: that seed need not replay
             assertNotNull(line, "no seed line was read from the failing run");
         }
+        assertEquals(0, line.escapes(), "three failing runs in a row escaped the schedule; their seeds need not replay");
         UsefulnessComparison.SeedLine failing = line;
         for (int i = 0; i < 3; i++) {
             // One round on the seed: it fails only if the seed's schedule loses the update again.

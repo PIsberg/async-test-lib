@@ -30,7 +30,7 @@ class DropwizardMetricsLibraryDefectTest {
         MetricRegistry registry = new MetricRegistry();
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 3000).build(), () -> {
-            java.util.SplittableRandom random = LibraryDefectRuns.random(6); // a replay draws what the failing round drew (#1943)
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             // One name for every call, 100 calls a body: the false error needs a register that
             // loses to another thread and a remove before the loser reads the name again. With
             // four names and one call a body it missed in 1 of 5 local runs, with four names and

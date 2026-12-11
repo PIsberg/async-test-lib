@@ -552,6 +552,7 @@ public final class UsefulnessComparison {
         cells.sort(Comparator.comparing((String[] cell) -> cell[2]));
         int round = 0;
         int later = 0;
+        int unclear = 0;
         int not = 0;
         int byReport = 0;
         int afterRun = 0;
@@ -574,6 +575,7 @@ public final class UsefulnessComparison {
                         Integer.parseInt(cell[10]), Integer.parseInt(cell[11]))) {
                     case 2 -> round++;
                     case 1 -> later++;
+                    case 3 -> unclear++;
                     default -> not++;
                 }
             }
@@ -599,16 +601,18 @@ public final class UsefulnessComparison {
             + " fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed"
             + " replays its failing round when every replay catches the defect in round 1 and at most half the other"
             + " seeds do, and replays the catch when every replay catches it in some round and at most half the other"
-            + " seeds do. Bodies that choose at random draw from `LibraryDefectRuns.random`, which the round's seed"
-            + " decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no"
+            + " seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose"
+            + " at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its"
+            + " seed to replay must. A defect caught by a detector's report, with no"
             + " round failing, prints no seed, and neither does a check the test makes after the run returns (a"
             + " ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a"
             + " worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed"
             + " line says so when its round had any. One run, " + machine + ".\n\n"
             + "Of " + cells.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
             + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-            + " printed. Of the " + (round + later + not) + " that printed one, " + round + " replay their failing round, "
-            + later + " replay the catch in a later round, and " + not + " do not replay.\n\n"
+            + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
+            + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
+            + " catch it too, and " + not + " do not replay every time.\n\n"
             + "| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round"
             + " | Replays caught in round 1 | Other seeds caught in round 1 | Replays caught | Other seeds caught |\n"
             + "|---|---|---|---|---|---|---|---|---|---|---|\n" + table;
@@ -616,14 +620,19 @@ public final class UsefulnessComparison {
 
     /**
      * {@return 2 when a seed replays its failing round, 1 when it replays the catch in a later round,
-     * 0 when it does not}: every replay catches it (in round 1, or at all) and at most half the runs
-     * on other seeds do, so one run more or less on either side cannot turn chance into a replay.
+     * 3 when the runs cannot tell because most other seeds catch it in some round too, 0 when the
+     * seed does not replay every time}: every replay catches it (in round 1, or at all) and at most
+     * half the runs on other seeds do, so one run more or less on either side cannot turn chance
+     * into a replay.
      */
     static int replayVerdict(int runs, int replayedFirst, int controlFirst, int replayedAny, int controlAny) {
         if (replayedFirst == runs && controlFirst * 2 <= runs) {
             return 2;
         }
-        return replayedAny == runs && controlAny * 2 <= runs ? 1 : 0;
+        if (replayedAny == runs && controlAny * 2 <= runs) {
+            return 1;
+        }
+        return controlAny * 2 > runs ? 3 : 0;
     }
 
     /** The median bodies of a mode's catching runs, or a dash when it caught none. */

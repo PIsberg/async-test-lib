@@ -83,8 +83,8 @@ meets its peers with `LibraryDefectRuns.meet()`, so `async-findings/usefulness-c
 same body under other runners (#1936). Each takes its config builder from `LibraryDefectRuns.config` or
 `LibraryDefectRuns.builder()`, never `AsyncTestConfig.builder()`, so the replay measurement (#1943) can put it
 under a controlled schedule and replay the seed it printed; `AsyncFindingsUsefulnessTableTest` fails one that does not.
-A body that chooses at random draws from `LibraryDefectRuns.random(threads)`, which the round's seed decides, never
-from `ThreadLocalRandom`, so a replay draws what the failing round drew. A defect method carries `@Tag("async-finding-N")`; its twin
+A body that chooses at random takes `LibraryDefectRuns.random()` as its first statement, which the round's seed
+decides, never `ThreadLocalRandom` (the same test fails one that does), so a replay draws what the failing round drew. A defect method carries `@Tag("async-finding-N")`; its twin
 carries none, and `AsyncFindingsUsefulnessTableTest` fails a defect left untagged. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
 also pulls it into the agent-off `recording` lane, where the detector tests fail by design.
 

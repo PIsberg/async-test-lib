@@ -15,7 +15,6 @@ import se.deversity.asynctest.report.Violation;
 
 import java.io.StringWriter;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -66,7 +65,7 @@ class VelocityLibraryDefectTest {
         }
         Lock lock = new ReentrantLock();
         return LibraryDefectRuns.run(config(6, 40).build(), () -> {
-            int i = ThreadLocalRandom.current().nextInt(1 << 20);
+            int i = LibraryDefectRuns.random().nextInt(1 << 20); // a replay draws what the failing round drew (#1943)
             lock.lock();
             try {
                 DuckType.clearCache();

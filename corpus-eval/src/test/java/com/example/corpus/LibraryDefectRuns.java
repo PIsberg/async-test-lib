@@ -142,7 +142,9 @@ final class LibraryDefectRuns {
      * library nothing reports one.
      */
     static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
-        AsyncTestRunner.Body body = counted(test, "single".equals(mode) ? 1 : config.threads);
+        int threads = "single".equals(mode) ? 1 : config.threads;
+        draws = new Draws(threads);
+        AsyncTestRunner.Body body = counted(test, threads);
         return switch (mode) {
             case "library", "controlled", "replay" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)
@@ -282,25 +284,34 @@ final class LibraryDefectRuns {
         return b;
     }
 
-    /** Each seed's bodies in the order they started, so a draw can say which of its round's bodies it is. */
-    private static final java.util.Map<Long, java.util.concurrent.atomic.AtomicInteger> BODIES_ON_SEED =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    /** The draws of one run: its thread count, and how many of its bodies have drawn. */
+    private static final class Draws {
+        final int threads;
+        final java.util.concurrent.atomic.AtomicInteger drawn = new java.util.concurrent.atomic.AtomicInteger();
+
+        Draws(int threads) {
+            this.threads = threads;
+        }
+    }
+
+    private static volatile Draws draws = new Draws(1);
 
     /**
-     * A random source for one body's choices that the round's replay seed decides (#1943): the
-     * seed, and which of the round's {@code threads} bodies this is in the order they started.
-     * Every round on one seed numbers its bodies the same way, so a replay draws what the failing
-     * round drew, which {@code ThreadLocalRandom} never does. Outside a round, where there is no
-     * seed (the {@code plain} mode), each body draws at random as before.
+     * A random source for one body's choices that the round's replay seed decides (#1943). Call it
+     * once, as the body's first statement: it numbers the run's bodies in the order they draw, so
+     * each round's bodies are 0 to threads - 1 in that order, and under a controlled schedule that
+     * order is the schedule's, so a replay of the seed draws what the failing round drew, which
+     * {@code ThreadLocalRandom} never does. Outside a round, where there is no seed (the
+     * {@code plain} mode), each body draws at random.
      */
-    static java.util.SplittableRandom random(int threads) {
+    static java.util.SplittableRandom random() {
         long seed = AsyncTestContext.replaySeed();
         if (seed == 0L) {
             return new java.util.SplittableRandom(java.util.concurrent.ThreadLocalRandom.current().nextLong());
         }
-        int body = BODIES_ON_SEED.computeIfAbsent(seed, k -> new java.util.concurrent.atomic.AtomicInteger())
-                .getAndIncrement() % threads;
-        return new java.util.SplittableRandom(seed * 0x9E3779B97F4A7C15L + body);
+        Draws d = draws;
+        int body = d.drawn.getAndIncrement() % d.threads;
+        return new java.util.SplittableRandom(Long.rotateLeft(seed, 17) ^ (body + 1) * 0xBF58476D1CE4E5B9L);
     }
 
     /** Every throwable in the cause chain, one per line, so an assertion can search all of them. */

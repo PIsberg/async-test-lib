@@ -14,18 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`
   and, when a round failed, 10 times with every round on the printed seed and 10 times on other
   seeds, counting runs that catch the defect in round 1 and in any round. Of 24 defects, 7 printed
-  a seed: #1879, Quartz #1882 and Spring Security #1890 replay their failing round 10 of 10 (other
-  seeds 0 to 4 of 10); #1880 and #1896 replay the catch only in a later round, 10 of 10 against 1
-  and 0, because their failures need state earlier rounds left and a replay runs every round on
-  one seed (#2108); #1877 and Liquibase #1892 do not replay. 16 printed none: 9 are caught by a
-  detector's report, with no failing round, and 7 by a check made after the run returns (#2106).
-  Dropwizard #1883 went uncaught under the schedule (#2107). The four corpus bodies that chose at
-  random drew from `ThreadLocalRandom`, which no seed controls; they now draw from
-  `LibraryDefectRuns.random`, which the round's seed decides (the five-runner columns were
-  measured before that change). `ReplaySeedTapTest` pins that the seed line is read and that one
-  round on it fails again (one round on another seed turns it red), `ConcurrencyRunnerLogContractTest`
-  the two phrases the measurement parses, and `AsyncFindingsUsefulnessTableTest` the new section
-  and that every defect test takes its builder from `LibraryDefectRuns`.
+  a seed: #1877, #1879, #1880 and Spring Security #1890 replay their failing round 10 of 10 (other
+  seeds 0 to 4 of 10); Agroal #1896 replays the catch only in a later round, 10 of 10 against 0,
+  because its failure needs the state earlier rounds left and a replay runs every round on one seed
+  (#2108); for Quartz #1882 (9 of 10 in round 1 against 0) and Dropwizard #1883 most other seeds catch
+  it in some round too, so the runs cannot tell. 16 printed none: 9 are caught by a detector's report,
+  with no failing round, and 7 by a check made after the run returns (#2106). Liquibase #1892 timed out
+  under the schedule (#2107). The corpus bodies that chose at random drew from `ThreadLocalRandom`,
+  which no seed controls; they now draw from `LibraryDefectRuns.random()`, which the round's seed
+  decides, and `AsyncFindingsUsefulnessTableTest` fails a defect test that draws otherwise or builds
+  its config without `LibraryDefectRuns`. All five runners were remeasured on the new bodies: the
+  counts move by at most 2 runs per cell. `ReplaySeedTapTest` pins that the seed line is read and that
+  one round on it fails again (one round on another seed turns it red), and
+  `ConcurrencyRunnerLogContractTest` the two phrases the measurement parses.
 - `AsyncAssert.assertDeliveryRecovers` and `LoopbackLink` (experimental, #1948): a ready-made check for
   work queued on behalf of a connection that outlives it. `LoopbackLink` forwards connections on a
   loopback port and cuts them all at once; the check times one delivery before a disruption and one

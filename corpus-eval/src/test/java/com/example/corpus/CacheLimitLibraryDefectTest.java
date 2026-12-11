@@ -38,7 +38,7 @@ class CacheLimitLibraryDefectTest {
         // measured 2026-12-03 outside this runner: over the limit within 1 round on 16 cores, 10 on 2
         LibraryDefectRuns.run(LibraryDefectRuns.builder().threads(6).invocations(locked ? 50 : 500)
                 .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true).build(), () -> {
-            java.util.SplittableRandom random = LibraryDefectRuns.random(6); // a replay draws what the failing round drew (#1943)
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             for (int i = 0; i < 50; i++) {
                 int k = random.nextInt(PATHS.length);
                 if (locked) {

@@ -21,7 +21,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | 1 thread | 3 | 1 | 20 | 20 of 200 |
 | Plain threads | 7 | 1 | 16 | 0 of 180 |
 | @AsyncTest defaults | 14 | 1 | 9 | 0 of 200 |
-| Defaults + agent | 13 | 2 | 9 | 0 of 200 |
+| Defaults + agent | 14 | 1 | 9 | 0 of 200 |
 | As pinned | 24 | 0 | 0 | 0 of 200 |
 
 ## Every finding
@@ -33,9 +33,9 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 8/10 | 10/10 | 9/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 9/10 | 10/10 | 10/10 | 10/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 1/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -46,7 +46,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 6/10 | 8/10 | 10/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 8/10 | 8/10 | 10/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -57,9 +57,9 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 Findings that plain threads caught in at least as many runs as the pinned test. The bodies each needed to catch it say whether the library still caught it sooner:
 
-- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 66, pinned 126
+- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 102
 - #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
-- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 48
+- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 66, pinned 60
 - #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
 - #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
 - #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 18
@@ -73,12 +73,12 @@ How many bodies had started when the defect's test caught it: those started by t
 |---|---|---|---|---|---|
 | #1874 | - | - | - | - | 240 |
 | #1876 | - | - | 1800 | 1800 | 1800 |
-| #1877 | - | 66 | 96 | 48 | 126 |
+| #1877 | - | 72 | 108 | 42 | 102 |
 | #1878 | - | - | - | - | 240 |
 | #1879 | - | 6 | 6 | 6 | 6 |
-| #1880 | - | 480 | 276 | 216 | 12 |
+| #1880 | - | 702 | 306 | 612 | 6 |
 | #1881 | - | - | - | - | 120 |
-| #1882 | 64 | 72 | 48 | 54 | 48 |
+| #1882 | 162 | 66 | 60 | 48 | 60 |
 | #1883 | - | 6 | 6 | 6 | 6 |
 | #1885 | - | - | - | - | 240 |
 | #1886 | - | - | - | - | 240 |
@@ -89,7 +89,7 @@ How many bodies had started when the defect's test caught it: those started by t
 | #1891 | - | - | - | - | 12 |
 | #1892 | - | 6 | 6 | 6 | 18 |
 | #1895 | 10 | - | 40 | 40 | 40 |
-| #1896 | - | - | 282 | 744 | 6 |
+| #1896 | - | - | 162 | 684 | 12 |
 | #1898 | 10 | - | 40 | 40 | 40 |
 | #1908 | - | - | 200 | 200 | 200 |
 | #1913 | - | - | - | - | 240 |
@@ -102,22 +102,22 @@ Lines of each defect's test method and of its whole test class, not counting bla
 
 | Finding | Test method | Test class | What a plain test adds |
 |---|---|---|---|
-| #1874 | 14 | 149 | the runner, and a check of its own; it cannot read the finding |
+| #1874 | 15 | 151 | the runner, and a check of its own; it cannot read the finding |
 | #1876 | 4 | 49 | the runner, and its own check in place of the ready-made one |
 | #1877 | 4 | 30 | the runner |
-| #1878 | 9 | 149 | the runner, and a check of its own; it cannot read the finding |
+| #1878 | 9 | 151 | the runner, and a check of its own; it cannot read the finding |
 | #1879 | 8 | 48 | the runner |
 | #1880 | 5 | 41 | the runner |
-| #1881 | 11 | 149 | the runner, and a check of its own; it cannot read the finding |
+| #1881 | 11 | 151 | the runner, and a check of its own; it cannot read the finding |
 | #1882 | 4 | 38 | the runner |
 | #1883 | 4 | 37 | the runner |
 | #1885 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
 | #1886 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
 | #1887 | 3 | 209 | the runner, and its own check in place of the ready-made one |
 | #1888 | 3 | 209 | the runner, and its own check in place of the ready-made one |
-| #1889 | 32 | 149 | the runner, and a check of its own; it cannot read the finding |
+| #1889 | 32 | 151 | the runner, and a check of its own; it cannot read the finding |
 | #1890 | 4 | 47 | the runner |
-| #1891 | 13 | 149 | the runner, and a check of its own; it cannot read the finding |
+| #1891 | 13 | 151 | the runner, and a check of its own; it cannot read the finding |
 | #1892 | 4 | 57 | the runner |
 | #1895 | 4 | 201 | nothing: one thread caught it in every run |
 | #1896 | 13 | 201 | the runner, which caught it in no run |
@@ -125,7 +125,7 @@ Lines of each defect's test method and of its whole test class, not counting bla
 | #1908 | 4 | 94 | the runner, and its own check in place of the ready-made one |
 | #1913 | 5 | 69 | the runner, and a check of its own; it cannot read the finding |
 | #1914 | 7 | 63 | the runner, and a check of its own; it cannot read the finding |
-| #1928 | 15 | 115 | nothing: one thread caught it in every run |
+| #1928 | 15 | 116 | nothing: one thread caught it in every run |
 
 ## Twins
 
@@ -156,31 +156,31 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 
 ## Does the printed seed replay the failing round
 
-A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed; each run counts when the test catches the defect, in its first round (a body throws there) or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed replays its failing round when every replay catches the defect in round 1 and at most half the other seeds do, and replays the catch when every replay catches it in some round and at most half the other seeds do. Bodies that choose at random draw from `LibraryDefectRuns.random`, which the round's seed decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-11 jdk=27.0.1.1 cores=16 os=Windows 11.
+A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed; each run counts when the test catches the defect, in its first round (a body throws there) or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed replays its failing round when every replay catches the defect in round 1 and at most half the other seeds do, and replays the catch when every replay catches it in some round and at most half the other seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-11 jdk=27.0.1.1 cores=16 os=Windows 11.
 
-Of 24 defects, the controlled run missed 1, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed. Of the 7 that printed one, 3 replay their failing round, 2 replay the catch in a later round, and 2 do not replay.
+Of 24 defects, the controlled run missed 1, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed. Of the 7 that printed one, 4 replay their failing round, 1 replay the catch in a later round, 2 cannot tell, since most other seeds catch it too, and 0 do not replay every time.
 
 | Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round | Replays caught in round 1 | Other seeds caught in round 1 | Replays caught | Other seeds caught |
 |---|---|---|---|---|---|---|---|---|---|---|
 | #1874 | InterruptSwallowingLibraryDefectTest.hdrHistogramFlipPhaseIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1876 | CommonsJcsLibraryDefectTest.putSafeLetsTwoCallersWinOneKey | SPEC | yes | none | - | - | - | - | - | - |
-| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 4 | 0/10 | 1/10 | 10/10 | 10/10 |
+| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 2 | 10/10 | 2/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 6 | 10/10 | 4/10 | 10/10 | 7/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 0 | run 1, round 45 | 0/10 | 1/10 | 10/10 | 1/10 |
+| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 1 | 10/10 | 4/10 | 10/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 8 | run 1, round 116 | 10/10 | 0/10 | 10/10 | 0/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 43 | 10/10 | 0/10 | 10/10 | 9/10 |
-| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | no | none | - | - | - | - | - | - |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 13 | 9/10 | 0/10 | 10/10 | 8/10 |
+| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | yes | yes | 2 | run 1, round 469 | 0/10 | 0/10 | 10/10 | 7/10 |
 | #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
 | #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
 | #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 5 | run 1, round 20 | 10/10 | 2/10 | 10/10 | 2/10 |
+| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 0 | run 1, round 6 | 10/10 | 0/10 | 10/10 | 0/10 |
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | yes | yes | 290 | run 1, round 9 | 0/10 | 2/10 | 1/10 | 5/10 |
+| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | timed out | none | - | - | - | - | - | - |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | yes | none | - | - | - | - | - | - |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 0 | run 1, round 43 | 0/10 | 0/10 | 10/10 | 0/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 0 | run 1, round 3 | 0/10 | 0/10 | 10/10 | 0/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | yes | none | - | - | - | - | - | - |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | yes | none | - | - | - | - | - | - |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | yes | none | - | - | - | - | - | - |

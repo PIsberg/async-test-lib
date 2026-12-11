@@ -29,7 +29,7 @@ class CommonsConfigurationLibraryDefectTest {
         config.setSynchronizer(new ReadWriteSynchronizer());
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
-            java.util.SplittableRandom random = LibraryDefectRuns.random(6); // a replay draws what the failing round drew (#1943)
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             String key = "key" + random.nextInt(4);
             if (locked) {
                 synchronized (lock) {

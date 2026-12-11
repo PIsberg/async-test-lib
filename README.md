@@ -87,7 +87,7 @@ with its defaults 14 and 1, and the pinned settings, with the agent and every de
 never caught, 9 are caught only by a detector's finding, which a test without the library cannot read, 6 by a
 ready-made check it does not have, and #1896 by the author's invariant, which plain threads did not reach in 10 runs;
 whether a hand-written check would catch the first 15 is not measured. Where plain threads do catch a defect, speed
-varies: the pinned test catches #1880 within a median of 12 bodies where plain threads need 480 (in the 8 of 10 runs
+varies: the pinned test catches #1880 within a median of 6 bodies where plain threads need 702 (in the 9 of 10 runs
 that caught it), but needs 18 for #1892 where plain threads need 6. These counts move by a run or two between batches
 of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are
 not in it yet (#2083).

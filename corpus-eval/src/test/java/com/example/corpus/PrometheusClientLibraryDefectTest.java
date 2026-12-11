@@ -25,7 +25,7 @@ class PrometheusClientLibraryDefectTest {
         Counter counter = Counter.builder().name("corpus_clear_total").build();
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
-            java.util.SplittableRandom random = LibraryDefectRuns.random(6); // a replay draws what the failing round drew (#1943)
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             // ten calls a body: one per body missed the race in 1 of 3 runs pinned to 4 cores
             for (int i = 0; i < 10; i++) {
                 boolean clear = random.nextInt(8) == 0;

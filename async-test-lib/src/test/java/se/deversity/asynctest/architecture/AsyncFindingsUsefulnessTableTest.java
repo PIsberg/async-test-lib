@@ -184,6 +184,7 @@ class AsyncFindingsUsefulnessTableTest {
         int afterRun = 0;
         int round = 0;
         int later = 0;
+        int unclear = 0;
         int not = 0;
         for (Matcher r : rows.values()) {
             boolean seed = r.group(4).equals("yes");
@@ -217,6 +218,8 @@ class AsyncFindingsUsefulnessTableTest {
                     round++;
                 } else if (counts[2] == runs && counts[3] * 2 <= runs) {
                     later++;
+                } else if (counts[3] * 2 > runs) {
+                    unclear++;
                 } else {
                     not++;
                 }
@@ -224,8 +227,9 @@ class AsyncFindingsUsefulnessTableTest {
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
                 + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-                + " printed. Of the " + (round + later + not) + " that printed one, " + round + " replay their failing round, "
-                + later + " replay the catch in a later round, and " + not + " do not replay.";
+                + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
+                + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
+                + " catch it too, and " + not + " do not replay every time.";
         assertTrue(lines.contains(sentence), PAGE + "'s replay sentence must be its rows: expected " + sentence);
     }
 
@@ -349,6 +353,11 @@ class AsyncFindingsUsefulnessTableTest {
                     if (!marks.containsKey(tag)) {
                         problems.add(name + ": @Tag(\"async-finding-" + tag + "\") has no caught-by line");
                     }
+                }
+                if (src.lines().map(String::strip).filter(l -> !l.startsWith("//") && !l.startsWith("*"))
+                        .anyMatch(l -> l.contains("ThreadLocalRandom"))) {
+                    problems.add(name + ": draws from ThreadLocalRandom, which no replay seed controls; take the body's"
+                            + " draws from LibraryDefectRuns.random() (#1943)");
                 }
                 if (src.lines().map(String::strip).filter(l -> !l.startsWith("//") && !l.startsWith("*"))
                         .anyMatch(l -> l.contains("AsyncTestConfig.builder()"))) {
