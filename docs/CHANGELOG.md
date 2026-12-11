@@ -11,14 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `CONCURRENT_MAP_CHECK_THEN_ACT` reports a member lost when another thread unlinks the live
   collection holding it (#1955): with `collections=true`, a thread that adds to a collection it
-  read out of a concurrent map and reads it back from the map, and a conditional
-  `remove(key, value)` that then unlinks that collection with the member still in it, are named
-  with the map, the key, the member and both threads. That is netty-socketio 2.0.14's room join
-  against a leave that drops the room with `remove(room, Collections.emptySet())`: three runs of the
-  async-findings probe reported 3, 1 and 1 lost members, the counts the probe measured itself, and
-  with `compute` and `computeIfPresent` two runs lost nothing and reported nothing. A removal
-  compared with the live collection itself discards its members on purpose and stays silent. Graded
-  PROMPT at HIGH severity.
+  read out of a JDK concurrent map and reads it back from the map, and a conditional
+  `remove(key, value)` that compared the collection without that member and then unlinked it with
+  the member in it, are named with the map, the key, the member and both threads, one finding per
+  map and key. That is netty-socketio 2.0.14's room join against a leave that drops the room with
+  `remove(room, Collections.emptySet())`: three runs of the async-findings probe, which counts a
+  join it finds missing right after joining or just before leaving, reported 4, 7 and 5 lost
+  members where the probe measured 4, 7 and 7. With `compute` and `computeIfPresent`, the patched
+  runs lost nothing and reported nothing. A removal compared with the live collection itself
+  discards its members on purpose and stays silent. The removal makes one extra `get` of the entry
+  first. Graded PROMPT at HIGH severity.
 
 - `ATOMIC_NON_ATOMIC_UPDATE` reports a state published by `compareAndSet` before the field its
   readers depend on (#1961): with `fields=true`, a thread that swaps an `AtomicReference` and then

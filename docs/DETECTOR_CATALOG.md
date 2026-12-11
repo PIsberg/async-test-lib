@@ -452,16 +452,18 @@ netty-socketio 2.0.14 keeps each room as a set in a `ConcurrentMap`: `join` adds
 read and reads the room back to confirm the set is still mapped, and `leave` drops an empty room
 with `remove(room, Collections.emptySet())`. An add that lands after the map compared the set
 with the empty one, and whose read-back runs before the unlink, leaves the member in a set the map
-no longer holds. With `collections=true` the hooks note each collection a thread reads out of a
-self-synchronized map by `get`, `putIfAbsent` or `computeIfAbsent`, number each `add` to it
-before it stores, and read the live value before a conditional `remove(key, value)` of a
-collection. When the removal succeeds, a member still in the unlinked collection is counted when
-its adder read the collection back after adding it, and the value the removal compared against
-does not hold it, so `remove(key, liveSet)` discards on purpose and stays silent. On the
-async-findings probe (`RoomsSilentTest` with a membership check before each leave, 4 threads, 200
-rounds) three runs reported 3, 1 and 1 lost members, the same counts the probe measured itself;
-with `join` in `compute` and `leave` in `computeIfPresent`, two runs lost nothing and reported
-nothing. Graded `PROMPT` at `HIGH` severity, one finding per map and key.
+no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
+`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each `add` to it before
+it stores, and number a conditional `remove(key, value)` of a collection before reading the live
+entry. When the removal succeeds, a member still in the unlinked collection is counted when its
+adder added it after the removal began and read the collection back afterwards under the same map
+and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`
+discards on purpose and stays silent. On the async-findings probe (`RoomsSilentTest` with a
+membership check before each leave, 4 threads, 200 rounds) three runs reported the same counts of
+lost members the probe measured itself; with `join` in `compute` and `leave` in
+`computeIfPresent`, runs lost nothing and reported nothing. What is not followed is listed in
+[attaching the agent](agent/attaching.md). Graded `PROMPT` at `HIGH` severity, one finding per map
+and key, naming the first 8 lost members.
 
 `ExecutorShutdownDetector` and `FutureIgnoredDetector` joined in the same change.
 `ExecutorShutdownDetector` reports only an executor it was told the code created, which is what

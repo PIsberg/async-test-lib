@@ -311,17 +311,27 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Tells the check-then-act detector which collection the calling thread read out of a
-     * self-synchronized map (#1955), so an add to it and a later conditional removal of its entry
-     * can be judged.
+     * Whether a collection held as {@code map}'s value is followed for a member a conditional
+     * removal loses (#1955): only a JDK {@code ConcurrentMap}, whose {@code get} has no effect, so
+     * the extra read before a conditional removal changes nothing. An access-ordered map under a
+     * synchronized wrapper reorders on {@code get}, and a cache's {@code get} refreshes its entry.
+     */
+    private static boolean followsValues(Map<?, ?> map) {
+        return map instanceof java.util.concurrent.ConcurrentMap && map.getClass().getClassLoader() == null;
+    }
+
+    /**
+     * Tells the check-then-act detector which collection the calling thread read out of a JDK
+     * concurrent map (#1955), so an add to it and a later conditional removal of its entry can be
+     * judged.
      */
     private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
-        if (!(value instanceof Collection<?>)) {
+        if (!(value instanceof Collection<?>) || !followsValues(receiver)) {
             return;
         }
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector != null) {
             detector.agentValueSeen(receiver, key, value);
         }
     }
@@ -2016,18 +2026,26 @@ public final class AgentCollectionHooks {
         }
         record(receiver, "remove", true);
         // The entry removed is not the value passed, only equal to it: read the live one first, so
-        // a member added to it after the map compared it can be told apart (#1955). Only a
-        // collection compared on a self-synchronized map; another thread may swap the entry between
-        // this read and the removal, which then judges a collection already unlinked.
-        Object live = value instanceof Collection<?> && selfSynchronized(receiver)
-                && AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() != null
-                ? receiver.get(key) : null;
+        // a member added to it after the map compared it can be told apart (#1955). Numbered before
+        // the read, so the detector counts only adds that came after: an entry swapped in between
+        // the read and the removal holds none of the members of the one read.
+        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?> && followsValues(receiver)
+                ? AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() : null;
+        long started = detector != null ? detector.agentRemovalStarts() : -1;
+        Object live = null;
+        if (started >= 0) {
+            try {
+                live = receiver.get(key);
+            } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
+                live = null;
+            }
+        }
         boolean removed = receiver.remove(key, value);
-        if (removed && live != null) {
-            NonAtomicConcurrentMapUpdateDetector detector =
-                    AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-            if (detector != null) {
-                detector.agentValueUnlinked(receiver, key, live, value);
+        if (removed && live != null && detector != null) {
+            try {
+                detector.agentValueUnlinked(receiver, key, live, value, started);
+            } catch (RuntimeException | StackOverflowError judging) { // NOPMD AvoidCatchingGenericException - user contains, equals and toString run here; the removal already happened
+                // best effort: the removal's answer is the caller's
             }
         }
         return removed;

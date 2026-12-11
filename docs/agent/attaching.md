@@ -439,16 +439,23 @@ and it is reported when another thread's `put` or `remove` on the map landed bet
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
 
-A collection held as a map's value is followed through the same hooks (#1955): a `get`,
-`putIfAbsent` or `computeIfAbsent` on a self-synchronized map that returns a collection notes it
-for the calling thread, an `add` to that collection is numbered before it stores, and a
-conditional `remove(key, value)` whose value is a collection reads the live entry first and, when
-the removal succeeds, hands it to the detector. A member still in it is reported when its adder read
-the collection back after adding it and the compared value does not hold it: netty-socketio's
-`join` against a `leave` that drops the room with `remove(room, Collections.emptySet())`
-(`LostRoomMemberWeavingTest`). Up to 4,096 collections are followed per run. A `remove(key)`
-without a value, `addAll`, and a collection swapped under the key between the live read and the
-removal are not followed.
+A collection held as a map's value is followed through the same hooks (#1955), on a JDK
+`ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
+notes it for the calling thread, an `add` to that collection is numbered before it stores, and a
+conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
+entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
+the unlinked collection is reported when its adder added it after the removal began, read the
+collection back afterwards under the same map and key, and the compared value does not hold it:
+netty-socketio's `join` against a `leave` that drops the room with
+`remove(room, Collections.emptySet())` (`LostRoomMemberWeavingTest`, whose twin reads the room back
+after the removal and retries). A member added before the removal began would have made the
+comparison fail, so an older mark, or a collection swapped in under the key between the read and the
+removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
+not followed, since their `get` may reorder or refresh an entry. Not followed either: a
+collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
+`List.add(int, E)`, a `remove(key)` without a value, and a join that never reads the collection
+back, which is a multimap race of its own. Up to 4,096 collections, held weakly, and 256 threads per
+collection are followed per run; a finding names how many collections went unfollowed past that.
 
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer

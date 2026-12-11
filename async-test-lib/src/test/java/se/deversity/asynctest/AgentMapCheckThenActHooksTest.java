@@ -786,4 +786,149 @@ class AgentMapCheckThenActHooksTest {
         assertFalse(reportOf(context).hasIssues(),
                 "the re-add came after the member's last read, so nothing confirmed it mapped");
     }
+
+    /**
+     * A join lost through the hooks alone (#1955): the joiner reads the room with {@code firstRead},
+     * the remover's {@code remove(room, empty)} compares the set as empty, and inside that removal
+     * the joiner adds and reads the room back, still mapped.
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinThroughTheHooks(
+            java.util.function.Function<Map<Object, Object>, Object> firstRead) throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        CountDownLatch joined = new CountDownLatch(1);
+        java.util.Set<Object> empty = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                return Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                boolean equal = super.equals(o);
+                if (equal) {
+                    compared.countDown();
+                    await(joined);
+                }
+                return equal;
+            }
+
+            @Override
+            public int hashCode() {
+                return 0;
+            }
+        };
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread joiner = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                @SuppressWarnings("unchecked")
+                java.util.Set<Object> set = (java.util.Set<Object>) firstRead.apply(rooms);
+                read.countDown();
+                await(compared);
+                AgentCollectionHooks.collectionAdd(set, "j");
+                assertTrue(AgentCollectionHooks.mapGet(rooms, "lobby") == set, "read back, still mapped");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                joined.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "joiner");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(read);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        joiner.start();
+        remover.start();
+        joiner.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        return reportOf(context);
+    }
+
+    @Test
+    @DisplayName("a join whose set was read by get is reported lost to a remove(room, empty) (#1955)")
+    void aJoinReadByGetIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(rooms -> {
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            return AgentCollectionHooks.mapGet(rooms, "lobby");
+        });
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join whose set went in by putIfAbsent is reported lost (#1955)")
+    void aJoinThatCreatedTheSetWithPutIfAbsentIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(rooms -> {
+            java.util.Set<Object> fresh = ConcurrentHashMap.newKeySet();
+            assertNull(AgentCollectionHooks.mapPutIfAbsent(rooms, "lobby", fresh));
+            return fresh;
+        });
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join whose set came from computeIfAbsent is reported lost (#1955)")
+    void aJoinThatCreatedTheSetWithComputeIfAbsentIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(rooms ->
+                AgentCollectionHooks.mapComputeIfAbsent(rooms, "lobby", k -> ConcurrentHashMap.newKeySet()));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+    }
+
+    /** A concurrent map outside the JDK that counts its gets. */
+    private static final class CountingMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+        final transient java.util.concurrent.atomic.AtomicInteger gets = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public Object get(Object key) {
+            gets.incrementAndGet();
+            return super.get(key);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    @Test
+    @DisplayName("a conditional removal on a map outside the JDK makes no extra get (#1955)")
+    void aMapOutsideTheJdkGetsNoExtraRead() {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> followed = new ConcurrentHashMap<>();
+            followed.put("seen", ConcurrentHashMap.newKeySet());
+            AgentCollectionHooks.mapGet(followed, "seen"); // the detector follows a collection now
+            CountingMap rooms = new CountingMap();
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", Collections.emptySet()));
+            assertEquals(0, rooms.gets.get(), "the removal alone, as the code made it");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
 }

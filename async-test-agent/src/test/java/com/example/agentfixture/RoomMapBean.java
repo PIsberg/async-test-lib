@@ -24,6 +24,11 @@ public final class RoomMapBean {
 
     /** Joins as netty-socketio does: get or putIfAbsent a set, add, and read the room back. */
     public void join(String room, String member) {
+        join(room, member, () -> { });
+    }
+
+    /** {@link #join(String, String)}, running {@code afterAdd} between each add and its read-back. */
+    public void join(String room, String member, Runnable afterAdd) {
         while (true) {
             Set<String> members = rooms.get(room);
             if (members == null) {
@@ -32,6 +37,7 @@ public final class RoomMapBean {
                 members = present != null ? present : fresh;
             }
             members.add(member);
+            afterAdd.run();
             if (members == rooms.get(room)) {
                 return;
             }
