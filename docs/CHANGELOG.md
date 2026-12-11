@@ -342,10 +342,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting on that monitor, hands it the monitor at the holder's release, and lets it run only at
   its turn. What the JVM decides is still counted as an escape: several workers blocked on one
   monitor, a worker entering it again before the waiter wakes, a monitor its holder let go by an
-  exception, a waiter that got the monitor in code nobody wove. A virtual thread the body starts escapes as before. Liquibase #1892 is not helped: its six workers enter the root `Scope`'s
+  exception, a waiter that got the monitor in code nobody wove. A virtual thread the body starts escapes as before. Liquibase #1892 still does not replay: its six workers enter the root `Scope`'s
   `getSingleton` back to back, so about 200 escapes a round remain, now counted at the hand-over
-  (about 55% re-entries, 45% several waiters) instead of at the block. It was caught in 2 of 10
-  runs under the schedule before and 4 of 10 with the change, against 10 of 10 free-running.
+  (about 55% re-entries, 45% several waiters) instead of at the block. Run alone it was caught in 2
+  of 10 runs under the schedule before and 4 of 10 with the change, against 10 of 10 free-running;
+  the replay harness, which timed out on it before, now catches it in round 7 with 228 escapes.
 
 - **A lock released by closing its owner is no longer reported as leaked (#1986).** Chronicle Map's
   query context hands out a write lock and releases it in its own `close()`; nothing calls
