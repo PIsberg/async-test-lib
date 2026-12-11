@@ -384,6 +384,15 @@ public class LockOrderValidator {
             return holds;
         }
 
+        /** Ends every hold that closing an instance of {@code closedType} may release (#2097). */
+        void releaseOwnedBy(Class<?> closedType) {
+            for (int i = size - 1; i >= 0; i--) {
+                if (HeldLocks.closes(closedType, heldLocks[i])) {
+                    removeAt(i);
+                }
+            }
+        }
+
         void setHolds(Object lock, int holds) {
             int index = indexOf(lock);
             if (index >= 0) {
@@ -528,6 +537,25 @@ public class LockOrderValidator {
         if (sequence != null) {
             synchronized (sequence) {
                 sequence.release(lock);
+            }
+        }
+    }
+
+    /**
+     * Record that the calling thread is closing {@code closed}, which may release locks declared
+     * in its class without {@code unlock()} (#2097). Each such hold ends here, matched as
+     * {@link HeldLocks#ownerClosed(Object)} matches it, so it nests nothing taken after the close;
+     * kept, it invented an edge into every later lock and could gate a real inversion.
+     *
+     * @param closed the object being closed
+     * @since 1.15.2
+     */
+    public void recordOwnerClosed(Object closed) {
+        if (!enabled || closed == null) return;
+        LockSequence sequence = existingSequence();
+        if (sequence != null) {
+            synchronized (sequence) {
+                sequence.releaseOwnedBy(closed.getClass());
             }
         }
     }

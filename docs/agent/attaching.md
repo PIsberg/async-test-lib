@@ -535,7 +535,12 @@ The limits, each a leak missed and never one invented:
   close, a method reference) is not seen.
 - A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
   top-level, local or anonymous lock class are never released this way.
-- `HeldLocks` and `LockOrderValidator` still see the lock as held after the close (#2097).
+
+The same close ends the hold in `HeldLocks`, the lockset every race verdict reads, and in
+`LockOrderValidator` (#2097), by the same class match (`LockOwnerCloseLocksetWeavingTest`). There
+the limit points the other way: a close that did not in fact release the lock ends a hold that
+was real, so an access made under it can be reported as a race. That is the side the lockset
+takes on purpose, since a hold kept past its release hides a race instead.
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by

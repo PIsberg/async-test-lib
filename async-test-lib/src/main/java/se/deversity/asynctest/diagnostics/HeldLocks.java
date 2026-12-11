@@ -177,6 +177,73 @@ public final class HeldLocks {
     }
 
     /**
+     * Declares that the calling thread is closing {@code closed}, which may release locks declared
+     * in its class without calling {@code unlock()}, as Chronicle Map's query context does (#2097).
+     * Every hold of such a lock on this thread leaves the set: one whose class is declared in the
+     * closed object's class or a superclass of it, as {@link #closes(Class, Object)} decides.
+     *
+     * <p>The match is by class, not instance: nothing says which lock an owner's close releases.
+     * Dropping a hold the close did not end is the under-claiming side, which at worst reports a
+     * guarded access, while a hold kept past its release makes every later access on this thread
+     * look guarded and hides a race. For the same reason a use made under such a lock is
+     * discarded rather than published: the release is inferred, not seen.
+     *
+     * @param closed the object being closed; {@code null} is ignored
+     * @since 1.15.2
+     */
+    public static void ownerClosed(@Nullable Object closed) {
+        if (closed != null) {
+            Frame frame = FRAMES.get();
+            if (frame.depth > 0) {
+                frame.dropOwnedBy(closed.getClass());
+            }
+        }
+    }
+
+    /**
+     * {@return the class whose {@code close()} may release {@code lock} (#1986, #2097): the class
+     * the lock's class is declared in, or {@code null} for a JDK lock, a {@code ReentrantLock},
+     * whose release is an {@code unlock()} the agent sees, anything that is not a lock, or a lock
+     * whose class is top-level, local or anonymous}
+     *
+     * @param lock a lockset identity: a {@link java.util.concurrent.locks.Lock}, or the
+     *             {@link java.util.concurrent.locks.ReadWriteLock} behind a view
+     */
+    static @Nullable Class<?> closingOwnerOf(Object lock) {
+        if (!(lock instanceof java.util.concurrent.locks.Lock)
+                && !(lock instanceof java.util.concurrent.locks.ReadWriteLock)) {
+            return null;
+        }
+        Class<?> type = lock.getClass();
+        if (type.getName().startsWith("java.") || lock instanceof java.util.concurrent.locks.ReentrantLock) {
+            return null;
+        }
+        try {
+            return type.getDeclaringClass();
+        } catch (LinkageError unresolvable) {
+            // A shaded or stripped jar can leave the InnerClasses entry naming a class that is
+            // gone; this runs inside woven code that must not throw.
+            return null;
+        }
+    }
+
+    /** {@return whether closing an instance of {@code closedType} may release {@code lock} (#2097)} */
+    static boolean closes(Class<?> closedType, Object lock) {
+        Class<?> owner = closingOwnerOf(lock);
+        return owner != null && declaredIn(closedType, owner);
+    }
+
+    /** {@return whether {@code type} is {@code owner} or extends it} */
+    static boolean declaredIn(Class<?> type, Class<?> owner) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            if (c == owner) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Declares that the calling thread has released {@code lock}.
      *
      * <p>Releases the most recent matching acquisition, so reentrant acquisition works and a
@@ -886,6 +953,18 @@ public final class HeldLocks {
             }
             publishUses(at);
             removeAt(at);
+        }
+
+        /**
+         * Removes every entry, other than a {@code synchronized} method's monitor, that closing an
+         * instance of {@code closedType} may release (#2097).
+         */
+        void dropOwnedBy(Class<?> closedType) {
+            for (int i = depth - 1; i >= 0; i--) {
+                if (!ofMethod[i] && closes(closedType, locks[i])) {
+                    removeAt(i);
+                }
+            }
         }
 
         /** Removes the topmost {@code synchronized}-method entry for {@code monitor}, if any. */
