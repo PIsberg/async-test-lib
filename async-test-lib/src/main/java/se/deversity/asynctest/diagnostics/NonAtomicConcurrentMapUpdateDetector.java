@@ -92,6 +92,9 @@ import org.jspecify.annotations.Nullable;
  * {@code leave} that drops the room with {@code remove(room, Collections.emptySet())} loses members
  * this way. A member the compared value holds was discarded on purpose and is not counted. Graded
  * {@code PROMPT} at {@code HIGH}, one finding per map and key. See {@link #agentValueUnlinked}.
+ * A member whose adder had not read the collection back when it was unlinked is judged at analysis
+ * (#2101): if that thread never read the key again after the add, it is lost unless the code
+ * rechecks some other way, a {@code MEDIUM} {@code PROMPT}.
  *
  * <p>Usage:
  * <pre>{@code
@@ -647,6 +650,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         volatile long addOrder;
         volatile @Nullable Object added;
         volatile long readOrder;
+        /** This thread's last read of the key the collection was read under (#2101), once it added. */
+        volatile java.util.concurrent.atomic.@Nullable AtomicLong keyReads;
 
         Mark(String threadName) {
             this.threadName = threadName;
@@ -666,10 +671,13 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * one confirms nothing about the entry a removal unlinks, so it is never judged.
          */
         volatile boolean aliased;
+        /** Every thread's reads of the key this collection was first read under (#2101). */
+        final @Nullable SiteReads reads;
 
-        Held(Site site, String mapLabel) {
+        Held(Site site, String mapLabel, @Nullable SiteReads reads) {
             this.site = site;
             this.mapLabel = mapLabel;
+            this.reads = reads;
         }
 
         /** {@return the calling thread's mark, or {@code null} once {@link #MAX_MARKS} threads have one} */
@@ -689,6 +697,82 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             } catch (RuntimeException unreadable) {
                 return false;
             }
+        }
+    }
+
+    /**
+     * Each thread's last read of one key a followed collection was read under (#2101), numbered with
+     * the adds and removals, whatever the read returned: a recheck that finds the key gone or
+     * holding another collection is a read too.
+     */
+    private static final class SiteReads {
+        /**
+         * One cell per thread that added to a collection under this key, made at the add, so only
+         * adders are followed. A pending member holds its cell itself, so a dead thread's entry
+         * can leave the map when it fills without losing a recheck made before it died.
+         */
+        final Map<Thread, java.util.concurrent.atomic.AtomicLong> last = new ConcurrentHashMap<>();
+
+        /** {@return the calling adder's cell, made on its first add, or {@code null} when full} */
+        java.util.concurrent.atomic.@Nullable AtomicLong cellOf(Thread thread) {
+            java.util.concurrent.atomic.AtomicLong at = last.get(thread);
+            if (at != null) return at;
+            if (last.size() >= MAX_READERS) {
+                last.keySet().removeIf(t -> !t.isAlive());
+                if (last.size() >= MAX_READERS) return null;
+            }
+            return last.computeIfAbsent(thread, t -> new java.util.concurrent.atomic.AtomicLong(-1));
+        }
+
+        /** Notes a read by {@code thread}, when it is an adder under this key. */
+        void read(Thread thread, long order) {
+            java.util.concurrent.atomic.AtomicLong at = last.get(thread);
+            if (at != null) at.set(order);
+        }
+    }
+
+    /** How many live adders one key's reads follow; dead ones leave when it fills. */
+    static final int MAX_READERS = 4096;
+
+    /**
+     * A member left in an unlinked collection by an add its thread had not read back when the
+     * collection was judged (#2101). Whether it is lost is decided at analysis: an adder that read
+     * the key again after its add saw the change, as a join that retries does.
+     */
+    private record Unchecked(Site site, String mapLabel, java.util.concurrent.atomic.AtomicLong adderLastRead,
+                             long addedAt, String shown) {
+    }
+
+    /** How many unchecked members one run keeps for analysis. */
+    static final int MAX_UNCHECKED = 4096;
+
+    /**
+     * The reads of each key a followed collection was read under (#2101), per map then key. Keys
+     * of a JDK concurrent map are never null, and are compared as the map compares them.
+     */
+    private final Map<IdentityKey, Map<Object, SiteReads>> siteReads = new ConcurrentHashMap<>();
+    /** Set once a key's reads are followed, so a woven read of any other costs a volatile read. */
+    private volatile boolean sitesRead;
+    private final java.util.Queue<Unchecked> unchecked = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicInteger uncheckedCount = new AtomicInteger();
+
+    /** {@return the reads of {@code key} in {@code map}, made on first use, or {@code null} if it cannot be keyed} */
+    private @Nullable SiteReads readsOf(Map<?, ?> map, @Nullable Object key, boolean make) {
+        if (key == null) return null;
+        try {
+            Map<Object, SiteReads> byKey = siteReads.get(IdentityKey.lookup(map));
+            if (byKey == null) {
+                if (!make) return null;
+                byKey = siteReads.computeIfAbsent(new IdentityKey(map), k -> new ConcurrentHashMap<>());
+            }
+            SiteReads reads = byKey.get(key);
+            if (reads == null && make) {
+                reads = byKey.computeIfAbsent(key, k -> new SiteReads());
+                sitesRead = true;
+            }
+            return reads;
+        } catch (RuntimeException unhashable) { // a user key whose hashCode or equals throws
+            return null;
         }
     }
 
@@ -720,7 +804,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /**
      * Records a collection the calling thread read out of a JDK concurrent map (#1955). A thread that
      * adds a member and then reads the same collection back has confirmed it is still mapped, which
-     * is how netty-socketio's {@code join} checks for a concurrent {@code leave}.
+     * is how netty-socketio's {@code join} checks for a concurrent {@code leave}. Any read of a key
+     * a followed collection was read under is noted too, whatever it returned, so an add that was
+     * not read back before the unlink can be told from one whose adder rechecked after it (#2101).
      *
      * @param map   the map read
      * @param key   the key read
@@ -728,7 +814,14 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * @since 1.15.2
      */
     public void agentValueSeen(Map<?, ?> map, @Nullable Object key, @Nullable Object value) {
-        if (!(value instanceof java.util.Collection<?>) || map == null) return;
+        if (map == null) return;
+        if (sitesRead) {
+            SiteReads reads = readsOf(map, key, false);
+            if (reads != null) {
+                reads.read(Thread.currentThread(), valueOrder.incrementAndGet());
+            }
+        }
+        if (!(value instanceof java.util.Collection<?>)) return;
         Held held = heldValues.get(IdentityKey.lookup(value));
         if (held == null) {
             purgeCollected();
@@ -738,7 +831,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             }
             String label = unnamedLabels.of(map, map.getClass().getSimpleName());
             Site site = new Site(new IdentityKey(map), key);
-            held = heldValues.computeIfAbsent(new IdentityKey.Weak(value, collectedValues), k -> new Held(site, label));
+            SiteReads reads = readsOf(map, key, true);
+            held = heldValues.computeIfAbsent(new IdentityKey.Weak(value, collectedValues), k -> new Held(site, label, reads));
             valuesWatched = true;
         } else if (!held.aliased && !held.at(map, key)) {
             held.aliased = true;
@@ -772,6 +866,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         if (held == null) return;
         Mark mark = held.markOf(Thread.currentThread());
         if (mark == null) return;
+        if (mark.keyReads == null && held.reads != null) {
+            mark.keyReads = held.reads.cellOf(Thread.currentThread());
+        }
         mark.added = element;
         mark.addOrder = valueOrder.incrementAndGet();
     }
@@ -801,7 +898,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * {@code remove(key, Collections.emptySet())} meant to drop an empty collection. And only one
      * added after the removal started: an earlier add was in the collection when the map compared
      * it, so the removal would have refused, unless the add's mark is stale or another collection
-     * was swapped in under the key between the hook's read of the entry and the removal.
+     * was swapped in under the key between the hook's read of the entry and the removal. A member
+     * whose adder has not read the collection back yet is kept for {@link #analyze} (#2101), which
+     * counts it unless that thread read the key again after its add.
      *
      * @param map       the map the entry was removed from
      * @param key       the key removed
@@ -841,8 +940,18 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             // other way round, a re-add landing in between passes under an older, confirmed number.
             if (member == null || !holds(collection, member, false) || holds(compared, member, true)) continue;
             long added = mark.addOrder;
-            if (added < startedAt || added > mark.readOrder || holdsEqual(counted, member)) continue;
+            if (added < startedAt || holdsEqual(counted, member)) continue;
             counted.add(member);
+            if (added > mark.readOrder) {
+                // Not read back yet: lost only if its adder never reads the key again (#2101).
+                java.util.concurrent.atomic.AtomicLong keyReads = mark.keyReads;
+                if (keyReads != null && uncheckedCount.getAndIncrement() < MAX_UNCHECKED) {
+                    unchecked.add(new Unchecked(held.site, held.mapLabel, keyReads, added,
+                            "'" + unnamedLabels.textOf(member) + "' added by thread '" + mark.threadName
+                                    + "', unlinked by thread '" + remover + "'"));
+                }
+                continue;
+            }
             LostSite site = lostSites.get(held.site);
             if (site == null) {
                 site = lostSites.computeIfAbsent(held.site,
@@ -991,6 +1100,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                     DetectorTrust.Evidence.HEURISTIC));
         }
         addLostMembers(r);
+        addUncheckedLostMembers(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
@@ -1027,6 +1137,50 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
     }
 
+    /**
+     * One finding per map and key that lost a member its adder never read back (#2101): the add
+     * landed after the removal compared the collection, the collection left the map with it, and
+     * its thread never read the key again. Without that read nothing says the adder took the member
+     * as mapped, so it ranks below a confirmed loss.
+     */
+    private void addUncheckedLostMembers(Report r) {
+        Map<Site, LostSite> sites = new java.util.LinkedHashMap<>();
+        for (Unchecked u : unchecked) {
+            if (u.adderLastRead().get() > u.addedAt()) continue; // rechecked: it saw the change
+            LostSite site = sites.computeIfAbsent(u.site(), s -> new LostSite(u.mapLabel(), unnamedLabels.textOf(s.key())));
+            site.count.incrementAndGet();
+            if (site.shown.size() < MAX_LOST_SHOWN) {
+                site.shown.add(u.shown());
+            }
+        }
+        int over = uncheckedCount.get() - MAX_UNCHECKED;
+        for (LostSite site : sites.values()) {
+            int lost = site.count.get();
+            String msg = String.format("Collection held by %s under key '%s': %d member(s) lost unless rechecked "
+                            + "(%s%s). Each was added after a conditional remove(key, value) had compared the "
+                            + "collection without it, and the collection then left the map with the member in it. "
+                            + "Its adder never read the key again, so whether it took the member as mapped is not "
+                            + "seen; if it did, the member is lost. A check of the collection then a removal of the "
+                            + "entry is not atomic; drop the entry inside computeIfPresent, and add inside compute, "
+                            + "so both run under the entry's lock%s" + SelfGuard.REPORT_NOTE + ".",
+                    site.mapLabel, site.key, lost, String.join(", ", site.shown),
+                    lost > site.shown.size() ? " and others" : "",
+                    over > 0 ? "; " + over + " more were not kept, past the " + MAX_UNCHECKED + " one run keeps" : "");
+            r.violations.add(msg);
+            r.structuredViolations.add(new Violation(
+                    "NonAtomicConcurrentMapUpdate",
+                    IssueSeverity.MEDIUM,
+                    msg,
+                    List.of(),
+                    Map.of("map", site.mapLabel, "key", site.key, "uncheckedLostMembers", lost),
+                    Instant.now()));
+            // The member is seen left in the unlinked collection, but no read says its adder cared
+            // whether the entry stayed mapped: a medium prompt, below the confirmed loss.
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.MEDIUM, TrustTier.PROMPT, msg,
+                    DetectorTrust.Evidence.HEURISTIC));
+        }
+    }
+
     public static final class Report implements GradedFindings {
         /** Findings as human-readable lines, for the text report. */
         public final List<String> violations = new ArrayList<>();
@@ -1041,7 +1195,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * put an equal value, which is a {@code PROMPT} (#1604); a size or emptiness check then a
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
-         * unlinked is a {@code HIGH} {@code PROMPT} (#1955)}
+         * unlinked is a {@code HIGH} {@code PROMPT} (#1955), and one whose adder never read the key
+     * again a {@code MEDIUM} {@code PROMPT} (#2101)}
          *
          * @since 1.14.3
          */

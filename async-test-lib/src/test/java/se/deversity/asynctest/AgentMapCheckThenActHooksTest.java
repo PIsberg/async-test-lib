@@ -783,8 +783,93 @@ class AgentMapCheckThenActHooksTest {
             throw new AssertionError(failure.get());
         }
         assertTrue(room.contains("m"), "the re-add went into the unlinked set");
+        String text = reportOf(context).toString();
+        assertFalse(text.contains("member(s) lost ("),
+                "the re-add came after the member's last read, so nothing confirmed it mapped: " + text);
+        assertTrue(text.contains("1 member(s) lost unless rechecked ('m' added by thread 'member'"),
+                "the re-add went into the unlinked set and the member never read the room again (#2101): " + text);
+    }
+
+    @Test
+    @DisplayName("an add inside a removal whose thread then reads the key and finds it gone is not lost (#2101)")
+    void anAddWhoseThreadRereadsTheKeyAndFindsItGoneIsNotLost() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        HeldAddSet room = new HeldAddSet();
+        rooms.put("lobby", room);
+        CountDownLatch rejoinRead = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        // Equal to every empty set, like Collections.emptySet(); once it has answered, it lets the
+        // member's re-add store and waits until it has.
+        java.util.Set<Object> empty = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                return Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                boolean equal = super.equals(o);
+                if (equal) {
+                    compared.countDown();
+                    await(room.stored);
+                }
+                return equal;
+            }
+
+            @Override
+            public int hashCode() {
+                return 0;
+            }
+        };
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread member = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                Object set = AgentCollectionHooks.mapGet(rooms, "lobby");
+                AgentCollectionHooks.collectionAdd(room, "m");
+                assertTrue(AgentCollectionHooks.mapGet(rooms, "lobby") == set, "joined and confirmed");
+                room.remove("m");                           // left
+                AgentCollectionHooks.mapGet(rooms, "lobby"); // rejoins: its last read of the set
+                room.armed = true;
+                rejoinRead.countDown();
+                await(compared);
+                AgentCollectionHooks.collectionAdd(room, "m"); // stored inside the removal
+                assertNull(AgentCollectionHooks.mapGet(rooms, "lobby"), "the recheck finds the room gone");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "member");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(rejoinRead);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                room.release.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        member.start();
+        remover.start();
+        member.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        assertTrue(room.contains("m"), "the re-add went into the unlinked set");
         assertFalse(reportOf(context).hasIssues(),
-                "the re-add came after the member's last read, so nothing confirmed it mapped");
+                "the member read the key again after its add and found it gone, so it saw the change; a read "
+                        + "that returns no collection must still reach the detector");
     }
 
     /**

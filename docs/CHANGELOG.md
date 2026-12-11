@@ -62,6 +62,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discards its members on purpose and stays silent. The removal makes one extra `get` of the entry
   first. Graded PROMPT at HIGH severity.
 
+- `CONCURRENT_MAP_CHECK_THEN_ACT` also reports such a member when its adder never read the key
+  again (#2101): `map.computeIfAbsent(k, ...).add(v)` with no recheck, against
+  `remove(k, emptySet())`, loses the member the same way and no thread ever looks. Every read of a
+  key a followed collection was read under is now noted, whatever it returned, so an adder that
+  rechecks after the unlink and finds the key gone or holding another collection, as a retrying
+  join does, stays silent. Graded PROMPT at MEDIUM severity, below the confirmed loss, as
+  "member(s) lost unless rechecked". On the netty-socketio probe, whose join rechecks, the full
+  probe run reported none of these (`RoomsSilentTest`, 4 threads, 200 rounds, 800 worker
+  threads), while the confirmed losses were reported as before; `LostRoomMemberWeavingTest`
+  reports all 10 joiners of its new no-recheck rounds and nothing on its retrying and
+  `compute`/`computeIfPresent` twins.
+
 - `ATOMIC_NON_ATOMIC_UPDATE` reports a state published by `compareAndSet` before the field its
   readers depend on (#1961): with `fields=true`, a thread that swaps an `AtomicReference` and then
   writes a volatile field of the object holding it, and another thread that saw the new state and
