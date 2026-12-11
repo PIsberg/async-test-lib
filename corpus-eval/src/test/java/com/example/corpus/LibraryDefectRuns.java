@@ -261,11 +261,15 @@ final class LibraryDefectRuns {
     /**
      * Platform workers, every detector on (the builder alone starts from deadlock
      * detection only), findings reported and
-     * never fatal, so a test can assert either the body's failure or a detector's finding.
+     * never fatal, so a test can assert either the body's failure or a detector's finding. Under a
+     * controlled schedule the timeout is four times longer: a body in heavily woven code runs
+     * several times slower one worker at a time (Liquibase: 103 s against 28 s, #2107), and a run
+     * that timed out tells the usefulness page nothing about whether the defect was caught.
      */
     static AsyncTestConfig.Builder config(int threads, int invocations) {
+        boolean scheduled = "controlled".equals(mode) || "replay".equals(mode);
         return builder().threads(threads).invocations(invocations)
-                .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true)
+                .useVirtualThreads(false).timeoutMs(scheduled ? 480_000 : 120_000).licenseMockMode(true)
                 .failOn(FailOn.NONE).detectAll(true);
     }
 

@@ -235,6 +235,23 @@ interleaved like a worker, and an untimed `join` on it waits inside the schedule
 see started, such as an executor's, it does nothing. A controlled run whose workers reach no point at all interleaves
 nothing, and says so once at INFO (`runner.schedule.unpointed`).
 
+Two costs come with the schedule, both measured on the async-findings corpus
+([#2107](https://github.com/PIsberg/async-test-lib/issues/2107)):
+
+- **A body that spends its time in woven code runs slower.** Every point is a hand-off through the
+  schedule's lock. Liquibase 5.0.4 updating six H2 databases took 103 s for 20 rounds under the
+  schedule, against 28 s free-running (JDK 27, 16 cores). Two thread dumps 10 s apart showed every
+  worker moving through scheduling points at H2's field accesses: slow, not stuck. Give such a test
+  a larger `timeoutMs`.
+- **The schedule's own choices drop two priorities per round** (PCT at depth 3). A window that needs
+  one worker switched out twice, with other workers' work in both gaps, is reached only through
+  switches the schedule did not choose. Dropwizard Metrics 4.2.40's `counter(name)` racing
+  `remove(name)` is one: the loser of `putIfAbsent` must be switched out before that call and
+  again before its second `get`. Once its priority drops, it runs again only when every worker
+  above it has finished, so no remover is left for the second gap. All 6 catches measured came in
+  rounds with 1 to 5 escapes, while free-running threads caught it in all 10 runs of the
+  usefulness comparison ([async-findings usefulness](analysis/async-findings-usefulness.md)).
+
 ## Checking that results are linearizable: `OperationHistory` (1.13.0, experimental)
 
 `RunOutcomes` asserts a property you name. `OperationHistory` asserts one you do not have to: that
