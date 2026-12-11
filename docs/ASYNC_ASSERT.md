@@ -79,6 +79,42 @@ it rethrows any unchecked failure of the stage.
 before #1502 the result was the wrapper or the cause depending on when the capture was read.
 `isFailed()` is true only once the future has completed.
 
+## Delivering after a dropped connection: `assertDeliveryRecovers` and `LoopbackLink` (1.15.2, experimental)
+
+Some defects need no interleaving at all: work queued on behalf of a connection outlives it, and
+the next delivery waits behind it. Nothing races, so no detector sees it; the symptom is time.
+`AsyncAssert.assertDeliveryRecovers` measures it. It times one delivery, runs a disruption, times
+one more, and fails when either takes longer than the bound:
+
+```java
+try (LoopbackLink link = LoopbackLink.to(server.port())) {
+    Client client = Client.connect("localhost", link.port());   // through the link
+    AsyncAssert.assertDeliveryRecovers("the event", Duration.ofSeconds(5),
+            () -> { link.cut(Duration.ofMillis(300)); client.awaitReconnected(); },
+            attempt -> {
+                server.fire("event-" + attempt);                 // 0 before the cut, 1 after it
+                return () -> client.received("event-" + attempt);
+            });
+}
+```
+
+`LoopbackLink` forwards every connection made to its loopback port to the target, and `cut()`
+closes all of them, as a network that drops them would; `cut(Duration)` also refuses new
+connections for that long. A delivery is timed from its send until its check returns `true`,
+polled every 5 ms, and waited for up to ten times the bound, so the failure gives the real delay:
+
+```
+the event sent after the disruption arrived after 10135 ms, over the bound of 5000 ms;
+sent before the disruption it arrived after 119 ms
+```
+
+That is Eclipse Milo 1.1.8 (#1948): the server keeps the Publish requests of the dropped connection
+queued when the client reactivates its session, so the first event after the reconnect answers a
+request nobody is listening on. When the delivery before the disruption is already over the bound,
+the check fails without disrupting anything, since the bound would then measure nothing. Each
+forwarded connection costs two platform daemon threads, and a half-closed connection is closed in
+full.
+
 ## Asserting on detector findings: `AsyncFindings` (1.9.0)
 
 `AsyncAssert` waits for the code under test. `AsyncFindings` asserts on what the detectors saw.

@@ -328,6 +328,151 @@ public class AsyncAssert {
     }
 
     /**
+     * A disruption {@link #assertDeliveryRecovers} runs between its two deliveries: a cut
+     * connection, a restarted server, a failover.
+     *
+     * @since 1.15.2
+     */
+    @API(status = Status.EXPERIMENTAL, since = "1.15.2")
+    @FunctionalInterface
+    public interface Disruption {
+        /**
+         * Disrupts the system, and returns once it should be able to deliver again: after the
+         * client has reconnected, for example.
+         *
+         * @throws Exception if the disruption itself fails, which fails the check
+         */
+        @SuppressFBWarnings(value = "THROWS_METHOD_THROWS_CLAUSE_BASIC_EXCEPTION",
+                justification = "the caller's own client and server calls run here, as in a Callable; any exception fails the check")
+        void apply() throws Exception;
+    }
+
+    /**
+     * One delivery {@link #assertDeliveryRecovers} times: it sends something and says how to see
+     * it arrive.
+     *
+     * @since 1.15.2
+     */
+    @API(status = Status.EXPERIMENTAL, since = "1.15.2")
+    @FunctionalInterface
+    public interface Delivery {
+        /**
+         * Sends delivery {@code attempt} and returns the check that is true once it has arrived.
+         *
+         * @param attempt 0 for the delivery before the disruption, 1 for the one after it, so each
+         *                can carry its own payload
+         * @return polled until it returns {@code true}; an exception it throws counts as not yet
+         * @throws Exception if the delivery cannot be sent, which fails the check
+         */
+        @SuppressFBWarnings(value = "THROWS_METHOD_THROWS_CLAUSE_BASIC_EXCEPTION",
+                justification = "the caller's own client and server calls run here, as in a Callable; any exception fails the check")
+        Callable<Boolean> send(int attempt) throws Exception;
+    }
+
+    /**
+     * Fails when a delivery made after a disruption takes longer than {@code bound}, the case where
+     * work queued for a connection outlives it and a later delivery waits behind it (#1948).
+     *
+     * <p>Times one delivery before the disruption, runs the disruption, then times one after it.
+     * Each is timed from its send until its check returns {@code true}, polled every 5 ms, and is
+     * waited for at most ten times {@code bound}, so a late delivery is measured, not only flagged.
+     * The failure names both times, so a delay the disruption caused reads apart from a system that
+     * is slow anyway. When the delivery before the disruption is already over the bound, the check
+     * fails without running the disruption, since the bound would then measure nothing.
+     *
+     * @param what       what is delivered, for the failure message, e.g. {@code "the event"}
+     * @param bound      the longest a delivery may take, before or after the disruption
+     * @param disruption what happens between the two deliveries
+     * @param delivery   sends delivery 0 or 1 and returns how to see it arrive
+     * @return how long the delivery after the disruption took
+     * @throws IllegalArgumentException if an argument is null, the bound is not positive, or
+     *                                  {@code delivery} returns a null check
+     * @throws AssertionError           if either delivery takes longer than {@code bound}, never
+     *                                  arrives, cannot be sent, the disruption throws, or the
+     *                                  calling thread is interrupted
+     * @since 1.15.2
+     */
+    @API(status = Status.EXPERIMENTAL, since = "1.15.2")
+    public static Duration assertDeliveryRecovers(String what, Duration bound, Disruption disruption,
+                                                  Delivery delivery) {
+        if (what == null) throw new IllegalArgumentException("what must not be null");
+        if (bound == null || bound.isZero() || bound.isNegative()) {
+            throw new IllegalArgumentException("bound must be positive, was " + bound);
+        }
+        if (disruption == null) throw new IllegalArgumentException("disruption must not be null");
+        if (delivery == null) throw new IllegalArgumentException("delivery must not be null");
+        long boundMillis = bound.toMillis();
+        long giveUpMillis = Math.multiplyExact(boundMillis, 10);
+        String before = what + " sent before the disruption";
+        long beforeMillis = timeDelivery(delivery, 0, giveUpMillis, before, "");
+        if (beforeMillis > boundMillis) {
+            throw new AssertionError(before + " arrived after " + beforeMillis + " ms, already over the bound of "
+                    + boundMillis + " ms, so the bound cannot tell what the disruption did; raise it");
+        }
+        try {
+            disruption.apply();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("interrupted during the disruption", e);
+        } catch (Exception e) {
+            throw new AssertionError("the disruption threw " + e, e);
+        }
+        String after = what + " sent after the disruption";
+        long afterMillis = timeDelivery(delivery, 1, giveUpMillis, after,
+                "; sent before the disruption it arrived after " + beforeMillis + " ms");
+        if (afterMillis > boundMillis) {
+            throw new AssertionError(after + " arrived after " + afterMillis + " ms, over the bound of " + boundMillis
+                    + " ms; sent before the disruption it arrived after " + beforeMillis + " ms");
+        }
+        return Duration.ofMillis(afterMillis);
+    }
+
+    /**
+     * Sends one delivery and returns the milliseconds until it arrived, or fails past
+     * {@code giveUpMillis} with {@code context} appended to the message.
+     */
+    private static long timeDelivery(Delivery delivery, int attempt, long giveUpMillis, String label, String context) {
+        long start = System.nanoTime();
+        Callable<Boolean> arrived;
+        try {
+            arrived = delivery.send(attempt);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(label + " was interrupted while sending", e);
+        } catch (Exception e) {
+            throw new AssertionError(label + " could not be sent: " + e + context, e);
+        }
+        if (arrived == null) {
+            throw new IllegalArgumentException("delivery " + attempt + " returned no arrival check");
+        }
+        long giveUpNanos = TimeUnit.MILLISECONDS.toNanos(giveUpMillis);
+        Exception last = null;
+        while (true) {
+            try {
+                if (Boolean.TRUE.equals(arrived.call())) {
+                    return (System.nanoTime() - start) / 1_000_000;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(label + " was interrupted while waiting", e);
+            } catch (Exception e) {
+                last = e;
+            }
+            long left = giveUpNanos - (System.nanoTime() - start);
+            if (left <= 0) {
+                throw new AssertionError(label + " did not arrive within " + giveUpMillis + " ms"
+                        + (last == null ? "" : ", its check last threw " + last) + context, last);
+            }
+            try {
+                TimeUnit.NANOSECONDS.sleep(Math.min(left, TimeUnit.MILLISECONDS.toNanos(5)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(label + " was interrupted while waiting", e);
+            }
+        }
+    }
+
+    /**
      * Blocks until the given async chain completes (or fails) and unwraps the
      * usual {@link ExecutionException} wrapper so that user assertions inside the
      * chain surface as the original exception type.

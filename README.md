@@ -76,8 +76,8 @@ on 1.15.0 and 16 of 34 on the current build; a `FACT` in 22 of 30 and 23 of 24. 
 memoizing caches, an open issue, and `@AfterAll`-scoped threads, which this build reports as a `PROMPT` until `@AfterAll` has run (#2080). Every row, and what was rerun, is in
 [the precision table](docs/analysis/async-findings-precision.md).
 
-Most of these defects were not named by a detector. Of the 91 with a pinned test, a detector reports 9 (five of them lost
-interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 15,
+Most of these defects were not named by a detector. Of the 92 with a pinned test, a detector reports 9 (five of them lost
+interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 16,
 and for 63 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 

@@ -142,6 +142,7 @@
         <axon.version>5.4.2</axon.version>
         <moquette.version>0.17</moquette.version>
         <paho-mqttv3.version>1.2.5</paho-mqttv3.version>
+        <milo.version>1.1.8</milo.version>
         <janusgraph.version>1.2.0</janusgraph.version>
         <rdf4j.version>6.1.0</rdf4j.version>
         <rdf4j-milestone.version>6.2.0-M4</rdf4j-milestone.version>

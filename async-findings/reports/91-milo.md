@@ -97,6 +97,8 @@ The reconnect findings come from the plain repros. `ReconnectTest` then ran both
 
 No report in either run names the publish queue or the repair path. What was reported: the per-event node fields below, and under `fields=true` an AtomicNonAtomicUpdateDetector prompt on an unnamed atomic (not traced) and LivelockDetector on the timeout. Neither finding is detected, so support was requested in [#1948](https://github.com/PIsberg/async-test-lib/issues/1948) (delay) and [#1949](https://github.com/PIsberg/async-test-lib/issues/1949) (loss).
 
+Since #1948, `AsyncAssert.assertDeliveryRecovers` with a `LoopbackLink` catches the delay as a ready-made check: [regressions/milo](../regressions/milo) fails it on 1.1.8 (10,135 to 10,249 ms after the cut, 119 to 161 ms before it, 4 of 4 runs) and passes its twin, a new session after the cut.
+
 The other three test classes, run without `ReconnectTest`:
 
 | Run | Result | `EventFireTest` time |

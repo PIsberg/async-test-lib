@@ -79,6 +79,8 @@ jobs:
             java-version: '21'
           - build: moquette
             java-version: '21'
+          - build: milo
+            java-version: '21'
           - build: janusgraph
             java-version: '21'
           - build: rdf4j
