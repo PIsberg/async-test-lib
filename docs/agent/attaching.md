@@ -439,6 +439,17 @@ and it is reported when another thread's `put` or `remove` on the map landed bet
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
 
+A collection held as a map's value is followed through the same hooks (#1955): a `get`,
+`putIfAbsent` or `computeIfAbsent` on a self-synchronized map that returns a collection notes it
+for the calling thread, an `add` to that collection is numbered before it stores, and a
+conditional `remove(key, value)` whose value is a collection reads the live entry first and, when
+the removal succeeds, hands it to the detector. A member still in it is reported when its adder read
+the collection back after adding it and the compared value does not hold it: netty-socketio's
+`join` against a `leave` that drops the room with `remove(room, Collections.emptySet())`
+(`LostRoomMemberWeavingTest`). Up to 4,096 collections are followed per run. A `remove(key)`
+without a value, `addAll`, and a collection swapped under the key between the live read and the
+removal are not followed.
+
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never

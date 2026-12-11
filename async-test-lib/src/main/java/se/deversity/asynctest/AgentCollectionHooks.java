@@ -310,6 +310,31 @@ public final class AgentCollectionHooks {
         }
     }
 
+    /**
+     * Tells the check-then-act detector which collection the calling thread read out of a
+     * self-synchronized map (#1955), so an add to it and a later conditional removal of its entry
+     * can be judged.
+     */
+    private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
+        if (!(value instanceof Collection<?>)) {
+            return;
+        }
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentValueSeen(receiver, key, value);
+        }
+    }
+
+    /** Tells the check-then-act detector about an add to a collection, before it stores (#1955). */
+    private static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentElementAdding(receiver, element);
+        }
+    }
+
     /** {@return whether {@code collection} is one of the {@code Collections.synchronized*} wrappers} */
     private static boolean synchronizedWrapper(Object collection) {
         return collection.getClass().getName().startsWith("java.util.Collections$Synchronized");
@@ -661,6 +686,7 @@ public final class AgentCollectionHooks {
                 droppedFuture(present, value);
             }
             putIfAbsentHalf(receiver, key, value, present);
+            valueSeen(receiver, key, stored ? value : present);
             return received(receiver, present);
         } finally {
             if (!stored) {
@@ -1692,6 +1718,7 @@ public final class AgentCollectionHooks {
         record(receiver, "get", false);
         Object value = receiver.get(key);
         checkHalf(receiver, key, value == null, true);
+        valueSeen(receiver, key, value);
         return received(receiver, value);
     }
 
@@ -1988,7 +2015,22 @@ public final class AgentCollectionHooks {
             Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         }
         record(receiver, "remove", true);
-        return receiver.remove(key, value);
+        // The entry removed is not the value passed, only equal to it: read the live one first, so
+        // a member added to it after the map compared it can be told apart (#1955). Only a
+        // collection compared on a self-synchronized map; another thread may swap the entry between
+        // this read and the removal, which then judges a collection already unlinked.
+        Object live = value instanceof Collection<?> && selfSynchronized(receiver)
+                && AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() != null
+                ? receiver.get(key) : null;
+        boolean removed = receiver.remove(key, value);
+        if (removed && live != null) {
+            NonAtomicConcurrentMapUpdateDetector detector =
+                    AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+            if (detector != null) {
+                detector.agentValueUnlinked(receiver, key, live, value);
+            }
+        }
+        return removed;
     }
 
     /** Weaves {@code Map.containsKey}. @param receiver the map @param key the key @return whether the key is present */
@@ -2096,6 +2138,7 @@ public final class AgentCollectionHooks {
             }
             Object current = receiver.computeIfAbsent(key, publishing);
             storedFuture(receiver, key, current);
+            valueSeen(receiver, key, current);
             return received(receiver, current);
         } finally {
             HeldLocks.released(token);
@@ -2166,6 +2209,9 @@ public final class AgentCollectionHooks {
         }
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
+        // Numbered before it stores (#1955): numbered after, a removal judged in between finds the
+        // element in the set under this thread's older, confirmed add of an equal one.
+        elementAdding(receiver, element);
         boolean added = false;
         try {
             added = receiver.add(element);

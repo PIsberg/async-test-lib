@@ -667,4 +667,123 @@ class AgentMapCheckThenActHooksTest {
         NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
         assertFalse(report.hasIssues(), "one thread and no other: nothing raced. " + report);
     }
+
+    // ---- #1955: an add is numbered before it stores ----
+
+    /** A set whose gated add, once armed, holds after storing until {@code release} opens. */
+    private static final class HeldAddSet extends java.util.concurrent.CopyOnWriteArraySet<Object> {
+        private static final long serialVersionUID = 1L;
+        transient volatile boolean armed;
+        final transient CountDownLatch stored = new CountDownLatch(1);
+        final transient CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public boolean add(Object e) {
+            boolean added = super.add(e);
+            if (armed) {
+                stored.countDown();
+                await(release);
+            }
+            return added;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS), "the other thread never arrived");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("a member re-added inside a removal, after its thread's last read, is not reported as lost (#1955)")
+    void aReAddStoredBeforeItWasNumberedIsNotALostMember() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        HeldAddSet room = new HeldAddSet();
+        rooms.put("lobby", room);
+        CountDownLatch rejoinRead = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        // Equal to every empty set, like Collections.emptySet(); once it has answered, it lets the
+        // member's re-add store and waits until it has.
+        java.util.Set<Object> empty = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                return Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                boolean equal = super.equals(o);
+                if (equal) {
+                    compared.countDown();
+                    await(room.stored);
+                }
+                return equal;
+            }
+
+            @Override
+            public int hashCode() {
+                return 0;
+            }
+        };
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread member = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                Object set = AgentCollectionHooks.mapGet(rooms, "lobby");
+                AgentCollectionHooks.collectionAdd(room, "m");
+                assertTrue(AgentCollectionHooks.mapGet(rooms, "lobby") == set, "joined and confirmed");
+                room.remove("m");                           // left
+                AgentCollectionHooks.mapGet(rooms, "lobby"); // rejoins: its last read of the set
+                room.armed = true;
+                rejoinRead.countDown();
+                await(compared);
+                AgentCollectionHooks.collectionAdd(room, "m"); // stored inside the removal
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "member");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(rejoinRead);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                room.release.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        member.start();
+        remover.start();
+        member.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        assertTrue(room.contains("m"), "the re-add went into the unlinked set");
+        assertFalse(reportOf(context).hasIssues(),
+                "the re-add came after the member's last read, so nothing confirmed it mapped");
+    }
 }
