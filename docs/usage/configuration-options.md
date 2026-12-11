@@ -190,7 +190,7 @@ AsyncTestContext.inheritableThreadLocalMisuseDetector() // InheritableThreadLoca
 | DetectorType | Description |
 |--------------|-------------|
 | `THREAD_LOCAL_CONTAMINATION` | Detect `ThreadLocal` set in task A read by task B on the same reused pooled thread |
-| `ATOMIC_NON_ATOMIC_UPDATE` | Detect `get()` + `set()` on `Atomic*` without `compareAndSet()`, losing concurrent updates |
+| `ATOMIC_NON_ATOMIC_UPDATE` | Detect `get()` + `set()` on `Atomic*` without `compareAndSet()`, losing concurrent updates; with the agent, a check then an update overtaken by another thread's update (#1249), and with `fields=true` a state published by `compareAndSet` before a volatile field its readers check is written (#1961) |
 | `SYNCHRONIZED_COLLECTION_ITERATION` | Detect `Collections.synchronized*` iterated without holding the wrapper lock |
 | `SHARED_FORMATTER` | Detect `Formatter`/`PrintWriter`/`PrintStream` accessed from multiple threads concurrently |
 | `CONCURRENT_MAP_COMPUTE_RECURSION` | Detect a `compute*`/`merge` mapping function that re-enters its own map on the same thread, on the same key (the nested update is discarded) or on any other key (usually returns normally, leaving the map updated out of order). Nesting into a different map is not reported |

@@ -281,6 +281,7 @@ public final class TelemetryRegistry {
         // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
         Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
+        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {
             return;
@@ -511,6 +512,7 @@ public final class TelemetryRegistry {
         // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
         Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
+        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {
             return;
@@ -5853,6 +5855,20 @@ public final class TelemetryRegistry {
     public static boolean compareAndSetAtomicReference(AtomicReference<Object> slot,
                                                        @Nullable Object expected,
                                                        @Nullable Object update) {
+        boolean swapped = swapAtomicReference(slot, expected, update);
+        if (swapped) {
+            AgentConcurrencyUtilHooks.atomicPublished(slot, update);
+        }
+        return swapped;
+    }
+
+    /**
+     * {@link #compareAndSetAtomicReference} without announcing a publication (#1961): the update and
+     * accumulate forms swap through it, and a value a function computed is not a state transition
+     * a caller published.
+     */
+    private static boolean swapAtomicReference(AtomicReference<Object> slot, @Nullable Object expected,
+                                               @Nullable Object update) {
         AgentConcurrencyUtilHooks.atomicSwapped(slot);
         ControlledSchedule.point();
         ownershipOffered(update, slot);
@@ -5869,7 +5885,6 @@ public final class TelemetryRegistry {
                 // A read that returns the value before this lands finds the swap announced above,
                 // waits for it to end below, and then finds the release (#1328).
                 slotStored(slot, update);
-                AgentConcurrencyUtilHooks.atomicPublished(slot, update);
             }
             return swapped;
         } finally {
@@ -5895,6 +5910,7 @@ public final class TelemetryRegistry {
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         Object previous = aba == null ? slot.getAndSet(value) : aba.getAndSet(slot, value);
         ownershipTaken(previous, slot);
+        AgentConcurrencyUtilHooks.atomicReplaced(slot);
         return previous;
     }
 
@@ -5972,7 +5988,8 @@ public final class TelemetryRegistry {
         for (;;) {
             Object seen = getAtomicReference(slot);
             Object next = update.apply(seen);
-            if (compareAndSetAtomicReference(slot, seen, next)) {
+            if (swapAtomicReference(slot, seen, next)) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return next;
             }
         }
@@ -5990,7 +6007,8 @@ public final class TelemetryRegistry {
                                                                UnaryOperator<Object> update) {
         for (;;) {
             Object seen = getAtomicReference(slot);
-            if (compareAndSetAtomicReference(slot, seen, update.apply(seen))) {
+            if (swapAtomicReference(slot, seen, update.apply(seen))) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return seen;
             }
         }
@@ -6011,7 +6029,8 @@ public final class TelemetryRegistry {
         for (;;) {
             Object seen = getAtomicReference(slot);
             Object next = accumulator.apply(seen, given);
-            if (compareAndSetAtomicReference(slot, seen, next)) {
+            if (swapAtomicReference(slot, seen, next)) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return next;
             }
         }
@@ -6031,7 +6050,8 @@ public final class TelemetryRegistry {
                                                                    BinaryOperator<Object> accumulator) {
         for (;;) {
             Object seen = getAtomicReference(slot);
-            if (compareAndSetAtomicReference(slot, seen, accumulator.apply(seen, given))) {
+            if (swapAtomicReference(slot, seen, accumulator.apply(seen, given))) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return seen;
             }
         }

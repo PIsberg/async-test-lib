@@ -48,6 +48,19 @@ public class CasPublicationBean {
     }
 
     /**
+     * Opens through an update function, then stamps: a computed value, not a state transition a
+     * compareAndSet published, so it is not judged.
+     *
+     * @param stamp   the time before which the breaker must stay open
+     * @param between what runs after the update
+     */
+    public void updateThenStamp(long stamp, Runnable between) {
+        state.updateAndGet(s -> State.OPEN);
+        between.run();
+        nextRetry = stamp;
+    }
+
+    /**
      * {@return whether an open breaker may try again at {@code now}}
      *
      * @param now the time asked about

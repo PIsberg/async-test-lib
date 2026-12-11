@@ -9110,6 +9110,18 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * A woven {@code AtomicReference} store or update that is not a compareAndSet (#1961).
+     *
+     * @param slot the reference the call site stored into
+     */
+    public static void atomicReplaced(Object slot) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentReplaced(slot);
+        }
+    }
+
+    /**
      * A woven {@code AtomicReference} read that returned {@code value} (#1961).
      *
      * @param slot  the reference the call site read

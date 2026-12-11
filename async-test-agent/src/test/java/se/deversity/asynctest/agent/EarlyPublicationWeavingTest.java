@@ -78,7 +78,10 @@ class EarlyPublicationWeavingTest {
      * Opens the breaker on one thread, the stamp first or last, and lets another thread ask whether
      * a retry is due right after the swap. {@code retried} gets the reader's answer.
      */
-    private static AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport run(boolean stampFirst,
+    /** How the opener opens. */
+    private enum Opening { SWAP_THEN_STAMP, STAMP_THEN_SWAP, UPDATE_THEN_STAMP }
+
+    private static AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport run(Opening opening,
                                                                                 AtomicBoolean retried)
             throws InterruptedException {
         AsyncTestContext context =
@@ -91,8 +94,13 @@ class EarlyPublicationWeavingTest {
             swapped.countDown();
             await(asked);
         };
-        Thread opener = inContext(context, "opener", () -> assertTrue(stampFirst
-                ? breaker.stampThenOpen(STAMP, between) : breaker.openThenStamp(STAMP, between)), failure);
+        Thread opener = inContext(context, "opener", () -> {
+            switch (opening) {
+                case SWAP_THEN_STAMP -> assertTrue(breaker.openThenStamp(STAMP, between));
+                case STAMP_THEN_SWAP -> assertTrue(breaker.stampThenOpen(STAMP, between));
+                case UPDATE_THEN_STAMP -> breaker.updateThenStamp(STAMP, between);
+            }
+        }, failure);
         Thread caller = inContext(context, "caller", () -> {
             await(swapped);
             retried.set(breaker.retryDue(System.currentTimeMillis()));
@@ -113,7 +121,7 @@ class EarlyPublicationWeavingTest {
     @DisplayName("a reader that saw the swap to OPEN before the retry time was stamped is reported")
     void aStatePublishedBeforeItsFieldIsReported() throws InterruptedException {
         AtomicBoolean retried = new AtomicBoolean();
-        AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report = run(false, retried);
+        AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report = run(Opening.SWAP_THEN_STAMP, retried);
         assertTrue(retried.get(), "the caller saw OPEN with the old retry time, the early half-open");
         String text = report.toString();
         assertTrue(text.contains("CasPublicationBean.state") && text.contains("CasPublicationBean.nextRetry")
@@ -126,8 +134,19 @@ class EarlyPublicationWeavingTest {
     @DisplayName("the same breaker stamping the retry time before the swap is silent")
     void aFieldWrittenBeforeTheSwapIsSilent() throws InterruptedException {
         AtomicBoolean retried = new AtomicBoolean();
-        AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report = run(true, retried);
+        AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report = run(Opening.STAMP_THEN_SWAP, retried);
         assertFalse(retried.get(), "the stamp was visible with OPEN, so no retry was due");
         assertFalse(report.toString().contains("compareAndSet store"), "Report: " + report);
+    }
+
+    @Test
+    @DisplayName("an update function that opens and then a stamp is not judged as a publication")
+    void anUpdateFormIsNotAPublication() throws InterruptedException {
+        AtomicBoolean retried = new AtomicBoolean();
+        AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport report = run(Opening.UPDATE_THEN_STAMP, retried);
+        assertTrue(retried.get(), "the caller still read the old time");
+        assertFalse(report.toString().contains("compareAndSet store"),
+                "updateAndGet stores what a function computed; only a compareAndSet is a published "
+                        + "transition. Report: " + report);
     }
 }

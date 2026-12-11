@@ -640,12 +640,20 @@ With `fields=true` it also reports a state published too early (#1961). A thread
 that reference, and another thread that read the new state reads the field before the write, so it sees
 the new state with the field's old value. Sentinel 1.8.10's circuit breaker swaps to `OPEN` and then
 stamps `nextRetryTimestamp`, and a caller in between half-opens a breaker that should stay open. On the
-async-findings probe (`EarlyTest`, 8 threads, 200 rounds) three runs reported 4, 18 and 9 such reads,
-with 15, 16 and 20 early half-opens; with the timestamp written before the swap, no early half-open and no
-finding. The order is exact: the read is numbered after it returned and the write before it stored.
-A thread's window lasts from its swap, or from its read of another thread's swap, to its next operation
-on the same reference. Only volatile fields of an object with an `AtomicReference` field holding the
-swapped reference count. Graded `PROMPT`: whether the reader acts on the field is not observed.
+async-findings probe (`EarlyTest`, 8 threads, 200 rounds) three runs reported 9, 7 and 9 such reads,
+with 13, 14 and 13 early half-opens; with the timestamp written before the swap, two runs had no early
+half-open and no finding. The order is exact: the read is numbered after it returned and the write before it stored.
+A publication is a successful `compareAndSet`, `weakCompareAndSetVolatile` or `compareAndExchange`;
+the update and accumulate forms store what a function computed, and they, `set` and `getAndSet` end
+the last publication instead, so a reader of their value saw none. A thread's window lasts from its
+swap, or from its read of another thread's swap, to its next operation on the same reference, and never
+past the round. The publisher's first 8 writes in it count, and a store or swap that ends it withdraws
+them, because writes made before a thread's next swap belong to that swap: `next = t;
+state.compareAndSet(..)` run twice is silent. Only volatile fields of an object with an
+`AtomicReference` field (its own or inherited) holding the swapped reference count, and a field in a
+package its module does not open to the library cannot be read, so such an object is not judged. A
+round keeps 4,096 field reads and 4,096 writes after publications. Graded `PROMPT`: whether the reader
+acts on the field is not observed.
 
 `LockUpgradeDeadlockDetector` joined in 1.14.3 (#1255). The agent had woven every
 `ReentrantReadWriteLock` write acquire for the lockset since collection weaving shipped, and the
