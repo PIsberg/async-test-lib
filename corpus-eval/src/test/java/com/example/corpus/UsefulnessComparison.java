@@ -3,10 +3,14 @@ package com.example.corpus;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -34,7 +38,10 @@ import java.util.stream.Stream;
  *       method ran until it failed ({@link LibraryDefectRuns#bodiesToFailure}, #2083).</li>
  *   <li>{@code report <dir> <page.md> <source dir>}: reads every {@code <mode>-<run>.tsv} in
  *       {@code dir} and writes the page, with each finding's {@code caught-by} kind read from the
- *       test's source.</li>
+ *       test's source, and the replay section when {@code dir} holds a {@code replay.tsv}.</li>
+ *   <li>{@code replay <out.tsv> <times>}: runs every defect method once under a controlled schedule and,
+ *       when a round failed and the runner printed its seed, {@code times} more with every round on
+ *       that seed, as a user pasting the line would (#1943); {@link SeedTap} reads the line.</li>
  * </ul>
  *
  * <p>A defect method carries {@code @Tag("async-finding-N")}; every other method is its twin, the
@@ -65,12 +72,14 @@ public final class UsefulnessComparison {
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "run".equals(args[0])) {
             run(Path.of(args[1]));
+        } else if (args.length == 3 && "replay".equals(args[0])) {
+            replay(Path.of(args[1]), Integer.parseInt(args[2]));
         } else if (args.length == 4 && "report".equals(args[0])) {
             report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), null, null);
         } else if (args.length == 6 && "report".equals(args[0])) {
             report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), Path.of(args[4]), Path.of(args[5]));
         } else {
-            throw new IllegalArgumentException("usage: run <out.tsv> | report <dir> <page.md> <source dir>"
+            throw new IllegalArgumentException("usage: run <out.tsv> | replay <out.tsv> <times> | report <dir> <page.md> <source dir>"
                     + " [<regression rows dir> <async-findings/regressions>]");
         }
     }
@@ -93,7 +102,7 @@ public final class UsefulnessComparison {
 
     private static void run(Path out) throws Exception {
         List<String> lines = new ArrayList<>();
-        lines.add("# mode=" + LibraryDefectRuns.MODE + " jdk=" + System.getProperty("java.version")
+        lines.add("# mode=" + LibraryDefectRuns.mode + " jdk=" + System.getProperty("java.version")
                 + " cores=" + Runtime.getRuntime().availableProcessors() + " os=" + System.getProperty("os.name"));
         LibraryDefectRuns.counting = true;
         for (Class<?> c : defectClasses()) {
@@ -127,6 +136,151 @@ public final class UsefulnessComparison {
                 System.out.println(lines.get(lines.size() - 1));
             }
         }
+        Files.write(out, lines);
+        System.exit(0); // a library thread left running must not hold the JVM open
+    }
+
+    /**
+     * The seed line a failing controlled run prints ({@code RunReporter.replayHint}): the failing
+     * round's seed, and how many times a worker escaped the schedule in it.
+     */
+    record SeedLine(long seed, int escapes) {
+        private static final Pattern LINE = Pattern.compile("\\[AsyncTest] Failure with replaySeed=(-?\\d+)L \\S+ (.*)");
+        private static final Pattern ESCAPED = Pattern.compile("under controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
+        private static final String EXACT = "controlledSchedule = true) to replay this interleaving";
+
+        /**
+         * {@return the line's seed and escapes, or {@code null} for any other line, including the seed
+         * line of a run without a controlled schedule, which has no interleaving to replay}
+         */
+        static SeedLine parse(String line) {
+            Matcher m = LINE.matcher(line.strip());
+            if (!m.matches()) {
+                return null;
+            }
+            if (m.group(2).contains(EXACT)) {
+                return new SeedLine(Long.parseLong(m.group(1)), 0);
+            }
+            Matcher escaped = ESCAPED.matcher(m.group(2));
+            return escaped.find() ? new SeedLine(Long.parseLong(m.group(1)), Integer.parseInt(escaped.group(1))) : null;
+        }
+    }
+
+    /**
+     * Copies everything written to {@code System.err} while installed, and still passes it on, so
+     * the replay measurement reads the seed line the runner prints for its user.
+     */
+    static final class SeedTap {
+        private final PrintStream original;
+        private final ByteArrayOutputStream captured = new ByteArrayOutputStream();
+
+        private SeedTap(PrintStream original) {
+            this.original = original;
+        }
+
+        static SeedTap install() {
+            PrintStream original = System.err;
+            SeedTap tap = new SeedTap(original);
+            OutputStream tee = new OutputStream() {
+                @Override
+                public void write(int b) {
+                    synchronized (tap.captured) {
+                        tap.captured.write(b);
+                    }
+                    original.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) {
+                    synchronized (tap.captured) {
+                        tap.captured.write(b, off, len);
+                    }
+                    original.write(b, off, len);
+                }
+
+                @Override
+                public void flush() {
+                    original.flush();
+                }
+            };
+            System.setErr(new PrintStream(tee, true, original.charset()));
+            return tap;
+        }
+
+        /** {@return the first seed line written since {@link #install}, or {@code null} when none was} */
+        SeedLine first() {
+            System.err.flush();
+            String text;
+            synchronized (captured) {
+                text = captured.toString(charset());
+            }
+            return text.lines().map(SeedLine::parse).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        }
+
+        private Charset charset() {
+            return original.charset();
+        }
+
+        void uninstall() {
+            System.err.flush();
+            System.setErr(original);
+        }
+    }
+
+    /** One run of a defect method: whether its test caught the defect, and the seed line it printed. */
+    private record Attempt(boolean caught, SeedLine line, String why) { }
+
+    private static Attempt attempt(Constructor<?> ctor, Method m) throws ReflectiveOperationException {
+        SeedTap tap = SeedTap.install();
+        try {
+            m.invoke(ctor.newInstance());
+            return new Attempt(true, tap.first(), "");
+        } catch (InvocationTargetException e) {
+            String why = String.valueOf(e.getCause()).lines().findFirst().orElse("").replace('\t', ' ');
+            return new Attempt(false, tap.first(), why.length() > 200 ? why.substring(0, 200) : why);
+        } finally {
+            tap.uninstall();
+        }
+    }
+
+    private static void replay(Path out, int times) throws Exception {
+        List<String> lines = new ArrayList<>();
+        lines.add("# replay jdk=" + System.getProperty("java.version")
+                + " cores=" + Runtime.getRuntime().availableProcessors() + " os=" + System.getProperty("os.name"));
+        for (Class<?> c : defectClasses()) {
+            Constructor<?> ctor = c.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Method[] methods = c.getDeclaredMethods();
+            Arrays.sort(methods, Comparator.comparing(Method::getName));
+            for (Method m : methods) {
+                Tag tag = m.getAnnotation(Tag.class);
+                if (!m.isAnnotationPresent(Test.class) || tag == null || !tag.value().startsWith(TAG)) {
+                    continue; // a twin has no failing round to replay
+                }
+                m.setAccessible(true);
+                LibraryDefectRuns.mode = "controlled";
+                Attempt first = attempt(ctor, m);
+                int caught = 0;
+                long escapes = 0;
+                int replays = 0;
+                if (first.line() != null) {
+                    LibraryDefectRuns.mode = "replay";
+                    LibraryDefectRuns.replaySeed = first.line().seed();
+                    for (; replays < times; replays++) {
+                        Attempt again = attempt(ctor, m);
+                        caught += again.caught() ? 1 : 0;
+                        escapes += again.line() == null ? 0 : again.line().escapes();
+                    }
+                }
+                lines.add(String.join("\t", c.getSimpleName(), m.getName(), tag.value().substring(TAG.length()),
+                        first.caught() ? "CAUGHT" : "MISSED",
+                        first.line() == null ? "" : Long.toString(first.line().seed()),
+                        first.line() == null ? "" : Integer.toString(first.line().escapes()),
+                        Integer.toString(replays), Integer.toString(caught), Long.toString(escapes), first.why()));
+                System.out.println(lines.get(lines.size() - 1));
+            }
+        }
+        LibraryDefectRuns.mode = "library";
         Files.write(out, lines);
         System.exit(0); // a library thread left running must not hold the JVM open
     }
@@ -314,7 +468,14 @@ public final class UsefulnessComparison {
         if (regressionRows != null) {
             md.append('\n').append(RegressionUsefulness.section(regressionRows, regressions));
         }
+        Path replayRows = dir.resolve("replay.tsv");
+        if (Files.exists(replayRows)) {
+            md.append('\n').append(replaySection(replayRows, kinds));
+        }
         md.append("\n## Not measured here\n\n");
+        if (!Files.exists(replayRows)) {
+            md.append("- Whether the seed a failing run prints replays its catch: the replay step did not run (#1943).\n");
+        }
         if (regressionRows == null) {
             md.append("- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.\n");
         }
@@ -322,6 +483,69 @@ public final class UsefulnessComparison {
           .append("- The lines a plain test would need to replace a ready-made check: neither written nor counted.\n")
           .append("- The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.\n");
         Files.writeString(page, md.toString(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    /**
+     * The replay section (#1943): for each defect, whether a controlled schedule caught it, the seed
+     * the failing round printed, and how many of the replays on that seed caught it again.
+     */
+    static String replaySection(Path rows, Map<String, String> kinds) throws IOException {
+        List<String[]> cells = new ArrayList<>();
+        String machine = "";
+        for (String line : Files.readAllLines(rows)) {
+            if (line.startsWith("# ")) {
+                machine = line.substring(line.indexOf(" jdk=") + 1);
+            } else if (!line.isBlank()) {
+                cells.add(line.split("\t", -1));
+            }
+        }
+        cells.sort(Comparator.comparing((String[] cell) -> cell[2]));
+        int every = 0;
+        int some = 0;
+        int never = 0;
+        int byReport = 0;
+        int afterRun = 0;
+        int missed = 0;
+        StringBuilder table = new StringBuilder();
+        for (String[] cell : cells) {
+            boolean caught = "CAUGHT".equals(cell[3]);
+            int replays = Integer.parseInt(cell[6]);
+            int again = Integer.parseInt(cell[7]);
+            if (!caught) {
+                missed++;
+            } else if (cell[4].isEmpty() && "DETECTOR".equals(kinds.get(cell[2]))) {
+                byReport++;
+            } else if (cell[4].isEmpty()) {
+                afterRun++;
+            } else if (again == replays) {
+                every++;
+            } else if (again > 0) {
+                some++;
+            } else {
+                never++;
+            }
+            table.append("| #").append(cell[2]).append(" | ").append(cell[0]).append('.').append(cell[1]).append(" | ")
+                 .append(kinds.getOrDefault(cell[2], "?")).append(" | ").append(caught ? "yes" : "no").append(" | ")
+                 .append(cell[4].isEmpty() ? "none" : "yes").append(" | ").append(cell[5].isEmpty() ? "-" : cell[5])
+                 .append(" | ").append(cell[4].isEmpty() ? "-" : again + "/" + replays).append(" | ")
+                 .append(cell[4].isEmpty() ? "-" : cell[8]).append(" |\n");
+        }
+        int replays = cells.stream().mapToInt(cell -> Integer.parseInt(cell[6])).max().orElse(0);
+        return "## Does the printed seed replay the catch\n\n"
+            + "A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into"
+            + " `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and"
+            + " agent plus `controlledSchedule = true`; when a round failed, the test ran " + replays + " more times with every"
+            + " round on the printed seed, as a user pasting the line would. A defect caught by a detector's report, with no"
+            + " round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made"
+            + " check's verdict, or its own assertion on what the bodies left). An escape is a time a worker stopped outside a scheduling point (blocked,"
+            + " slept or waited) and left the schedule; the printed line says so when its round had any. One run, " + machine
+            + ".\n\n"
+            + "Of " + cells.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
+            + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
+            + " printed, and of the " + (every + some + never) + " that printed one, " + every + " replayed in every run, " + some
+            + " in some and " + never + " in none.\n\n"
+            + "| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that run | Replays that caught it | Escapes over the replays |\n"
+            + "|---|---|---|---|---|---|---|---|\n" + table;
     }
 
     /** The median bodies of a mode's catching runs, or a dash when it caught none. */

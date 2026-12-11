@@ -31,14 +31,24 @@ import java.util.concurrent.atomic.AtomicLong;
  * the usefulness comparison (#1936, {@code async-findings/usefulness-compare.sh}) can put the same
  * body under another runner with {@code -Dasyncfindings.mode}: {@code library} (unset, what the
  * tests pin), {@code single} (one thread), {@code plain} (the threaded test a user would write
- * without this library) or {@code defaults} (what a new {@code @AsyncTest} gets).
+ * without this library) or {@code defaults} (what a new {@code @AsyncTest} gets). The replay
+ * measurement (#1943, {@code async-findings/replay-compare.sh}) sets {@code controlled} (the
+ * pinned settings under a controlled schedule) and {@code replay} (the same, every round on
+ * {@link #replaySeed}) between methods; every test takes its builder from {@link #builder} or
+ * {@link #config} so both reach it.
  */
 final class LibraryDefectRuns {
 
     private LibraryDefectRuns() { /* static helpers */ }
 
-    /** Which runner {@link #run} puts a body under (#1936); unset is the library as the tests pin it. */
-    static final String MODE = System.getProperty("asyncfindings.mode", "library");
+    /**
+     * Which runner {@link #run} puts a body under (#1936); unset is the library as the tests pin it.
+     * Only the replay measurement changes it, between test methods (#1943).
+     */
+    static volatile String mode = System.getProperty("asyncfindings.mode", "library");
+
+    /** The seed every round of a {@code replay} run uses (#1943). */
+    static volatile long replaySeed;
 
     /** Whether {@link #run} counts bodies; only the usefulness comparison turns it on (#2083). */
     static volatile boolean counting;
@@ -103,15 +113,15 @@ final class LibraryDefectRuns {
     private static final ThreadLocal<CyclicBarrier> PLAIN_MEETING = new ThreadLocal<>();
 
     /**
-     * Runs {@code body} under the runner {@link #MODE} names. Every mode keeps the config's thread
+     * Runs {@code body} under the runner {@link #mode} names. Every mode keeps the config's thread
      * count (except {@code single}), round count and timeout, and none fails on a finding, so the
      * test's own assertion decides what was caught. {@code plain} returns no findings: without the
      * library nothing reports one.
      */
     static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
         AsyncTestRunner.Body body = counted(test);
-        return switch (MODE) {
-            case "library" -> AsyncTestRunner.run(config, body);
+        return switch (mode) {
+            case "library", "controlled", "replay" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)
                     .useVirtualThreads(config.useVirtualThreads).build(), body);
             case "defaults" -> AsyncTestRunner.run(sameRounds(config)
@@ -119,8 +129,8 @@ final class LibraryDefectRuns {
                     .useVirtualThreads((Boolean) AsyncTest.class.getMethod("useVirtualThreads").getDefaultValue())
                     .build(), body);
             case "plain" -> plain(config.threads, config.invocations, config.timeoutMs, body);
-            default -> throw new IllegalArgumentException("asyncfindings.mode=" + MODE
-                    + ": expected library, single, plain or defaults");
+            default -> throw new IllegalArgumentException("asyncfindings.mode=" + mode
+                    + ": expected library, single, plain, defaults, controlled or replay");
         };
     }
 
@@ -229,9 +239,24 @@ final class LibraryDefectRuns {
      * never fatal, so a test can assert either the body's failure or a detector's finding.
      */
     static AsyncTestConfig.Builder config(int threads, int invocations) {
-        return AsyncTestConfig.builder().threads(threads).invocations(invocations)
+        return builder().threads(threads).invocations(invocations)
                 .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true)
                 .failOn(FailOn.NONE).detectAll(true);
+    }
+
+    /**
+     * A new config builder: {@link AsyncTestConfig#builder()}, under a controlled schedule in the
+     * {@code controlled} and {@code replay} modes, with every round on {@link #replaySeed} in
+     * {@code replay} (#1943). A config cannot be copied into a builder, so the mode is applied here.
+     */
+    static AsyncTestConfig.Builder builder() {
+        AsyncTestConfig.Builder b = AsyncTestConfig.builder();
+        switch (mode) {
+            case "controlled" -> b.controlledSchedule(true);
+            case "replay" -> b.controlledSchedule(true).replaySeed(replaySeed);
+            default -> { }
+        }
+        return b;
     }
 
     /** Every throwable in the cause chain, one per line, so an assertion can search all of them. */

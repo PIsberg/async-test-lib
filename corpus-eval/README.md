@@ -80,7 +80,9 @@ same job) stays green, see
 [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each). `LibraryDefectRuns`
 holds their shared settings, and every one of them runs its body through `LibraryDefectRuns.run` and
 meets its peers with `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can put the
-same body under other runners (#1936). A defect method carries `@Tag("async-finding-N")`; its twin
+same body under other runners (#1936). Each takes its config builder from `LibraryDefectRuns.config` or
+`LibraryDefectRuns.builder()`, never `AsyncTestConfig.builder()`, so the replay measurement (#1943) can put it
+under a controlled schedule and replay the seed it printed; `AsyncFindingsUsefulnessTableTest` fails one that does not. A defect method carries `@Tag("async-finding-N")`; its twin
 carries none, and `AsyncFindingsUsefulnessTableTest` fails a defect left untagged. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
 also pulls it into the agent-off `recording` lane, where the detector tests fail by design.
 

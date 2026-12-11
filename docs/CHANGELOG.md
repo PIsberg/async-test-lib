@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The usefulness comparison measures whether the printed replay seed replays each corpus-eval
+  async-finding (#1943). `async-findings/usefulness-compare.sh` runs each defect once more under
+  `controlledSchedule = true` and, when a round failed, 10 more times on the seed the runner printed.
+  Of 24 defects, the 7 that printed a seed replayed 10 of 10 in 6 cases, and 6 of 10 for Dropwizard
+  (#1883), whose line already reported an escape. 16 printed none: 9 are caught by a detector's
+  report, with no failing round, and 7 by a check made after the run returns (#2106); Liquibase
+  (#1892) timed out under the controlled schedule (#2107). `ReplaySeedTapTest` pins the seed line
+  the measurement reads, and `AsyncFindingsUsefulnessTableTest` the new section and that every
+  defect test takes its builder from `LibraryDefectRuns`.
 - `AsyncAssert.assertDeliveryRecovers` and `LoopbackLink` (experimental, #1948): a ready-made check for
   work queued on behalf of a connection that outlives it. `LoopbackLink` forwards connections on a
   loopback port and cuts them all at once; the check times one delivery before a disruption and one

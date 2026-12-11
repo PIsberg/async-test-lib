@@ -35,7 +35,9 @@ thread, a plain threaded test written without the library, `@AsyncTest` defaults
 agent, and the test's own settings), RUNS times each in a fresh JVM, and regenerates
 [the usefulness comparison](../docs/analysis/async-findings-usefulness.md) (#1936). It takes about 4
 minutes per run on 16 cores; install the branch's library first, since corpus-eval resolves it from the
-Maven repository.
+Maven repository. It then runs each defect once more under `controlledSchedule = true` and, when a round
+failed, RUNS more times with every round on the seed the runner printed (`UsefulnessComparison replay`,
+about 10 minutes for 10 replays), which gives the page its replay section (#1943).
 
 The regression builds are measured on CI, since several start a database, a broker or a node and need
 hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example

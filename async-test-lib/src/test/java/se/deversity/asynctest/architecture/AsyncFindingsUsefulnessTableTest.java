@@ -151,6 +151,63 @@ class AsyncFindingsUsefulnessTableTest {
         }
     }
 
+    private static final Pattern REPLAY = Pattern.compile("^\\| #(\\d+) \\| [A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]* \\| ([A-Z]+)"
+            + " \\| (yes|no) \\| (yes|none) \\| (\\d+|-) \\| ((\\d+)/(\\d+)|-) \\| (\\d+|-) \\|$");
+
+    @Test
+    @DisplayName("the replay section has one row per tagged finding, and its sentence is its rows")
+    void replaySectionMatchesTheTestsAndItsRows() throws IOException {
+        // The section (#1943) comes from a run too long for CI, like the rest of the page; a finding
+        // added since, or a count edited by hand, would make the replay claim say more than was measured.
+        Map<String, String> kinds = tagged(new ArrayList<>());
+        List<String> lines = Files.readAllLines(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
+        Map<String, Matcher> rows = new TreeMap<>();
+        String section = "";
+        for (String line : lines) {
+            if (line.startsWith("## ")) {
+                section = line;
+                continue;
+            }
+            Matcher row = REPLAY.matcher(line);
+            if (section.equals("## Does the printed seed replay the catch") && row.matches()) {
+                assertEquals(kinds.get(row.group(1)), row.group(2), "#" + row.group(1) + "'s kind in the replay section");
+                assertTrue(rows.put(row.group(1), row) == null, "#" + row.group(1) + " has two replay rows");
+            }
+        }
+        assertEquals(kinds.keySet(), rows.keySet(), PAGE + " must give the replay of every tagged corpus-eval finding;"
+                + " rerun async-findings/usefulness-compare.sh");
+        int missed = 0;
+        int byReport = 0;
+        int afterRun = 0;
+        int every = 0;
+        int some = 0;
+        int never = 0;
+        for (Matcher r : rows.values()) {
+            boolean seed = r.group(4).equals("yes");
+            assertEquals(seed, !r.group(6).equals("-"), "#" + r.group(1) + ": replays exactly where a seed was printed");
+            if (r.group(3).equals("no")) {
+                missed++;
+            } else if (!seed) {
+                if (r.group(2).equals("DETECTOR")) {
+                    byReport++;
+                } else {
+                    afterRun++;
+                }
+            } else if (r.group(7).equals(r.group(8))) {
+                every++;
+            } else if (!r.group(7).equals("0")) {
+                some++;
+            } else {
+                never++;
+            }
+        }
+        String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
+                + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
+                + " printed, and of the " + (every + some + never) + " that printed one, " + every + " replayed in every run, "
+                + some + " in some and " + never + " in none.";
+        assertTrue(lines.contains(sentence), PAGE + "'s replay sentence must be its rows: expected " + sentence);
+    }
+
     /**
      * The code lines of a corpus-eval test class, counted as {@code UsefulnessComparison.classLines} counts
      * them: not blank, not a comment line, not the package line or an import.
@@ -271,6 +328,11 @@ class AsyncFindingsUsefulnessTableTest {
                     if (!marks.containsKey(tag)) {
                         problems.add(name + ": @Tag(\"async-finding-" + tag + "\") has no caught-by line");
                     }
+                }
+                if (src.contains("AsyncTestConfig.builder()")) {
+                    problems.add(name + ": builds its config with AsyncTestConfig.builder(); take it from"
+                            + " LibraryDefectRuns.builder() or config(), or the replay measurement (#1943) runs it"
+                            + " without the controlled schedule and the seed it measures");
                 }
                 long tests = TEST.matcher(src).results().count();
                 if (!marks.containsValue("MISS") && tests <= tags.size()) {
