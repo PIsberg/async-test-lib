@@ -416,6 +416,46 @@ class ControlledScheduleLockTest {
                 + rounds());
     }
 
+    /** A woven synchronized method with no point inside: only its entry and exit calls. */
+    static final class Touch {
+        private int count;
+
+        synchronized void touch() {
+            TelemetryRegistry.methodMonitorEntered(this);
+            count++;
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+    }
+
+    @Test
+    void anotherMonitorTakenInsideAnUnwovenCriticalSectionStillCostsAnEscape() throws Throwable {
+        // The waiter got the monitor in a block nobody wove; the first the schedule hears of it is
+        // the woven entry and exit of another monitor inside that block. That code ran unseen, so the
+        // round must count it there, not take the entry for the end of the recorded wait.
+        long escapes = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            Touch other = new Touch();
+            AtomicInteger slot = new AtomicInteger();
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                boolean woven = slot.getAndIncrement() == 0;
+                AsyncTestContext.schedulePoint();
+                if (woven) {
+                    counter.increment();
+                } else {
+                    synchronized (counter) {
+                        other.touch();
+                    }
+                }
+                AsyncTestContext.schedulePoint();
+            });
+            escapes += escapesOfLastRound();
+            assertEquals(1, counter.count(), "seed " + seed);
+        }
+        assertTrue(escapes > 0, "a worker ran an unwoven critical section unseen and no round said so: "
+                + rounds());
+    }
+
     /** Records the order workers run their critical sections in, inside a woven synchronized method. */
     static final class TracingCounter {
         private final List<Integer> order = new java.util.ArrayList<>();
