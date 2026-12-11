@@ -446,14 +446,27 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        LockOrderValidator.blockingOn(orderIdentity(receiver));
         receiver.lock();
         noteAcquired(receiver);
+    }
+
+    /**
+     * {@return what the validator records {@code lock} under: a read-write view's owner, else the
+     * lock} {@link LockOrderValidator#blockingOn} takes it before a blocking acquisition on any
+     * thread (#1972).
+     */
+    private static Object orderIdentity(Lock lock) {
+        View view = viewOf(lock);
+        Object owner = view == null ? null : view.owner();
+        return owner == null ? lock : owner;
     }
 
     /** Weaves {@code Lock.lockInterruptibly()}. @param receiver the lock @throws InterruptedException if interrupted while waiting */
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        LockOrderValidator.blockingOn(orderIdentity(receiver));
         try {
             receiver.lockInterruptibly();
         } catch (InterruptedException e) {

@@ -88,13 +88,14 @@ still fire when the two threads take *different* locks, which is a race no matte
 are held. The twins that do fire on correct code share one cause - the guard is a lock nothing
 told the library about.
 
-**VERDICT in the code, each with both directions measured, from two sources.** Three are backed by
-tests in this repository, which the gate resolves by reflection: `DEADLOCKS`, `LOCK_ORDER` and
-`COMPLETABLE_FUTURE_COMPLETION_LEAKS`. Seven more had such tests and
-are no longer VERDICT, six for the reason under "A pair is necessary, not sufficient" below and
-`ATOMIC_NON_ATOMIC_UPDATE` because it now grades each finding (#1157). Only `DEADLOCKS` and
-`COMPLETABLE_FUTURE_COMPLETION_LEAKS` of the three are in the `ESSENTIALS` preset, so a
-`minTrust = VERDICT` gate on that preset now fails on those two alone.
+**VERDICT in the code, each with both directions measured, from two sources.** Two are backed by
+tests in this repository, which the gate resolves by reflection: `DEADLOCKS` and
+`COMPLETABLE_FUTURE_COMPLETION_LEAKS`. Eight more had such tests and
+are no longer VERDICT, six for the reason under "A pair is necessary, not sufficient" below, and
+`ATOMIC_NON_ATOMIC_UPDATE` and `LOCK_ORDER` because each now grades its findings (#1157, #1972):
+a lock-order inversion or cycle is still graded VERDICT one by one, and the row carries the PROMPT
+of a lock held through a wait. Both of the two are in the `ESSENTIALS` preset, so a
+`minTrust = VERDICT` gate on that preset fails on those two alone.
 
 The rest are backed by the corpus eval's pair lanes, where the pair is two uses of an
 unmodified third-party class rather than a twin written here. Eleven were registered in the first
@@ -334,7 +335,7 @@ not brings back the accesses since the latest earlier hand-off it is ordered aft
 access when there is none.
 
 **Classified, and now mostly measured.** Every detector carries a tier, because a finding with no
-tier is one a reader has to rank alone. The split is 34 VERDICT, 79 PROMPT, 29 FACT and 7
+tier is one a reader has to rank alone. The split is 33 VERDICT, 81 PROMPT, 28 FACT and 7
 ADVISORY. PROMPT is the honest default: it says nobody has measured that detector's
 silent-on-correct-code direction, or that what it decides from is a thread count or a threshold,
 not that the detector is wrong. FACT and ADVISORY are statements about the kind of claim a finding
@@ -537,6 +538,20 @@ a prompt: a clear or a swallow in code the agent does not weave is not seen, so 
 after one reads as the thread's own (#2098), and a thread that interrupts itself through a stored
 `Thread` reference is not seen setting the flag. A loop stopped from outside, a stop in a `run()`
 included, stays silent.
+
+With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
+blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
+lock keeps that lock for the whole wait, so a thread that must take it before it can signal the
+waiter never gets there, and a timed wait ends in a timeout instead of a signal: sshj's SFTP reader
+held a stream lock through a 30 s key-exchange wait that only the thread blocked on that lock could
+finish. The finding names the lock, the waiter, what it waited on, the blocked thread and how long
+it blocked. It is reported only when the lock still has the blocked thread queued at the moment
+the wait ends, which the lock itself answers, and it is graded PROMPT: whether the blocked thread
+was the one that would have signalled is not observed. The waiter is any thread the run owns,
+a worker or one its code started; the blocked thread may belong to no run at all, as sshj's
+transport reader, started by `connect()` before the first round, does not. The kept locks are
+the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms; the blocked side is
+`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

@@ -245,10 +245,21 @@ class LockOrderValidatorTest {
         assertFalse(report.potentialDeadlockCycles.isEmpty(), report.toString());
     }
 
+    /** Runs {@code body} on a thread of its own and fails the test with what it threw. */
     private static void onNewThread(Runnable body) throws InterruptedException {
-        Thread thread = new Thread(body);
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable t) { // NOPMD - handed to the test thread, which fails with it
+                failure[0] = t;
+            }
+        });
         thread.start();
         thread.join();
+        if (failure[0] != null) {
+            fail("the body failed on its own thread", failure[0]);
+        }
     }
 
     private static void nest(LockOrderValidator validator, Object... locks) {
@@ -707,5 +718,121 @@ class LockOrderValidatorTest {
         validator.recordLockAcquisition(readWrite, true, reading); // the owner, as the agent passes it
         nest(validator, locks);
         validator.recordLockRelease(readWrite);
+    }
+
+    // ---- #1972: a lock held through a wait that another thread blocked on ----
+
+    /**
+     * Holds {@code held} on this thread through a recorded wait while a thread named "blocked"
+     * queues on it, ends the wait, and lets it go.
+     *
+     * @param queue whether the blocked thread really queues on the lock, or only looks and leaves
+     */
+    private static void blockBehindAWait(LockOrderValidator validator, ReentrantLock held, boolean queue)
+            throws InterruptedException {
+        held.lock();
+        HeldLocks.acquired(held);
+        Thread blocked;
+        try {
+            LockOrderValidator.HeldThroughWait wait = validator.recordWaitStarted(new Object());
+            assertNotNull(wait, "this thread holds a lock besides the monitor it waits on");
+            blocked = new Thread(() -> {
+                LockOrderValidator.blockingOn(held);
+                if (queue) {
+                    held.lock();
+                    held.unlock();
+                }
+            }, "blocked");
+            blocked.start();
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (queue ? !held.hasQueuedThread(blocked) : blocked.isAlive()) {
+                assertTrue(System.nanoTime() < deadline, "the blocked thread never got where it was going");
+                Thread.onSpinWait();
+            }
+            LockOrderValidator.recordWaitEnded(wait);
+        } finally {
+            HeldLocks.released(held);
+            held.unlock();
+        }
+        blocked.join();
+    }
+
+    @Test
+    void aThreadQueuedOnALockHeldThroughAWaitWhenItEndsIsAPrompt() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAWait(validator, new ReentrantLock(), true);
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(1, report.locksHeldThroughWaits.size(), report.toString());
+        String finding = report.locksHeldThroughWaits.iterator().next();
+        assertTrue(finding.startsWith("ReentrantLock@1 was held by thread '" + Thread.currentThread().getName()
+                + "' through a wait on Object, and thread 'blocked' blocked on it for "), finding);
+        assertEquals(1, report.structuredViolations.size());
+        assertEquals(java.util.List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(),
+                "the blocking was observed; that the blocked thread would have signalled is not");
+    }
+
+    @Test
+    void aThreadThatLookedButNeverQueuedIsSilent() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        // It looked the wait up and then took another path, as a thread that looks just before
+        // the wait ends and then finds the lock free does: the lock never had it queued.
+        blockBehindAWait(validator, new ReentrantLock(), false);
+
+        assertFalse(validator.validateLockOrder().hasIssues());
+    }
+
+    @Test
+    void aWaitHoldingOnlyTheLockItLetsGoRecordsNothing() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        lock.lock();
+        HeldLocks.acquired(lock);
+        try {
+            assertNull(validator.recordWaitStarted(condition), "the await lets the condition's own lock go");
+        } finally {
+            HeldLocks.released(lock);
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void aHoldTheLockDoesNotConfirmIsNotKept() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock notHeld = new ReentrantLock();
+        Object plain = new Object();
+        HeldLocks.acquired(notHeld); // a record the lock itself contradicts
+        HeldLocks.acquired(plain);   // a lock that cannot be asked
+        try {
+            assertNull(validator.recordWaitStarted(new Object()));
+        } finally {
+            HeldLocks.released(plain);
+            HeldLocks.released(notHeld);
+        }
+    }
+
+    @Test
+    void resetForgetsTheFinding() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAWait(validator, new ReentrantLock(), true);
+
+        validator.reset();
+
+        assertFalse(validator.validateLockOrder().hasIssues());
+    }
+
+    @Test
+    void inversionsKeepTheirVerdictGrade() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        Object a = new Object();
+        Object b = new Object();
+        onNewThread(() -> nest(validator, a, b));
+        onNewThread(() -> nest(validator, b, a));
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.grades().isEmpty(), report.toString());
+        assertTrue(report.grades().stream().allMatch(g -> g.tier() == TrustTier.VERDICT), report.grades().toString());
     }
 }

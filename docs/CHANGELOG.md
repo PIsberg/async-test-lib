@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LOCK_ORDER` reports a lock held through a wait that another thread blocked on (#1972): with
+  `collections=true`, a thread that waits on a `Condition` or a monitor while holding another
+  lock, and a thread that blocks in `lock()` or `lockInterruptibly()` on that lock until the wait
+  ends, are named with the lock, what was waited on and how long the second thread blocked. That
+  is the shape of sshj's SFTP reader, whose 30 s key-exchange wait timed out because the thread
+  that would finish the exchange was blocked on the reader's stream lock: on the sshj 0.41.2
+  probe (`RekeyTest`, 8 rounds) this build names the packet reader and the transport reader
+  with blocks of 30,000 and 30,005 ms, and stays silent with the rekeys turned off (8 of 8
+  downloads). A thread counts as blocked only when the lock still has it queued as the wait
+  ends, and the blocked thread need not belong to any run. Graded PROMPT, since whether the
+  blocked thread would have signalled is not observed. `LockOrderValidator`'s report
+  now grades its findings one by one: inversions and cycles stay VERDICT, and the detector's row
+  moves to PROMPT, its weakest grade, as `ATOMIC_NON_ATOMIC_UPDATE`'s did (#1157).
+  `INTERRUPT_MISHANDLING`'s row moves from FACT to PROMPT for the same reason: it already emitted
+  PROMPT-graded findings under a FACT row.
+
 - **A measured comparison against a test written without the library (#1936).** Each corpus-eval
   test that pins an async-findings defect now runs its body through `LibraryDefectRuns.run` and
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can

@@ -2392,6 +2392,16 @@ public final class AsyncTestContext {
         return context == null ? null : context.lockOrderValidator;
     }
 
+    /**
+     * {@return the {@link LockOrderValidator} of the run the calling thread works for, or
+     * {@code null}} For a lock held through a wait (#1972), which two threads' events decide
+     * together; the nesting edges stay on the worker's own context ({@link #currentLockOrderValidator}).
+     */
+    static @Nullable LockOrderValidator agentLockOrderValidator() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.lockOrderValidator;
+    }
+
     /** {@return the {@link LockLeakDetector} for the calling thread's test, or {@code null}} */
     static @Nullable LockLeakDetector currentLockLeakDetector() {
         AsyncTestContext context = CURRENT.get();
