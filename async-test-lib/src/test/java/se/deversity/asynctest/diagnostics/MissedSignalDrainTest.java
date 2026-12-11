@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -59,6 +61,12 @@ class MissedSignalDrainTest {
     }
 
     private static final Executor LOOP = new Loop();
+    /**
+     * Every counter a test added to. The gates hold counters weakly, as they must; a test's last
+     * use of a counter can come before its analysis, and a collection then would drop the gate.
+     * The object owning a real counter keeps it reachable the same way.
+     */
+    private static final Set<AtomicInteger> KEPT = ConcurrentHashMap.newKeySet();
 
     private static MissedSignalDetector run() {
         return new MissedSignalDetector(Duration.ZERO);
@@ -66,6 +74,7 @@ class MissedSignalDrainTest {
 
     /** An add as a woven {@code getAndAdd} hands it over; the run watches a gated counter it adds to. */
     static void add(AtomicInteger counter, int delta, MissedSignalDetector run) {
+        KEPT.add(counter);
         int previous = counter.getAndAdd(delta);
         if (MissedSignalDetector.agentCounterAdded(counter, previous, delta) && run != null) {
             run.agentWatch(counter);
@@ -115,7 +124,8 @@ class MissedSignalDrainTest {
         assertEquals(1, found.size(), found::toString);
         String finding = found.get(0);
         assertTrue(finding.contains("Drain") && finding.contains("Loop"), finding);
-        assertTrue(finding.contains("holds 2") && finding.contains("left 1") && finding.contains("1 add"), finding);
+        assertTrue(finding.contains(" holds 2,") && finding.contains("the last take from it left 1,")
+                && finding.contains("the 1 adds since the last take"), finding);
         assertTrue(run.analyze().hasIssues());
         assertTrue(run.analyze().toString().contains("work-in-progress"), run.analyze().toString());
     }
@@ -142,7 +152,7 @@ class MissedSignalDrainTest {
 
         List<String> found = findings(run);
         assertEquals(1, found.size(), found::toString);
-        assertTrue(found.get(0).contains("holds 3") && found.get(0).contains("left 3"), found.get(0));
+        assertTrue(found.get(0).contains(" holds 3,") && found.get(0).contains("left 3,"), found.get(0));
     }
 
     @Test
@@ -231,7 +241,105 @@ class MissedSignalDrainTest {
             produce(others[i], 1, 1, null);
         }
 
-        assertEquals(List.of(), findings(run), "its drains are no longer seen, so its stall cannot be read");
+        AtomicInteger newest = new AtomicInteger();
+        onAnotherThread(produce(newest, 3, 2, run));
+
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "the first gate is let go, its drains no longer seen, and the newest is "
+                + "still judged: " + found);
+        assertTrue(found.get(0).contains(" holds 1,"), found.get(0));
         assertTrue(MissedSignalDetector.drainGates() <= MissedSignalDetector.MAX_DRAIN_GATES);
+    }
+    @Test
+    void aLambdaDrainStillRunningIsSilent() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        CountDownLatch took = new CountDownLatch(1);
+        CountDownLatch hold = new CountDownLatch(1);
+        Runnable drain = () -> {
+            add(counter, -1, null);
+            took.countDown();
+            try {
+                hold.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        add(counter, 1, run);
+        schedule(drain, run);
+        add(counter, 1, run);
+        Thread drainer = new Thread(drain, "lambda-drainer");
+        drainer.start();
+        try {
+            assertTrue(took.await(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the lambda's frame is in its declaring class");
+        } finally {
+            hold.countDown();
+            drainer.join(10_000);
+        }
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), found::toString);
+        assertTrue(found.get(0).startsWith("a lambda in MissedSignalDrainTest stopped draining"), found.get(0));
+    }
+
+    @Test
+    void aDrainOnAnotherPoolThreadIsSilent() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        Drain first = produce(counter, 3, 1, run);
+        onAnotherThread(first);          // one pool thread took 1 and returned
+        CountDownLatch hold = new CountDownLatch(1);
+        Drain second = new Drain(counter, 0, hold);
+        Thread other = new Thread(second, "other-pool-thread");
+        other.start();                   // another is inside the task, about to take
+        try {
+            assertTrue(second.took.await(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "a drain is running, though not on the thread that took last");
+        } finally {
+            hold.countDown();
+            other.join(10_000);
+        }
+    }
+
+    @Test
+    void theStallIsTimedFromTheLatestAddThatFoundZero() throws InterruptedException {
+        MissedSignalDetector run = new MissedSignalDetector(Duration.ofMillis(200));
+        AtomicInteger counter = new AtomicInteger();
+        Drain drain = produce(counter, 2, 2, run);
+        onAnotherThread(drain);          // takes it to 0
+        Thread.sleep(300);
+        add(counter, 1, run);            // finds 0: a drain is owed from now
+        schedule(drain, run);
+
+        assertEquals(List.of(), findings(run), "the drain was scheduled just now, not 300 ms ago");
+        Thread.sleep(300);
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "a schedule nothing ran for 300 ms reads the same as one that ran and took nothing");
+        assertTrue(found.get(0).contains("left 0,"), found.get(0));
+    }
+
+    @Test
+    void aCounterTakenFromOutsideItsTaskIsNoGate() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger subscribers = new AtomicInteger();
+        produce(subscribers, 3, 1, run); // the first subscriber's add, then an unrelated schedule
+        onAnotherThread(() -> add(subscribers, -1, null)); // one unsubscribes, outside any task
+
+        assertEquals(List.of(), findings(run));
+    }
+
+    @Test
+    void aCounterThatSchedulesItsTaskFromAboveZeroIsNoGate() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger inFlight = new AtomicInteger();
+        Drain first = new Drain(inFlight, 1, new CountDownLatch(0));
+        add(inFlight, 1, run);
+        schedule(first, run);
+        add(inFlight, 1, run);           // finds 1 and schedules all the same: tasks in flight
+        schedule(new Drain(inFlight, 1, new CountDownLatch(0)), run);
+        add(inFlight, 1, run);
+        onAnotherThread(first);
+
+        assertEquals(List.of(), findings(run));
     }
 }

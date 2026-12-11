@@ -462,13 +462,20 @@ A work-in-progress drain is followed when both options are on (#1950): `fields=t
 `getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`.
 An add that finds a counter at 0, followed on the same thread by an `execute` with no other counter
 add between them, marks the counter as that task's gate; from then on every add to it is noted, from
-any thread, so a Netty event loop started before the run still counts. `MISSED_SIGNAL` reports the
-counter when a run's threads added to it and, at analysis, it is above 0, no add has taken from it
-for 2 s, and the thread that last took is not inside the task (`AbandonedDrainWeavingTest`, whose
-twin reschedules on acknowledgement). Not followed: `AtomicLong` and field-updater counters,
-`submit` and `schedule`, a drain started some other way than `execute`, and an add that finds 0 on
-one thread whose schedule is made by another. Up to 64 counters are followed at once, held weakly; the
-oldest is let go past that, and a counter let go is not judged.
+any thread, so a Netty event loop started before the run still counts. The schedule is noted before
+the call, since a task the executor runs inline takes before `execute` returns, and a refused
+schedule withdraws its gate. `MISSED_SIGNAL` reports the counter when a run's threads added to it
+and, at analysis, it is above 0, nothing has taken from it and no add has found it at 0 for 2 s,
+and no thread's stack is inside the task (`AbandonedDrainWeavingTest`, whose twin reschedules on
+acknowledgement). The first take must be made inside the task, and the same task scheduled again
+after an add that found the counter above 0 makes it a count of tasks in flight; either way the
+counter is no gate. Not followed: a counter class that extends `AtomicInteger` (the weaver matches
+the exact owner), `AtomicLong` and field-updater counters, `compareAndSet`, the update and
+accumulate forms, `getAndSet` and `set`, `submit` and `schedule`, and an add that finds 0 on
+one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
+reported.
+Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
+take or creation is let go, and a counter let go is not judged.
 
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer

@@ -396,12 +396,16 @@ the running drain to come back for its work. With `fields=true` the `AtomicInteg
 woven and with `collections=true` `Executor.execute` is, so an add from 0 followed on the same
 thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
-is above 0, nothing has taken from it for 2 s, and the thread that last did is not inside the task:
-the drain returned with work counted and nothing will schedule it again. On the HiveMQ MQTT client
-1.4.2 failover probe (`FailoverTest`), three runs named `MqttOutgoingQosHandler` with 3 counted,
-5 of 40 publishes completing; with the acknowledgement rescheduling the drain while the counter is
-above 0, two runs completed 40 of 40 and reported nothing. A drain never seen taking anything is
-not reported, since a stuck executor reads the same, and neither is one still running its task.
+is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and no thread is inside
+the task: the drain returned with work counted and nothing scheduled it again before the analysis.
+On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
+`MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
+rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
+nothing. A counter nothing ever took from, one whose first take is made outside the task (a gauge),
+and one that schedules the same task from above 0 (tasks in flight) are not reported. A task the
+executor has not run for 2 s since an add found the counter at 0 is, because it reads the same as a
+drain that ran and took nothing, and so is a correct sender paused on backpressure at the end of a
+test.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell

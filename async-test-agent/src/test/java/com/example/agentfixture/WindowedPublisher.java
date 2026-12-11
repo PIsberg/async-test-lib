@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -47,18 +49,23 @@ public final class WindowedPublisher implements Runnable {
 
     @Override
     public void run() {
-        int sent = 0;
+        List<CompletableFuture<Void>> sent = new ArrayList<>();
         while (inFlight < window) {
             CompletableFuture<Void> next = queue.poll();
             if (next == null) {
                 break;
             }
             inFlight++;
-            sent++;
-            acks.execute(() -> loop.execute(() -> acknowledged(next)));
+            sent.add(next);
         }
-        if (sent > 0 && queued.addAndGet(-sent) > 0) {
+        if (!sent.isEmpty() && queued.addAndGet(-sent.size()) > 0) {
             loop.execute(this);
+        }
+        // The acknowledgements go out only now, so on the single loop thread the run scheduled just
+        // above always comes before them and finds the window full, as a broker's reply over the
+        // network would; sent earlier, an ack could reach the loop first and reopen the window.
+        for (CompletableFuture<Void> message : sent) {
+            acks.execute(() -> loop.execute(() -> acknowledged(message)));
         }
     }
 
