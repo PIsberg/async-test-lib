@@ -334,6 +334,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A controlled schedule no longer counts an escape when a worker blocks entering a `synchronized`
+  method that a peer paused at a scheduling point holds (#2112). The method takes its monitor from
+  its access flag, before the first woven call, so no point could hold the worker back, and the
+  round's printed seed stopped promising a replay: 2 of 20 seeds in a two-worker library test and
+  5 of 20 in a three-worker woven one escaped this way. The schedule now records the worker as
+  waiting on that monitor, hands it the monitor at the holder's release, and lets it run only at
+  its turn. What the JVM decides is still counted as an escape: several workers blocked on one
+  monitor, a worker entering it again before the waiter wakes, a waiter that got the monitor in
+  code nobody wove. Liquibase #1892 is not helped: its six workers enter the root `Scope`'s
+  `getSingleton` back to back, so about 200 escapes a round remain, now counted at the hand-over
+  (about 55% re-entries, 45% several waiters) instead of at the block. It was caught in 2 of 10
+  runs under the schedule before and 4 of 10 with the change, against 10 of 10 free-running.
+
 - **A lock released by closing its owner is no longer reported as leaked (#1986).** Chronicle Map's
   query context hands out a write lock and releases it in its own `close()`; nothing calls
   `unlock()`, so `LockLeakDetector` reported 3,000 leaks per worker, and every lock "currently

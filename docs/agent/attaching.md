@@ -252,7 +252,13 @@ the same way with no field access between them
 `ReentrantLock` or a write lock are points that name the lock, and the schedule knows which worker
 holds it, so a worker paused inside a critical section is never handed a peer that would only
 block on it: a `synchronized` or locked increment replays with no escape
-([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). Read locks, other `Lock`
+([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). A `synchronized` method takes its
+monitor before its first woven call, so a peer can still block entering one; the schedule sees it
+blocked on a monitor a paused worker holds, hands the monitor over at that worker's release and
+lets the peer go on only at its turn, so two workers contending a `synchronized` method replay too
+([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
+monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
+escapes, since the JVM decides who gets it. Read locks, other `Lock`
 implementations and `StampedLock` are plain points, since they may be shared. A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
