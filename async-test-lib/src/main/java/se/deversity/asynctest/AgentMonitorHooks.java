@@ -200,8 +200,8 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
-            awaitExited(conditions, receiver, interrupted);
             waitEnded(heldThrough);
+            awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
             }
@@ -228,8 +228,8 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
-            awaitExited(conditions, receiver, interrupted);
             waitEnded(heldThrough);
+            awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
             }
@@ -254,8 +254,8 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
-            awaitExited(conditions, receiver, interrupted);
             waitEnded(heldThrough);
+            awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
             }
@@ -276,10 +276,10 @@ public final class AgentMonitorHooks {
         try {
             receiver.awaitUninterruptibly();
         } finally {
+            waitEnded(heldThrough);
             if (conditions != null) {
                 conditions.recordObservedAwaitExit(receiver);
             }
-            waitEnded(heldThrough);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
             }
@@ -306,8 +306,8 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
-            awaitExited(conditions, receiver, interrupted);
             waitEnded(heldThrough);
+            awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
             }

@@ -10,20 +10,25 @@ import java.util.concurrent.locks.ReentrantLock;
  * blocked on that lock could finish. Each wait is timed, so the cycle ends in a timeout rather
  * than a hang, and no thread dump sees it.
  *
- * <p>Every waiting method sets {@link #waiting} just before its wait and returns what the wait
- * returned; the signalling methods take {@code outer} first, as the reader's peer did.
+ * <p>Tests end a wait themselves ({@link #signalReady()}, {@link #notifyMonitor()}) once
+ * {@link #outerHasQueued} says the signaller is blocked, so nothing depends on timing.
  */
 public class WaitHoldingLockBean {
+
+    private static final long DEADLINE_NANOS = 10_000_000_000L;
 
     private final ReentrantLock outer = new ReentrantLock();
     private final ReentrantLock signal = new ReentrantLock();
     private final Condition ready = signal.newCondition();
     private final Object monitor = new Object();
-    private volatile boolean waiting;
 
-    /** {@return whether a waiting method has reached its wait} */
-    public boolean waiting() {
-        return waiting;
+    /**
+     * {@return whether {@code thread} is queued to take {@code outer}}
+     *
+     * @param thread the thread asked about
+     */
+    public boolean outerHasQueued(Thread thread) {
+        return outer.hasQueuedThread(thread);
     }
 
     /**
@@ -38,7 +43,6 @@ public class WaitHoldingLockBean {
         try {
             signal.lock();
             try {
-                waiting = true;
                 return ready.await(millis, TimeUnit.MILLISECONDS);
             } finally {
                 signal.unlock();
@@ -63,7 +67,6 @@ public class WaitHoldingLockBean {
             outer.unlock();
         }
         try {
-            waiting = true;
             return ready.await(millis, TimeUnit.MILLISECONDS);
         } finally {
             signal.unlock();
@@ -74,14 +77,19 @@ public class WaitHoldingLockBean {
     public void signalThroughOuter() {
         outer.lock();
         try {
-            signal.lock();
-            try {
-                ready.signalAll();
-            } finally {
-                signal.unlock();
-            }
+            signalReady();
         } finally {
             outer.unlock();
+        }
+    }
+
+    /** Signals {@code ready} without {@code outer}, as a test ends a wait it watched. */
+    public void signalReady() {
+        signal.lock();
+        try {
+            ready.signalAll();
+        } finally {
+            signal.unlock();
         }
     }
 
@@ -95,7 +103,6 @@ public class WaitHoldingLockBean {
         outer.lock();
         try {
             synchronized (monitor) {
-                waiting = true;
                 monitor.wait(millis);
             }
         } finally {
@@ -107,37 +114,51 @@ public class WaitHoldingLockBean {
     public void notifyThroughOuter() {
         outer.lock();
         try {
-            synchronized (monitor) {
-                monitor.notifyAll();
-            }
+            notifyMonitor();
         } finally {
             outer.unlock();
         }
     }
 
+    /** Notifies the monitor without {@code outer}, as a test ends a wait it watched. */
+    public void notifyMonitor() {
+        synchronized (monitor) {
+            monitor.notifyAll();
+        }
+    }
+
     /**
      * Runs the buggy pair on two threads this bean starts, as sshj's reader threads are: neither is
-     * a worker of the run, and both work for it through the woven {@code Thread.start}.
+     * a worker of the run, and both work for it through the woven {@code Thread.start}. Ends the
+     * wait once the signaller is queued on {@code outer}.
      *
-     * @param millis how long the waiter waits
      * @throws InterruptedException if interrupted while joining
      */
-    public void onThreadsOfItsOwn(long millis) throws InterruptedException {
+    public void onThreadsOfItsOwn() throws InterruptedException {
         Thread waiter = new Thread(() -> {
             try {
-                awaitHoldingOuter(millis);
+                awaitHoldingOuter(DEADLINE_NANOS / 1_000_000L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }, "own-waiter");
         waiter.start();
-        while (!waiting) {
-            Thread.onSpinWait();
-        }
-        Thread.sleep(20); // the flag is set just before the wait: let the wait begin
+        until(() -> waiter.getState() == Thread.State.TIMED_WAITING);
         Thread signaller = new Thread(this::signalThroughOuter, "own-signaller");
         signaller.start();
+        until(() -> outerHasQueued(signaller));
+        signalReady();
         waiter.join();
         signaller.join();
+    }
+
+    private static void until(java.util.function.BooleanSupplier condition) {
+        long deadline = System.nanoTime() + DEADLINE_NANOS;
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("never got there");
+            }
+            Thread.onSpinWait();
+        }
     }
 }

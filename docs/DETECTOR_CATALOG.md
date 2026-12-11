@@ -546,12 +546,15 @@ waiter never gets there, and a timed wait ends in a timeout instead of a signal:
 held a stream lock through a 30 s key-exchange wait that only the thread blocked on that lock could
 finish. The finding names the lock, the waiter, what it waited on, the blocked thread and how long
 it blocked. It is reported only when the lock still has the blocked thread queued at the moment
-the wait ends, which the lock itself answers, and it is graded PROMPT: whether the blocked thread
-was the one that would have signalled is not observed. The waiter is any thread the run owns,
+the wait ends, which the lock itself answers; a wait still going on when the run is analysed, an
+untimed one that hangs among them, is judged then. It is graded PROMPT at HIGH severity: whether the
+blocked thread was the one that would have signalled is not observed. The waiter is any thread the run owns,
 a worker or one its code started; the blocked thread may belong to no run at all, as sshj's
 transport reader, started by `connect()` before the first round, does not. The kept locks are
 the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms; the blocked side is
-`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen.
+`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen,
+and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
+not in the lock's queue, so two workers are not judged there (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

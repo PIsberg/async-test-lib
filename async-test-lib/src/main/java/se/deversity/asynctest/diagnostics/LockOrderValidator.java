@@ -13,6 +13,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.AbstractQueuedLongSynchronizer;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -655,9 +657,19 @@ public class LockOrderValidator {
             this.held = held;
         }
 
+        /**
+         * Remembers {@code thread}, replacing what it registered before, so a thread that comes back
+         * is judged from its latest attempt. When the list is full, threads no longer queued on their
+         * lock make room: they got the lock or left, and are not blocked behind this wait.
+         */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // threads, by identity
         private synchronized void blocking(Blocking thread) {
             if (blocking == null) {
                 blocking = new ArrayList<>(2);
+            }
+            blocking.removeIf(b -> b.thread() == thread.thread());
+            if (blocking.size() >= MAX_BLOCKING_PER_WAIT) {
+                blocking.removeIf(b -> !queuedOn(b.lock().referent(), b.thread()));
             }
             if (blocking.size() < MAX_BLOCKING_PER_WAIT) {
                 blocking.add(thread);
@@ -678,7 +690,7 @@ public class LockOrderValidator {
 
     /** A thread found queued on a lock when the wait its holder kept it through ended. */
     private record LockedOutBehindWait(IdentityKey lock, String waitedOn, String waiter, String blocked,
-                                       long blockedMillis) {
+                                       long blockedMillis, boolean stillWaiting) {
     }
 
     /**
@@ -715,6 +727,9 @@ public class LockOrderValidator {
     public @Nullable HeldThroughWait recordWaitStarted(Object waitedOn) {
         if (!enabled || waitedOn == null) return null;
         int depth = HeldLocks.depth();
+        if (depth == 0 || !(waitedOn instanceof Condition) && !Thread.holdsLock(waitedOn)) {
+            return null; // a monitor wait made without the monitor throws and never waits
+        }
         IdentityKey[] held = null;
         int count = 0;
         for (int i = 0; i < depth; i++) {
@@ -770,7 +785,10 @@ public class LockOrderValidator {
             }
             return false;
         } catch (IllegalArgumentException notItsCondition) { // NOPMD - the probe: another lock's condition
-            return true;
+            // Only an AQS condition is answered for: any other Condition, a wrapper around this
+            // lock's own one among them, is refused the same way, and may let this lock go.
+            return waitedOn instanceof AbstractQueuedSynchronizer.ConditionObject
+                    || waitedOn instanceof AbstractQueuedLongSynchronizer.ConditionObject;
         }
     }
 
@@ -793,6 +811,11 @@ public class LockOrderValidator {
         for (IdentityKey lock : wait.held) {
             HELD_THROUGH_WAITS.remove(lock, wait);
         }
+        judge(wait, false);
+    }
+
+    /** Reports every thread {@code wait} saw about to block that its lock still has queued. */
+    private static void judge(HeldThroughWait wait, boolean stillWaiting) {
         if (!wait.owner.enabled) {
             return;
         }
@@ -801,9 +824,20 @@ public class LockOrderValidator {
             if (queuedOn(blocked.lock().referent(), blocked.thread())) {
                 wait.owner.lockedOutBehindWaits.putIfAbsent(new LockAndWait(blocked.lock(), wait.waitedOn),
                         new LockedOutBehindWait(blocked.lock(), wait.waitedOn, wait.waiter,
-                                blocked.thread().getName(), (now - blocked.startNanos()) / 1_000_000L));
+                                blocked.thread().getName(), (now - blocked.startNanos()) / 1_000_000L,
+                                stillWaiting));
             }
         }
+    }
+
+    /**
+     * {@return whether a thread of some run waits holding a lock now} The guard a woven
+     * {@code lock()} checks before it computes anything for {@link #blockingOn}.
+     *
+     * @since 1.15.2
+     */
+    public static boolean anyWaitHoldsALock() {
+        return !HELD_THROUGH_WAITS.isEmpty();
     }
 
     /** {@return whether {@code thread} is queued to acquire {@code lock}, as the lock answers} */
@@ -827,10 +861,12 @@ public class LockOrderValidator {
         if (HELD_THROUGH_WAITS.isEmpty() || lock == null) {
             return;
         }
-        IdentityKey key = IdentityKey.lookup(lock);
+        // A key of its own, not IdentityKey.lookup's: that one is the thread's for the detectors'
+        // record paths, and a thread of no run would keep this lock in it, never forgotten.
+        IdentityKey key = new IdentityKey(lock);
         HeldThroughWait wait = HELD_THROUGH_WAITS.get(key);
         if (wait != null && !wait.ended) {
-            wait.blocking(new Blocking(Thread.currentThread(), new IdentityKey(lock), System.nanoTime()));
+            wait.blocking(new Blocking(Thread.currentThread(), key, System.nanoTime()));
         }
     }
 
@@ -891,15 +927,26 @@ public class LockOrderValidator {
 
         detectDeadlockCycles(records, report);
 
+        // A wait still going on now, an untimed one that hangs or a helper's that outlives the run,
+        // is judged here, since it has no end to be judged at, and leaves the shared map with it.
+        for (HeldThroughWait wait : HELD_THROUGH_WAITS.values()) {
+            if (owns(wait)) {
+                judge(wait, true);
+            }
+        }
+        HELD_THROUGH_WAITS.values().removeIf(this::owns);
         for (LockedOutBehindWait lockedOut : lockedOutBehindWaits.values()) {
             String lock = label(lockedOut.lock());
             report.locksHeldThroughWaits.add(String.format(Locale.ROOT,
-                    "%s was held by thread '%s' through a wait on %s, and thread '%s' blocked on it "
-                            + "for %d ms until that wait ended: a thread that must take %s before it "
-                            + "can signal the waiter never reaches it, and a timed wait then ends in a "
-                            + "timeout instead of a signal",
+                    "%s was held by thread '%s' through a wait on %s, and thread '%s' %s: a thread "
+                            + "that must take %s before it can signal the waiter cannot get it while the "
+                            + "wait lasts, so a timed wait runs out and an untimed one never returns",
                     lock, lockedOut.waiter(), lockedOut.waitedOn(), lockedOut.blocked(),
-                    lockedOut.blockedMillis(), lock));
+                    lockedOut.stillWaiting()
+                            ? "had been blocked on it for " + lockedOut.blockedMillis()
+                                    + " ms when the run was analysed, the wait still going on"
+                            : "blocked on it for " + lockedOut.blockedMillis() + " ms until that wait ended",
+                    lock));
         }
 
         if (report.hasIssues()) {
@@ -916,7 +963,7 @@ public class LockOrderValidator {
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.locksHeldThroughWaits) {
-                report.structuredViolations.add(new Violation("LockOrderValidator", severity,
+                report.structuredViolations.add(new Violation("LockOrderValidator", IssueSeverity.HIGH,
                         finding, List.of(), Map.of(), Instant.now()));
             }
             report.severity = severity;
@@ -1073,7 +1120,10 @@ public class LockOrderValidator {
                 out.add(new GradedFindings.Grade(severity, TrustTier.VERDICT, finding, DetectorTrust.Evidence.OBSERVED));
             }
             for (String finding : locksHeldThroughWaits) {
-                out.add(new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.OBSERVED));
+                // HIGH, not the CRITICAL of an inversion: a stall the lock confirmed, a deadlock only
+                // when the blocked thread is the signaller, which is not observed.
+                out.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
+                        DetectorTrust.Evidence.OBSERVED));
             }
             return out;
         }

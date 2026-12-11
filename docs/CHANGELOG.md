@@ -16,10 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is the shape of sshj's SFTP reader, whose 30 s key-exchange wait timed out because the thread
   that would finish the exchange was blocked on the reader's stream lock: on the sshj 0.41.2
   probe (`RekeyTest`, 8 rounds) this build names the packet reader and the transport reader
-  with blocks of 30,000 and 30,005 ms, and stays silent with the rekeys turned off (8 of 8
+  in five rounds, with blocks of 30,000 to 30,006 ms, and stays silent with the rekeys turned off (8 of 8
   downloads). A thread counts as blocked only when the lock still has it queued as the wait
-  ends, and the blocked thread need not belong to any run. Graded PROMPT, since whether the
-  blocked thread would have signalled is not observed. `LockOrderValidator`'s report
+  ends (or, for a wait still going on, when the run is analysed), and the blocked thread need
+  not belong to any run. Graded PROMPT at HIGH severity, since whether the blocked thread would
+  have signalled is not observed. `LockOrderValidator`'s report
   now grades its findings one by one: inversions and cycles stay VERDICT, and the detector's row
   moves to PROMPT, its weakest grade, as `ATOMIC_NON_ATOMIC_UPDATE`'s did (#1157).
   `INTERRUPT_MISHANDLING`'s row moves from FACT to PROMPT for the same reason: it already emitted

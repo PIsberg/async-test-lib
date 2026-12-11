@@ -446,7 +446,9 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
-        LockOrderValidator.blockingOn(orderIdentity(receiver));
+        if (LockOrderValidator.anyWaitHoldsALock()) {
+            LockOrderValidator.blockingOn(orderIdentity(receiver));
+        }
         receiver.lock();
         noteAcquired(receiver);
     }
@@ -466,7 +468,9 @@ public final class AgentLockHooks {
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
-        LockOrderValidator.blockingOn(orderIdentity(receiver));
+        if (LockOrderValidator.anyWaitHoldsALock()) {
+            LockOrderValidator.blockingOn(orderIdentity(receiver));
+        }
         try {
             receiver.lockInterruptibly();
         } catch (InterruptedException e) {
