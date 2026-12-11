@@ -2,12 +2,12 @@ package com.example.regressions.openjpa;
 
 // caught-by #1897: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Persistence;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.Set;
@@ -67,7 +67,7 @@ class StaleQueryAfterOwnCommitTest {
         AtomicInteger bodies = new AtomicInteger();
         AtomicInteger checked = new AtomicInteger();
         Set<Long> created = ConcurrentHashMap.newKeySet();
-        AsyncTestRunner.run(config(2, ROUNDS).timeoutMs(60_000).build(), () -> {
+        Usefulness.run(config(2, ROUNDS).timeoutMs(60_000).build(), () -> {
             int body = bodies.getAndIncrement();
             boolean writer = body % 2 == 0;
             long id = body / 2 + 1;
@@ -79,7 +79,7 @@ class StaleQueryAfterOwnCommitTest {
                 }
                 created.add(id);
             }
-            AsyncTestContext.rendezvous(); // the counter exists with total 0
+            Usefulness.meet(); // the counter exists with total 0
             if (writer) {
                 try (EntityManager em = factory.createEntityManager()) {
                     em.getTransaction().begin();
@@ -88,15 +88,15 @@ class StaleQueryAfterOwnCommitTest {
                     em.getTransaction().commit(); // waits in CommitWindow for the reader's query
                 }
             } else {
-                AsyncTestContext.rendezvous(); // the writer is inside its commit window
+                Usefulness.meet(); // the writer is inside its commit window
                 long inWindow = query(factory, id);
-                AsyncTestContext.rendezvous(); // the query has returned
+                Usefulness.meet(); // the query has returned
                 if (inWindow != 0) {
                     throw new AssertionError("the reader's query did not run before the commit in round " + id
                             + ": it returned " + inWindow);
                 }
             }
-            AsyncTestContext.rendezvous(); // the writer's commit of total 1 is done
+            Usefulness.meet(); // the writer's commit of total 1 is done
             if (writer) {
                 long afterOwnCommit = query(factory, id);
                 if (afterOwnCommit < 1) {
@@ -113,6 +113,7 @@ class StaleQueryAfterOwnCommitTest {
     }
 
     @Test
+    @Tag("async-finding-1897")
     void withTheQueryCacheOnAQueryReturnsAValueOlderThanTheCallersOwnCommit() {
         EntityManagerFactory factory = open(true, "query-cache-on");
         Throwable thrown;

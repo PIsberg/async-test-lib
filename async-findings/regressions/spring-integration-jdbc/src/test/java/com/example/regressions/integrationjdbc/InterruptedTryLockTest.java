@@ -2,11 +2,11 @@ package com.example.regressions.integrationjdbc;
 
 // caught-by #1901: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.h2.jdbcx.JdbcConnectionPool;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.integration.jdbc.lock.JdbcLockRegistry;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,7 +59,7 @@ class InterruptedTryLockTest {
             String call = interruptibly ? "lockInterruptibly()" : "tryLock(30, SECONDS)";
             AtomicInteger bodies = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean holder = body % 2 == 0;
@@ -75,7 +75,7 @@ class InterruptedTryLockTest {
                     round.waiter = Thread.currentThread();
                     wanted = waiterNode.obtain(round.key);
                 }
-                AsyncTestContext.rendezvous(); // the other node holds the key
+                Usefulness.meet(); // the other node holds the key
                 if (holder) {
                     // Interrupt only once the waiter sleeps between tries, past the entry checks of
                     // ReentrantLock that would throw InterruptedException themselves.
@@ -109,7 +109,7 @@ class InterruptedTryLockTest {
                     }
                     Thread.interrupted(); // this worker goes on to the next round
                 }
-                AsyncTestContext.rendezvous(); // the wait has ended
+                Usefulness.meet(); // the wait has ended
                 if (holder) {
                     held.unlock();
                 } else {
@@ -127,6 +127,7 @@ class InterruptedTryLockTest {
     }
 
     @Test
+    @Tag("async-finding-1901")
     void anInterruptedTimedTryLockThrowsCannotAcquireLockExceptionAndClearsTheFlag() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

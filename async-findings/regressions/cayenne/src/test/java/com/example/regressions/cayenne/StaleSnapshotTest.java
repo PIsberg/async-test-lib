@@ -2,6 +2,7 @@ package com.example.regressions.cayenne;
 
 // caught-by #1905: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.cayenne.Cayenne;
 import org.apache.cayenne.ObjectContext;
 import org.apache.cayenne.access.DbGenerator;
@@ -9,9 +10,8 @@ import org.apache.cayenne.access.OptimisticLockException;
 import org.apache.cayenne.configuration.server.ServerRuntime;
 import org.apache.cayenne.log.JdbcEventLogger;
 import org.h2.jdbcx.JdbcConnectionPool;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -118,12 +118,12 @@ class StaleSnapshotTest {
         try {
             AtomicInteger bodies = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, 50).build(), () -> {
+            Usefulness.run(config(2, 50).build(), () -> {
                 int body = bodies.getAndIncrement();
                 boolean writer = body % 2 == 0;
                 Round round = rounds.computeIfAbsent(body / 2,
                         n -> new Round(shop.create(), new AtomicBoolean(), new AtomicInteger()));
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (writer) {
                     try {
                         for (int i = 0; i < INCREMENTS; i++) {
@@ -139,7 +139,7 @@ class StaleSnapshotTest {
                         shop.find(round.id());
                     }
                 }
-                AsyncTestContext.rendezvous(); // both have stopped
+                Usefulness.meet(); // both have stopped
                 if (writer) {
                     int row = shop.row(round.id());
                     int lookup = shop.find(round.id());
@@ -166,6 +166,7 @@ class StaleSnapshotTest {
     }
 
     @Test
+    @Tag("async-finding-1905")
     void aLookupOverlappingACommitLeavesAnOldRowCachedThatCanNoLongerBeWritten() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("cayenne-shared"));
         assertTrue(causeChain(thrown).contains("and 20 of 20 further increments failed with OptimisticLockException"),

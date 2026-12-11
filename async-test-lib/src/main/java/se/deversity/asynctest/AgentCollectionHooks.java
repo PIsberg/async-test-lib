@@ -32,6 +32,7 @@ import se.deversity.asynctest.diagnostics.SharedCollectionDetector;
 import se.deversity.asynctest.diagnostics.SynchronizedCollectionIterationDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.vibetags.annotations.AIContract;
 
 /**
@@ -287,6 +288,60 @@ public final class AgentCollectionHooks {
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null && selfSynchronized(receiver)) {
             detector.agentAct(receiver, key, value, remove);
+        }
+    }
+
+    /**
+     * Hands a {@code putIfAbsent} on a self-synchronized map to the check-then-act detector, which
+     * consumes this thread's miss of that key and, when the call was refused, counts the value built
+     * on it that lost (#2008).
+     *
+     * @param receiver the map
+     * @param key      the key offered
+     * @param value    the value offered
+     * @param present  what the call returned, {@code null} when it stored {@code value}
+     */
+    private static void putIfAbsentHalf(Map<Object, Object> receiver, @Nullable Object key,
+                                        @Nullable Object value, @Nullable Object present) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentPutIfAbsent(receiver, key, value, present);
+        }
+    }
+
+    /**
+     * Whether a collection held as {@code map}'s value is followed for a member a conditional
+     * removal loses (#1955): only a JDK {@code ConcurrentMap}, whose {@code get} has no effect, so
+     * the extra read before a conditional removal changes nothing. An access-ordered map under a
+     * synchronized wrapper reorders on {@code get}, and a cache's {@code get} refreshes its entry.
+     */
+    private static boolean followsValues(Map<?, ?> map) {
+        return map instanceof java.util.concurrent.ConcurrentMap && map.getClass().getClassLoader() == null;
+    }
+
+    /**
+     * Tells the check-then-act detector which collection the calling thread read out of a JDK
+     * concurrent map (#1955), so an add to it and a later conditional removal of its entry can be
+     * judged.
+     */
+    private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
+        if (!(value instanceof Collection<?>) || !followsValues(receiver)) {
+            return;
+        }
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentValueSeen(receiver, key, value);
+        }
+    }
+
+    /** Tells the check-then-act detector about an add to a collection, before it stores (#1955). */
+    private static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentElementAdding(receiver, element);
         }
     }
 
@@ -602,6 +657,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapGetOrDefault(Map<Object, Object> receiver, Object key,
                                                    Object defaultValue) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getOrDefault", false);
         Object value = receiver.getOrDefault(key, defaultValue);
         return value == defaultValue ? value : received(receiver, value); // NOPMD CompareObjectsWithEquals - the same object, not an equal one
@@ -620,6 +676,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapPutIfAbsent(Map<Object, Object> receiver, Object key,
                                                   Object value) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "putIfAbsent", true);
         // The key first: retract withdraws only this thread's last release, which must be the
         // value's. A refused key's release stays, and orders nothing it should not: the map holds
@@ -638,6 +695,8 @@ public final class AgentCollectionHooks {
             } else {
                 droppedFuture(present, value);
             }
+            putIfAbsentHalf(receiver, key, value, present);
+            valueSeen(receiver, key, stored ? value : present);
             return received(receiver, present);
         } finally {
             if (!stored) {
@@ -1584,6 +1643,7 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
@@ -1664,15 +1724,18 @@ public final class AgentCollectionHooks {
     /** Weaves {@code Map.get}. @param receiver the map @param key the key @return the mapped value */
     public static @Nullable Object mapGet(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "get", false);
         Object value = receiver.get(key);
         checkHalf(receiver, key, value == null, true);
+        valueSeen(receiver, key, value);
         return received(receiver, value);
     }
 
     /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
     public static @Nullable Object mapRemove(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
         return received(receiver, receiver.remove(key));
@@ -1955,13 +2018,43 @@ public final class AgentCollectionHooks {
      */
     public static boolean mapRemove(Map<Object, Object> receiver, Object key, Object value) {
         ControlledSchedule.point();
+        if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
+            // On a concurrent map this call checks and acts in one step, with no value read before
+            // it: a pause before it splits nothing. putIfAbsent, compute and merge stay windows
+            // there, since a value built or read between the get and the call goes stale.
+            Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        }
         record(receiver, "remove", true);
-        return receiver.remove(key, value);
+        // The entry removed is not the value passed, only equal to it: read the live one first, so
+        // a member added to it after the map compared it can be told apart (#1955). Numbered before
+        // the read, so the detector counts only adds that came after: an entry swapped in between
+        // the read and the removal holds none of the members of the one read.
+        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?> && followsValues(receiver)
+                ? AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() : null;
+        long started = detector != null ? detector.agentRemovalStarts() : -1;
+        Object live = null;
+        if (started >= 0) {
+            try {
+                live = receiver.get(key);
+            } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
+                live = null;
+            }
+        }
+        boolean removed = receiver.remove(key, value);
+        if (removed && live != null && detector != null) {
+            try {
+                detector.agentValueUnlinked(receiver, key, live, value, started);
+            } catch (RuntimeException | StackOverflowError judging) { // NOPMD AvoidCatchingGenericException - user contains, equals and toString run here; the removal already happened
+                // best effort: the removal's answer is the caller's
+            }
+        }
+        return removed;
     }
 
     /** Weaves {@code Map.containsKey}. @param receiver the map @param key the key @return whether the key is present */
     public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "containsKey", false);
         boolean present = receiver.containsKey(key);
         checkHalf(receiver, key, !present, false);
@@ -2008,6 +2101,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2023,6 +2117,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2037,6 +2132,12 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
+        if (!(receiver instanceof java.util.concurrent.ConcurrentMap)) {
+            // On a concurrent map this call checks and acts in one step, with no value read before
+            // it: a pause before it splits nothing. putIfAbsent, compute and merge stay windows
+            // there, since a value built or read between the get and the call goes stale.
+            Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        }
         record(receiver, "computeIfAbsent", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2055,6 +2156,7 @@ public final class AgentCollectionHooks {
             }
             Object current = receiver.computeIfAbsent(key, publishing);
             storedFuture(receiver, key, current);
+            valueSeen(receiver, key, current);
             return received(receiver, current);
         } finally {
             HeldLocks.released(token);
@@ -2066,6 +2168,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
@@ -2124,6 +2227,9 @@ public final class AgentCollectionHooks {
         }
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
+        // Numbered before it stores (#1955): numbered after, a removal judged in between finds the
+        // element in the set under this thread's older, confirmed add of an equal one.
+        elementAdding(receiver, element);
         boolean added = false;
         try {
             added = receiver.add(element);

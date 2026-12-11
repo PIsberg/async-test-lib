@@ -7,7 +7,7 @@ Each corpus-eval test that pins an async-findings defect (#1936) runs its same b
 | Mode | What runs the body |
 |---|---|
 | 1 thread | `@AsyncTest` with `threads = 1`, agent off: does the defect need concurrency at all |
-| Plain threads | a fixed pool, a start latch and a `CyclicBarrier` where the test meets its peers, written without the library (`LibraryDefectRuns.plain`, 39 lines); it reports no findings |
+| Plain threads | a fixed pool, a start latch and a `CyclicBarrier` where the test meets its peers, written without the library (`LibraryDefectRuns.plain`, 61 lines); it reports no findings |
 | @AsyncTest defaults | what a new `@AsyncTest` gets (its default preset and virtual threads), agent off |
 | Defaults + agent | the same, with the agent at its default options |
 | As pinned | the test's own settings, agent with `fields=true,collections=true`, as corpus-eval runs it |
@@ -18,11 +18,11 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 | Mode | Caught in every run | In some runs | Never | Twin runs that failed |
 |---|---|---|---|---|
-| 1 thread | 3 | 0 | 19 | 20 of 180 |
-| Plain threads | 8 | 0 | 14 | 0 of 160 |
-| @AsyncTest defaults | 14 | 1 | 7 | 0 of 180 |
-| Defaults + agent | 14 | 1 | 7 | 0 of 180 |
-| As pinned | 22 | 0 | 0 | 0 of 180 |
+| 1 thread | 3 | 1 | 20 | 20 of 200 |
+| Plain threads | 7 | 1 | 16 | 0 of 180 |
+| @AsyncTest defaults | 14 | 1 | 9 | 0 of 200 |
+| Defaults + agent | 14 | 1 | 9 | 0 of 200 |
+| As pinned | 24 | 0 | 0 | 0 of 200 |
 
 ## Every finding
 
@@ -33,10 +33,12 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 9/10 | 10/10 | 10/10 | 10/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
+| #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -44,7 +46,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 7/10 | 8/10 | 10/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 8/10 | 8/10 | 10/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -55,50 +57,84 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 Findings that plain threads caught in at least as many runs as the pinned test. The bodies each needed to catch it say whether the library still caught it sooner:
 
-- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 129, pinned 159
-- #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 4, pinned 3
-- #1880 (PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements): plain 10, pinned 10; bodies to the catch, median: plain 320, pinned 5
-- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 75, pinned 67
-- #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 4, pinned 3
-- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 5, pinned 3
-- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 2, pinned 3
+- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 102
+- #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 66, pinned 60
+- #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
+- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 18
 - #1928 (HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved): plain 10, pinned 10; bodies to the catch, median: plain 180, pinned 180
 
 ## Bodies until the catch
 
-How many bodies had run when the defect's test caught it, the median over the runs that did: the bodies started up to the first one that threw, or every body of the run when the test's check came after it. A dash is a mode that never caught it.
+How many bodies had started when the defect's test caught it: those started by the time the first one threw, or every body of the run when the test's check came after it, and every attempt's for a test that retries its run. A cell is the median over the runs that caught it (the table above gives how many), so a mode that caught it rarely reads sooner than it is; a dash is a mode that never did. Counting adds one shared atomic increment per body, which the agent sees in the two agent modes.
 
 | Finding | 1 thread | Plain threads | @AsyncTest defaults | Defaults + agent | As pinned |
 |---|---|---|---|---|---|
 | #1874 | - | - | - | - | 240 |
 | #1876 | - | - | 1800 | 1800 | 1800 |
-| #1877 | - | 129 | 67 | 39 | 159 |
+| #1877 | - | 72 | 108 | 42 | 102 |
 | #1878 | - | - | - | - | 240 |
-| #1879 | - | 4 | 3 | 4 | 3 |
-| #1880 | - | 320 | 430 | 111 | 5 |
+| #1879 | - | 6 | 6 | 6 | 6 |
+| #1880 | - | 702 | 306 | 612 | 6 |
 | #1881 | - | - | - | - | 120 |
-| #1882 | - | 75 | 64 | 53 | 67 |
-| #1883 | - | 4 | 1 | 3 | 3 |
+| #1882 | 162 | 66 | 60 | 48 | 60 |
+| #1883 | - | 6 | 6 | 6 | 6 |
+| #1885 | - | - | - | - | 240 |
+| #1886 | - | - | - | - | 240 |
 | #1887 | - | - | 2 | 2 | 2 |
 | #1888 | - | - | 2 | 2 | 2 |
 | #1889 | - | - | - | - | 40 |
-| #1890 | - | 5 | 6 | 4 | 3 |
+| #1890 | - | 6 | 6 | 6 | 6 |
 | #1891 | - | - | - | - | 12 |
-| #1892 | - | 2 | 4 | 5 | 3 |
+| #1892 | - | 6 | 6 | 6 | 18 |
 | #1895 | 10 | - | 40 | 40 | 40 |
-| #1896 | - | - | 1098 | 541 | 3 |
+| #1896 | - | - | 162 | 684 | 12 |
 | #1898 | 10 | - | 40 | 40 | 40 |
 | #1908 | - | - | 200 | 200 | 200 |
 | #1913 | - | - | - | - | 240 |
 | #1914 | - | - | - | - | 180 |
 | #1928 | 30 | 180 | 180 | 180 | 180 |
 
+## Test code per finding
+
+Lines of each defect's test method and of its whole test class, not counting blank lines, comments, the package line and imports. A method often calls helpers in its class, so the class is the fuller size; a class holds several defects and their twins, so its lines are shared. A plain test would need the same body and check plus the 61-line runner above, and a barrier for a body that meets its peers (`LibraryDefectRuns.meet`). Where a ready-made check catches the defect it would also need its own check in place of that one, and where a detector does it would need a check its author has not written (a count, say, where the body returns one); neither is measured here.
+
+| Finding | Test method | Test class | What a plain test adds |
+|---|---|---|---|
+| #1874 | 15 | 151 | the runner, and a check of its own; it cannot read the finding |
+| #1876 | 4 | 49 | the runner, and its own check in place of the ready-made one |
+| #1877 | 4 | 30 | the runner |
+| #1878 | 9 | 151 | the runner, and a check of its own; it cannot read the finding |
+| #1879 | 8 | 48 | the runner |
+| #1880 | 5 | 41 | the runner |
+| #1881 | 11 | 151 | the runner, and a check of its own; it cannot read the finding |
+| #1882 | 4 | 38 | the runner |
+| #1883 | 4 | 37 | the runner |
+| #1885 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
+| #1886 | 6 | 86 | the runner, and a check of its own; it cannot read the finding |
+| #1887 | 3 | 209 | the runner, and its own check in place of the ready-made one |
+| #1888 | 3 | 209 | the runner, and its own check in place of the ready-made one |
+| #1889 | 32 | 151 | the runner, and a check of its own; it cannot read the finding |
+| #1890 | 4 | 47 | the runner |
+| #1891 | 13 | 151 | the runner, and a check of its own; it cannot read the finding |
+| #1892 | 4 | 57 | the runner |
+| #1895 | 4 | 201 | nothing: one thread caught it in every run |
+| #1896 | 13 | 201 | the runner, which caught it in no run |
+| #1898 | 4 | 201 | nothing: one thread caught it in every run |
+| #1908 | 4 | 94 | the runner, and its own check in place of the ready-made one |
+| #1913 | 5 | 69 | the runner, and a check of its own; it cannot read the finding |
+| #1914 | 7 | 63 | the runner, and a check of its own; it cannot read the finding |
+| #1928 | 15 | 116 | nothing: one thread caught it in every run |
+
 ## Twins
 
-The same bodies made correct; a cell is how many runs passed.
+The same bodies made correct; a cell is how many runs passed. A twin that asserts a detector stays silent can fail only in a mode that reports that detector's findings, so under plain threads, and with the agent off for a detector the agent feeds, it passes by construction.
 
 | Test | 1 thread | Plain threads | @AsyncTest defaults | Defaults + agent | As pinned |
 |---|---|---|---|---|---|
+| AgentPairLibraryDefectTest.jgroupsOneSenderAtATimeIsSilent | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| AgentPairLibraryDefectTest.minaOneSessionPerCallIsSilent | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | CacheLimitLibraryDefectTest.theSameCacheUnderALockStaysWithinIt | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | CamelLibraryDefectTest.routingUnderALockCountsEveryMessage | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | CommonsConfigurationLibraryDefectTest.addAndReadAsOneStepNeverThrow | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
@@ -118,8 +154,41 @@ The same bodies made correct; a cell is how many runs passed.
 | SpringSecurityLibraryDefectTest.oneLoginAtATimeKeepsTheLimit | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | VelocityLibraryDefectTest.renderingUnderALockDrawsNoDuckTypeFinding | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 
+## Does the printed seed replay the failing round
+
+A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed; each run counts when the test catches the defect, in its first round (a body throws there) or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed replays its failing round when every replay catches the defect in round 1 and at most half the other seeds do, and replays the catch when every replay catches it in some round and at most half the other seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-11 jdk=27.0.1.1 cores=16 os=Windows 11.
+
+Of 24 defects, the controlled run missed 1, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed. Of the 7 that printed one, 4 replay their failing round, 1 replay the catch in a later round, 2 cannot tell, since most other seeds catch it too, and 0 do not replay every time.
+
+| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round | Replays caught in round 1 | Other seeds caught in round 1 | Replays caught | Other seeds caught |
+|---|---|---|---|---|---|---|---|---|---|---|
+| #1874 | InterruptSwallowingLibraryDefectTest.hdrHistogramFlipPhaseIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1876 | CommonsJcsLibraryDefectTest.putSafeLetsTwoCallersWinOneKey | SPEC | yes | none | - | - | - | - | - | - |
+| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 2 | 10/10 | 2/10 | 10/10 | 10/10 |
+| #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 1 | 10/10 | 4/10 | 10/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 8 | run 1, round 116 | 10/10 | 0/10 | 10/10 | 0/10 |
+| #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 13 | 9/10 | 0/10 | 10/10 | 8/10 |
+| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | yes | yes | 2 | run 1, round 469 | 0/10 | 0/10 | 10/10 | 7/10 |
+| #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
+| #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
+| #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 0 | run 1, round 6 | 10/10 | 0/10 | 10/10 | 0/10 |
+| #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | timed out | none | - | - | - | - | - | - |
+| #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | yes | none | - | - | - | - | - | - |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 0 | run 1, round 3 | 0/10 | 0/10 | 10/10 | 0/10 |
+| #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | yes | none | - | - | - | - | - | - |
+| #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | yes | none | - | - | - | - | - | - |
+| #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1914 | CamelLibraryDefectTest.routeCountersAreReported | DETECTOR | yes | none | - | - | - | - | - | - |
+| #1928 | HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved | INVARIANT | yes | none | - | - | - | - | - | - |
+
 ## Not measured here
 
-- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings, and the two agent pairs in `Corpus.java` (#1885, #1886): #2083.
-- Each test's own lines beyond the shared runner (a hand-written check where a ready-made one was used): #2083.
+- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.
+- The lines a plain test would need to replace a ready-made check: neither written nor counted.
 - The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.

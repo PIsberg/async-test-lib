@@ -2,6 +2,7 @@ package com.example.regressions.rdf4j;
 
 // caught-by #1924: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.rdf4j.common.transaction.IsolationLevel;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.IRI;
@@ -11,9 +12,9 @@ import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.RepositoryException;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.nativerdf.NativeStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -65,7 +66,7 @@ class SnapshotReadTest {
         AtomicInteger writerDone = new AtomicInteger(-1);
         AtomicInteger checked = new AtomicInteger();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 try (RepositoryConnection c = repository.getConnection()) {
@@ -110,6 +111,7 @@ class SnapshotReadTest {
     }
 
     @Test
+    @Tag("async-finding-1924")
     void snapshotReadersSeeTheOldAndTheNewValue() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(IsolationLevels.SNAPSHOT, 400));
         String chain = causeChain(thrown);        assertTrue(chain.contains("read saw 2 values") && chain.contains("not exactly one"), chain);

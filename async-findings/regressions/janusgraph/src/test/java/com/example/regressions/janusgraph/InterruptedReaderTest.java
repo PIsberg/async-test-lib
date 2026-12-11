@@ -2,12 +2,12 @@ package com.example.regressions.janusgraph;
 
 // caught-by #1926: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.janusgraph.core.JanusGraph;
 import org.janusgraph.core.JanusGraphFactory;
 import org.janusgraph.core.JanusGraphTransaction;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,7 +59,7 @@ class InterruptedReaderTest {
         try {
             AtomicInteger bodies = new AtomicInteger();
             Map<Integer, Round> rounds = new ConcurrentHashMap<>();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 Round round = rounds.computeIfAbsent(index, i -> new Round());
@@ -85,7 +85,7 @@ class InterruptedReaderTest {
                         }
                     }
                     Thread.interrupted(); // this worker goes on to the next round
-                    AsyncTestContext.rendezvous();
+                    Usefulness.meet();
                 } else {
                     round.reading.await();
                     Thread.sleep(20 + index % 7);
@@ -93,7 +93,7 @@ class InterruptedReaderTest {
                         round.reader.interrupt();
                     }
                     round.stop = true;
-                    AsyncTestContext.rendezvous();
+                    Usefulness.meet();
                     try {
                         JanusGraphTransaction tx = g.newTransaction();
                         tx.addVertex("name", "after" + index);
@@ -114,6 +114,7 @@ class InterruptedReaderTest {
     }
 
     @Test
+    @Tag("async-finding-1926")
     void oneInterruptedReadMakesEveryLaterCommitFail() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         String chain = causeChain(thrown);

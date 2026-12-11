@@ -2,14 +2,14 @@ package com.example.regressions.openfeign;
 
 // caught-by #2026: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import feign.Feign;
 import feign.Param;
 import feign.Request;
 import feign.RequestLine;
 import feign.http2client.Http2Client;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.net.http.HttpClient;
 import java.util.Map;
@@ -68,7 +68,7 @@ class RacingFirstCallersTest {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> perRound = new ConcurrentHashMap<>();
         try (EchoServer server = new EchoServer()) {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 boolean first = body % THREADS == 0;
@@ -78,20 +78,20 @@ class RacingFirstCallersTest {
                             .target(Echo.class, server.url());
                     return new Round(api, nextClientNumber());
                 });
-                AsyncTestContext.rendezvous(); // the round's proxy is built
+                Usefulness.meet(); // the round's proxy is built
                 String id = "r" + round + "-" + body;
                 if (warmUp) {
                     if (first) {
                         reply(r.api(), id);
                     }
-                    AsyncTestContext.rendezvous(); // the warm-up call is done
+                    Usefulness.meet(); // the warm-up call is done
                     if (!first) {
                         reply(r.api(), id);
                     }
                 } else {
                     reply(r.api(), id);
                 }
-                AsyncTestContext.rendezvous(); // every first call is done
+                Usefulness.meet(); // every first call is done
                 if (first) {
                     long built = nextClientNumber() - r.numberBefore() - 1;
                     perRound.remove(round);
@@ -112,6 +112,7 @@ class RacingFirstCallersTest {
     }
 
     @Test
+    @Tag("async-finding-2026")
     void racingFirstCallersBuildOneHttpClientEach() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 20));
         String chain = causeChain(thrown);

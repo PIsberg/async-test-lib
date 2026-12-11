@@ -7,6 +7,7 @@ import org.apiguardian.api.API.Status;
 import se.deversity.asynctest.AgentMonitorHooks;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
+import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.SelfGuard;
@@ -280,6 +281,7 @@ public final class TelemetryRegistry {
         // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
         Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
+        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {
             return;
@@ -341,6 +343,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, int value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
     }
 
@@ -353,6 +356,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, long value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
     }
 
@@ -365,6 +369,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, float value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
     }
 
@@ -377,6 +382,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, double value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
     }
 
@@ -390,6 +396,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileStore(@Nullable Object owner, @Nullable Object value, String field) {
+        AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatileReference(staticOwner(owner, field), field, value);
     }
 
@@ -410,6 +417,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, int value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -422,6 +430,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, long value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -434,6 +443,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, float value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -446,6 +456,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, double value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -459,6 +470,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileLoad(@Nullable Object owner, @Nullable Object value, String field) {
         HappensBefore.acquireVolatileReference(staticOwner(owner, field), field, value);
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
     /**
@@ -500,6 +512,7 @@ public final class TelemetryRegistry {
         // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
         Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
+        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
         Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
         if (STOPPED.get()) {
             return;
@@ -3112,7 +3125,9 @@ public final class TelemetryRegistry {
     public static int incrementAndGetAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
-        return addPublishing(count, 1);
+        int current = addPublishing(count, 1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - 1, 1);
+        return current;
     }
 
     /**
@@ -3125,7 +3140,9 @@ public final class TelemetryRegistry {
     public static int getAndIncrementAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
-        return addPublishing(count, 1) - 1;
+        int previous = addPublishing(count, 1) - 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, 1);
+        return previous;
     }
 
     /**
@@ -3623,7 +3640,9 @@ public final class TelemetryRegistry {
     public static int incrementAndGetAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return addPublishing(count, 1);
+        int current = addPublishing(count, 1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - 1, 1);
+        return current;
     }
 
     /**
@@ -3636,7 +3655,9 @@ public final class TelemetryRegistry {
     public static int getAndIncrementAtomicIntegerUnrelated(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return addPublishing(count, 1) - 1;
+        int previous = addPublishing(count, 1) - 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, 1);
+        return previous;
     }
 
     /**
@@ -3651,6 +3672,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int current = addPublishing(count, -1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current + 1, -1);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -3669,6 +3691,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int previous = addPublishing(count, -1) + 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, -1);
         if (previous != 2) {
             SpinLocks.release(count);
         }
@@ -3688,6 +3711,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int current = addPublishing(count, delta);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - delta, delta);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -3707,6 +3731,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         int previous = addPublishing(count, delta) - delta;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, delta);
         if (previous + delta != 1) {
             SpinLocks.release(count);
         }
@@ -4409,6 +4434,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int previous = addPublishing(count, delta) - delta;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, delta);
         if (previous + delta != 1) {
             SpinLocks.release(count);
         }
@@ -4427,6 +4453,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int current = addPublishing(count, delta);
+        AgentConcurrencyUtilHooks.counterAdded(count, current - delta, delta);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -4444,6 +4471,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int previous = addPublishing(count, -1) + 1;
+        AgentConcurrencyUtilHooks.counterAdded(count, previous, -1);
         if (previous != 2) {
             SpinLocks.release(count);
         }
@@ -4461,6 +4489,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicIncremented(count);
         int current = addPublishing(count, -1);
+        AgentConcurrencyUtilHooks.counterAdded(count, current + 1, -1);
         if (current != 1) {
             SpinLocks.release(count);
         }
@@ -5842,6 +5871,20 @@ public final class TelemetryRegistry {
     public static boolean compareAndSetAtomicReference(AtomicReference<Object> slot,
                                                        @Nullable Object expected,
                                                        @Nullable Object update) {
+        boolean swapped = swapAtomicReference(slot, expected, update);
+        if (swapped) {
+            AgentConcurrencyUtilHooks.atomicPublished(slot, update);
+        }
+        return swapped;
+    }
+
+    /**
+     * {@link #compareAndSetAtomicReference} without announcing a publication (#1961): the update and
+     * accumulate forms swap through it, and a value a function computed is not a state transition
+     * a caller published.
+     */
+    private static boolean swapAtomicReference(AtomicReference<Object> slot, @Nullable Object expected,
+                                               @Nullable Object update) {
         AgentConcurrencyUtilHooks.atomicSwapped(slot);
         ControlledSchedule.point();
         ownershipOffered(update, slot);
@@ -5883,6 +5926,7 @@ public final class TelemetryRegistry {
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         Object previous = aba == null ? slot.getAndSet(value) : aba.getAndSet(slot, value);
         ownershipTaken(previous, slot);
+        AgentConcurrencyUtilHooks.atomicReplaced(slot);
         return previous;
     }
 
@@ -5919,6 +5963,7 @@ public final class TelemetryRegistry {
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.get() : aba.get(slot);
         HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, value, released);
+        AgentConcurrencyUtilHooks.atomicObserved(slot, value);
         return value;
     }
 
@@ -5937,6 +5982,7 @@ public final class TelemetryRegistry {
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.getAcquire() : aba.getAcquire(slot);
         HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, value, released);
+        AgentConcurrencyUtilHooks.atomicObserved(slot, value);
         return value;
     }
 
@@ -5958,7 +6004,8 @@ public final class TelemetryRegistry {
         for (;;) {
             Object seen = getAtomicReference(slot);
             Object next = update.apply(seen);
-            if (compareAndSetAtomicReference(slot, seen, next)) {
+            if (swapAtomicReference(slot, seen, next)) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return next;
             }
         }
@@ -5976,7 +6023,8 @@ public final class TelemetryRegistry {
                                                                UnaryOperator<Object> update) {
         for (;;) {
             Object seen = getAtomicReference(slot);
-            if (compareAndSetAtomicReference(slot, seen, update.apply(seen))) {
+            if (swapAtomicReference(slot, seen, update.apply(seen))) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return seen;
             }
         }
@@ -5997,7 +6045,8 @@ public final class TelemetryRegistry {
         for (;;) {
             Object seen = getAtomicReference(slot);
             Object next = accumulator.apply(seen, given);
-            if (compareAndSetAtomicReference(slot, seen, next)) {
+            if (swapAtomicReference(slot, seen, next)) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return next;
             }
         }
@@ -6017,7 +6066,8 @@ public final class TelemetryRegistry {
                                                                    BinaryOperator<Object> accumulator) {
         for (;;) {
             Object seen = getAtomicReference(slot);
-            if (compareAndSetAtomicReference(slot, seen, accumulator.apply(seen, given))) {
+            if (swapAtomicReference(slot, seen, accumulator.apply(seen, given))) {
+                AgentConcurrencyUtilHooks.atomicReplaced(slot);
                 return seen;
             }
         }

@@ -154,10 +154,15 @@ class ConcurrencyRunnerLogContractTest {
             && plain.contains("controlledSchedule = true"), plain);
         String exact = RunReporter.replayHint(5L,
             new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0));
-        assertTrue(exact.contains("replay this interleaving"), exact);
+        // corpus-eval's UsefulnessComparison.SeedLine reads these two phrases to measure whether a
+        // printed seed replays (#1943); reworded, it reads no seed and the measurement goes blank.
+        assertTrue(exact.startsWith("[AsyncTest] Failure with replaySeed=5L ")
+            && exact.contains("controlledSchedule = true) to replay this interleaving"), exact);
         String escaped = RunReporter.replayHint(5L,
             new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2));
-        assertTrue(escaped.contains("2 time(s)") && escaped.contains("may interleave differently"), escaped);
+        assertTrue(escaped.startsWith("[AsyncTest] Failure with replaySeed=5L ")
+            && escaped.contains("under controlledSchedule = true, but 2 time(s) a worker")
+            && escaped.contains("may interleave differently"), escaped);
     }
 
     @Test

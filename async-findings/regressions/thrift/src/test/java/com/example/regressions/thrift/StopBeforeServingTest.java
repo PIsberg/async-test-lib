@@ -2,11 +2,12 @@ package com.example.regressions.thrift;
 
 // caught-by #2037: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.thrift.server.TThreadPoolServer;
 import org.apache.thrift.transport.TServerSocket;
 import org.apache.thrift.transport.TTransportException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -42,7 +43,7 @@ class StopBeforeServingTest {
     private static void run(boolean waitUntilServing) throws Throwable {
         AtomicInteger returned = new AtomicInteger();
         AtomicInteger answered = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             TServerSocket socket = new TServerSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             int port = socket.getServerSocket().getLocalPort();
             TThreadPoolServer server = new TThreadPoolServer(new TThreadPoolServer.Args(socket)
@@ -72,6 +73,7 @@ class StopBeforeServingTest {
     }
 
     @Test
+    @Tag("async-finding-2037")
     void aStopBeforeServeReachesPreServeIsLostAndServeNeverReturns() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));        assertTrue(causeChain(thrown).contains("serve() still running 2 s after stop(), isServing=true"),
                 causeChain(thrown));

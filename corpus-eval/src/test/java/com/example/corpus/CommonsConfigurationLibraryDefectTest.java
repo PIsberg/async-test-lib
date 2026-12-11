@@ -7,7 +7,6 @@ import org.apache.commons.configuration2.sync.ReadWriteSynchronizer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.ThreadLocalRandom;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -30,7 +29,8 @@ class CommonsConfigurationLibraryDefectTest {
         config.setSynchronizer(new ReadWriteSynchronizer());
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
-            String key = "key" + ThreadLocalRandom.current().nextInt(4);
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
+            String key = "key" + random.nextInt(4);
             if (locked) {
                 synchronized (lock) {
                     config.addProperty(key, Thread.currentThread().getName());

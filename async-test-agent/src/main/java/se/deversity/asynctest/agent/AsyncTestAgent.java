@@ -312,6 +312,11 @@ public final class AsyncTestAgent {
         }
     }
 
+    /** The classes ConcurrentHashMap resolves only under contention, on a resize or a long bin (#2093). */
+    private static final List<String> CHM_LAZY_CLASSES = List.of("java.util.concurrent.ThreadLocalRandom",
+            "java.util.concurrent.ConcurrentHashMap$ForwardingNode",
+            "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode");
+
     /**
      * Performs the actual install. Separated from {@link #install} so the at-most-once gate and
      * its failure handling stay readable, and so every throwing path has exactly one catch.
@@ -322,6 +327,21 @@ public final class AsyncTestAgent {
      */
     private static void installUnguarded(@Nullable String agentArgs, Instrumentation inst,
                                          boolean retransform) {
+        // Loaded before the transformer exists: the first load of a class runs the transformer on
+        // the loading thread, and Byte Buddy keeps its circularity lock in a ConcurrentHashMap whose
+        // counter, under contention, resolves ThreadLocalRandom. When the class being loaded was
+        // ThreadLocalRandom itself, that resolution failed with ClassCircularityError, the JVM
+        // cached the failure in ConcurrentHashMap's constant pool, and every contended map in the
+        // JVM threw it from then on (139 of 173 corpus agent pairs on JDK 27, #2093). A resize of that
+        // map, with more than 12 threads inside the transformer, needs ForwardingNode the same way,
+        // and a plain JVM loads none of these before main.
+        for (String lazy : CHM_LAZY_CLASSES) {
+            try {
+                Class.forName(lazy, true, null); // by name: SpotBugs reads current() as a predictable random draw
+            } catch (ClassNotFoundException | LinkageError e) { // NOPMD EmptyCatchBlock - best effort: a JDK that renamed it needs none, and this must not stop the install
+                // nothing to load
+            }
+        }
         TelemetryRegistry.start();
         // The handle the stale-caller re-weave needs, before any class is woven (#715). Only a
         // JVM that can retransform is any use to it, and premain's can: the classes it re-weaves
@@ -428,6 +448,11 @@ public final class AsyncTestAgent {
         // from inside somebody's woven test body.
         List<AsmVisitorWrapper> collectionSubstitutions =
                 options.collections() ? collectionSubstitutions() : List.of();
+        // A lock its owner releases in close(), as Chronicle Map's query context does (#1986). Kept
+        // out of the list above because it must be the innermost wrapper: a wrapper visited later
+        // sees what an earlier one inserted, and the poll and store analyses of the tables and the
+        // field weaver read a value handed to a static call as tested (#1278).
+        AsmVisitorWrapper lockOwnerClose = options.collections() ? lockOwnerCloseWeaving() : null;
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
@@ -473,9 +498,10 @@ public final class AsyncTestAgent {
                     // monitor. That weaker duplicate re-merged every instance of a field under
                     // one identity-0 key and is exactly why Guava's cache entries kept a finding
                     // that the per-instance stream had already cleared.
+                    DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? b.visit(fieldWeaving())
-                            : b.visit(Advice.to(ReadAccessAdvice.class)
+                            ? first.visit(fieldWeaving())
+                            : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
                                              .on(ElementMatchers.isSetter()));
@@ -511,7 +537,7 @@ public final class AsyncTestAgent {
                                 && !construction.reachableFrom(wovenModule)) {
                             continue;
                         }
-                        // The same for the method-entry call a swallowing interrupt handler gets.
+                        // The same for the calls the interrupt handler weaver inserts.
                         if (substitution instanceof InterruptHandlerWeaver handlers
                                 && !handlers.reachableFrom(wovenModule)) {
                             continue;
@@ -630,6 +656,19 @@ public final class AsyncTestAgent {
             System.err.println("[ASYNC-TEST-AGENT] Thread weaving is installed but the library "
                     + "could not be told; daemon-hygiene detectors keep reading the inherited "
                     + "daemon flag. Cause: " + e);
+        }
+    }
+
+    /** {@return the close weaver, its hook resolved by name as {@link #collectionSubstitutions} resolves its own} */
+    private static AsmVisitorWrapper lockOwnerCloseWeaving() {
+        try {
+            return LockOwnerCloseWeaver.of(Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException(
+                    "collections=true needs " + CollectionAccessWeaver.lockHooksClassName()
+                            + " on the classpath; add the async-test-lib dependency, or drop the"
+                            + " collections= option", e);
         }
     }
 

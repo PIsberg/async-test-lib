@@ -88,13 +88,14 @@ still fire when the two threads take *different* locks, which is a race no matte
 are held. The twins that do fire on correct code share one cause - the guard is a lock nothing
 told the library about.
 
-**VERDICT in the code, each with both directions measured, from two sources.** Three are backed by
-tests in this repository, which the gate resolves by reflection: `DEADLOCKS`, `LOCK_ORDER` and
-`COMPLETABLE_FUTURE_COMPLETION_LEAKS`. Seven more had such tests and
-are no longer VERDICT, six for the reason under "A pair is necessary, not sufficient" below and
-`ATOMIC_NON_ATOMIC_UPDATE` because it now grades each finding (#1157). Only `DEADLOCKS` and
-`COMPLETABLE_FUTURE_COMPLETION_LEAKS` of the three are in the `ESSENTIALS` preset, so a
-`minTrust = VERDICT` gate on that preset now fails on those two alone.
+**VERDICT in the code, each with both directions measured, from two sources.** Two are backed by
+tests in this repository, which the gate resolves by reflection: `DEADLOCKS` and
+`COMPLETABLE_FUTURE_COMPLETION_LEAKS`. Eight more had such tests and
+are no longer VERDICT, six for the reason under "A pair is necessary, not sufficient" below, and
+`ATOMIC_NON_ATOMIC_UPDATE` and `LOCK_ORDER` because each now grades its findings (#1157, #1972):
+a lock-order inversion or cycle is still graded VERDICT one by one, and the row carries the PROMPT
+of a lock held through a wait. Both of the two are in the `ESSENTIALS` preset, so a
+`minTrust = VERDICT` gate on that preset fails on those two alone.
 
 The rest are backed by the corpus eval's pair lanes, where the pair is two uses of an
 unmodified third-party class rather than a twin written here. Eleven were registered in the first
@@ -192,9 +193,13 @@ and an offer whose `false` was discarded (`BLOCKING_QUEUE`), which may also be a
 design. Since #837 `LOCK_LEAKS` asks a `ReentrantLock` too: a counted leak the lock still holds,
 for a holder that has ended or sits idle in its pool, is VERDICT on `OBSERVED` evidence, by the
 same holder test `REENTRANT_LOCK` uses, and the detector is classified `OBSERVED`. A holder still
-running, a lock that is free, and any other `Lock` keep the FACT, and so does a holder the lock's
+running, a lock that is free, and any other JDK `Lock` keep the FACT, and so does a holder the lock's
 name does not pin to the thread recorded acquiring it (#843): an unnamed virtual thread, a name
-another live thread shares, or a thread that never recorded. `BLOCKING_QUEUE` has no such
+another live thread shares, or a thread that never recorded. A lock class from outside the JDK that
+the lock itself did not confirm is a PROMPT, since a library may release it without `unlock()`
+(#1986). With the agent, a `close()` of the object such a lock's class is declared in ends the
+closing thread's holds of it, which is how Chronicle Map's query context releases its write lock;
+a `ReentrantLock` subclass is left to the lock's own answer at analysis. `BLOCKING_QUEUE` has no such
 probe: a discarded `false` is an event in the past that the queue's state at analysis cannot
 confirm, and a queue that drops on purpose would draw the same finding, so it stays FACT. The
 secondary paths keep their grade: the 5 s hold, 90% of capacity and the auto mode's
@@ -330,7 +335,7 @@ not brings back the accesses since the latest earlier hand-off it is ordered aft
 access when there is none.
 
 **Classified, and now mostly measured.** Every detector carries a tier, because a finding with no
-tier is one a reader has to rank alone. The split is 34 VERDICT, 79 PROMPT, 29 FACT and 7
+tier is one a reader has to rank alone. The split is 33 VERDICT, 81 PROMPT, 28 FACT and 7
 ADVISORY. PROMPT is the honest default: it says nobody has measured that detector's
 silent-on-correct-code direction, or that what it decides from is a thread count or a threshold,
 not that the detector is wrong. FACT and ADVISORY are statements about the kind of claim a finding
@@ -385,6 +390,23 @@ a marked loop; the same `do`/`while` behind an entry guard on its predicate,
 predicate after each wait and is closed by another test, such as a deadline (#1725). A `SpuriousWakeupDetector` finding
 names five of its threads and counts the rest.
 
+The same detector reports a lost wakeup with no monitor in it (#1950): the work-in-progress
+drain, where only the add that finds a counter at 0 schedules the drain and every other add trusts
+the running drain to come back for its work. With `fields=true` the `AtomicInteger` add forms are
+woven and with `collections=true` `Executor.execute` is, so an add from 0 followed on the same
+thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
+taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
+is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and no thread is inside
+the task: the drain returned with work counted and nothing scheduled it again before the analysis.
+On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
+`MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
+rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
+nothing. A counter nothing ever took from, one whose first take is made outside the task (a gauge),
+and one that schedules the same task from above 0 (tasks in flight) are not reported. A task the
+executor has not run for 2 s since an add found the counter at 0 is, because it reads the same as a
+drain that ran and took nothing, and so is a correct sender paused on backpressure at the end of a
+test.
+
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
 them apart. The agent already substituted every `AtomicReference` `get`, `set` and
@@ -430,6 +452,35 @@ absent check is: callers that install one shared object after a `get` are correc
 primitive or an enum constant is not excused that way (#996): it is one instance because the JVM
 caches small boxes and an enum has one constant per value, so racers that read 0 and put 1, or saw
 `IDLE` and put `STARTED`, lost an increment or both believe they started the job.
+
+A `get` or `containsKey` that found the key absent and then a refused `putIfAbsent` of that key on
+the same thread is counted too (#2008): the thread built its own value on the miss and another
+thread's won, so the loser's value was built for nothing. Micronaut 5.3.0's
+`RefreshScope.getOrCreate` built 16 beans and ran 16 `@PostConstruct` for 16 threads this way. A
+cache of a cheap, pure value only builds it twice, and the agent cannot see whether the build had
+side effects, so the finding is a `MEDIUM` prompt, one per map, naming the keys, the losing
+threads and how many builds lost. This path has no round-wide same-instance excuse; each refusal is
+judged alone, and one of the instance the map already holds, of the key itself (an interner) or of
+a box or an enum constant (a claim) built nothing and is not counted. `computeIfAbsent` builds
+once and stays silent.
+
+A member lost when another thread unlinks the live collection holding it is reported too (#1955).
+netty-socketio 2.0.14 keeps each room as a set in a `ConcurrentMap`: `join` adds to the set it
+read and reads the room back to confirm the set is still mapped, and `leave` drops an empty room
+with `remove(room, Collections.emptySet())`. An add that lands after the map compared the set
+with the empty one, and whose read-back runs before the unlink, leaves the member in a set the map
+no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
+`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each `add` to it before
+it stores, and number a conditional `remove(key, value)` of a collection before reading the live
+entry. When the removal succeeds, a member still in the unlinked collection is counted when its
+adder added it after the removal began and read the collection back afterwards under the same map
+and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`
+discards on purpose and stays silent. On the async-findings probe (`RoomsSilentTest` with a
+membership check before each leave, 4 threads, 200 rounds) three runs reported the same counts of
+lost members the probe measured itself; with `join` in `compute` and `leave` in
+`computeIfPresent`, runs lost nothing and reported nothing. What is not followed is listed in
+[attaching the agent](agent/attaching.md). Graded `PROMPT` at `HIGH` severity, one finding per map
+and key, naming the first 8 lost members.
 
 `ExecutorShutdownDetector` and `FutureIgnoredDetector` joined in the same change.
 `ExecutorShutdownDetector` reports only an executor it was told the code created, which is what
@@ -491,6 +542,54 @@ stop command (#1612). A location a worker entered stays a fact. A `run()` that r
 policy and is not named. When a method holding a swallowing handler runs on a run's thread, its
 entry names the handler's location to both detectors, once per run; `INTERRUPT_MISHANDLING` is the
 one the default preset runs.
+
+A handler that restores the flag and then goes round its loop, back into the call it caught from
+with no `break`, `return` or `throw`, loses the rest of the loop instead (#2009): with the flag
+set that call throws at once, every remaining iteration takes the handler, and the method returns
+what it gathered as if it had finished. ShardingSphere 5.5.3's `ExecutorEngine.getGroupResults`
+returned 20 of a 40-row `SELECT` this way. A second walk from each handler finds this shape: a
+`Thread.currentThread().interrupt()` and then the protected range again, with no throw, return or
+read of the flag (`isInterrupted`, `interrupted`) on the way, so the worker-loop idiom
+`while (!Thread.currentThread().isInterrupted())` stays silent, and so does a local stop flag the
+handler sets (`done = true` under `while (!done)`). When such a method runs,
+`INTERRUPT_MISHANDLING` names the handler as a prompt, since a cleanup loop that should stop waiting
+does the same on purpose; when the handler restores the flag twice in one call of its method, the
+retried call threw at once, and the finding is a fact. A catch shared with other exceptions counts
+only the runs that restored.
+
+A loop that takes an interrupt as its stop signal stops for good when code it runs sets the flag
+itself (#1964): MBassador 1.3.2's dispatcher returns on any `InterruptedException` from `take()`,
+so a handler that restores the flag makes the next `take()` throw at once, and once both
+dispatchers had ended, 0 of 100 later messages were delivered. A third walk from each handler finds
+a catch that leaves the loop around its protected range: a backward jump spans the whole range, and
+every path from the catch returns or throws without coming back into it or reading the flag. The
+agent follows where each thread's flag came from: `Thread.currentThread().interrupt()` on a clear
+flag sets it there, and a catch that takes an interrupt, or a `Thread.interrupted()` that returned
+true, takes it. A restore puts the taken interrupt back with its origin while the frame that called
+the method taking it is still on the stack; a restore of a flag already set changes nothing, and
+one exception caught twice keeps its origin. When such a catch takes an interrupt the same thread
+set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
+a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
+after one reads as the thread's own (#2098), and a thread that interrupts itself through a stored
+`Thread` reference is not seen setting the flag. A loop stopped from outside, a stop in a `run()`
+included, stays silent.
+
+With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
+blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
+lock keeps that lock for the whole wait, so a thread that must take it before it can signal the
+waiter never gets there, and a timed wait ends in a timeout instead of a signal: sshj's SFTP reader
+held a stream lock through a 30 s key-exchange wait that only the thread blocked on that lock could
+finish. The finding names the lock, the waiter, what it waited on, the blocked thread and how long
+it blocked. It is reported only when the lock still has the blocked thread queued at the moment
+the wait ends, which the lock itself answers; a wait still going on when the run is analysed, an
+untimed one that hangs among them, is judged then. It is graded PROMPT at HIGH severity: whether the
+blocked thread was the one that would have signalled is not observed. The waiter is any thread the run owns,
+a worker or one its code started; the blocked thread may belong to no run at all, as sshj's
+transport reader, started by `connect()` before the first round, does not. The kept locks are
+the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms; the blocked side is
+`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen,
+and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
+not in the lock's queue, so two workers are not judged there (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
@@ -570,6 +669,26 @@ other call counts as built from the read, which is why a woven pair is still gra
 update was compound, and one thread is enough. On an `AtomicReference`, storing an enum, a `Boolean` or
 `null` ends the read instead: those are statuses, like Jackson's `drainStatus`, which is read in one
 method and set to a constant in another, and they were the rule's false positive.
+
+With `fields=true` it also reports a state published too early (#1961). A thread swaps an
+`AtomicReference` with `compareAndSet` and only then writes a volatile field of an object that holds
+that reference, and another thread that read the new state reads the field before the write, so it sees
+the new state with the field's old value. Sentinel 1.8.10's circuit breaker swaps to `OPEN` and then
+stamps `nextRetryTimestamp`, and a caller in between half-opens a breaker that should stay open. On the
+async-findings probe (`EarlyTest`, 8 threads, 200 rounds) three runs reported 9, 7 and 9 such reads,
+with 13, 14 and 13 early half-opens; with the timestamp written before the swap, two runs had no early
+half-open and no finding. The order is exact: the read is numbered after it returned and the write before it stored.
+A publication is a successful `compareAndSet`, `weakCompareAndSetVolatile` or `compareAndExchange`;
+the update and accumulate forms store what a function computed, and they, `set` and `getAndSet` end
+the last publication instead, so a reader of their value saw none. A thread's window lasts from its
+swap, or from its read of another thread's swap, to its next operation on the same reference, and never
+past the round. The publisher's first 8 writes in it count, and a store or swap that ends it withdraws
+them, because writes made before a thread's next swap belong to that swap: `next = t;
+state.compareAndSet(..)` run twice is silent. Only volatile fields of an object with an
+`AtomicReference` field (its own or inherited) holding the swapped reference count, and a field in a
+package its module does not open to the library cannot be read, so such an object is not judged. A
+round keeps 4,096 field reads and 4,096 writes after publications. Graded `PROMPT`: whether the reader
+acts on the field is not observed.
 
 `LockUpgradeDeadlockDetector` joined in 1.14.3 (#1255). The agent had woven every
 `ReentrantReadWriteLock` write acquire for the lockset since collection weaving shipped, and the

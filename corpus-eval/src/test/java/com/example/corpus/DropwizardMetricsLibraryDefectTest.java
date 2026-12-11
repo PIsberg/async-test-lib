@@ -6,7 +6,6 @@ import com.codahale.metrics.MetricRegistry;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.ThreadLocalRandom;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -31,6 +30,7 @@ class DropwizardMetricsLibraryDefectTest {
         MetricRegistry registry = new MetricRegistry();
         Object lock = new Object();
         LibraryDefectRuns.run(config(6, locked ? 50 : 3000).build(), () -> {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             // One name for every call, 100 calls a body: the false error needs a register that
             // loses to another thread and a remove before the loser reads the name again. With
             // four names and one call a body it missed in 1 of 5 local runs, with four names and
@@ -39,7 +39,7 @@ class DropwizardMetricsLibraryDefectTest {
             // round, so the 3,000-round cap costs time only on a run that never races.
             for (int i = 0; i < 100; i++) {
                 String name = "c";
-                boolean remove = ThreadLocalRandom.current().nextInt(3) == 0;
+                boolean remove = random.nextInt(3) == 0;
                 if (locked) {
                     synchronized (lock) {
                         counterOrRemove(registry, name, remove);

@@ -96,6 +96,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -106,6 +107,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
@@ -170,7 +172,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute gates a work-in-progress drain before the call, since a task the executor runs inline drains before execute returns, and withdraws that gate when the call throws (#1950). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -4900,6 +4902,13 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.4
      */
     public static void execute(Executor receiver, Runnable command) {
+        // Ahead of the call, unlike the records above: an executor that runs the task inline
+        // drains before execute returns, and the drain's own add would replace the add this
+        // schedule answers (#1950). A refusal withdraws the gate it opened, below.
+        AtomicInteger gated = command == null ? null : MissedSignalDetector.agentTaskScheduled(receiver, command);
+        if (gated != null) {
+            watchDrain(gated);
+        }
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
@@ -4916,12 +4925,18 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
+            if (gated != null) {
+                MissedSignalDetector.agentScheduleRefused(gated);
+            }
             throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
             if (handed != null) {
                 handed.abandoned();
+            }
+            if (gated != null) {
+                MissedSignalDetector.agentScheduleRefused(gated);
             }
             throw e;
         }
@@ -9011,6 +9026,30 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * A woven add to an {@code AtomicInteger}, made (#1950): an add that found 0 may open a
+     * work-in-progress gate for the schedule that follows it, and a negative add on a gated
+     * counter is its drain taking work off. Not an operation: the add hook that calls this has
+     * already made it, and this records it from any thread, run or not.
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     */
+    public static void counterAdded(AtomicInteger counter, int previous, int delta) {
+        if (MissedSignalDetector.agentCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /** Has the run of the calling thread, if it has one, judge a gated counter at its analysis. */
+    private static void watchDrain(AtomicInteger counter) {
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentWatch(counter);
+        }
+    }
+
+    /**
      * A woven arithmetic update of one of those atomics, the act half of a check-then-act when this
      * thread read the atomic just before (#1249).
      *
@@ -9093,6 +9132,44 @@ public final class AgentConcurrencyUtilHooks {
         AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
         if (detector != null) {
             detector.agentReferenceStore(reference, stored);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference.compareAndSet} that succeeded, storing {@code value} (#1961).
+     *
+     * @param slot  the reference the call site swapped
+     * @param value what it stored
+     */
+    public static void atomicPublished(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentPublished(slot, value);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference} store or update that is not a compareAndSet (#1961).
+     *
+     * @param slot the reference the call site stored into
+     */
+    public static void atomicReplaced(Object slot) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentReplaced(slot);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference} read that returned {@code value} (#1961).
+     *
+     * @param slot  the reference the call site read
+     * @param value what it returned
+     */
+    public static void atomicObserved(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentObserved(slot, value);
         }
     }
 

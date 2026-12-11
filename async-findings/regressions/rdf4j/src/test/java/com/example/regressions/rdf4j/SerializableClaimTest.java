@@ -2,6 +2,7 @@ package com.example.regressions.rdf4j;
 
 // caught-by #1923: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.rdf4j.common.transaction.IsolationLevels;
 import org.eclipse.rdf4j.model.IRI;
 import org.eclipse.rdf4j.model.ValueFactory;
@@ -9,9 +10,8 @@ import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
 import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.memory.MemoryStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,7 +49,7 @@ class SerializableClaimTest {
         AtomicInteger bodies = new AtomicInteger();
         Lock lock = new ReentrantLock();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 int me = body % THREADS;
@@ -68,7 +68,7 @@ class SerializableClaimTest {
                         lock.unlock();
                     }
                 }
-                AsyncTestContext.rendezvous(); // every claim of the round has committed
+                Usefulness.meet(); // every claim of the round has committed
                 if (me == 0) {
                     List<String> owners = new ArrayList<>();
                     try (RepositoryConnection c = repository.getConnection();
@@ -87,6 +87,7 @@ class SerializableClaimTest {
     }
 
     @Test
+    @Tag("async-finding-1923")
     void serializableClaimsOfOneNameBothCommit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 200));
         String chain = causeChain(thrown);        assertTrue(chain.contains("the name has") && chain.contains("not exactly one")

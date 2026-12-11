@@ -58,6 +58,7 @@ public final class AgentMonitorHooks {
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
         int orderHolds = releasingOrderForWait(receiver);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         try {
             MissedSignalDetector taken =
                     detector != null && detector.recordObservedWait(receiver, AsyncTestContext.notAWorker())
@@ -73,6 +74,7 @@ public final class AgentMonitorHooks {
             }
             returnedFromWait(receiver);
         } finally {
+            waitEnded(heldThrough);
             reacquiredOrderAfterWait(receiver, orderHolds);
             ControlledSchedule.reacquiredAfterWait(receiver, holds);
         }
@@ -90,6 +92,7 @@ public final class AgentMonitorHooks {
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
         int orderHolds = releasingOrderForWait(receiver);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         try {
             MissedSignalDetector taken =
                     detector != null && detector.recordObservedWait(receiver, AsyncTestContext.notAWorker())
@@ -105,6 +108,7 @@ public final class AgentMonitorHooks {
             }
             returnedFromWait(receiver);
         } finally {
+            waitEnded(heldThrough);
             reacquiredOrderAfterWait(receiver, orderHolds);
             ControlledSchedule.reacquiredAfterWait(receiver, holds);
         }
@@ -124,6 +128,7 @@ public final class AgentMonitorHooks {
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
         int orderHolds = releasingOrderForWait(receiver);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         try {
             MissedSignalDetector taken =
                     detector != null && detector.recordObservedWait(receiver, AsyncTestContext.notAWorker())
@@ -139,6 +144,7 @@ public final class AgentMonitorHooks {
             }
             returnedFromWait(receiver);
         } finally {
+            waitEnded(heldThrough);
             reacquiredOrderAfterWait(receiver, orderHolds);
             ControlledSchedule.reacquiredAfterWait(receiver, holds);
         }
@@ -186,6 +192,7 @@ public final class AgentMonitorHooks {
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
         Object orderOwner = orderLockOf(receiver);
         int orderHolds = orderOwner == null ? 0 : releasingOrderForWait(orderOwner);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         boolean interrupted = false;
         try {
             receiver.await();
@@ -193,6 +200,7 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
+            waitEnded(heldThrough);
             awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
@@ -210,6 +218,7 @@ public final class AgentMonitorHooks {
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
         Object orderOwner = orderLockOf(receiver);
         int orderHolds = orderOwner == null ? 0 : releasingOrderForWait(orderOwner);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         boolean interrupted = false;
         try {
             boolean signalled = receiver.await(time, unit);
@@ -219,6 +228,7 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
+            waitEnded(heldThrough);
             awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
@@ -236,6 +246,7 @@ public final class AgentMonitorHooks {
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
         Object orderOwner = orderLockOf(receiver);
         int orderHolds = orderOwner == null ? 0 : releasingOrderForWait(orderOwner);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         boolean interrupted = false;
         try {
             return receiver.awaitNanos(nanosTimeout);
@@ -243,6 +254,7 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
+            waitEnded(heldThrough);
             awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
@@ -260,9 +272,11 @@ public final class AgentMonitorHooks {
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
         Object orderOwner = orderLockOf(receiver);
         int orderHolds = orderOwner == null ? 0 : releasingOrderForWait(orderOwner);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         try {
             receiver.awaitUninterruptibly();
         } finally {
+            waitEnded(heldThrough);
             if (conditions != null) {
                 conditions.recordObservedAwaitExit(receiver);
             }
@@ -282,6 +296,7 @@ public final class AgentMonitorHooks {
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
         Object orderOwner = orderLockOf(receiver);
         int orderHolds = orderOwner == null ? 0 : releasingOrderForWait(orderOwner);
+        LockOrderValidator.@Nullable HeldThroughWait heldThrough = holdingThroughWait(receiver);
         boolean interrupted = false;
         try {
             boolean signalled = receiver.awaitUntil(deadline);
@@ -291,6 +306,7 @@ public final class AgentMonitorHooks {
             interrupted = true;
             throw e;
         } finally {
+            waitEnded(heldThrough);
             awaitExited(conditions, receiver, interrupted);
             if (orderOwner != null) {
                 reacquiredOrderAfterWait(orderOwner, orderHolds);
@@ -530,6 +546,21 @@ public final class AgentMonitorHooks {
     private static @Nullable Object orderLockOf(Condition receiver) {
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         return order == null ? null : order.heldLockOf(receiver);
+    }
+
+    /**
+     * Records the wait about to begin with every lock the thread keeps through it (#1972), so a
+     * thread that blocks on one of them can be told it waited on a waiter. On any thread the run
+     * owns, worker or one its code started.
+     */
+    private static LockOrderValidator.@Nullable HeldThroughWait holdingThroughWait(Object waitedOn) {
+        LockOrderValidator order = AsyncTestContext.agentLockOrderValidator();
+        return order == null ? null : order.recordWaitStarted(waitedOn);
+    }
+
+    /** Ends what {@link #holdingThroughWait} recorded, in the wait's finally. */
+    private static void waitEnded(LockOrderValidator.@Nullable HeldThroughWait wait) {
+        LockOrderValidator.recordWaitEnded(wait);
     }
 
     /** Taking the monitor back after {@code wait} blocks, so it is nested by what else is held. */

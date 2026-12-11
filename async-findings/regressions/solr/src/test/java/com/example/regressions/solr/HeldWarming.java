@@ -11,13 +11,12 @@ import java.util.concurrent.TimeUnit;
  * A {@code newSearcher} listener, named in {@code solrconfig.xml}, that holds the warming of the next
  * new searcher until the test releases it. It stands in for the report's listener that slept 1,500 ms:
  * a slow warm-up keeps a commit with {@code waitSearcher=true} waiting, and holding it on a latch
- * keeps the commit waiting exactly until the test has looked at what the commit returned.
+ * keeps the commit waiting until something interrupts it, after which the test releases it.
  */
 public class HeldWarming extends AbstractSolrEventListener {
 
-    /** One warm-up to hold: counted down when it starts, waited on until the test releases it. */
+    /** One warm-up to hold, waited on until the test releases it. */
     static final class Hold {
-        final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
     }
 
@@ -39,7 +38,6 @@ public class HeldWarming extends AbstractSolrEventListener {
             return;
         }
         next = null;
-        hold.started.countDown();
         try {
             hold.release.await(120, TimeUnit.SECONDS);
         } catch (InterruptedException e) {

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -610,5 +611,498 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var report = d.analyze();
         assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
         assertTrue(report.violations.get(0).contains("get-then-remove"), report.violations.get(0));
+    }
+
+    @Test
+    void aMissFollowedByARefusedPutIfAbsentIsAPromptNamingTheLosers() throws Exception {
+        // #2008: a thread that found the key absent built a value, and another thread's
+        // putIfAbsent won; the loser's value was built for nothing.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object winner = new Object();
+        Runnable loser = () -> {
+            d.agentCheck(map, "bean", true, true);
+            d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        };
+        loser.run();
+        Thread other = new Thread(loser, "second-loser");
+        other.start();
+        other.join();
+
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        String msg = report.violations.get(0);
+        assertTrue(msg.contains("get-then-putIfAbsent") && msg.contains("for key(s) 'bean'"), msg);
+        assertTrue(msg.contains("2 time(s)") && msg.contains("second-loser"), msg);
+        assertTrue(msg.contains("computeIfAbsent"), msg);
+        assertEquals(List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(),
+                "a cache of a cheap, pure value only builds it twice: whether a loser's build "
+                        + "mattered is what the agent cannot see");
+        assertEquals(DetectorTrust.Evidence.HEURISTIC, report.grades().get(0).evidence());
+        assertEquals(IssueSeverity.MEDIUM, report.structuredViolations.get(0).severity());
+        assertEquals(2, report.structuredViolations.get(0).attributes().get("lostBuilds"));
+    }
+
+    @Test
+    void aRefusedPutIfAbsentWithoutAMissOnThatKeyIsNotALostBuild() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        ConcurrentMap<String, Object> other = new ConcurrentHashMap<>();
+        Object winner = new Object();
+        d.agentCheck(map, "bean", false, true); // found it: nothing was built
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        d.agentCheck(map, "other", true, true); // a miss on another key
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        d.agentCheck(other, "bean", true, true); // a miss on another map
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        assertFalse(d.analyze().hasIssues(), d.analyze().toString());
+    }
+
+    @Test
+    void oneMissIsConsumedByTheFirstPutIfAbsent() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object winner = new Object();
+        d.agentCheck(map, "bean", true, false); // containsKey found it absent
+        d.agentPutIfAbsent(map, "bean", new Object(), winner);
+        d.agentPutIfAbsent(map, "bean", new Object(), winner); // no second miss before this one
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        assertTrue(report.violations.get(0).contains("containsKey-then-putIfAbsent")
+                && report.violations.get(0).contains("1 time(s)"), report.violations.toString());
+    }
+
+    @Test
+    void aStoredPutIfAbsentConsumesTheMissToo() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        Object mine = new Object();
+        d.agentCheck(map, "bean", true, true);
+        d.agentPutIfAbsent(map, "bean", mine, null); // stored
+        d.agentPutIfAbsent(map, "bean", new Object(), mine); // refused by its own entry
+        assertFalse(d.analyze().hasIssues(), d.analyze().toString());
+    }
+
+    @Test
+    void manyKeysOnOneMapAreOneFinding() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> map = new ConcurrentHashMap<>();
+        for (int i = 0; i < 8; i++) {
+            d.agentCheck(map, "k" + i, true, true);
+            d.agentPutIfAbsent(map, "k" + i, new Object(), new Object());
+        }
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report.toString());
+        assertTrue(report.violations.get(0).contains("8 time(s)")
+                && report.violations.get(0).contains("and others"), report.violations.toString());
+    }
+
+    // ---- #1955: a member lost when another thread unlinks the live collection holding it ----
+
+    /** Runs {@code body} on a thread named {@code name} and waits for it, failures propagated. */
+    private static void on(String name, Runnable body) throws InterruptedException {
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread t = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        }, name);
+        t.start();
+        t.join();
+        assertNull(failure.get(), () -> name + " failed: " + failure.get());
+    }
+
+    private static ConcurrentHashMap<String, java.util.Set<String>> roomsWith(java.util.Set<String> set) {
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        rooms.put("lobby", set);
+        return rooms;
+    }
+
+    /** A woven get of the room, as netty-socketio's join and its read-back make it. */
+    private static java.util.Set<String> read(NonAtomicConcurrentMapUpdateDetector d,
+                                              Map<String, java.util.Set<String>> rooms, String room) {
+        java.util.Set<String> set = rooms.get(room);
+        d.agentValueSeen(rooms, room, set);
+        return set;
+    }
+
+    /** A woven add: numbered, then stored. */
+    private static void add(NonAtomicConcurrentMapUpdateDetector d, java.util.Set<String> set, String member) {
+        d.agentElementAdding(set, member);
+        set.add(member);
+    }
+
+    /**
+     * Stands for {@code remove(room, Collections.emptySet())} numbered {@code started}: its
+     * comparison ran when {@code started} was taken, before any member added after it.
+     */
+    private static void unlink(NonAtomicConcurrentMapUpdateDetector d, Map<String, java.util.Set<String>> rooms,
+                               String room, java.util.Set<String> set, long started) {
+        assertTrue(rooms.remove(room, set));
+        d.agentValueUnlinked(rooms, room, set, java.util.Collections.emptySet(), started);
+    }
+
+    /** One lost join: read, the removal starts, add, read back, unlink. */
+    private static void loseOneJoin(NonAtomicConcurrentMapUpdateDetector d, Map<String, java.util.Set<String>> rooms,
+                                    String room, String member, String joiner) throws InterruptedException {
+        var set = new java.util.concurrent.atomic.AtomicReference<java.util.Set<String>>();
+        on(joiner, () -> set.set(read(d, rooms, room)));
+        long started = d.agentRemovalStarts();
+        on(joiner, () -> {
+            add(d, set.get(), member);
+            assertSame(set.get(), read(d, rooms, room), "still mapped");
+        });
+        on("leaver", () -> unlink(d, rooms, room, set.get(), started));
+    }
+
+    @Test
+    void aMemberAddedAfterTheComparisonAndReadBackBeforeTheUnlinkIsLost() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        loseOneJoin(d, rooms, "lobby", "j", "joiner");
+        var report = d.analyze();
+        assertTrue(report.hasIssues(), "j was added after the comparison, confirmed, then its set left the map");
+        String text = report.toString();
+        assertTrue(text.contains("key 'lobby': 1 member(s) lost") && text.contains("'j' added by thread 'joiner'")
+                && text.contains("unlinked by thread 'leaver'"), text);
+        assertEquals(List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList());
+    }
+
+    @Test
+    void aJoinThatReadsBackAfterTheUnlinkRetriesAndIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> add(d, set, "j"));
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        on("joiner", () -> assertNull(read(d, rooms, "lobby"), "the read-back finds the room gone and retries"));
+        assertFalse(d.analyze().hasIssues(), "the add was never confirmed");
+    }
+
+    @Test
+    void aMemberThatLeftBeforeTheUnlinkIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "lobby");
+            set.remove("j");
+        });
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        assertFalse(d.analyze().hasIssues(), "the set was empty when it left the map");
+    }
+
+    @Test
+    void anUnlinkComparedWithTheLiveCollectionItselfIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "lobby");
+        });
+        on("closer", () -> {
+            assertTrue(rooms.remove("lobby", set));
+            d.agentValueUnlinked(rooms, "lobby", set, set, started);
+        });
+        assertFalse(d.analyze().hasIssues(), "remove(key, liveSet) discards its members on purpose");
+    }
+
+    @Test
+    void aMemberTheComparedValueHoldsIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "lobby");
+        });
+        on("closer", () -> {
+            assertTrue(rooms.remove("lobby", set));
+            d.agentValueUnlinked(rooms, "lobby", set, java.util.Set.of("j"), started);
+        });
+        assertFalse(d.analyze().hasIssues(), "the removal expected j in the set it dropped");
+    }
+
+    @Test
+    void aMemberAddedBeforeTheRemovalStartedIsSilent() throws InterruptedException {
+        // A swap: the hook read A, another thread replaced A with an empty B, and the removal dropped
+        // B. A's members were all added before the removal started, so none of them is its loss.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> a = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(a);
+        on("joiner", () -> {
+            read(d, rooms, "lobby");
+            add(d, a, "j");
+            read(d, rooms, "lobby");
+        });
+        long started = d.agentRemovalStarts();
+        on("leaver", () -> {
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            assertTrue(rooms.remove("lobby", java.util.Collections.emptySet()));
+            d.agentValueUnlinked(rooms, "lobby", a, java.util.Collections.emptySet(), started);
+        });
+        assertFalse(d.analyze().hasIssues(), "j was in A long before this removal, which never compared A");
+    }
+
+    @Test
+    void aStaleMarkSatisfiedByAnotherThreadsEqualMemberIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        set.add("n");
+        var rooms = roomsWith(set);
+        on("first", () -> {
+            read(d, rooms, "lobby");
+            add(d, set, "m");
+            read(d, rooms, "lobby");  // confirmed, then left
+            set.remove("m");
+        });
+        set.remove("n");
+        on("second", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("second", () -> add(d, set, "m")); // after the comparison, never read back
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        assertFalse(d.analyze().hasIssues(),
+                "second's m was never confirmed, and first's mark is older than the removal");
+    }
+
+    @Test
+    void aReAddThatLandsWhileTheUnlinkIsJudgedIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var judging = new java.util.concurrent.CountDownLatch(1);
+        var reAdded = new java.util.concurrent.CountDownLatch(1);
+        var armed = new java.util.concurrent.atomic.AtomicBoolean();
+        // The first time the judge asks whether the set holds a member, the joiner re-adds it.
+        java.util.Set<String> set = new java.util.concurrent.CopyOnWriteArraySet<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public boolean contains(Object o) {
+                if (armed.compareAndSet(true, false)) {
+                    judging.countDown();
+                    awaitLatch(reAdded);
+                }
+                return super.contains(o);
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                return super.equals(o);
+            }
+
+            @Override
+            public int hashCode() {
+                return super.hashCode();
+            }
+        };
+        var rooms = roomsWith(set);
+        var started = new java.util.concurrent.atomic.AtomicLong();
+        var rejoined = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread joiner = new Thread(() -> {
+            try {
+                read(d, rooms, "lobby");
+                started.set(d.agentRemovalStarts());
+                add(d, set, "j");
+                read(d, rooms, "lobby");          // confirmed
+                set.remove("j");                  // left
+                read(d, rooms, "lobby");          // rejoins: its last read
+                rejoined.countDown();
+                awaitLatch(judging);
+                add(d, set, "j");                 // numbered, then stored, during the judgement
+                reAdded.countDown();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        }, "joiner");
+        joiner.start();
+        awaitLatch(rejoined);
+        on("leaver", () -> {
+            assertTrue(rooms.remove("lobby", set));
+            armed.set(true);
+            d.agentValueUnlinked(rooms, "lobby", set, java.util.Collections.emptySet(), started.get());
+        });
+        joiner.join();
+        assertNull(failure.get(), () -> "joiner failed: " + failure.get());
+        assertTrue(set.contains("j"), "the re-add went into the unlinked set");
+        var report = d.analyze();
+        assertFalse(report.hasIssues(), () -> "the re-add came after the joiner's last read of the set: " + report);
+    }
+
+    private static void awaitLatch(java.util.concurrent.CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, java.util.concurrent.TimeUnit.SECONDS), "the other thread never arrived");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void aCollectionReadUnderASecondKeyIsNotJudged() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        rooms.put("alias", set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "alias"); // the read-back goes through a key that still maps the set
+        });
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        assertTrue(rooms.get("alias").contains("j"), "j is still mapped, under the other key");
+        assertFalse(d.analyze().hasIssues(), "a set mapped twice is never judged");
+    }
+
+    @Test
+    void anUnlinkUnderAnotherKeyThanTheReadIsNotJudged() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "lobby");
+        });
+        on("leaver", () -> {
+            var other = new ConcurrentHashMap<String, java.util.Set<String>>();
+            other.put("lobby", set);
+            assertTrue(other.remove("lobby", set));
+            d.agentValueUnlinked(other, "lobby", set, java.util.Collections.emptySet(), started);
+        });
+        assertFalse(d.analyze().hasIssues(), "the map the joiner read still holds the set");
+    }
+
+    @Test
+    void everyRoomIsReportedPastTheNamedMembersCap() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        int roomCount = NonAtomicConcurrentMapUpdateDetector.MAX_LOST_SHOWN + 2;
+        for (int i = 0; i < roomCount; i++) {
+            rooms.put("room-" + i, ConcurrentHashMap.newKeySet());
+            loseOneJoin(d, rooms, "room-" + i, "j" + i, "joiner-" + i);
+        }
+        var report = d.analyze();
+        assertEquals(roomCount, report.violations.size(), report::toString);
+        for (int i = 0; i < roomCount; i++) {
+            String room = "room-" + i;
+            assertTrue(report.violations.stream().anyMatch(v -> v.contains("key '" + room + "': 1 member(s) lost")),
+                    report::toString);
+        }
+    }
+
+    @Test
+    void aRoomLosingMoreThanItNamesSaysSo() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        int lost = NonAtomicConcurrentMapUpdateDetector.MAX_LOST_SHOWN + 2;
+        for (int i = 0; i < lost; i++) {
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            loseOneJoin(d, rooms, "lobby", "j" + i, "joiner-" + i);
+        }
+        var report = d.analyze();
+        assertEquals(1, report.violations.size(), report::toString);
+        String text = report.violations.get(0);
+        assertTrue(text.contains("key 'lobby': " + lost + " member(s) lost") && text.contains(" and others"), text);
+    }
+
+    @Test
+    void anEqualMemberAddedByTwoThreadsIsOneLoss() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("first", () -> read(d, rooms, "lobby"));
+        on("second", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("first", () -> {
+            add(d, set, "m");
+            read(d, rooms, "lobby");
+        });
+        on("second", () -> {
+            add(d, set, "m");
+            read(d, rooms, "lobby");
+        });
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        assertTrue(d.analyze().toString().contains("1 member(s) lost"), d.analyze()::toString);
+    }
+
+    @Test
+    void anUnreadableComparedValueIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("joiner", () -> read(d, rooms, "lobby"));
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> {
+            add(d, set, "j");
+            read(d, rooms, "lobby");
+        });
+        java.util.Set<String> unreadable = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<String> iterator() {
+                return java.util.Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean contains(Object o) {
+                throw new IllegalStateException("unreadable");
+            }
+        };
+        on("leaver", () -> {
+            assertTrue(rooms.remove("lobby", set));
+            d.agentValueUnlinked(rooms, "lobby", set, unreadable, started);
+        });
+        assertFalse(d.analyze().hasIssues(), "an unreadable compared value may have held j");
+    }
+
+    @Test
+    void collectionsPastTheCapAreNamedInTheFinding() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        rooms.put("lobby", ConcurrentHashMap.newKeySet());
+        var kept = new ArrayList<java.util.Set<String>>();
+        on("filler", () -> {
+            read(d, rooms, "lobby");
+            for (int i = 1; i <= NonAtomicConcurrentMapUpdateDetector.MAX_HELD_VALUES; i++) {
+                java.util.Set<String> s = ConcurrentHashMap.newKeySet();
+                kept.add(s); // held strongly here, so no entry is collected
+                d.agentValueSeen(rooms, "filler-" + i, s);
+            }
+        });
+        loseOneJoin(d, rooms, "lobby", "j", "joiner");
+        assertTrue(d.analyze().toString().contains("1 collection(s) were not followed"), d.analyze()::toString);
+        assertEquals(NonAtomicConcurrentMapUpdateDetector.MAX_HELD_VALUES, kept.size());
+    }
+
+    @Test
+    void aCollectionNeverReadThroughAConcurrentMapIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+        var rooms = roomsWith(set);
+        on("other", () -> read(d, rooms, "lobby")); // something is followed, but not by the joiner
+        long started = d.agentRemovalStarts();
+        on("joiner", () -> add(d, set, "j"));
+        on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+        assertFalse(d.analyze().hasIssues(), "no thread confirmed the set was mapped after adding");
     }
 }

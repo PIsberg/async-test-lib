@@ -1,0 +1,110 @@
+package se.deversity.asynctest.agent;
+
+import com.example.agentfixture.Dispatchers;
+import net.bytebuddy.agent.ByteBuddyAgent;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import se.deversity.asynctest.AsyncFindings;
+import se.deversity.asynctest.AsyncTest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * A dispatcher loop that stops on the interrupt flag its own task set is reported; one stopped from
+ * outside, and one that clears the flag after each task, are not (#1964).
+ *
+ * <p>MBassador's dispatcher treats an {@code InterruptedException} from {@code take()} as shutdown.
+ * A handler that restores the interrupt flag makes the next {@code take()} throw at once, and once
+ * every dispatcher has ended, async messages queue up and are never delivered. Nothing was
+ * reported. A loop stopped from outside is the catch doing its job, and must stay silent.
+ */
+@Tag("e2e")
+class LoopStoppedByItsOwnInterruptTest {
+
+    private static AsyncFindings findings;
+
+    @BeforeAll
+    static void attachWithHandlerWeaving() {
+        boolean supported;
+        try {
+            ByteBuddyAgent.install();
+            supported = true;
+        } catch (Throwable t) { // NOPMD - broad by design: any attach failure means "unsupported"
+            supported = false;
+        }
+        assumeTrue(supported,
+                "self-attach not permitted (run with -Djdk.attach.allowAttachSelf=true)");
+
+        AsyncTestAgent.selfAttach("includes=com.example.agentfixture,collections=true");
+        findings = AsyncFindings.collect();
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheDispatchersFlag() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTask(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDown() throws InterruptedException {
+        assertTrue(Dispatchers.shutDown(), "the interrupt from outside stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherClearsTheFlagAfterEachTask() throws InterruptedException {
+        assertEquals(2, Dispatchers.clearing(), "clearing the flag kept the dispatcher running");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aShutdownIsRestoredTwice() throws InterruptedException {
+        assertTrue(Dispatchers.restoredTwice(), "the shutdown stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aShutdownIsSavedAndRestored() throws InterruptedException {
+        assertTrue(Dispatchers.savedAndRestored(), "the shutdown stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagInATryWithResources() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskInTryWithResources(), "the dispatcher ended before the second task");
+    }
+
+    @AfterAll
+    static void onlyTheLoopItsOwnTaskStoppedIsReported() {
+        try {
+            assertTrue(loopExitReportedOn("stopsOnItsOwnTask"),
+                    "the dispatcher ended on a flag its own task set; findings were: "
+                            + findings.violations());
+            assertTrue(loopExitReportedOn("stopsInATryWithResources"),
+                    "the resource's catch rethrew the same interrupt to the loop's; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterARestoredShutdown"),
+                    "the flag the task restored twice was the shutdown's; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterASavedFlag"),
+                    "the flag the task saved and restored was the shutdown's; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDown"),
+                    "an interrupt from outside is the loop's stop signal; findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("clearsAfterEachTask"),
+                    "the loop cleared the task's flag, so the stop came from outside; findings were: "
+                            + findings.violations());
+        } finally {
+            findings.close();
+        }
+    }
+
+    /** {@return whether an interrupt finding names the loop method {@code loop}} */
+    private static boolean loopExitReportedOn(String loop) {
+        return findings.violations().stream()
+                .filter(v -> v.detector().contains("Interrupt"))
+                .map(v -> v.message() + v.attributes())
+                .anyMatch(m -> m.contains(Dispatchers.class.getName() + "." + loop + ":")
+                        && m.contains("set itself"));
+    }
+}

@@ -2,11 +2,11 @@ package com.example.regressions.angusmail;
 
 // caught-by #2027: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.mail.Session;
 import org.eclipse.angus.mail.imap.IdleManager;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Properties;
 import java.util.concurrent.Executor;
@@ -55,7 +55,7 @@ class StopBeforeStartTest {
     }
 
     private static void run(boolean stopAfterSelectStarted, AtomicInteger ended) throws Throwable {
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             AtomicReference<Thread> selectThread = new AtomicReference<>();
             Executor late = task -> {
                 Thread t = new Thread(() -> {
@@ -74,7 +74,7 @@ class StopBeforeStartTest {
             IdleManager manager = new IdleManager(SESSION, late);
             Thread select = selectThread.get();
             try {
-                AsyncTestContext.rendezvous(); // eight managers wait for their select task
+                Usefulness.meet(); // eight managers wait for their select task
                 if (stopAfterSelectStarted) {
                     inSelect(select);
                 }
@@ -93,6 +93,7 @@ class StopBeforeStartTest {
     }
 
     @Test
+    @Tag("async-finding-2027")
     void aStopBeforeTheSelectTaskStartsIsLost() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, new AtomicInteger()));
         String chain = causeChain(thrown);

@@ -2,12 +2,12 @@ package com.example.regressions.calcite;
 
 // caught-by #2020: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.calcite.adapter.java.ReflectiveSchema;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.jdbc.CalciteConnection;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -102,11 +102,11 @@ public class SharedConnectionStatementsTest {
         AtomicInteger bodies = new AtomicInteger();
         AtomicInteger right = new AtomicInteger();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 Connection c = connections.get(shared ? 0 : body % THREADS);
                 int dept = body % DEPTS;
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 try (Statement st = c.createStatement();
                      ResultSet rs = st.executeQuery("select count(*) from hr.emps where dept = " + dept)) {
                     rs.next();
@@ -132,6 +132,7 @@ public class SharedConnectionStatementsTest {
     }
 
     @Test
+    @Tag("async-finding-2020")
     void statementsCreatedOnOneSharedConnectionCollide() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, 1_000));
         String chain = causeChain(thrown);

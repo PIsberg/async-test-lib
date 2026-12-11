@@ -1,8 +1,8 @@
 package com.example.regressions.openjpa;
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.openjpa.lib.jdbc.AbstractJDBCListener;
 import org.apache.openjpa.lib.jdbc.JDBCEvent;
-import se.deversity.asynctest.AsyncTestContext;
 
 /**
  * An OpenJPA {@code openjpa.jdbc.JDBCListeners} plugin that holds one commit open between OpenJPA's
@@ -24,8 +24,8 @@ public class CommitWindow extends AbstractJDBCListener {
     public void beforeCommit(JDBCEvent event) {
         if (ARMED.get()) {
             ARMED.set(false);
-            AsyncTestContext.rendezvous(); // the query cache has evicted Counter; the row is not committed
-            AsyncTestContext.rendezvous(); // the other worker's query has returned
+            Usefulness.meet(); // the query cache has evicted Counter; the row is not committed
+            Usefulness.meet(); // the other worker's query has returned
         }
     }
 }

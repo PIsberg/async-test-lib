@@ -2,12 +2,12 @@ package com.example.regressions.shardingsphere;
 
 // caught-by #2006: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -69,11 +69,11 @@ class SnowflakeKeyAfterDdlTest {
                             Map<String, AtomicInteger> failures) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> byRound = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(INSERTERS + 1, rounds).build(), () -> {
+        Usefulness.run(config(INSERTERS + 1, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int n = body / (INSERTERS + 1);
             Round round = byRound.computeIfAbsent(n, k -> new Round());
-            AsyncTestContext.rendezvous(); // every worker has the round's state
+            Usefulness.meet(); // every worker has the round's state
             if (body % (INSERTERS + 1) == 0) {
                 for (int i = 0; ddl && round.running().get() > 0; i++) {
                     String table = "t_k_" + n + "_" + i;
@@ -103,7 +103,7 @@ class SnowflakeKeyAfterDdlTest {
                     round.running().decrementAndGet();
                 }
             }
-            AsyncTestContext.rendezvous(); // the inserts and the DDL of this round are done
+            Usefulness.meet(); // the inserts and the DDL of this round are done
             if (body % (INSERTERS + 1) == 0) {
                 if (round.duplicates().get() > 0) {
                     throw new AssertionError(round.duplicates() + " of " + INSERTERS * INSERTS
@@ -139,6 +139,7 @@ class SnowflakeKeyAfterDdlTest {
     }
 
     @Test
+    @Tag("async-finding-2006")
     @Order(2)
     void aRuleRebuildDuringInsertsHandsOutDuplicateKeys() throws Exception {
         Map<String, AtomicInteger> failures = new ConcurrentHashMap<>();

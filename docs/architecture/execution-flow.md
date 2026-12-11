@@ -142,19 +142,35 @@ beside where a controlled schedule would open, seeded with the round's replay se
 the same finally; `build()` refuses both together. Each worker draws up to 3 window indices after
 the start barrier and records how many windows it met in a finally around the body, in one per-slot
 record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
-same worker read that field of that object (tracked in an 8-entry ring per body), or
-`AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+same worker read that field of that object (tracked in an 8-entry ring per body), a map hook's key
+write after the same worker's read of that key in that map (`Perturbation.key`, from
+`AgentCollectionHooks`, #2072), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
-waking from the barrier has not entered yet (#2042).
+waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
+`Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first
+window, and drops its pauses at its next window once the round has closed, so a pool thread that
+outlives the round never pauses in a later one. A task a worker submits through a woven executor
+call carries the round in its `HandedTask` and swaps pauses of its own in around its run. Each
+takes the next slot after the workers and draws over what one of the last adopting round's adoptees
+met (up to 8 counts kept after the worker slots of the record, with how many that round adopted),
+since the workers that hand the work on may meet none; its pause ends once every worker has left.
+Adopted threads and tasks share a budget of 3 pauses per worker per round, charged when a pause is
+taken, and when the last round adopted more than that, each adoption is admitted to one pause with
+the chance that spreads the budget over all of them (#2073). A map key is matched by its
+`hashCode()` only when it is a `String`, a boxed primitive or a `UUID` (and the map is no
+`IdentityHashMap`); any other key by identity, so the hook never runs the program's own code.
 
 **Interrupt injection.** With `injectInterrupts = true` the runner keeps a `runner.InterruptInjection`
 for the run and opens one per round beside the perturbation, closing it in the same finally. The
-round's seed picks the target slot and a delay within that slot's last body duration. When the
-target enters its body it starts a daemon injector thread that polls every 50 µs and interrupts the
-worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK frame outside the
+round's seed picks the target slot and a delay within that slot's last body duration. Opening the
+round, inside the try whose finally closes it, starts a daemon injector thread before the workers
+are released, which polls every 50 µs until the target publishes when its body started: started on
+the target, it made the target reach its body about 100 µs after its peers, so a body that hands out
+roles by arrival always gave the target the same one (#2092). From then the injector interrupts the worker the first time it is `WAITING` or `TIMED_WAITING` with a first non-JDK frame outside the
 runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE state machine
 makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
-cleanup, or waits for DELIVERED. It then judges the body, clears the flag, and joins the injector.
+cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
+closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
 A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
 run that delivered no interrupt fails (#2041).
 

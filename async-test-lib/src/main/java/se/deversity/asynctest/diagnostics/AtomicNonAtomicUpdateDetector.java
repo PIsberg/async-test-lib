@@ -2,10 +2,16 @@ package se.deversity.asynctest.diagnostics;
 
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -27,6 +33,13 @@ import org.jspecify.annotations.Nullable;
  * {@code addAndGet} or another arithmetic update is a check-then-act too, {@code if (n.get() < LIMIT)
  * n.incrementAndGet()}, and is reported when another thread's update landed between the two
  * (#1249); see {@link #agentIncrement}.
+ *
+ * <p>With field weaving ({@code fields=true}) it also reports a state published too early (#1961):
+ * a thread swaps an {@code AtomicReference} with {@code compareAndSet} and only then writes a
+ * volatile field of the object that holds the reference, and another thread that already read the
+ * new state reads that field before the write. Sentinel's circuit breaker did this with
+ * {@code OPEN} and {@code nextRetryTimestamp}, so a reader saw an open breaker with the old retry
+ * time and half-opened it at once. See {@link #agentPublished}.
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.ATOMIC_NON_ATOMIC_UPDATE)}:
  * <pre>{@code
@@ -64,11 +77,129 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** The locks every read-then-store pair of this round held throughout; null before one. */
         final AtomicReference<int @Nullable []> roundPairLocks = new AtomicReference<>();
 
+        /** The last successful woven compareAndSet of this slot, or null (#1961). */
+        volatile @Nullable Published lastPublished;
+
         AtomicState(String name) { this.name = name; }
     }
 
     /** A woven read: the locks held at it, and how many woven writes the atomic had seen. */
     record WovenRead(int[] locks, int writesSeen) { }
+
+    // ---- #1961: a state published by compareAndSet before the field its readers need ----
+
+    /** How many first reads of a field inside a publication window one round keeps. */
+    static final int MAX_PUBLICATION_READS = 4096;
+    /** How many first writes of a field after a publication one round keeps. */
+    static final int MAX_PUBLICATION_WRITES = 4096;
+    /** How many writes after its swap one publisher's window counts. */
+    static final int MAX_WRITES_PER_WINDOW = 8;
+
+    /** A successful compareAndSet: its order, who made it, and what it stored. */
+    record Published(long id, long threadId, String threadName, int valueIdentity, String valueLabel) { }
+
+    /** Which publication a field access belongs to, and the field. */
+    record PublicationKey(long publishedId, IdentityKey owner, String field) { }
+
+    /** One reader's first read of a field after one publication. */
+    record ReaderKey(long readerId, PublicationKey key) { }
+
+    /** A reader's first read of a field after it saw a publication, ordered by {@link #publicationOrder}. */
+    record PublicationRead(PublicationKey key, long order, String readerName, Published published,
+                           String slotName) { }
+
+    /**
+     * What this thread's next volatile field accesses are judged against: the last publication it
+     * made ({@code publisher}) or saw. It holds the detector, the slot and the owner it last judged
+     * weakly, so a helper thread that outlives its run pins none of them.
+     */
+    static final class PublicationWindow {
+        final WeakReference<AtomicNonAtomicUpdateDetector> detector;
+        final WeakReference<Object> slot;
+        final String stateName;
+        final Published published;
+        final boolean publisher;
+        final int round;
+        /** Writes this publisher's window has counted. */
+        int writes;
+        @Nullable WeakReference<Object> judgedOwner;
+        boolean judgedHolds;
+        @Nullable String slotField;
+        /** The last field read in this window, of {@link #judgedOwner}, so a repeated read costs nothing. */
+        @Nullable String lastReadField;
+
+        PublicationWindow(AtomicNonAtomicUpdateDetector detector, Object slot, String stateName,
+                          Published published, boolean publisher, int round) {
+            this.detector = new WeakReference<>(detector);
+            this.slot = new WeakReference<>(slot);
+            this.stateName = stateName;
+            this.published = published;
+            this.publisher = publisher;
+            this.round = round;
+        }
+    }
+
+    private static final ThreadLocal<@Nullable PublicationWindow> WINDOW = new ThreadLocal<>();
+
+    /**
+     * Set once a woven field instruction ran, which only {@code fields=true} weaves: until then no
+     * window opens, so a run without field weaving allocates nothing per swap. The swap's own read of
+     * the field holding the reference sets it before the swap.
+     */
+    private static volatile boolean fieldsWoven;
+
+    /**
+     * Called by the hook of every woven field instruction: field weaving is on, so the volatile
+     * field hooks this detector's publication windows depend on are woven too (#1961).
+     *
+     * @since 1.15.2
+     */
+    public static void fieldsWoven() {
+        if (!fieldsWoven) {
+            fieldsWoven = true;
+        }
+    }
+
+    /**
+     * Set once any thread opened a window, so a volatile access in a JVM where no woven
+     * compareAndSet ever succeeded costs one volatile read.
+     */
+    private static volatile boolean windowsOpened;
+
+    /** The {@code AtomicReference} instance fields of a class and its superclasses, made accessible. */
+    private static final ClassValue<Field[]> REFERENCE_FIELDS = new ClassValue<>() {
+        @Override
+        protected Field[] computeValue(Class<?> type) {
+            List<Field> found = new ArrayList<>();
+            for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    if (!Modifier.isStatic(f.getModifiers())
+                            && AtomicReference.class.isAssignableFrom(f.getType()) && f.trySetAccessible()) {
+                        found.add(f);
+                    }
+                }
+            }
+            return found.toArray(new Field[0]);
+        }
+    };
+
+    /** Orders publications, writes and reads; a read before a write has the smaller number. */
+    private final AtomicLong publicationOrder = new AtomicLong();
+    /** The round each window belongs to; bumped at each round start and at analysis. */
+    private final AtomicInteger round = new AtomicInteger();
+    /** The publisher's first write of each field after its publication, this round. */
+    private final Map<PublicationKey, Long> publishedWrites = new ConcurrentHashMap<>();
+    /** Publications whose writes prepared the publisher's next store instead (#1961 review). */
+    private final Set<Long> withdrawn = ConcurrentHashMap.newKeySet();
+    /** Each reader's first read of each field after a publication it saw, this round. */
+    private final Map<ReaderKey, Boolean> readSeen = new ConcurrentHashMap<>();
+    private final Queue<PublicationRead> publicationReads = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger publicationReadCount = new AtomicInteger();
+    private final AtomicInteger publicationWriteCount = new AtomicInteger();
+    private final LongAdder droppedPublicationAccesses = new LongAdder();
+    /** Judged rounds: per slot and field, how many early reads, and the first. */
+    private final Map<String, Integer> earlyCounts = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
+    private final Map<String, PublicationRead> earlyFirst = new ConcurrentHashMap<>();
 
     @Override
     AtomicState newState(Object instance, String label) {
@@ -214,6 +345,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      * @since 1.14.1
      */
     public void agentReferenceStore(Object reference, @Nullable Object stored) {
+        agentReplaced(reference);
         if (stored == null || stored instanceof Enum<?> || stored instanceof Boolean) {
             agentSwap(reference);
         } else {
@@ -240,6 +372,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      */
     public void agentSwap(Object key, @Nullable String name) {
         if (key == null) return;
+        endWindowOn(key);
         AtomicState s = stateFor(key, name, "Atomic");
         s.writes.incrementAndGet();
         s.wovenReads.remove(Thread.currentThread().threadId());
@@ -294,6 +427,231 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     }
 
     /**
+     * Records a successful woven {@code compareAndSet} of an {@code AtomicReference} (#1961). The
+     * thread's first volatile writes to fields of an object that holds {@code slot} after it, up to
+     * {@link #MAX_WRITES_PER_WINDOW}, are the rest of the transition the swap published, and a
+     * reader that saw {@code value} and read such a field before the write read the old value with
+     * the new state. The order is exact: the read is numbered after it returned and the write before
+     * it stored, so a read numbered first returned the field's earlier value. The window ends at the
+     * thread's next operation on {@code slot}; a store or swap there means the writes since prepared
+     * that next store, as in {@code next = t; state.compareAndSet(..)} run twice, so they are
+     * withdrawn, while a read keeps them.
+     *
+     * @param slot  the reference the call site swapped
+     * @param value what the swap stored
+     * @since 1.15.2
+     */
+    public void agentPublished(Object slot, @Nullable Object value) {
+        if (slot == null || !fieldsWoven) return;
+        AtomicState s = stateFor(slot, null, "Atomic");
+        Thread thread = Thread.currentThread();
+        Published published = new Published(publicationOrder.incrementAndGet(), thread.threadId(),
+                thread.getName(), System.identityHashCode(value), label(value));
+        s.lastPublished = published;
+        open(new PublicationWindow(this, slot, s.name, published, true, round.get()));
+    }
+
+    /**
+     * Records a woven read of an {@code AtomicReference} that returned {@code value} (#1961): when
+     * another thread's last successful swap stored it, this thread's following volatile reads of
+     * fields of objects holding the slot are judged against that thread's writes. A publisher's read
+     * of its own slot ends its window and keeps its writes.
+     *
+     * @param slot  the reference the call site read
+     * @param value what the read returned
+     * @since 1.15.2
+     */
+    public void agentObserved(Object slot, @Nullable Object value) {
+        if (slot == null || !windowsOpened) return;
+        AtomicState s = stateFor(slot, null, "Atomic");
+        Published published = s.lastPublished;
+        PublicationWindow open = WINDOW.get();
+        if (open != null && same(open.slot.get(), slot)) {
+            if (!open.publisher && published != null && same(open.published, published)) {
+                return; // the same publication read again
+            }
+            WINDOW.remove();
+        }
+        if (published == null || published.valueIdentity() != System.identityHashCode(value)
+                || published.threadId() == Thread.currentThread().threadId()) {
+            return;
+        }
+        open(new PublicationWindow(this, slot, s.name, published, false, round.get()));
+    }
+
+    /**
+     * A woven store or update of {@code slot} that is not a publication (#1961 review): a
+     * {@code set}, {@code getAndSet} or an update form replaced the value, so a reader of it did not
+     * see the last compareAndSet, and the thread's window on the slot ends.
+     *
+     * @param slot the reference the call site stored into
+     * @since 1.15.2
+     */
+    public void agentReplaced(Object slot) {
+        if (slot == null || !windowsOpened) return;
+        stateFor(slot, null, "Atomic").lastPublished = null;
+        endWindowOn(slot);
+    }
+
+    /** Makes {@code window} this thread's. */
+    private static void open(PublicationWindow window) {
+        WINDOW.set(window);
+        windowsOpened = true;
+    }
+
+    /**
+     * Ends this thread's window on {@code slot} at a store or swap of it; a publisher's writes since
+     * its swap prepared this one, so they are withdrawn.
+     */
+    private static void endWindowOn(Object slot) {
+        if (!windowsOpened) return;
+        PublicationWindow open = WINDOW.get();
+        if (open != null && same(open.slot.get(), slot)) {
+            WINDOW.remove();
+            AtomicNonAtomicUpdateDetector d = open.detector.get();
+            if (open.publisher && d != null) {
+                d.withdrawn.add(open.published.id());
+            }
+        }
+    }
+
+    /** This thread's window if its detector is alive and in the same round; a dead one is dropped. */
+    private static @Nullable PublicationWindow liveWindow() {
+        PublicationWindow window = WINDOW.get();
+        if (window == null) return null;
+        AtomicNonAtomicUpdateDetector d = window.detector.get();
+        if (d == null || window.round != d.round.get()) {
+            WINDOW.remove();
+            return null;
+        }
+        return window;
+    }
+
+    /**
+     * A woven volatile field write (#1961): inside this thread's own publication window, the first
+     * write of each field of an object that holds the published slot.
+     *
+     * @param owner the object whose field was written; a class (a static field) is ignored
+     * @param field the field's {@code declaringClass.field} identifier
+     * @since 1.15.2
+     */
+    public static void volatileWritten(@Nullable Object owner, String field) {
+        if (!windowsOpened) return;
+        PublicationWindow window = liveWindow();
+        if (owner == null || window == null || !window.publisher || window.writes >= MAX_WRITES_PER_WINDOW
+                || !holdsSlot(window, owner)) {
+            return;
+        }
+        AtomicNonAtomicUpdateDetector d = window.detector.get();
+        if (d == null) return;
+        long order = d.publicationOrder.incrementAndGet(); // before the store
+        window.writes++;
+        if (d.publicationWriteCount.get() >= MAX_PUBLICATION_WRITES) {
+            d.droppedPublicationAccesses.increment();
+            return;
+        }
+        PublicationKey key = new PublicationKey(window.published.id(), new IdentityKey(owner), field);
+        if (d.publishedWrites.putIfAbsent(key, order) == null) {
+            d.publicationWriteCount.incrementAndGet();
+        }
+    }
+
+    /**
+     * A woven volatile field read (#1961): inside a window this thread opened by reading another
+     * thread's publication, the first read of each field of an object that holds the slot.
+     *
+     * @param owner the object whose field was read; a class (a static field) is ignored
+     * @param field the field's {@code declaringClass.field} identifier
+     * @since 1.15.2
+     */
+    public static void volatileRead(@Nullable Object owner, String field) {
+        if (!windowsOpened) return;
+        PublicationWindow window = liveWindow();
+        if (window == null || window.publisher || owner == null) return;
+        WeakReference<Object> judged = window.judgedOwner;
+        if (same(field, window.lastReadField) && judged != null && same(judged.get(), owner)) return;
+        AtomicNonAtomicUpdateDetector d = window.detector.get();
+        if (d == null) return;
+        long order = d.publicationOrder.incrementAndGet(); // after the read returned
+        boolean holds = holdsSlot(window, owner); // judges owner, so the memo above compares it
+        window.lastReadField = field;
+        if (!holds) return;
+        if (d.publicationReadCount.get() >= MAX_PUBLICATION_READS) {
+            d.droppedPublicationAccesses.increment();
+            return;
+        }
+        Thread thread = Thread.currentThread();
+        PublicationKey key = new PublicationKey(window.published.id(), new IdentityKey(owner), field);
+        if (d.readSeen.putIfAbsent(new ReaderKey(thread.threadId(), key), Boolean.TRUE) != null) return;
+        d.publicationReadCount.incrementAndGet();
+        d.publicationReads.add(new PublicationRead(key, order, thread.getName(), window.published,
+                window.slotField == null ? window.stateName : window.slotField));
+    }
+
+    /**
+     * Whether {@code owner} is an object one of whose {@code AtomicReference} fields, its own or
+     * inherited, is the window's slot. A field the library cannot open (a module that does not
+     * open its package) is not read, so such an owner is not known to hold the slot.
+     */
+    private static boolean holdsSlot(PublicationWindow window, @Nullable Object owner) {
+        if (owner == null || owner instanceof Class<?>) return false;
+        WeakReference<Object> judged = window.judgedOwner;
+        if (judged != null && same(judged.get(), owner)) return window.judgedHolds;
+        Object slot = window.slot.get();
+        window.judgedOwner = new WeakReference<>(owner);
+        window.judgedHolds = false;
+        if (slot == null) return false;
+        for (Field f : REFERENCE_FIELDS.get(owner.getClass())) {
+            try {
+                if (same(f.get(owner), slot)) {
+                    window.slotField = f.getDeclaringClass().getSimpleName() + "." + f.getName();
+                    window.judgedHolds = true;
+                    return true;
+                }
+            } catch (IllegalAccessException | RuntimeException e) {
+                continue; // unreadable: not known to hold the slot
+            }
+        }
+        return false;
+    }
+
+    /** Identity, which is what a slot and its holder are matched by. */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"})
+    private static boolean same(@Nullable Object a, @Nullable Object b) {
+        return a == b;
+    }
+
+    /** An enum's name or a {@code Boolean}; anything else by its class, so no user code runs here. */
+    private static String label(@Nullable Object value) {
+        if (value == null) return "null";
+        if (value instanceof Enum<?> e) return e.name();
+        if (value instanceof Boolean b) return b.toString();
+        return value.getClass().getSimpleName();
+    }
+
+    /**
+     * Judges the round's reads against its writes and forgets both (#1961 review): a window ends
+     * with its round, so nothing a later round records can match them.
+     */
+    private void judgePublications() {
+        for (PublicationRead read : publicationReads) {
+            if (withdrawn.contains(read.key().publishedId())) continue;
+            Long written = publishedWrites.get(read.key());
+            if (written == null || read.order() > written) continue;
+            String where = read.slotName() + " -> " + read.key().field();
+            earlyCounts.merge(where, 1, Integer::sum);
+            earlyFirst.putIfAbsent(where, read);
+        }
+        publicationReads.clear();
+        publishedWrites.clear();
+        readSeen.clear();
+        withdrawn.clear();
+        publicationReadCount.set(0);
+        publicationWriteCount.set(0);
+        round.incrementAndGet();
+    }
+
+    /**
      * Closes the round in progress: a get left pending on a pool thread must not pair with a
      * set that the same thread makes in the next round, which the runner orders after it.
      *
@@ -306,7 +664,9 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
             s.wovenReads.clear();
             s.roundUpdaters.clear();
             s.roundPairLocks.set(null);
+            s.lastPublished = null;
         }
+        judgePublications();
     }
 
     /**
@@ -354,7 +714,46 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 }
             }
         }
+        judgePublications();
+        addEarlyPublications(r);
         return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /**
+     * Reports each field read with a state its publisher had not finished (#1961): one finding per
+     * slot and field, the first reader and publisher named.
+     */
+    private void addEarlyPublications(AtomicNonAtomicUpdateReport r) {
+        Map<String, Integer> counts;
+        synchronized (earlyCounts) {
+            counts = new java.util.LinkedHashMap<>(earlyCounts);
+        }
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            PublicationRead read = earlyFirst.get(e.getKey());
+            if (read == null) continue;
+            String field = shortField(read.key().field());
+            String finding = String.format("%s: %d read(s) of %s by a thread that had already seen "
+                    + "thread '%s''s compareAndSet store %s, made before '%s' wrote %s after that swap "
+                    + "(first: thread '%s'): a reader of the new state sees the field's old value",
+                    read.slotName(), e.getValue(), field, read.published().threadName(),
+                    read.published().valueLabel(), read.published().threadName(), field,
+                    read.readerName());
+            r.add(finding, new AccessSites());
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
+                    DetectorTrust.Evidence.OBSERVED));
+            r.earlyPublication = true;
+        }
+        long dropped = droppedPublicationAccesses.sum();
+        if (dropped > 0 && !counts.isEmpty()) {
+            r.details.add(dropped + " field access(es) after a publication were over a round's cap and not judged");
+        }
+    }
+
+    /** {@code a.b.Class.field} as {@code Class.field}. */
+    private static String shortField(String field) {
+        int dot = field.lastIndexOf('.');
+        int classDot = dot <= 0 ? -1 : field.lastIndexOf('.', dot - 1);
+        return classDot < 0 ? field : field.substring(classDot + 1);
     }
 
     /** Report produced by {@link #analyze()}. */
@@ -366,6 +765,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> details    = new ArrayList<>();
+        /** Whether a finding is a state published before its field (#1961), for the fix text. */
+        boolean earlyPublication;
 
         private void add(String finding, AccessSites where) {
             violations.add(finding);
@@ -401,6 +802,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
               .append("    - Use compareAndSet() in a retry loop when multiple fields must change together atomically:\n")
               .append("        do { old = ref.get(); newVal = compute(old); } while (!ref.compareAndSet(old, newVal));\n")
               .append("    - For pure counters, LongAdder gives better throughput under high contention");
+            if (earlyPublication) {
+                sb.append("\n  Published state: a compareAndSet makes the new state visible at once, so write every field\n")
+                  .append("       a reader of that state depends on before the swap, not after it (#1961)");
+            }
             return sb.toString();
         }
     }

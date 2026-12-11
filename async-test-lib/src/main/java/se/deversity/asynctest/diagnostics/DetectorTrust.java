@@ -42,7 +42,7 @@ import java.util.Optional;
  * admit a finding the library cannot stand behind. That rule under-rated the split detectors, so a
  * report may now grade its findings individually by implementing
  * {@link GradedFindings}; the gate then asks whether any single finding clears the thresholds
- * rather than judging the detector as a block. Seven detectors do this today. The row's tier stays
+ * rather than judging the detector as a block. Twenty-four detectors do this today. The row's tier stays
  * the answer for everything ungraded, and for the console banner when a report carries no grades.
  *
  * <p>Third-party detectors arriving through the SPI are unknown to this table and resolve to
@@ -183,7 +183,10 @@ public final class DetectorTrust {
      * finding beside a threshold, a recorded error or an opt-in count, and is classified by the
      * primary path while its row keeps the weaker path's tier. Latch misuse (#1767) and countdown
      * latch (#1771) grade too: a latch that never reached zero is a verdict, and extra countdowns are a
-     * prompt.
+     * prompt. Lock order grades since #1972: an inversion or a cycle is a verdict, a lock held through
+     * a wait that another thread blocked on is a prompt. Interrupt mishandling's row keeps the PROMPT
+     * of its heuristic findings (a cleanup loop's handler, a loop stopped by its own interrupt) under
+     * its FACT ones.
      *
      * <p>The last column is the {@link Evidence} class, read from each detector's record path and
      * {@code analyze()} on 2026-09-26. A graded detector is classified by the path behind its
@@ -217,7 +220,7 @@ public final class DetectorTrust {
             row(DetectorType.WAKEUP_ISSUES, "WakeupDetector", "WakeupIssues", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.CONSTRUCTOR_SAFETY, "ConstructorSafetyValidator", "ConstructorSafety", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.ABA_PROBLEM, "ABAProblemDetector", "ABAProblem", TrustTier.FACT, Evidence.OBSERVED),
-            row(DetectorType.LOCK_ORDER, "LockOrderValidator", "LockOrder", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.LOCK_ORDER, "LockOrderValidator", "LockOrder", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.SYNCHRONIZERS, "SynchronizerMonitor", "Synchronizers", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.THREAD_POOL, "ThreadPoolMonitor", "ThreadPool", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.MEMORY_ORDERING, "MemoryOrderingMonitor", "MemoryOrdering", TrustTier.PROMPT, Evidence.CONTEXT_FREE),
@@ -256,7 +259,7 @@ public final class DetectorTrust {
             row(DetectorType.THREAD_LOCAL_LEAKS, "ThreadLocalMonitor", "ThreadLocalLeaks", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.BUSY_WAITING, "BusyWaitDetector", "BusyWaiting", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.ATOMICITY_VIOLATIONS, "AtomicityValidator", "AtomicityViolations", TrustTier.PROMPT, Evidence.ASSERTED),
-            row(DetectorType.INTERRUPT_MISHANDLING, "InterruptMonitor", "InterruptMishandling", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.INTERRUPT_MISHANDLING, "InterruptMonitor", "InterruptMishandling", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.THREAD_LEAKS, "ThreadLeakDetector", "ThreadLeaks", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.SLEEP_IN_LOCK, "SleepInLockDetector", "SleepInLock", TrustTier.VERDICT, Evidence.OBSERVED),
             row(DetectorType.UNBOUNDED_QUEUE, "UnboundedQueueDetector", "UnboundedQueue", TrustTier.PROMPT, Evidence.HEURISTIC),

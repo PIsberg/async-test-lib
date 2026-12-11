@@ -2,6 +2,7 @@ package com.example.regressions.qpid;
 
 // caught-by #1929: SPEC RunOutcomes.assertAcknowledgedApplied
 
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.jms.Connection;
 import jakarta.jms.DeliveryMode;
 import jakarta.jms.JMSException;
@@ -9,9 +10,8 @@ import jakarta.jms.MessageConsumer;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.ArrayList;
@@ -77,7 +77,7 @@ class RejectedInTransactionTest {
                 connections.add(broker.connect(clientOptions));
             }
             try {
-                AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+                Usefulness.run(config(THREADS, rounds).build(), () -> {
                     int body = bodies.getAndIncrement();
                     int round = body / THREADS;
                     RunOutcomes ledger = ledgers.computeIfAbsent(round, r -> new RunOutcomes());
@@ -107,7 +107,7 @@ class RejectedInTransactionTest {
                             ledger.recordAck("credit t" + body, RunOutcomes.Ack.FAILED);
                         }
                         s.close();
-                        AsyncTestContext.rendezvous(); // every transaction of the round has committed or rolled back
+                        Usefulness.meet(); // every transaction of the round has committed or rolled back
                         if (body % THREADS == 0) {
                             int returned = committedInRound.getOrDefault(round, new AtomicInteger()).get();
                             List<String> delivered = new ArrayList<>(drain(c, "debits", "debit ", returned));
@@ -159,6 +159,7 @@ class RejectedInTransactionTest {
     }
 
     @Test
+    @Tag("async-finding-1929")
     void aCommitThatReturnsDeliversTheDebitWithoutTheRejectedCredit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("", 10, false));
         // every commit returned and every debit arrived, yet credits are missing: usually CAPACITY of

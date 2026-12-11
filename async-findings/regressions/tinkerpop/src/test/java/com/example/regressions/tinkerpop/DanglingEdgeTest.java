@@ -2,13 +2,13 @@ package com.example.regressions.tinkerpop;
 
 // caught-by #1930: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerTransactionGraph;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Iterator;
 import java.util.Map;
@@ -50,23 +50,23 @@ class DanglingEdgeTest {
     private static void run(int removed) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, TinkerTransactionGraph> graphs = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, 20).build(), () -> {
+        Usefulness.run(config(2, 20).build(), () -> {
             int body = bodies.getAndIncrement();
             boolean adder = body % 2 == 0;
             TinkerTransactionGraph g = graphs.computeIfAbsent(body / 2, DanglingEdgeTest::newGraph);
             Vertex a = null;
             Vertex b = null;
-            AsyncTestContext.rendezvous();
+            Usefulness.meet();
             if (adder) {
                 a = g.vertices(A).next();
                 b = g.vertices(B).next();
             }
-            AsyncTestContext.rendezvous(); // the adder's transaction has read both ends
+            Usefulness.meet(); // the adder's transaction has read both ends
             if (!adder) {
                 g.vertices(removed).next().remove();
                 g.tx().commit();
             }
-            AsyncTestContext.rendezvous(); // the removal is committed
+            Usefulness.meet(); // the removal is committed
             if (adder) {
                 try {
                     a.addEdge("knows", b);
@@ -97,6 +97,7 @@ class DanglingEdgeTest {
     }
 
     @Test
+    @Tag("async-finding-1930")
     void anEdgeToAVertexRemovedByAnotherTransactionIsCommittedWithoutIt() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(A));
         assertTrue(causeChain(thrown).contains("a committed edge has no out vertex"), causeChain(thrown));

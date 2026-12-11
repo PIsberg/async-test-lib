@@ -245,10 +245,21 @@ class LockOrderValidatorTest {
         assertFalse(report.potentialDeadlockCycles.isEmpty(), report.toString());
     }
 
+    /** Runs {@code body} on a thread of its own and fails the test with what it threw. */
     private static void onNewThread(Runnable body) throws InterruptedException {
-        Thread thread = new Thread(body);
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable t) { // NOPMD - handed to the test thread, which fails with it
+                failure[0] = t;
+            }
+        });
         thread.start();
         thread.join();
+        if (failure[0] != null) {
+            fail("the body failed on its own thread", failure[0]);
+        }
     }
 
     private static void nest(LockOrderValidator validator, Object... locks) {
@@ -707,5 +718,255 @@ class LockOrderValidatorTest {
         validator.recordLockAcquisition(readWrite, true, reading); // the owner, as the agent passes it
         nest(validator, locks);
         validator.recordLockRelease(readWrite);
+    }
+
+    // ---- #1972: a lock held through a wait that another thread blocked on ----
+
+    /** Records a wait on a monitor this thread holds, as a woven {@code Object.wait} does. */
+    private static LockOrderValidator.HeldThroughWait waitOnAMonitor(LockOrderValidator validator) {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            return validator.recordWaitStarted(monitor);
+        }
+    }
+
+    @Test
+    void aMonitorWaitMadeWithoutTheMonitorRecordsNothing() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock held = new ReentrantLock();
+        held.lock();
+        HeldLocks.acquired(held);
+        try {
+            assertNull(validator.recordWaitStarted(new Object()),
+                    "Object.wait without the monitor throws and never waits");
+        } finally {
+            HeldLocks.released(held);
+            held.unlock();
+        }
+    }
+
+    /**
+     * Holds {@code held} on this thread through a recorded wait while a thread named "blocked"
+     * queues on it, ends the wait, and lets it go.
+     *
+     * @param queue whether the blocked thread really queues on the lock, or only looks and leaves
+     */
+    private static void blockBehindAWait(LockOrderValidator validator, ReentrantLock held, boolean queue)
+            throws InterruptedException {
+        held.lock();
+        HeldLocks.acquired(held);
+        Thread blocked;
+        try {
+            LockOrderValidator.HeldThroughWait wait = waitOnAMonitor(validator);
+            assertNotNull(wait, "this thread holds a lock besides the monitor it waits on");
+            blocked = new Thread(() -> {
+                LockOrderValidator.blockingOn(held);
+                if (queue) {
+                    held.lock();
+                    held.unlock();
+                }
+            }, "blocked");
+            blocked.start();
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (queue ? !held.hasQueuedThread(blocked) : blocked.isAlive()) {
+                assertTrue(System.nanoTime() < deadline, "the blocked thread never got where it was going");
+                Thread.onSpinWait();
+            }
+            LockOrderValidator.recordWaitEnded(wait);
+        } finally {
+            HeldLocks.released(held);
+            held.unlock();
+        }
+        blocked.join();
+    }
+
+    @Test
+    void aThreadQueuedOnALockHeldThroughAWaitWhenItEndsIsAPrompt() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAWait(validator, new ReentrantLock(), true);
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(1, report.locksHeldThroughWaits.size(), report.toString());
+        String finding = report.locksHeldThroughWaits.iterator().next();
+        assertTrue(finding.startsWith("ReentrantLock@1 was held by thread '" + Thread.currentThread().getName()
+                + "' through a wait on Object, and thread 'blocked' blocked on it for "), finding);
+        assertEquals(1, report.structuredViolations.size());
+        assertEquals(java.util.List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(),
+                "the blocking was observed; that the blocked thread would have signalled is not");
+    }
+
+    @Test
+    void aThreadThatLookedButNeverQueuedIsSilent() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        // It looked the wait up and then took another path, as a thread that looks just before
+        // the wait ends and then finds the lock free does: the lock never had it queued.
+        blockBehindAWait(validator, new ReentrantLock(), false);
+
+        assertFalse(validator.validateLockOrder().hasIssues());
+    }
+
+    @Test
+    void aWaitHoldingOnlyTheLockItLetsGoRecordsNothing() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        lock.lock();
+        HeldLocks.acquired(lock);
+        try {
+            assertNull(validator.recordWaitStarted(condition), "the await lets the condition's own lock go");
+        } finally {
+            HeldLocks.released(lock);
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void aHoldTheLockDoesNotConfirmIsNotKept() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock notHeld = new ReentrantLock();
+        Object plain = new Object();
+        HeldLocks.acquired(notHeld); // a record the lock itself contradicts
+        HeldLocks.acquired(plain);   // a lock that cannot be asked
+        try {
+            assertNull(waitOnAMonitor(validator));
+        } finally {
+            HeldLocks.released(plain);
+            HeldLocks.released(notHeld);
+        }
+    }
+
+    @Test
+    void resetForgetsTheFinding() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAWait(validator, new ReentrantLock(), true);
+
+        validator.reset();
+
+        assertFalse(validator.validateLockOrder().hasIssues());
+    }
+
+    @Test
+    void inversionsKeepTheirVerdictGrade() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        Object a = new Object();
+        Object b = new Object();
+        onNewThread(() -> nest(validator, a, b));
+        onNewThread(() -> nest(validator, b, a));
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.grades().isEmpty(), report.toString());
+        assertTrue(report.grades().stream().allMatch(g -> g.tier() == TrustTier.VERDICT), report.grades().toString());
+    }
+
+    /**
+     * Holds {@code readWrite} (write or read) on this thread through a recorded wait while a writer
+     * named "writer" queues on it, ends the wait, and lets it go.
+     */
+    private static void writerBehindAWait(LockOrderValidator validator, ReentrantReadWriteLock readWrite,
+                                          boolean reading) throws InterruptedException {
+        java.util.concurrent.locks.Lock held = reading ? readWrite.readLock() : readWrite.writeLock();
+        held.lock();
+        HeldLocks.acquired(readWrite, reading); // the owner, as the agent records a view's hold
+        Thread writer;
+        try {
+            LockOrderValidator.HeldThroughWait wait = waitOnAMonitor(validator);
+            assertNotNull(wait, "a " + (reading ? "read" : "write") + " hold the lock confirms is kept");
+            writer = new Thread(() -> {
+                LockOrderValidator.blockingOn(readWrite);
+                readWrite.writeLock().lock();
+                readWrite.writeLock().unlock();
+            }, "writer");
+            writer.start();
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!readWrite.hasQueuedThread(writer)) {
+                assertTrue(System.nanoTime() < deadline, "the writer never queued");
+                Thread.onSpinWait();
+            }
+            LockOrderValidator.recordWaitEnded(wait);
+        } finally {
+            HeldLocks.released(readWrite, reading);
+            held.unlock();
+        }
+        writer.join();
+    }
+
+    @Test
+    void aWriterQueuedBehindAWriteLockHeldThroughAWaitIsReported() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        writerBehindAWait(validator, new ReentrantReadWriteLock(), false);
+        assertEquals(1, validator.validateLockOrder().locksHeldThroughWaits.size());
+    }
+
+    @Test
+    void aWriterQueuedBehindAReadLockHeldThroughAWaitIsReported() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        writerBehindAWait(validator, new ReentrantReadWriteLock(), true);
+        assertEquals(1, validator.validateLockOrder().locksHeldThroughWaits.size());
+    }
+
+    @Test
+    void aConditionTheLockCannotAnswerForIsNotTakenAsAnothersLock() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock lock = new ReentrantLock();
+        Condition own = lock.newCondition();
+        // A wrapper around the lock's own condition: the await lets the lock go, yet hasWaiters
+        // refuses it exactly as it refuses another lock's condition.
+        Condition wrapper = (Condition) java.lang.reflect.Proxy.newProxyInstance(
+                Condition.class.getClassLoader(), new Class<?>[] {Condition.class},
+                (proxy, method, args) -> method.invoke(own, args));
+        lock.lock();
+        HeldLocks.acquired(lock);
+        try {
+            assertNull(validator.recordWaitStarted(wrapper),
+                    "only an AQS condition is answered for; any other may belong to this lock");
+        } finally {
+            HeldLocks.released(lock);
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void aWaitStillGoingOnAtAnalysisIsJudgedThere() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock held = new ReentrantLock();
+        held.lock();
+        HeldLocks.acquired(held);
+        Thread blocked;
+        LockOrderValidator.LockOrderReport report;
+        try {
+            assertNotNull(waitOnAMonitor(validator));
+            blocked = new Thread(() -> {
+                LockOrderValidator.blockingOn(held);
+                held.lock();
+                held.unlock();
+            }, "blocked");
+            blocked.start();
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!held.hasQueuedThread(blocked)) {
+                assertTrue(System.nanoTime() < deadline, "the blocked thread never queued");
+                Thread.onSpinWait();
+            }
+            // An untimed wait that hangs never ends, so the run's analysis is the only judge.
+            report = validator.validateLockOrder();
+        } finally {
+            HeldLocks.released(held);
+            held.unlock();
+        }
+        blocked.join();
+        assertEquals(1, report.locksHeldThroughWaits.size(), report.toString());
+        assertTrue(report.locksHeldThroughWaits.iterator().next().contains("the wait still going on"),
+                report.toString());
+    }
+
+    @Test
+    void theFindingIsGradedHighNotCritical() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAWait(validator, new ReentrantLock(), true);
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(java.util.List.of(se.deversity.asynctest.diagnostics.IssueSeverity.HIGH),
+                report.grades().stream().map(GradedFindings.Grade::severity).toList());
+        assertEquals(se.deversity.asynctest.diagnostics.IssueSeverity.HIGH,
+                report.structuredViolations.get(0).severity());
     }
 }

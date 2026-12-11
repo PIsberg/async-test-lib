@@ -14,7 +14,11 @@ import java.util.concurrent.locks.LockSupport;
  * waits inside its body, and judges what the body did with the interrupt.
  *
  * <p>The round's replay seed picks the worker and a delay within the time that worker's slot took
- * in the previous round. From then on a short-lived injector thread interrupts the worker the first
+ * in the previous round. The injector thread starts when the round opens, before the workers are
+ * released, and polls until its target enters its body: started on the target instead, it made the
+ * target reach its body about 100 microseconds after its peers, so a body that hands out roles by
+ * arrival gave the target the same role every round (#2092). The target now only publishes when its
+ * body started. From then on the injector interrupts the worker the first
  * time it finds it {@code WAITING} or {@code TIMED_WAITING} in the body's own code: the first
  * frame outside the JDK must not be the runner's or {@code AsyncTestContext}'s, so a rendezvous or
  * the wait for an async body's stage is never interrupted. A worker that never waits after the
@@ -72,13 +76,19 @@ final class InterruptInjection {
         private final long delayNanos;
         private final int round;
         private final AtomicInteger state = new AtomicInteger(ARMED);
-        private volatile @Nullable Thread injector;
+        private final Thread injector;
+        /** Set once by the target's {@link #enter}, after {@link #due}; the injector waits for it. */
+        private volatile @Nullable Thread worker;
+        private volatile long due;
         private volatile String site = "an unknown call";
 
         RoundInjection(int target, long delayNanos, int round) {
             this.target = target;
             this.delayNanos = delayNanos;
             this.round = round;
+            this.injector = new Thread(this::inject, "asynctest-interrupt-injector");
+            injector.setDaemon(true);
+            injector.start(); // here, before the barrier, so the target pays two volatile writes and not a thread start
         }
 
         /**
@@ -91,15 +101,20 @@ final class InterruptInjection {
             if (slot != target) {
                 return;
             }
-            Thread worker = Thread.currentThread();
-            long due = startNanos + delayNanos;
-            Thread t = new Thread(() -> inject(worker, due), "asynctest-interrupt-injector");
-            t.setDaemon(true);
-            injector = t;
-            t.start();
+            due = startNanos + delayNanos;
+            worker = Thread.currentThread(); // publishes due with it; the injector polls for it
         }
 
-        private void inject(Thread worker, long due) {
+        private void inject() {
+            Thread worker;
+            while ((worker = this.worker) == null) {
+                if (state.get() != ARMED) {
+                    return; // the round ended before its target entered its body
+                }
+                // Polled, not unparked: an unpark in enter() would be one more call its peers do not make.
+                LockSupport.parkNanos(this, POLL_NANOS);
+            }
+            long due = this.due;
             while (state.get() == ARMED) {
                 if (System.nanoTime() - due >= 0) {
                     Thread.State s = worker.getState();
@@ -133,11 +148,15 @@ final class InterruptInjection {
             if (slot != target) {
                 return thrown;
             }
-            boolean interrupted = !state.compareAndSet(ARMED, DONE);
-            if (interrupted) {
-                while (state.get() != DELIVERED) {
+            boolean interrupted = false;
+            if (!state.compareAndSet(ARMED, DONE)) {
+                // Either the injector is delivering (FIRING, then DELIVERED) or close() ended the
+                // injection when the round timed out (DONE), and then no interrupt is coming.
+                int s;
+                while ((s = state.get()) == FIRING) {
                     Thread.onSpinWait();
                 }
+                interrupted = s == DELIVERED;
                 state.set(DONE);
             }
             joinInjector();
@@ -164,13 +183,11 @@ final class InterruptInjection {
         }
 
         private void joinInjector() {
-            Thread t = injector;
-            if (t != null) {
-                try {
-                    t.join(1_000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+            LockSupport.unpark(injector); // one still parked for a target that never entered sees DONE
+            try {
+                injector.join(1_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
     }

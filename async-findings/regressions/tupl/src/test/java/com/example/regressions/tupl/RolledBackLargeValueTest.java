@@ -2,6 +2,7 @@ package com.example.regressions.tupl;
 
 // caught-by #1933: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.cojen.tupl.Database;
 import org.cojen.tupl.DatabaseConfig;
 import org.cojen.tupl.DurabilityMode;
@@ -9,9 +10,9 @@ import org.cojen.tupl.Index;
 import org.cojen.tupl.Transaction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -91,14 +92,15 @@ class RolledBackLargeValueTest {
     }
 
     @Test
+    @Tag("async-finding-1933")
     void aRollbackOverAShortValueOfTheDescriptorsLengthReplacesTheRecord() {
         Throwable thrown = assertThrows(Throwable.class,
-                () -> AsyncTestRunner.run(config(4, 5).build(), () -> rollBack(DESCRIPTOR_LENGTH)));
+                () -> Usefulness.run(config(4, 5).build(), () -> rollBack(DESCRIPTOR_LENGTH)));
         assertTrue(causeChain(thrown).contains("record holds 121 bytes"), causeChain(thrown));
     }
 
     @Test
     void aRollbackOverAnyOtherLengthRestoresTheRecord() throws Throwable {
-        AsyncTestRunner.run(config(4, 5).build(), () -> rollBack(DESCRIPTOR_LENGTH + 1));
+        Usefulness.run(config(4, 5).build(), () -> rollBack(DESCRIPTOR_LENGTH + 1));
     }
 }

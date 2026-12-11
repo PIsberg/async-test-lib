@@ -33,7 +33,6 @@ import java.util.EnumSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,8 +72,9 @@ class InterruptSwallowingLibraryDefectTest {
         Recorder recorder = new Recorder(2);
         Object drain = new Object();
         AsyncFindings findings = LibraryDefectRuns.run(config(6, 40).build(), () -> {
-            recorder.recordValue(ThreadLocalRandom.current().nextLong(1, 1_000_000L));
-            if (ThreadLocalRandom.current().nextInt(4) == 0) {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
+            recorder.recordValue(random.nextLong(1, 1_000_000L));
+            if (random.nextInt(4) == 0) {
                 synchronized (drain) {
                     recorder.getIntervalHistogram(); // flips the phase with a positive yield
                 }
@@ -222,8 +222,9 @@ class InterruptSwallowingLibraryDefectTest {
         long[] sum = new long[1];
         try {
             AsyncFindings findings = LibraryDefectRuns.run(config(6, 20).build(), () -> {
+                java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
                 synchronized (drain) {
-                    sum[0] += ThreadLocalRandom.current().nextLong(1, 1_000_000L);
+                    sum[0] += random.nextLong(1, 1_000_000L);
                 }
                 growTogether(map, keys, () -> new ConcurrentHashMap<>(2));
                 timer.schedule(() -> { }, 1, TimeUnit.MILLISECONDS);

@@ -55,6 +55,64 @@ public class PollOneQueueBean {
         return 0;
     }
 
+    /** A job with nothing to close; each is its own instance, as each take must be. */
+    private static final class ClosableJob implements AutoCloseable {
+        @Override
+        public void close() {
+            // nothing held
+        }
+    }
+
+    /**
+     * {@return a bean whose jobs can be closed, for {@link #pollOneUncheckedAndClose}}
+     *
+     * @param queue the queue to take from, which also names it in a report
+     * @param jobs  how many jobs to put in it first
+     */
+    public static PollOneQueueBean ofCloseables(BlockingQueue<Object> queue, int jobs) {
+        PollOneQueueBean bean = new PollOneQueueBean(queue, 0);
+        for (int i = 0; i < jobs; i++) {
+            queue.add(new ClosableJob());
+        }
+        return bean;
+    }
+
+    /**
+     * The unchecked take that closes what it took. The close is woven too (#1986), and a hook
+     * handed the polled job must not read as a test of it.
+     *
+     * @param afterCheck run between the check and the poll
+     * @throws Exception what the job's close throws
+     */
+    public void pollOneUncheckedAndClose(Runnable afterCheck) throws Exception {
+        boolean any = !blocking.isEmpty();
+        afterCheck.run();
+        if (any) {
+            ((AutoCloseable) blocking.poll()).close();
+        }
+    }
+
+    /**
+     * The unchecked take inside a {@code catch (InterruptedException e)}, in a method javac gives a
+     * {@code max_stack} of 2 (#1964 review). The handler weaver inserts two values at the catch's
+     * start; an analysis that read the method with the original {@code max_stack} failed on it and
+     * called every poll in it checked.
+     *
+     * @param afterCheck run between the check and the take
+     */
+    public void pollOneUncheckedInACatch(Runnable afterCheck) {
+        try {
+            boolean any = !blocking.isEmpty();
+            afterCheck.run();
+            if (any) {
+                blocking.poll().hashCode();
+                Thread.sleep(0);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public int pollOneBlockingUnchecked(Runnable afterCheck) {
         boolean any = !blocking.isEmpty();
         afterCheck.run();

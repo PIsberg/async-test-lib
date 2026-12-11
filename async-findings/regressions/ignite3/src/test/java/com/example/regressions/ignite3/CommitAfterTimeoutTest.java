@@ -2,15 +2,15 @@ package com.example.regressions.ignite3;
 
 // caught-by #1917: SPEC RunOutcomes.assertAcknowledgedApplied
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.ignite.table.KeyValueView;
 import org.apache.ignite.table.Tuple;
 import org.apache.ignite.tx.Transaction;
 import org.apache.ignite.tx.TransactionOptions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.ArrayList;
@@ -79,14 +79,14 @@ class CommitAfterTimeoutTest {
         KeyValueView<Tuple, Tuple> kv = node.kv(table);
         AtomicInteger tickets = new AtomicInteger();
         RunOutcomes outcomes = new RunOutcomes();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int id = tickets.getAndIncrement();
             Transaction tx = node.ignite.transactions().begin(new TransactionOptions().timeoutMillis(timeoutMs));
             kv.put(tx, key(id), value(1));
             Thread.sleep(WORK_MS);
             tx.commit();
             outcomes.recordAck("row " + id, RunOutcomes.Ack.ACKED);
-            AsyncTestContext.rendezvous(); // every commit of the round has returned
+            Usefulness.meet(); // every commit of the round has returned
             if (id % THREADS == 0) {
                 try {
                     outcomes.assertAcknowledgedApplied(storedRows(kv));
@@ -111,6 +111,7 @@ class CommitAfterTimeoutTest {
     }
 
     @Test
+    @Tag("async-finding-1917")
     void commitAfterTheTimeoutReportsSuccessForAWriteIgniteRolledBack() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("late", 1_000));
         String chain = causeChain(thrown);

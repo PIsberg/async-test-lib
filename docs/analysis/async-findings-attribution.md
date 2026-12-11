@@ -18,30 +18,38 @@ fails a pinned test that has none, and derives the table below and the row table
 | Kind | Means |
 |---|---|
 | `DETECTOR` | the test asserts that a detector reports the defect |
-| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied` |
+| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers` |
 | `INVARIANT` | an assertion the test's author wrote fails it |
 | `EXCEPTION` | the library throws in the body and the run fails, with no check written |
 | `MISS` | the test pins that the defect happens and no detector reports it |
 
 | Caught by | Tests | Findings |
 |---|---|---|
-| DETECTOR | 9 | 9 |
-| SPEC | 13 | 13 |
-| INVARIANT | 66 | 65 |
+| DETECTOR | 11 | 9 |
+| SPEC | 16 | 16 |
+| INVARIANT | 64 | 63 |
 | EXCEPTION | 4 | 4 |
 | MISS | 1 | 1 |
-| all | 93 | 91 |
+| all | 96 | 92 |
 
-Two findings have two tests each, so 93 tests pin 91 findings: #1894 (both `INVARIANT`) and #1915 (one
-`INVARIANT`, one `SPEC`), which is why the per-kind findings add up to 92. Read as a whole:
+Four findings have two tests each, so 96 tests pin 92 findings: #1894 (both `INVARIANT`), #1915 (one
+`INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
+defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083). The per-kind
+findings add up to 93 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
 
-- **Detectors catch 9 of 91 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
+- **Detectors catch 9 of 92 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
   corpus-eval, and MINA's encoder (`SHARED_CHARSET_CODER`) and JGroups' counter
   (`ATOMICITY_VIOLATIONS`) in the agent pairs.
-- **Ready-made checks catch 13.** Each is a defect that #1938, #1939, #1940, #1941 or #1719 turned from
-  a hand-written assertion into a spec call.
-- **The author's own assertion catches 65 findings,** and the library throwing catches 4 more. That is
+- **Ready-made checks catch 16.** Thirteen are defects that #1938, #1939, #1940, #1941 or #1719 turned
+  from a hand-written assertion into a spec call. One is Milo's reconnect delay (#1948), pinned
+  with `AsyncAssert.assertDeliveryRecovers` and a `LoopbackLink` when its build was added. The
+  other two are lost interrupts, Solr's commit
+  (#1996) and Dubbo's `ActiveLimitFilter` (#2012), that #2081 moved from a hand-built interrupter
+  to `injectInterrupts(true)` (#2041). Neo4j's (#1990) stays `INVARIANT`: its `beginTx()` throws
+  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on
+  (#2078).
+- **The author's own assertion catches 63 findings,** and the library throwing catches 4 more. That is
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
 - **One is a recorded miss:** DataSketches' `compact()` throws while writers update and no detector
@@ -70,8 +78,10 @@ nearly all of those few are lost interrupts.
 When a detector or a ready-made check takes over an `INVARIANT` row, change the test so it asserts
 on the new catch and change its `caught-by` line; the test fails until this page is regenerated
 from its message. A detector that stops reporting a `DETECTOR` row fails the test itself, because the
-test asserts the finding. `@AsyncTest(injectInterrupts = true)` (#2041) and `perturb` (#2042) are
-the next candidates: the lost-interrupt regressions still drive the interrupt by hand.
+test asserts the finding. `@AsyncTest(injectInterrupts = true)` (#2041) took over Solr's and Dubbo's
+lost interrupts (#2081); the other interrupt regressions assert a consequence it does not check, or,
+like Neo4j's, throw an exception it counts as the interrupt passed on (#2078). `perturb` (#2042) is
+the next candidate.
 
 ## Every pinned test
 
@@ -88,7 +98,9 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #1882 | corpus-eval | `QuartzLibraryDefectTest` | EXCEPTION | deleteJob throws |
 | #1883 | corpus-eval | `DropwizardMetricsLibraryDefectTest` | EXCEPTION | counter racing remove throws a false type error |
 | #1884 | corpus-eval | `LibraryDefectKnownMissTest` | MISS | compact() throws and no detector reports it |
+| #1885 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | AtomicityValidator |
 | #1885 | corpus-eval | `Corpus` | DETECTOR | ATOMICITY_VIOLATIONS |
+| #1886 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | SharedCharsetCoderDetector |
 | #1886 | corpus-eval | `Corpus` | DETECTOR | SHARED_CHARSET_CODER |
 | #1887 | corpus-eval | `LinearizabilityLibraryDefectTest` | SPEC | SequentialSpec.latestWrite |
 | #1888 | corpus-eval | `LinearizabilityLibraryDefectTest` | SPEC | SequentialSpec.latestWrite |
@@ -138,12 +150,13 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #1932 | regressions/tinkerpop | `IndexUnderConcurrentCommitsTest` | INVARIANT |  |
 | #1933 | regressions/tupl | `RolledBackLargeValueTest` | INVARIANT |  |
 | #1934 | regressions/tupl | `ReopenAfterRollbackTest` | INVARIANT |  |
+| #1948 | regressions/milo | `ReconnectDelayTest` | SPEC | AsyncAssert.assertDeliveryRecovers |
 | #1988 | regressions/jedis | `ConcurrentSubscribeTest` | INVARIANT |  |
 | #1990 | regressions/neo4j | `InterruptedBeginTxTest` | INVARIANT |  |
 | #1991 | regressions/lmdbjava | `ConcurrentEnvCloseTest` | INVARIANT |  |
 | #1994 | regressions/coherence | `InvokeAllLostUpdateTest` | INVARIANT |  |
 | #1995 | regressions/cxf | `ContentLengthAfterCloseTest` | INVARIANT |  |
-| #1996 | regressions/solr | `InterruptedCommitTest` | INVARIANT |  |
+| #1996 | regressions/solr | `InterruptedCommitTest` | SPEC | injectInterrupts |
 | #2000 | regressions/micronaut | `ConcurrentRegistrationTest` | INVARIANT |  |
 | #2001 | regressions/micronaut | `RefreshableFirstTouchTest` | INVARIANT |  |
 | #2002 | regressions/helidon | `ConfigListenersTest` | INVARIANT |  |
@@ -153,7 +166,7 @@ the next candidates: the lost-interrupt regressions still drive the interrupt by
 | #2006 | regressions/shardingsphere | `SnowflakeKeyAfterDdlTest` | INVARIANT |  |
 | #2007 | regressions/shardingsphere | `InterruptedSelectTest` | INVARIANT |  |
 | #2011 | regressions/quarkus-arc | `ShutdownDuringCreationTest` | INVARIANT |  |
-| #2012 | regressions/dubbo | `ActiveLimitInterruptTest` | INVARIANT |  |
+| #2012 | regressions/dubbo | `ActiveLimitInterruptTest` | SPEC | injectInterrupts |
 | #2014 | regressions/ignite | `InterruptedPutOfNewClassTest` | INVARIANT |  |
 | #2016 | regressions/r2dbc-pool | `CancelledCloseTest` | INVARIANT |  |
 | #2017 | regressions/r2dbc-pool | `ValidationThrowTest` | INVARIANT |  |

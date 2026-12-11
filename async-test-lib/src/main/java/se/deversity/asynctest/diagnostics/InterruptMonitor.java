@@ -130,6 +130,99 @@ public class InterruptMonitor {
         }
     }
 
+    /** Locations of handlers that restore the flag and go round their loop again, whose method ran (#2009). */
+    private final Set<String> retryingHandlerLocations = ConcurrentHashMap.newKeySet();
+
+    /** The comma-joined locations {@link #recordRetryingHandlers} has taken, so a repeat costs one lookup. */
+    private final Set<String> retryingSeen = ConcurrentHashMap.newKeySet();
+
+    /** Of those, the ones seen to restore twice in one call of their method, and the thread each did on. */
+    private final Map<String, String> retriedHandlerLocations = new ConcurrentHashMap<>();
+
+    /**
+     * Records handlers the agent found in a method that ran during the run: catches of
+     * {@code InterruptedException} that restore the flag and then go round their loop, back into
+     * the call they caught from, with no {@code break}, {@code return} or {@code throw} (#2009).
+     * With the flag set that call throws at once, so the rest of the loop is skipped and the method
+     * may return a result built without it. A cleanup loop that should stop waiting does the same on
+     * purpose, so the shape alone is a prompt.
+     *
+     * @param locations the handlers, {@code Owner.method:line} joined by commas (null-safe)
+     * @since 1.15.2
+     */
+    public void recordRetryingHandlers(String locations) {
+        if (!enabled || locations == null || !retryingSeen.add(locations)) {
+            return;
+        }
+        for (String location : locations.split(",", -1)) {
+            retryingHandlerLocations.add(location);
+        }
+    }
+
+    /**
+     * Records that a handler {@link #recordRetryingHandlers} named restored the flag a second time in
+     * one call of its method: the call it went back into threw at once, as the restored flag makes it, and the
+     * loop went on without that element (#2009). That is a fact about this run.
+     *
+     * @param location the handler, {@code Owner.method:line} (null-safe)
+     * @param thread   the thread it ran on (null-safe)
+     * @since 1.15.2
+     */
+    public void recordRetriedHandler(String location, Thread thread) {
+        if (!enabled || location == null || thread == null) {
+            return;
+        }
+        retriedHandlerLocations.putIfAbsent(location, thread.getName());
+    }
+
+    private static String retryingHandlerFinding(String location) {
+        return String.format("The catch of InterruptedException at %s restores the interrupt flag and "
+                + "goes round its loop, back into the call it caught from, with no break, return or "
+                + "throw: with the flag set that call throws at once, so the rest of the loop is "
+                + "skipped and the method can return a result built without it. If the loop is a "
+                + "cleanup that should stop waiting, this is its policy; otherwise break, return or "
+                + "throw after restoring the flag", location);
+    }
+
+    private static String retriedHandlerFinding(String location, String thread) {
+        return String.format("The catch of InterruptedException at %s restored the interrupt flag, "
+                + "went round its loop and restored it again in the same call on thread '%s': the call it "
+                + "went back into threw at once, and the loop went on without that element, so the "
+                + "method could return a short result as a success. Break, return or throw after "
+                + "restoring the flag", location, thread);
+    }
+
+    /** Per loop that stopped on its own thread's interrupt, where the flag was set and the thread's name (#1964). */
+    private final Map<String, String[]> ownInterruptLoopExits = new ConcurrentHashMap<>();
+
+    /**
+     * Records that a catch which leaves the loop around the call it caught from took an
+     * interrupt this same thread had set itself, in code the loop ran (#1964). A loop that takes an
+     * interrupt as its stop signal, as MBassador's dispatcher does, then ends with no stop asked
+     * for, and the work it was there to do waits for ever. A prompt: the agent follows the flag only
+     * through woven code (#2098).
+     *
+     * @param loopExit the catch, {@code Owner.method:line} (null-safe)
+     * @param setAt    where the thread set the flag, {@code Owner.method:line} (null-safe)
+     * @param thread   the thread (null-safe)
+     * @since 1.15.2
+     */
+    public void recordLoopStoppedByOwnInterrupt(String loopExit, String setAt, Thread thread) {
+        if (!enabled || loopExit == null || setAt == null || thread == null) {
+            return;
+        }
+        ownInterruptLoopExits.putIfAbsent(loopExit, new String[] {setAt, thread.getName()});
+    }
+
+    private static String ownInterruptLoopExitFinding(String loopExit, String setAt, String thread) {
+        return String.format("The catch of InterruptedException at %s left its loop on thread '%s' "
+                + "for an interrupt the thread set itself at %s: code the loop ran set the flag, and "
+                + "the loop took it as its stop signal, so the thread stopped with no stop asked for "
+                + "and the work it was there for waits. Clear the flag after each task "
+                + "(Thread.interrupted()) unless the loop is stopping, or stop the loop with a flag "
+                + "of its own", loopExit, thread, setAt);
+    }
+
     /** Locations of swallowing handlers a run's worker entered (#1612). */
     private final Set<String> workerHandlerLocations = ConcurrentHashMap.newKeySet();
 
@@ -227,6 +320,22 @@ public class InterruptMonitor {
                 report.ownThreadFindings.add(finding);
             }
         }
+        // One snapshot, so a handler that restores twice while this runs is in one loop or the other.
+        Map<String, String> retried = Map.copyOf(retriedHandlerLocations);
+        for (Map.Entry<String, String> twice : retried.entrySet()) {
+            report.retryingHandlers.add(retriedHandlerFinding(twice.getKey(), twice.getValue()));
+        }
+        for (String location : retryingHandlerLocations) {
+            if (!retried.containsKey(location)) {
+                String finding = retryingHandlerFinding(location);
+                report.retryingHandlers.add(finding);
+                report.retryingPrompts.add(finding);
+            }
+        }
+        for (Map.Entry<String, String[]> exit : Map.copyOf(ownInterruptLoopExits).entrySet()) {
+            report.ownInterruptLoopExits.add(
+                    ownInterruptLoopExitFinding(exit.getKey(), exit.getValue()[0], exit.getValue()[1]));
+        }
         report.blockingWithoutHandling.addAll(blockingWithoutHandling);
         if (report.hasIssues()) {
             // The severity the failOn gate read from this text before #801: a marker in it,
@@ -238,6 +347,14 @@ public class InterruptMonitor {
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.repeatedIgnoredInterrupts) {
+                report.structuredViolations.add(new Violation("InterruptMonitor", severity,
+                        finding, List.of(), Map.of(), Instant.now()));
+            }
+            for (String finding : report.retryingHandlers) {
+                report.structuredViolations.add(new Violation("InterruptMonitor", severity,
+                        finding, List.of(), Map.of(), Instant.now()));
+            }
+            for (String finding : report.ownInterruptLoopExits) {
                 report.structuredViolations.add(new Violation("InterruptMonitor", severity,
                         finding, List.of(), Map.of(), Instant.now()));
             }
@@ -269,6 +386,10 @@ public class InterruptMonitor {
         wovenLocations.clear();
         workerHandlerLocations.clear();
         ownThreadHandlerLocations.clear();
+        retryingHandlerLocations.clear();
+        retryingSeen.clear();
+        retriedHandlerLocations.clear();
+        ownInterruptLoopExits.clear();
     }
     /**
      * Disable.
@@ -290,11 +411,19 @@ public class InterruptMonitor {
         final Set<String> handlerFindings = new HashSet<>();
         /** The ignored interrupts found on a thread outside the run's workers, a prompt each (#1612). */
         final Set<String> ownThreadFindings = new HashSet<>();
+        /** Handlers that restore the flag and go round their loop into the call again (#2009). */
+        final Set<String> retryingHandlers = new HashSet<>();
+        /** Those of {@link #retryingHandlers} not seen to run twice in one call, a prompt each. */
+        final Set<String> retryingPrompts = new HashSet<>();
+        /** Loops that stopped on an interrupt their own thread set (#1964). */
+        final Set<String> ownInterruptLoopExits = new HashSet<>();
 
         /**
          * One grade per finding, in the order {@link #toString()} lists them (#1612): a handler
-         * entered on a thread outside the run's workers is a prompt, every other finding the
-         * detector's fact.
+         * entered on a thread outside the run's workers is a prompt, and so is a handler that
+         * restores the flag and retries until it is seen to restore twice in one call (#2009), and
+         * a loop stopped by an interrupt its own thread set (#1964), since the agent follows the
+         * flag only through woven code; every other finding is the detector's fact.
          */
         @Override
         public List<GradedFindings.Grade> grades() {
@@ -314,6 +443,16 @@ public class InterruptMonitor {
                         ? new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC)
                         : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
+            for (String finding : retryingHandlers) {
+                out.add(retryingPrompts.contains(finding)
+                        ? new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC)
+                        : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
+            }
+            for (String finding : ownInterruptLoopExits) {
+                // A prompt: a clear in code the agent does not weave is not seen, so a flag recorded
+                // as this thread's may have been cleared before an outside stop (#2098).
+                out.add(new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC));
+            }
             for (String finding : blockingWithoutHandling) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
@@ -332,6 +471,8 @@ public class InterruptMonitor {
         public boolean hasIssues() {
             return !ignoredInterrupts.isEmpty()
                 || !repeatedIgnoredInterrupts.isEmpty()
+                || !retryingHandlers.isEmpty()
+                || !ownInterruptLoopExits.isEmpty()
                 || !blockingWithoutHandling.isEmpty();
         }
 
@@ -366,13 +507,31 @@ public class InterruptMonitor {
                     sb.append("  - ").append(handler).append('\n');
                 }
             }
+            if (!retryingHandlers.isEmpty()) {
+                sb.append("\nCatches that restore the flag and retry the call it fails:\n");
+                for (String handler : retryingHandlers) {
+                    sb.append("  - ").append(handler).append('\n');
+                }
+            }
+            if (!ownInterruptLoopExits.isEmpty()) {
+                sb.append("\nLoops stopped by an interrupt their own thread set:\n");
+                for (String exit : ownInterruptLoopExits) {
+                    sb.append("  - ").append(exit).append('\n');
+                }
+            }
             if (!blockingWithoutHandling.isEmpty()) {
                 sb.append("\nBlocking calls without interrupt handling:\n");
                 for (String blocking : blockingWithoutHandling) {
                     sb.append("  - ").append(blocking).append('\n');
                 }
             }
-            sb.append("\nFix: propagate InterruptedException or restore status with Thread.currentThread().interrupt()");
+            if (!repeatedIgnoredInterrupts.isEmpty() || !ignoredInterrupts.isEmpty()
+                    || !blockingWithoutHandling.isEmpty()) {
+                sb.append("\nFix: propagate InterruptedException or restore status with Thread.currentThread().interrupt()");
+            }
+            if (!retryingHandlers.isEmpty()) {
+                sb.append("\nFix for a catch that retries: break, return or throw after restoring the flag");
+            }
             return sb.toString();
         }
     }

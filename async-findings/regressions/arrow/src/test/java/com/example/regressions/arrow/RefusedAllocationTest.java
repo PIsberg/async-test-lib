@@ -2,12 +2,13 @@ package com.example.regressions.arrow;
 
 // caught-by #2035: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.OutOfMemoryException;
 import org.apache.arrow.memory.RootAllocator;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -51,7 +52,7 @@ class RefusedAllocationTest {
         AtomicLong refused = new AtomicLong();
         Object lock = new Object();
         try (RootAllocator root = new RootAllocator(LIMIT); ArrowBuf held = root.buffer(HELD)) {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 boolean oversize = bodies.getAndIncrement() % THREADS == 0;
                 for (int i = 0; i < ATTEMPTS; i++) {
                     if (oversize) {
@@ -87,6 +88,7 @@ class RefusedAllocationTest {
     }
 
     @Test
+    @Tag("async-finding-2035")
     void aRefusedRequestMakesRequestsThatFitFail() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 100));
         String chain = causeChain(thrown);

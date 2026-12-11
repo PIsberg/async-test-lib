@@ -2,14 +2,18 @@ package se.deversity.asynctest.runner;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.platform.testkit.engine.EngineTestKit;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestListener;
 import se.deversity.asynctest.AsyncTestListenerRegistry;
+import se.deversity.asynctest.AsyncTestConfig;
+import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.E2E;
 import se.deversity.asynctest.FailOn;
@@ -20,6 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -135,6 +141,74 @@ class ExecutorClosedInTeardownTest {
         }
     }
 
+    /**
+     * {@link NeverClosedUnderAGate} under a timeout that runs the test on a thread of its own (#2087).
+     * The run, and the verdict it holds for teardown, happen on that thread; {@code @AfterEach} and
+     * the extension's judgement run on the test's own.
+     */
+    public static class NeverClosedOnATimeoutThread {
+        static volatile ExecutorService pool;
+        static volatile Thread ranOn;
+        static volatile Thread tornDownOn;
+
+        @BeforeEach
+        void callerThread() {
+            // The interceptor runs on the timeout's thread and its workers on their own, so the
+            // thread that runs @BeforeEach and @AfterEach is the one to compare with.
+            tornDownOn = Thread.currentThread();
+        }
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        void body() {
+            pool = openAPool();
+        }
+
+        @AfterEach
+        void closeNothing() {
+            // A teardown that forgets the pool.
+        }
+    }
+
+    /**
+     * Opens a pool and then fails, while a run nested on the test's own thread starts and ends, as the
+     * linearizability shrink's probe runs do. The nested run must not take the place of this run's
+     * held verdict (#2087 review).
+     */
+    public static class NeverClosedPastANestedRun {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN)
+        void body() {
+            pool = openAPool();
+            throw new IllegalStateException("the body fails once its pool is open");
+        }
+
+        @AfterEach
+        void closeNothing() {
+            // A teardown that forgets the pool.
+        }
+    }
+
+    /** {@link ClosedInAfterEach} under a timeout that runs the test on a thread of its own (#2087). */
+    public static class ClosedInAfterEachOnATimeoutThread {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN,
+                   failOn = FailOn.MEDIUM)
+        @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        void body() {
+            pool = openAPool();
+        }
+
+        @AfterEach
+        void closeThePool() throws InterruptedException {
+            pool.shutdown();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
     /** Opens a class-scoped pool in the body and shuts it down in {@code @AfterAll} (#2080). */
     public static class ClosedInAfterAll {
         static volatile ExecutorService pool;
@@ -170,6 +244,92 @@ class ExecutorClosedInTeardownTest {
                 .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
         assertTrue(failure.getMessage().contains("at or above failOn")
                         && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
+    @Test
+    @DisplayName("a held verdict is judged when a SEPARATE_THREAD timeout ran the test on another thread (#2087)")
+    void theHeldVerdictSurvivesASeparateTimeoutThread() {
+        REPORTS.clear();
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedOnATimeoutThread.class))
+                    .execute().testEvents();
+        } finally {
+            if (NeverClosedOnATimeoutThread.pool != null) {
+                NeverClosedOnATimeoutThread.pool.shutdownNow();
+            }
+        }
+        assertTrue(results.failed().count() == 1,
+                "the run held its verdict on the timeout's thread, and teardown is judged on the test's "
+                        + "own; the pool is still open, so failOn = MEDIUM must fail the test: " + results.list());
+        Throwable failure = results.failed().stream().findFirst()
+                .flatMap(e -> e.getPayload(org.junit.platform.engine.TestExecutionResult.class))
+                .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
+        assertTrue(failure.getMessage().contains("at or above failOn")
+                        && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
+    @Test
+    @DisplayName("a SEPARATE_THREAD timeout runs the interceptor on another thread than teardown (#2087)")
+    void theTimeoutFixtureRunsOnAThreadOfItsOwn() {
+        NeverClosedOnATimeoutThread.ranOn = null;
+        AsyncTestListener seeRun = new AsyncTestListener() {
+            @Override
+            public void onInvocationStarted(int round, int threads) {
+                NeverClosedOnATimeoutThread.ranOn = Thread.currentThread();
+            }
+        };
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(seeRun)) {
+            EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedOnATimeoutThread.class)).execute();
+        } finally {
+            if (NeverClosedOnATimeoutThread.pool != null) {
+                NeverClosedOnATimeoutThread.pool.shutdownNow();
+            }
+        }
+        assertTrue(NeverClosedOnATimeoutThread.ranOn != null && NeverClosedOnATimeoutThread.tornDownOn != null
+                        && NeverClosedOnATimeoutThread.ranOn != NeverClosedOnATimeoutThread.tornDownOn,
+                "the case above covers the hand-off only while the run and teardown are on different threads: ran on "
+                        + NeverClosedOnATimeoutThread.ranOn + ", torn down on " + NeverClosedOnATimeoutThread.tornDownOn);
+    }
+
+    @Test
+    @DisplayName("a run nested on the test's thread does not take the place of its held verdict (#2087 review)")
+    void aNestedRunDoesNotTakeTheHeldVerdict() {
+        AtomicBoolean nested = new AtomicBoolean();
+        AtomicReference<Throwable> nestedFailure = new AtomicReference<>();
+        AsyncTestListener nestOnce = new AsyncTestListener() {
+            @Override
+            public void onInvocationStarted(int round, int threads) {
+                if (!nested.getAndSet(true)) {
+                    try {
+                        AsyncTestRunner.run(AsyncTestConfig.builder().threads(1).invocations(1)
+                                .includes(new DetectorType[] {DetectorType.EXECUTOR_SHUTDOWN})
+                                .licenseMockMode(true).build(), () -> { });
+                    } catch (Throwable t) { // NOPMD - checked below
+                        nestedFailure.set(t);
+                    }
+                }
+            }
+        };
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(nestOnce)) {
+            run(NeverClosedPastANestedRun.class);
+        } finally {
+            if (NeverClosedPastANestedRun.pool != null) {
+                NeverClosedPastANestedRun.pool.shutdownNow();
+            }
+        }
+        assertTrue(nested.get() && nestedFailure.get() == null, "the nested run must have run cleanly: " + nestedFailure.get());
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains("teardown-pool"),
+                "the body failed with its pool open, so the pool is judged after @AfterEach. Reports: " + REPORTS);
+    }
+
+    @Test
+    @DisplayName("a pool @AfterEach shuts down fails nothing when a SEPARATE_THREAD timeout ran the test (#2087)")
+    void closedInAfterEachOnATimeoutThreadIsSilent() {
+        org.junit.platform.testkit.engine.Events results = EngineTestKit.engine("junit-jupiter")
+                .selectors(selectClass(ClosedInAfterEachOnATimeoutThread.class)).execute().allEvents();
+        assertTrue(results.failed().count() == 0, "@AfterEach shut the pool down: " + results.list());
     }
 
     @Test

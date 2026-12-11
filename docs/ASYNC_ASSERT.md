@@ -79,6 +79,45 @@ it rethrows any unchecked failure of the stage.
 before #1502 the result was the wrapper or the cause depending on when the capture was read.
 `isFailed()` is true only once the future has completed.
 
+## Delivering after a dropped connection: `assertDeliveryRecovers` and `LoopbackLink` (1.15.2, experimental)
+
+Some defects need no interleaving at all: work queued on behalf of a connection outlives it, and
+the next delivery waits behind it. Nothing races, so no detector sees it; the symptom is time.
+`AsyncAssert.assertDeliveryRecovers` measures it. It times one delivery, runs a disruption, times
+one more, and fails when either takes longer than the bound:
+
+```java
+try (LoopbackLink link = LoopbackLink.to(server.port())) {
+    Client client = Client.connect("localhost", link.port());   // through the link
+    AsyncAssert.assertDeliveryRecovers("the event", Duration.ofSeconds(5),
+            () -> { link.cut(Duration.ofMillis(300)); client.awaitReconnected(); },
+            phase -> {
+                server.fire("event-" + phase);                   // 0 before the cut, 1 after it
+                return () -> client.received("event-" + phase);
+            });
+}
+```
+
+`LoopbackLink` forwards every connection made to its loopback port to the target, and `cut()`
+closes all of them, including one the client has made but the link has not yet taken up. The
+client sees its connection closed or reset; a link that goes silent is not simulated.
+`cut(Duration)` also refuses new connections for that long: a connect succeeds and the connection
+is closed at once. Overlapping windows end with the last. A delivery is timed from the start of its
+send until its check returns `true`, polled every 5 ms for up to ten times the bound, so the
+failure gives the real delay. A send or check that blocks is not cut short, so keep both quick:
+
+```
+the event sent after the disruption arrived after 10135 ms, over the bound of 5000 ms;
+sent before the disruption it arrived after 119 ms
+```
+
+That is Eclipse Milo 1.1.8 (#1948): the server keeps the Publish requests of the dropped connection
+queued when the client reactivates its session, so the first event after the reconnect answers a
+request nobody is listening on. When the delivery before the disruption is already over the bound,
+the check fails without disrupting anything, since the bound would then measure nothing. The bound
+is whole milliseconds, from 1 ms to a day. Each forwarded connection costs two platform daemon
+threads, and a half-closed connection is closed in full.
+
 ## Asserting on detector findings: `AsyncFindings` (1.9.0)
 
 `AsyncAssert` waits for the code under test. `AsyncFindings` asserts on what the detectors saw.
@@ -129,10 +168,11 @@ between tests.
 In a class that declares `@AfterAll`, or a `@Nested` class inside one that does, `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and
 `ExecutorShutdownDetector` report a thread or pool still alive after `@AfterEach` as a `PROMPT`
 before `@AfterAll` runs, since `@AfterAll` may still stop it, and judge it again once the class
-has finished (#2080). The judgement waits for the nearest class that declares `@AfterAll`, so an `@AfterAll` in that
-class sees the prompt, not the final judgement; an enclosing class's `@AfterAll`, around a
-`@Nested` class that declares its own, sees both. That nested class's `@AfterAll` is the last one
-waited for, so a thread only the enclosing class's `@AfterAll` stops is then judged still alive (#2086).
+has finished (#2080). It is judged after each class around the test that declares `@AfterAll`, and gated only
+after the outermost, so an `@AfterAll` sees the prompt and every judgement made after a nested class's
+`@AfterAll`. A judgement made while an enclosing class's `@AfterAll` is still to run is at the detector's
+tier, its report ending in a note that an enclosing class also declares `@AfterAll`, and fails nothing,
+because that class may still stop the thread or pool (#2086).
 
 The same data is available to any listener through
 [`AsyncTestListener.onViolation(Violation)`](OBSERVABILITY.md).

@@ -439,6 +439,44 @@ and it is reported when another thread's `put` or `remove` on the map landed bet
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
 
+A collection held as a map's value is followed through the same hooks (#1955), on a JDK
+`ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
+notes it for the calling thread, an `add` to that collection is numbered before it stores, and a
+conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
+entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
+the unlinked collection is reported when its adder added it after the removal began, read the
+collection back afterwards under the same map and key, and the compared value does not hold it:
+netty-socketio's `join` against a `leave` that drops the room with
+`remove(room, Collections.emptySet())` (`LostRoomMemberWeavingTest`, whose twin reads the room back
+after the removal and retries). A member added before the removal began would have made the
+comparison fail, so an older mark, or a collection swapped in under the key between the read and the
+removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
+not followed, since their `get` may reorder or refresh an entry. Not followed either: a
+collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
+`List.add(int, E)`, a `remove(key)` without a value, and a join that never reads the collection
+back, which is a multimap race of its own. Up to 4,096 collections, held weakly, and 256 threads per
+collection are followed per run; a finding names how many collections went unfollowed past that.
+
+A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
+`AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
+`getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`.
+An add that finds a counter at 0, followed on the same thread by an `execute` with no other counter
+add between them, marks the counter as that task's gate; from then on every add to it is noted, from
+any thread, so a Netty event loop started before the run still counts. The schedule is noted before
+the call, since a task the executor runs inline takes before `execute` returns, and a refused
+schedule withdraws its gate. `MISSED_SIGNAL` reports the counter when a run's threads added to it
+and, at analysis, it is above 0, nothing has taken from it and no add has found it at 0 for 2 s,
+and no thread's stack is inside the task (`AbandonedDrainWeavingTest`, whose twin reschedules on
+acknowledgement). The first take must be made inside the task, and the same task scheduled again
+after an add that found the counter above 0 makes it a count of tasks in flight; either way the
+counter is no gate. Not followed: a counter class that extends `AtomicInteger` (the weaver matches
+the exact owner), `AtomicLong` and field-updater counters, `compareAndSet`, the update and
+accumulate forms, `getAndSet` and `set`, `submit` and `schedule`, and an add that finds 0 on
+one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
+reported.
+Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
+take or creation is let go, and a counter let go is not judged.
+
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never
@@ -482,6 +520,22 @@ copies the receiver off the stack and hands it to `JdbcConnectionSharedDetector`
 handle two threads held at once; a `close()` lets it go. Calls with more than two arguments, or a
 `long` or `double` one, are left alone (`PersistenceHandleWeavingTest`,
 `PersistenceHandleSparesOnePerThreadTest`).
+
+A lock its owner releases on close is credited (#1986). Chronicle Map's query context releases its
+write lock in its own `close()` and nothing calls `unlock()`, so `LockOwnerCloseWeaver` hands the
+receiver of each `close()` whose call-site owner is outside the JDK, or is `AutoCloseable` or
+`Closeable`, to `LockLeakDetector`. That ends the closing thread's holds of each lock whose class
+is declared in the closed object's class or a superclass, and an `unlock()` that follows counts as
+the same release (`LockOwnerCloseWeavingTest`, `LockOwnerCloseWeaverTest`). It is the innermost
+weaver, so the poll and store analyses never see its call (`UncheckedPollWeavingEndToEndTest`).
+The limits, each a leak missed and never one invented:
+- The match is by class, not instance. A thread holding two such contexts' locks and closing one is
+  credited both, and a hold leaked in one body execution is ended by a close in a later one.
+- The close must be a direct `close()` call in woven code; one made by unwoven code (a framework's
+  close, a method reference) is not seen.
+- A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
+  top-level, local or anonymous lock class are never released this way.
+- `HeldLocks` and `LockOrderValidator` still see the lock as held after the close (#2097).
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by

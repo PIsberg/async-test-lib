@@ -301,6 +301,25 @@ public final class AgentLockHooks {
     }
 
     /**
+     * Woven before a {@code close()} call outside the JDK, with its receiver (#1986). A library may
+     * release a lock in its owner's {@code close()} rather than through {@code unlock()}, as Chronicle
+     * Map's query context does, so {@code LockLeakDetector} is told the owner closed and ends the
+     * calling thread's holds of the locks it owns. Called before the close, which keeps the
+     * release-before ordering. {@link HeldLocks} and {@code LockOrderValidator} are not told yet, so
+     * such a lock stays held there (#2097); Chronicle's lock is one object per thread's context,
+     * which no other thread's access is judged against.
+     *
+     * @param owner the object being closed
+     * @since 1.15.2
+     */
+    public static void lockOwnerClosing(Object owner) {
+        LockLeakDetector leak = AsyncTestContext.currentLockLeakDetector();
+        if (leak != null) {
+            leak.recordOwnerClosed(owner);
+        }
+    }
+
+    /**
      * Hands an acquisition to the detectors whose whole input is the acquire/release stream.
      *
      * <p>Until this existed the stream stopped at {@link HeldLocks}, which answers only "is this
@@ -427,14 +446,31 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (LockOrderValidator.anyWaitHoldsALock()) {
+            LockOrderValidator.blockingOn(orderIdentity(receiver));
+        }
         receiver.lock();
         noteAcquired(receiver);
+    }
+
+    /**
+     * {@return what the validator records {@code lock} under: a read-write view's owner, else the
+     * lock} {@link LockOrderValidator#blockingOn} takes it before a blocking acquisition on any
+     * thread (#1972).
+     */
+    private static Object orderIdentity(Lock lock) {
+        View view = viewOf(lock);
+        Object owner = view == null ? null : view.owner();
+        return owner == null ? lock : owner;
     }
 
     /** Weaves {@code Lock.lockInterruptibly()}. @param receiver the lock @throws InterruptedException if interrupted while waiting */
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (LockOrderValidator.anyWaitHoldsALock()) {
+            LockOrderValidator.blockingOn(orderIdentity(receiver));
+        }
         try {
             receiver.lockInterruptibly();
         } catch (InterruptedException e) {

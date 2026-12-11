@@ -132,8 +132,9 @@
             <scope>test</scope>
         </dependency>
         <!-- Three libraries whose concurrency defects the async-findings hunt confirmed with plain
-             java, no agent attached (#1707). Agent-pair lane only: what each row measures is
-             whether a detector names the library's own defect. -->
+             java, no agent attached (#1707). The agent-pair lane, where each row measures whether a
+             detector names the library's own defect, and, for jgroups and mina-core,
+             AgentPairLibraryDefectTest, which the usefulness comparison runs (#2083). -->
         <dependency>
             <groupId>org.jgroups</groupId>
             <artifactId>jgroups</artifactId>

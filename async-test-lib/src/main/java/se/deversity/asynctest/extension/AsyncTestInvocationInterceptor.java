@@ -19,6 +19,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.platform.commons.support.AnnotationSupport;
@@ -89,7 +91,17 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
                 && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
-            ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
+            try {
+                ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
+            } finally {
+                // Taken on the thread that ran the test, which under @Timeout(threadMode =
+                // SEPARATE_THREAD) is not the one afterEach runs on, so the judgement travels in the
+                // invocation's store rather than on a thread (#2087).
+                ConcurrencyRunner.HeldTeardown held = ConcurrencyRunner.takeTeardown();
+                if (held != null) {
+                    extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, held);
+                }
+            }
         }
     }
 
@@ -103,16 +115,22 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        ExtensionContext owner = nearestDeclaring(context, AfterAll.class);
-        if (owner == null) {
-            ConcurrencyRunner.afterTeardown();
+        ConcurrencyRunner.HeldTeardown held =
+                context.getStore(NAMESPACE).remove(HELD_TEARDOWN, ConcurrencyRunner.HeldTeardown.class);
+        if (held == null) {
+            return;
+        }
+        List<ExtensionContext> owners = everyDeclaring(context, AfterAll.class);
+        if (owners.isEmpty()) {
+            held.judge();
             return;
         }
         // A class-scoped server or client started from the body and stopped in @AfterAll is still
-        // alive here; judge it once that class's store closes, after those methods (#2080).
-        Runnable held = ConcurrencyRunner.deferTeardown();
-        if (held != null) {
-            heldUntilAfterAll(owner).add(held);
+        // alive here; judge it once each such class's store closes, after its methods (#2080), and
+        // gate only after the outermost, which may stop what a nested class's @AfterAll left running (#2086).
+        List<Runnable> judgements = held.deferUntilAfterAll(owners.size());
+        for (int i = 0; i < judgements.size(); i++) {
+            heldUntilAfterAll(owners.get(i)).add(judgements.get(i));
         }
     }
 
@@ -128,8 +146,25 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
     private static final ExtensionContext.Namespace NAMESPACE =
             ExtensionContext.Namespace.create(AsyncTestInvocationInterceptor.class);
 
+    /** The invocation store's key for the run's judgement held until after {@code @AfterEach} (#2087). */
+    private static final String HELD_TEARDOWN = "heldTeardown";
+
     private static boolean declares(Class<?> testClass, Class<? extends Annotation> lifecycle) {
         return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();
+    }
+
+    /**
+     * The context of every class around {@code context} that declares a {@code lifecycle} method,
+     * nearest first, each found as {@link #nearestDeclaring} finds the first (#2086).
+     */
+    private static List<ExtensionContext> everyDeclaring(ExtensionContext context,
+                                                         Class<? extends Annotation> lifecycle) {
+        List<ExtensionContext> found = new ArrayList<>();
+        for (ExtensionContext c = nearestDeclaring(context, lifecycle); c != null;
+             c = c.getParent().map(p -> nearestDeclaring(p, lifecycle)).orElse(null)) {
+            found.add(c);
+        }
+        return found;
     }
 
     /**
@@ -157,7 +192,7 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
     }
 
     /**
-     * The teardown judgements of every run in one test class, held until JUnit closes the class's
+     * The teardown judgements of every run in one test class or the classes nested in it, held until JUnit closes the class's
      * store, which it does after the class's {@code @AfterAll} methods (#2080). A gate failure is
      * thrown from {@link #close()}, so it fails the class; the first is thrown, the rest suppressed.
      *

@@ -2,6 +2,7 @@ package com.example.regressions.axon;
 
 // caught-by #1893: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.axonframework.eventsourcing.eventstore.AppendCondition;
 import org.axonframework.eventsourcing.eventstore.GenericTaggedEventMessage;
 import org.axonframework.eventsourcing.eventstore.SourcingCondition;
@@ -12,10 +13,8 @@ import org.axonframework.messaging.core.MessageType;
 import org.axonframework.messaging.eventhandling.EventMessage;
 import org.axonframework.messaging.eventhandling.GenericEventMessage;
 import org.axonframework.messaging.eventstreaming.EventCriteria;
-import org.axonframework.messaging.eventstreaming.Tag;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.List;
 import java.util.Set;
@@ -46,13 +45,14 @@ class ClosedStreamTest {
 
     private static final int THREADS = 4;
     private static final int ROUNDS = 10;
-    private static final Tag ACCOUNT = Tag.of("account", "a");
+    private static final org.axonframework.messaging.eventstreaming.Tag ACCOUNT =
+            org.axonframework.messaging.eventstreaming.Tag.of("account", "a");
 
     private static void run(boolean closeBeforeCommit) throws Throwable {
         InMemoryEventStorageEngine engine = new InMemoryEventStorageEngine();
         append(engine, 0);
         AtomicInteger bodies = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             boolean committer = body % THREADS == 0;
@@ -67,11 +67,11 @@ class ClosedStreamTest {
                 stream.close();
             }
             int before = calls.get();
-            AsyncTestContext.rendezvous(); // every worker has read its stream
+            Usefulness.meet(); // every worker has read its stream
             if (committer) {
                 append(engine, round + 1);
             }
-            AsyncTestContext.rendezvous(); // the commit has returned
+            Usefulness.meet(); // the commit has returned
             int after = calls.get();
             if (closeBeforeCommit && after != before) {
                 throw new AssertionError("a closed stream was called back " + (after - before)
@@ -93,6 +93,7 @@ class ClosedStreamTest {
     }
 
     @Test
+    @Tag("async-finding-1893")
     void aClosedStreamIsStillCalledBackByEveryLaterCommit() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         assertTrue(causeChain(thrown).contains("a closed stream was called back"), causeChain(thrown));

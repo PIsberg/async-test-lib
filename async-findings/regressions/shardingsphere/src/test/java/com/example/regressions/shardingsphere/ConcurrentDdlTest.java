@@ -2,12 +2,12 @@ package com.example.regressions.shardingsphere;
 
 // caught-by #2005: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -56,17 +56,18 @@ class ConcurrentDdlTest {
 
     private static final int THREADS = 8;
 
-    /** What the report saw a corrupted metadata store throw, plus the runner's word for a hang. */
+    /** What the report saw a corrupted metadata store throw, plus each runner's word for a hang. */
     private static final List<String> SYMPTOMS = List.of("TableNotFoundException", "ConcurrentModificationException",
-            "NullPointerException", "ArrayIndexOutOfBoundsException", "Invocation round timed out");
+            "NullPointerException", "ArrayIndexOutOfBoundsException", "Invocation round timed out",
+            "did not finish in"); // the plain runner's timeout under -Dasyncfindings.mode=plain (#2083)
 
     private static void run(DataSource ds, boolean wholeCycleLocked, int rounds, long timeoutMs, AtomicInteger cycles)
             throws Throwable {
         AtomicInteger tables = new AtomicInteger();
         ReentrantLock lock = new ReentrantLock();
-        AsyncTestRunner.run(config(THREADS, rounds).timeoutMs(timeoutMs).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).timeoutMs(timeoutMs).build(), () -> {
             String table = "t_ddl_" + tables.getAndIncrement();
-            AsyncTestContext.rendezvous(); // the round's 8 cycles start together
+            Usefulness.meet(); // the round's 8 cycles start together
             if (wholeCycleLocked) {
                 lock.lock();
             }
@@ -114,6 +115,7 @@ class ConcurrentDdlTest {
     }
 
     @Test
+    @Tag("async-finding-2005")
     @Order(2)
     void overlappingDdlCorruptsTheSharedMetadata() throws Exception {
         DataSource ds = Shards.open();
@@ -124,7 +126,8 @@ class ConcurrentDdlTest {
             Shards.close(ds);
         }
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("DDL cycle failed at") || chain.contains("Invocation round timed out"), chain);
+        assertTrue(chain.contains("DDL cycle failed at") || chain.contains("Invocation round timed out")
+                || chain.contains("did not finish in"), chain);
         assertTrue(SYMPTOMS.stream().anyMatch(chain::contains), chain);
     }
 }

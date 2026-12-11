@@ -699,4 +699,318 @@ public class AtomicNonAtomicUpdateDetectorTest {
         AtomicNonAtomicUpdateDetector d = new AtomicNonAtomicUpdateDetector();
         AbstractInstanceDetectorTest.assertNotRetained(Object::new, a -> d.recordGet(a, null, Thread.currentThread()));
     }
+
+    // ---- #1961: a compareAndSet that publishes a state before the field its readers need ----
+
+    /** A circuit breaker's shape: the state slot and a volatile field read alongside it. */
+    static final class Breaker {
+        final java.util.concurrent.atomic.AtomicReference<String> state =
+                new java.util.concurrent.atomic.AtomicReference<>("CLOSED");
+        volatile long nextRetry;
+    }
+
+    /** An object that has the same field and no part in the state. */
+    static final class Bystander {
+        volatile long nextRetry;
+    }
+
+    private static final String NEXT_RETRY = "com.example.Breaker.nextRetry";
+
+    /** What a woven field instruction does first in a JVM with field weaving. */
+    @org.junit.jupiter.api.BeforeAll
+    static void fieldWeavingIsOn() {
+        AtomicNonAtomicUpdateDetector.fieldsWoven();
+    }
+
+    /** A breaker whose state slot is declared by its superclass. */
+    static final class SubBreaker extends BreakerBase {
+        volatile long nextRetry;
+    }
+
+    static class BreakerBase {
+        final java.util.concurrent.atomic.AtomicReference<String> state =
+                new java.util.concurrent.atomic.AtomicReference<>("CLOSED");
+    }
+
+    /** Runs {@code body} on a thread named {@code name} and waits for it, failures propagated. */
+    private static void on(String name, Runnable body) throws InterruptedException {
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread t = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        }, name);
+        t.start();
+        t.join();
+        assertNull(failure.get(), () -> name + " failed: " + failure.get());
+    }
+
+    /** The publisher's swap, as the woven compareAndSet reports it. */
+    private static void swap(AtomicNonAtomicUpdateDetector d, java.util.concurrent.atomic.AtomicReference<String> slot,
+                             String from, String to) {
+        d.agentSwap(slot);
+        if (slot.compareAndSet(from, to)) {
+            d.agentPublished(slot, to);
+        }
+    }
+
+    /** A reader's get of the slot, then its read of {@code owner}'s field. */
+    private static void readStateThenField(AtomicNonAtomicUpdateDetector d,
+                                           java.util.concurrent.atomic.AtomicReference<String> slot, Object owner) {
+        d.agentRead(slot);
+        d.agentObserved(slot, slot.get());
+        AtomicNonAtomicUpdateDetector.volatileRead(owner, NEXT_RETRY);
+    }
+
+    /** Ordering between the two sides. */
+    enum Order { CAS_READ_WRITE, WRITE_CAS_READ, CAS_WRITE_READ }
+
+    /**
+     * The publisher swaps the state to OPEN and writes {@code fieldOwner}'s nextRetry; the reader,
+     * once the swap is visible, reads the state and then nextRetry. {@code order} places the
+     * write before the swap, between the swap and the read, or after the read.
+     */
+    private static AtomicNonAtomicUpdateDetector.AtomicNonAtomicUpdateReport publication(
+            Breaker breaker, Object fieldOwner, Order order) throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        var swapped = new java.util.concurrent.CountDownLatch(1);
+        var written = new java.util.concurrent.CountDownLatch(1);
+        var readDone = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread publisher = new Thread(() -> {
+            try {
+                if (order == Order.WRITE_CAS_READ) {
+                    AtomicNonAtomicUpdateDetector.volatileWritten(fieldOwner, NEXT_RETRY);
+                }
+                d.agentSwap(breaker.state);
+                assertTrue(breaker.state.compareAndSet("CLOSED", "OPEN"));
+                d.agentPublished(breaker.state, "OPEN");
+                if (order == Order.CAS_WRITE_READ) {
+                    AtomicNonAtomicUpdateDetector.volatileWritten(fieldOwner, NEXT_RETRY);
+                    written.countDown();
+                }
+                swapped.countDown();
+                if (order == Order.CAS_READ_WRITE) {
+                    assertTrue(readDone.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                    AtomicNonAtomicUpdateDetector.volatileWritten(fieldOwner, NEXT_RETRY);
+                }
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "publisher");
+        Thread reader = new Thread(() -> {
+            try {
+                assertTrue(swapped.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                d.agentRead(breaker.state);
+                d.agentObserved(breaker.state, breaker.state.get());
+                AtomicNonAtomicUpdateDetector.volatileRead(fieldOwner, NEXT_RETRY);
+                readDone.countDown();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "reader");
+        publisher.start();
+        reader.start();
+        publisher.join();
+        reader.join();
+        assertNull(failure.get(), () -> "a side failed: " + failure.get());
+        return d.analyze();
+    }
+
+    @Test
+    void aFieldReadAfterTheStateWasPublishedAndBeforeThePublisherWroteItIsReported()
+            throws InterruptedException {
+        Breaker breaker = new Breaker();
+        var report = publication(breaker, breaker, Order.CAS_READ_WRITE);
+        assertTrue(report.hasIssues(), "the reader saw OPEN and then the old nextRetry");
+        String text = report.toString();
+        assertTrue(text.contains("Breaker.state") && text.contains("Breaker.nextRetry")
+                && text.contains("'reader'") && text.contains("'publisher'"), text);
+        assertEquals(List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList(),
+                "whether the reader acts on the field is not observed");
+    }
+
+    @Test
+    void aFieldWrittenBeforeTheCompareAndSetIsSilent() throws InterruptedException {
+        Breaker breaker = new Breaker();
+        assertFalse(publication(breaker, breaker, Order.WRITE_CAS_READ).hasIssues(),
+                "the patched order: the field is written before the state that publishes it");
+    }
+
+    @Test
+    void aFieldReadAfterThePublisherWroteItIsSilent() throws InterruptedException {
+        Breaker breaker = new Breaker();
+        assertFalse(publication(breaker, breaker, Order.CAS_WRITE_READ).hasIssues(),
+                "the reader read the field after it was written");
+    }
+
+    @Test
+    void aFieldOfAnObjectThatDoesNotHoldTheStateIsSilent() throws InterruptedException {
+        assertFalse(publication(new Breaker(), new Bystander(), Order.CAS_READ_WRITE).hasIssues(),
+                "the field belongs to an object the state slot is no part of");
+    }
+
+    @Test
+    void thePublishersOwnReadIsSilent() {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker breaker = new Breaker();
+        d.agentSwap(breaker.state);
+        breaker.state.compareAndSet("CLOSED", "OPEN");
+        d.agentPublished(breaker.state, "OPEN");
+        d.agentRead(breaker.state);
+        d.agentObserved(breaker.state, "OPEN");
+        AtomicNonAtomicUpdateDetector.volatileRead(breaker, NEXT_RETRY);
+        AtomicNonAtomicUpdateDetector.volatileWritten(breaker, NEXT_RETRY);
+        assertFalse(d.analyze().hasIssues(), "one thread reads its own writes in order");
+    }
+
+    /**
+     * The publisher is one long-lived thread, so steps on it are handed to it in turn and the
+     * reader's steps run on threads of their own in between.
+     */
+    private static final class Publisher implements AutoCloseable {
+        private final java.util.concurrent.BlockingQueue<Runnable> steps = new java.util.concurrent.LinkedBlockingQueue<>();
+        private final java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        private final Thread thread;
+
+        private void loop() {
+            try {
+                while (true) {
+                    Runnable step = steps.take();
+                    if (step == STOP) return;
+                    step.run();
+                    done.countDown();
+                }
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }
+
+        private static final Runnable STOP = () -> { };
+        private volatile java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(0);
+
+        Publisher() {
+            this("publisher");
+        }
+
+        Publisher(String name) {
+            thread = new Thread(this::loop, name);
+            thread.start();
+        }
+
+        void run(Runnable step) throws InterruptedException {
+            done = new java.util.concurrent.CountDownLatch(1);
+            steps.add(step);
+            assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS), "the publisher step never ran");
+            assertNull(failure.get());
+        }
+
+        @Override
+        public void close() throws InterruptedException {
+            steps.add(STOP);
+            thread.join();
+            assertNull(failure.get(), () -> "the publisher failed: " + failure.get());
+        }
+    }
+
+    @Test
+    void aFixedOrderRunTwiceIsSilent() throws InterruptedException {
+        // Review of #1961: next = t; cas(..) twice. The second stamp follows the first swap and
+        // prepares the second, so it is withdrawn when the publisher swaps again.
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        try (Publisher p = new Publisher()) {
+            p.run(() -> {
+                AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY);
+                swap(d, b.state, "CLOSED", "OPEN");
+            });
+            on("reader", () -> readStateThenField(d, b.state, b));
+            p.run(() -> {
+                AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY);
+                swap(d, b.state, "CLOSED", "OPEN"); // fails: already open, and ends the window
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "every stamp came before the swap it went with");
+    }
+
+    @Test
+    void thePublishersOwnReadOfTheStateEndsItsWindow() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        try (Publisher p = new Publisher()) {
+            p.run(() -> {
+                swap(d, b.state, "CLOSED", "OPEN");
+                d.agentRead(b.state);
+                d.agentObserved(b.state, b.state.get());
+            });
+            on("reader", () -> readStateThenField(d, b.state, b));
+            p.run(() -> AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY));
+        }
+        assertFalse(d.analyze().hasIssues(), "the write came after the publisher moved on");
+    }
+
+    @Test
+    void aWindowDoesNotOutliveItsRound() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        try (Publisher p = new Publisher(); Publisher r = new Publisher("reader")) {
+            p.run(() -> swap(d, b.state, "CLOSED", "OPEN"));
+            r.run(() -> {
+                d.agentRead(b.state);
+                d.agentObserved(b.state, b.state.get());
+            });
+            d.markInvocationStart(); // both windows belong to the round that just ended
+            r.run(() -> AtomicNonAtomicUpdateDetector.volatileRead(b, NEXT_RETRY));
+            p.run(() -> AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY));
+        }
+        assertFalse(d.analyze().hasIssues(), "the runner orders rounds, so the swap and the write are of another round");
+    }
+
+    @Test
+    void aReaderOfAValueAPlainSetStoredSawNoPublication() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        try (Publisher p = new Publisher()) {
+            p.run(() -> swap(d, b.state, "CLOSED", "OPEN"));
+            on("setter", () -> {
+                d.agentReferenceStore(b.state, "OPEN");
+                b.state.set("OPEN");
+            });
+            on("reader", () -> readStateThenField(d, b.state, b));
+            p.run(() -> AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY));
+        }
+        assertFalse(d.analyze().hasIssues(), "the OPEN the reader saw was the set's, not the swap's");
+    }
+
+    @Test
+    void aStateFieldDeclaredByASuperclassCounts() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        SubBreaker b = new SubBreaker();
+        try (Publisher p = new Publisher()) {
+            p.run(() -> swap(d, b.state, "CLOSED", "OPEN"));
+            on("reader", () -> readStateThenField(d, b.state, b));
+            p.run(() -> AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY));
+        }
+        var report = d.analyze();
+        assertTrue(report.hasIssues() && report.toString().contains("BreakerBase.state"), report.toString());
+    }
+
+    @Test
+    void findingsOfEveryRoundAreKept() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        for (int round = 0; round < 2; round++) {
+            d.markInvocationStart();
+            Breaker b = new Breaker();
+            try (Publisher p = new Publisher()) {
+                p.run(() -> swap(d, b.state, "CLOSED", "OPEN"));
+                on("reader", () -> readStateThenField(d, b.state, b));
+                p.run(() -> AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY));
+            }
+        }
+        String text = d.analyze().toString();
+        assertTrue(text.contains(": 2 read(s) of Breaker.nextRetry"), text);
+    }
 }

@@ -2,10 +2,10 @@ package com.example.regressions.lmdbjava;
 
 // caught-by #1991: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lmdbjava.Env;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.File;
 import java.io.IOException;
@@ -83,11 +83,11 @@ class ConcurrentEnvCloseTest {
         // while another waits for it.
         AtomicReference<Env<ByteBuffer>> current = new AtomicReference<>(open(name, 0));
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).controlledSchedule(true).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).controlledSchedule(true).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 Env<ByteBuffer> env = current.get();
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (serialized) {
                     synchronized (env) {
                         env.close();
@@ -96,7 +96,7 @@ class ConcurrentEnvCloseTest {
                     env.close();
                 }
                 closeCalls.incrementAndGet();
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (body % THREADS == 0) {
                     int calls = closeCalls.getAndSet(0);
                     int nativeCloses = NativeCloses.of(env);
@@ -120,6 +120,7 @@ class ConcurrentEnvCloseTest {
     }
 
     @Test
+    @Tag("async-finding-1991")
     void concurrentClosesReachTheNativeCloseTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("plain", BUGGY_ROUNDS, false));
         String chain = causeChain(thrown);

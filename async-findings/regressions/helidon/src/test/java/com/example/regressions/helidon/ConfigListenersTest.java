@@ -2,11 +2,12 @@ package com.example.regressions.helidon;
 
 // caught-by #2002: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.helidon.config.Config;
 import io.helidon.config.ConfigSources;
 import io.helidon.config.PollingStrategies;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Files;
 import java.nio.file.FileSystemException;
@@ -52,7 +53,7 @@ class ConfigListenersTest {
         AtomicIntegerArray called = new AtomicIntegerArray(TOTAL);
         AtomicInteger distinct = new AtomicInteger();
         Object lock = new Object();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             for (int i = 0; i < PER_BODY; i++) {
                 int id = next.getAndIncrement();
                 Config pair = cfg.get("pair");
@@ -100,6 +101,7 @@ class ConfigListenersTest {
     }
 
     @Test
+    @Tag("async-finding-2002")
     void listenersRegisteredConcurrentlyAreLostAndNeverCalled() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("Config.onChange listeners lost"), causeChain(thrown));

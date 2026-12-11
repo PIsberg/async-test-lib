@@ -2,13 +2,14 @@ package com.example.regressions.helidon;
 
 // caught-by #2004: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.helidon.webclient.api.WebClient;
 import io.helidon.webclient.spi.WebClientService;
 import io.helidon.webserver.WebServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
@@ -96,7 +97,7 @@ class ClientWhenCompleteTest {
                 .readTimeout(Duration.ofMillis(60)).addService(service).build();
         AtomicInteger next = new AtomicInteger();
         AtomicInteger endedWithFailure = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             String id = "r" + next.getAndIncrement();
             SPAN.remove();
             RuntimeException timedOut = null;
@@ -126,6 +127,7 @@ class ClientWhenCompleteTest {
     }
 
     @Test
+    @Tag("async-finding-2004")
     void whenCompleteIsNeverCompletedAfterAReadTimeout() {
         Throwable thrown = assertThrows(AssertionError.class, () -> run(endsFromWhenComplete()));
         assertTrue(causeChain(thrown).contains("whenComplete() still pending"), causeChain(thrown));

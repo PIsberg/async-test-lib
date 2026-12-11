@@ -175,6 +175,183 @@ public class InterruptHandlingShapes {
         calls++;
     }
 
+    private final java.util.concurrent.Semaphore permits = new java.util.concurrent.Semaphore(10);
+
+    /**
+     * Restores the flag and goes round the loop, back into the call that threw: with the flag set
+     * every later {@code acquire} throws at once, so the loop returns fewer than it was asked for as
+     * if it had finished (#2009, ShardingSphere's {@code ExecutorEngine.getGroupResults}).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndRetryInALoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and sets a local the loop condition reads, so the loop ends there
+     * (#2009 review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndSetALocalStop() {
+        int got = 0;
+        boolean done = false;
+        while (!done) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+                if (got == 3) {
+                    done = true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                done = true;
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Restores the flag and retries only for an interrupt, in a catch shared with the timeouts a
+     * future that never completes gives three times: a timeout restores nothing (#2009 review).
+     *
+     * @return how many of the 3 waits completed
+     */
+    public int restoreOnlyAnInterruptInAMultiCatch() {
+        java.util.concurrent.CompletableFuture<Integer> never = new java.util.concurrent.CompletableFuture<>();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                got += never.get(1, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException | java.util.concurrent.ExecutionException | TimeoutException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        return got;
+    }
+
+    private int interruptsNoted;
+
+    private void noteInterrupt() {
+        interruptsNoted++;
+    }
+
+    /**
+     * Not a restore: a call whose name mentions an interrupt and only counts it, then the loop goes
+     * round (#2009 review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int countTheInterruptAndRetry() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                noteInterrupt();
+            }
+        }
+        return got;
+    }
+
+    private final Thread peer = new Thread(() -> { });
+
+    /**
+     * Not a restore: interrupts another thread, not this one, then the loop goes round (#2009
+     * review).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptAPeerAndRetry() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                peer.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and leaves the loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndBreakOutOfTheLoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and lets the loop's own check of it stop the loop, the idiom for a
+     * worker loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndLetTheLoopConditionStop() {
+        int got = 0;
+        for (int i = 0; i < 3 && !Thread.currentThread().isInterrupted(); i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled: restores the flag and throws, ending the loop.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreAndThrowOutOfTheLoop() {
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted after " + got, e);
+            }
+        }
+        return got;
+    }
+
     /** Handled: a catch of something else entirely is not this rule's concern. */
     public void catchesSomethingElse() {
         try {
@@ -550,6 +727,99 @@ public class InterruptHandlingShapes {
             throw kept;
         }
         calls++;
+    }
+
+    /**
+     * A dispatcher loop (#1964): it takes a task and runs it, and takes an interrupt as its stop
+     * signal, restoring the flag and returning. The first task sets the flag itself, so the next
+     * {@code take} throws at once and the loop ends with a task still queued, as MBassador's
+     * dispatcher did.
+     *
+     * @return how many tasks ran before the loop stopped
+     */
+    public int dispatchUntilInterrupted() {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(InterruptHandlingShapes::interruptThisThread);
+        tasks.add(() -> calls++);
+        int ran = 0;
+        while (true) {
+            try {
+                tasks.take().run();
+                ran++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ran;
+            }
+        }
+    }
+
+    /**
+     * The same loop, clearing a flag a task left after each task, as the fix for MBassador does
+     * (#1964): both tasks run, and the loop ends when the queue is empty.
+     *
+     * @return how many tasks ran
+     */
+    public int dispatchClearingTheFlag() {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(InterruptHandlingShapes::interruptThisThread);
+        tasks.add(() -> calls++);
+        int ran = 0;
+        while (!tasks.isEmpty()) {
+            try {
+                tasks.take().run();
+                Thread.interrupted();
+                ran++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ran;
+            }
+        }
+        return ran;
+    }
+
+    /** Restores the flag a sleep threw for and returns, with no loop to stop (#1964). */
+    public void restoreAfterASleepOutsideALoop() {
+        interruptThisThread();
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        calls++;
+    }
+
+    /**
+     * A loop inside the try, before the wait that throws: the catch leaves no loop around its call
+     * (#1964 review).
+     */
+    public void waitAfterALoopInsideTheTry() {
+        interruptThisThread();
+        try {
+            for (int i = 0; i < 3; i++) {
+                calls++;
+            }
+            new CountDownLatch(1).await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        calls++;
+    }
+
+    /** Catches the interrupt a sleep threw as an {@code Exception}, in a method with no other catch (#1964). */
+    public void catchAnExceptionAroundASleep() {
+        interruptThisThread();
+        try {
+            Thread.sleep(1);
+        } catch (Exception e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Sets this thread's interrupt flag, as a task that restores one would. */
+    private static void interruptThisThread() {
+        Thread.currentThread().interrupt();
     }
 
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */

@@ -38,6 +38,7 @@
         <junit.jupiter.version>6.1.3</junit.jupiter.version>
         <junit.platform.version>6.1.3</junit.platform.version>
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
+        <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
         <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
         <slf4j.version>2.0.20</slf4j.version>
 
@@ -141,6 +142,7 @@
         <axon.version>5.4.2</axon.version>
         <moquette.version>0.17</moquette.version>
         <paho-mqttv3.version>1.2.5</paho-mqttv3.version>
+        <milo.version>1.1.8</milo.version>
         <janusgraph.version>1.2.0</janusgraph.version>
         <rdf4j.version>6.1.0</rdf4j.version>
         <rdf4j-milestone.version>6.2.0-M4</rdf4j-milestone.version>

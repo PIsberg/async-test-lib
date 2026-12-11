@@ -97,7 +97,9 @@ final class QueuePollAnalysis {
         PollInterpreter interpreter = new PollInterpreter(ordinals);
         boolean analysed;
         try {
-            new Analyzer<>(interpreter).analyze(cn.name, m);
+            // Computes the maxs itself: an outer weaver may have inserted values the method's max_stack
+            // does not count, and the class writer recomputes it only later (#1964 review).
+            new Analyzer<>(interpreter).analyzeAndComputeMaxs(cn.name, m);
             analysed = true;
         } catch (AnalyzerException | RuntimeException e) {
             analysed = false;

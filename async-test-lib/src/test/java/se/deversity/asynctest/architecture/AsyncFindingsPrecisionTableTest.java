@@ -45,7 +45,8 @@ class AsyncFindingsPrecisionTableTest {
     @Test
     @DisplayName("the precision summary is the one the report rows give")
     void summaryMatchesRows() throws IOException {
-        String page = Files.readString(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
+        String page = Files.readString(repoRoot().resolve(PAGE), StandardCharsets.UTF_8)
+                .replace("\r\n", "\n"); // a Windows checkout with autocrlf has CRLF lines
         List<Row> rows = rows(page);
         assertTrue(rows.size() >= 90, "expected the full report table, parsed " + rows.size() + " rows");
 
@@ -60,7 +61,8 @@ class AsyncFindingsPrecisionTableTest {
     @Test
     @DisplayName("the rows are numbered in order and use the page's vocabulary")
     void rowsAreWellFormed() throws IOException {
-        String page = Files.readString(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
+        String page = Files.readString(repoRoot().resolve(PAGE), StandardCharsets.UTF_8)
+                .replace("\r\n", "\n"); // a Windows checkout with autocrlf has CRLF lines
         List<Row> rows = rows(page);
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);

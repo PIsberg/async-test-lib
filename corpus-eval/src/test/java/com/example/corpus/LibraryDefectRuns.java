@@ -31,66 +31,122 @@ import java.util.concurrent.atomic.AtomicLong;
  * the usefulness comparison (#1936, {@code async-findings/usefulness-compare.sh}) can put the same
  * body under another runner with {@code -Dasyncfindings.mode}: {@code library} (unset, what the
  * tests pin), {@code single} (one thread), {@code plain} (the threaded test a user would write
- * without this library) or {@code defaults} (what a new {@code @AsyncTest} gets).
+ * without this library) or {@code defaults} (what a new {@code @AsyncTest} gets). The replay
+ * measurement (#1943, {@code async-findings/replay-compare.sh}) sets {@code controlled} (the
+ * pinned settings under a controlled schedule) and {@code replay} (the same, every round on
+ * {@link #replaySeed}) between methods; every test takes its builder from {@link #builder} or
+ * {@link #config} so both reach it.
  */
 final class LibraryDefectRuns {
 
     private LibraryDefectRuns() { /* static helpers */ }
 
-    /** Which runner {@link #run} puts a body under (#1936); unset is the library as the tests pin it. */
-    static final String MODE = System.getProperty("asyncfindings.mode", "library");
+    /**
+     * Which runner {@link #run} puts a body under (#1936); unset is the library as the tests pin it.
+     * Only the replay measurement changes it, between test methods (#1943).
+     */
+    static volatile String mode = System.getProperty("asyncfindings.mode", "library");
+
+    /** The seed every round of a {@code replay} run uses (#1943). */
+    static volatile long replaySeed;
 
     /** Whether {@link #run} counts bodies; only the usefulness comparison turns it on (#2083). */
     static volatile boolean counting;
-    /** Bodies started since {@link #resetCount}, while {@link #counting}. */
-    private static final AtomicLong BODIES = new AtomicLong();
-    /** The body count when a body first threw, or 0 while none has. */
-    private static final AtomicLong FIRST_THROW = new AtomicLong();
+
+    /**
+     * One test method's count. {@link #resetCount} swaps in a new one, and each run keeps the one it
+     * started with, so a body of an earlier method that throws late cannot change the next count.
+     */
+    private static final class Count {
+        final AtomicLong bodies = new AtomicLong();
+        final AtomicLong atFirstThrow = new AtomicLong();
+        volatile String firstThrow = "";
+        /** Runs started, so the first throw can say which run it came from (#1943). */
+        final java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
+        volatile int throwRun = -1;
+        volatile long throwRound = -1;
+    }
+
+    private static volatile Count count = new Count();
 
     /** Starts a new count, before the next test method. */
     static void resetCount() {
-        BODIES.set(0);
-        FIRST_THROW.set(0);
+        count = new Count();
     }
 
     /**
      * {@return the bodies started by the time the first body threw, or every body started when none
      * threw}: the bodies a defect's test needed to catch its defect, since a check made after the run
-     * sees all of them
+     * sees all of them. A test that runs more than once counts every run.
      */
     static long bodiesToFailure() {
-        long first = FIRST_THROW.get();
-        return first > 0 ? first : BODIES.get();
+        Count c = count;
+        long first = c.atFirstThrow.get();
+        return first > 0 ? first : c.bodies.get();
     }
 
-    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body) {
+    /** {@return the first line of what the first body threw, or empty when none threw} */
+    static String firstThrow() {
+        return count.firstThrow;
+    }
+
+    /** {@return which of the method's runs the first body threw in, from 0, or -1 when none threw} */
+    static int failingRun() {
+        return count.throwRun;
+    }
+
+    /**
+     * {@return the round of {@link #failingRun} the first body threw in, from 0, or -1 when none
+     * threw}: the bodies that run had started, less one, over its thread count, which holds while
+     * one round's bodies all start before the next round's, as the runner's barrier makes them (#1943)
+     */
+    static long failingRound() {
+        return count.throwRound;
+    }
+
+    private static AsyncTestRunner.Body counted(AsyncTestRunner.Body body, int threads) {
         if (!counting) {
             return body;
         }
+        Count c = count;
+        int run = c.runs.getAndIncrement();
+        AtomicLong started = new AtomicLong();
         return () -> {
-            long n = BODIES.incrementAndGet();
+            c.bodies.incrementAndGet();
+            started.incrementAndGet();
             try {
                 body.run();
             } catch (Throwable failure) {
-                FIRST_THROW.compareAndSet(0, n);
+                // Every body started by now counts, not the thrower's own place among them.
+                if (c.atFirstThrow.compareAndSet(0, c.bodies.get())) {
+                    c.firstThrow = String.valueOf(failure).lines().findFirst().orElse("");
+                    c.throwRun = run;
+                    c.throwRound = (started.get() - 1) / threads;
+                }
                 throw failure;
             }
         };
     }
 
-    /** The current round's meeting in {@code plain} mode; {@code null} in every other mode. */
-    private static volatile CyclicBarrier plainMeeting;
+    /**
+     * The round's meeting, set only on a plain-mode worker while it runs a body, and {@code null} on
+     * every other thread: a worker a timed-out run left behind keeps its own round's meeting and
+     * never joins the next run's.
+     */
+    private static final ThreadLocal<CyclicBarrier> PLAIN_MEETING = new ThreadLocal<>();
 
     /**
-     * Runs {@code body} under the runner {@link #MODE} names. Every mode keeps the config's thread
+     * Runs {@code body} under the runner {@link #mode} names. Every mode keeps the config's thread
      * count (except {@code single}), round count and timeout, and none fails on a finding, so the
      * test's own assertion decides what was caught. {@code plain} returns no findings: without the
      * library nothing reports one.
      */
     static AsyncFindings run(AsyncTestConfig config, AsyncTestRunner.Body test) throws Throwable {
-        AsyncTestRunner.Body body = counted(test);
-        return switch (MODE) {
-            case "library" -> AsyncTestRunner.run(config, body);
+        int threads = "single".equals(mode) ? 1 : config.threads;
+        draws = new Draws(threads);
+        AsyncTestRunner.Body body = counted(test, threads);
+        return switch (mode) {
+            case "library", "controlled", "replay" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)
                     .useVirtualThreads(config.useVirtualThreads).build(), body);
             case "defaults" -> AsyncTestRunner.run(sameRounds(config)
@@ -98,8 +154,8 @@ final class LibraryDefectRuns {
                     .useVirtualThreads((Boolean) AsyncTest.class.getMethod("useVirtualThreads").getDefaultValue())
                     .build(), body);
             case "plain" -> plain(config.threads, config.invocations, config.timeoutMs, body);
-            default -> throw new IllegalArgumentException("asyncfindings.mode=" + MODE
-                    + ": expected library, single, plain or defaults");
+            default -> throw new IllegalArgumentException("asyncfindings.mode=" + mode
+                    + ": expected library, single, plain, defaults, controlled or replay");
         };
     }
 
@@ -113,7 +169,7 @@ final class LibraryDefectRuns {
      * {@link AsyncTestContext#rendezvous()}, or in {@code plain} mode the round's own barrier.
      */
     static void meet() {
-        CyclicBarrier meeting = plainMeeting;
+        CyclicBarrier meeting = PLAIN_MEETING.get();
         if (meeting == null) {
             AsyncTestContext.rendezvous();
             return;
@@ -129,44 +185,76 @@ final class LibraryDefectRuns {
     }
 
     // plain-runner-start: the threaded test a user writes without this library (#1936)
-    private static AsyncFindings plain(int threads, int rounds, long timeoutMs, AsyncTestRunner.Body body)
+    static AsyncFindings plain(int threads, int rounds, long timeoutMs, AsyncTestRunner.Body body)
             throws Throwable {
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
+            Thread worker = new Thread(task);
+            worker.setDaemon(true); // one stuck past shutdownNow() must not hold the JVM open
+            return worker;
+        });
         try {
             for (int round = 0; round < rounds; round++) {
                 CountDownLatch start = new CountDownLatch(1);
                 CountDownLatch done = new CountDownLatch(threads);
                 CyclicBarrier meeting = new CyclicBarrier(threads);
-                plainMeeting = meeting;
                 Queue<Throwable> failures = new ConcurrentLinkedQueue<>();
                 for (int t = 0; t < threads; t++) {
                     pool.execute(() -> {
+                        PLAIN_MEETING.set(meeting);
                         try {
                             start.await();
                             body.run();
                         } catch (Throwable failure) {
                             failures.add(failure);
-                            meeting.reset(); // a peer waiting to meet this worker would wait forever
+                            breakForGood(meeting); // a peer meeting this worker would wait out the round
                         } finally {
+                            PLAIN_MEETING.remove();
                             done.countDown();
                         }
                     });
                 }
                 start.countDown();
-                if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                    throw new TimeoutException("round " + round + " did not finish in " + timeoutMs + " ms");
-                }
+                boolean finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
                 Throwable first = failures.poll();
+                if (!finished) {
+                    TimeoutException timeout = new TimeoutException(
+                            "round " + round + " did not finish in " + timeoutMs + " ms");
+                    if (first == null) {
+                        throw timeout;
+                    }
+                    first.addSuppressed(timeout); // what a worker's check saw outranks the hang it caused
+                }
                 if (first != null) {
                     failures.forEach(first::addSuppressed);
                     throw first;
                 }
             }
         } finally {
-            plainMeeting = null;
             pool.shutdownNow();
         }
         return new AsyncFindings();
+    }
+
+    /**
+     * Fails every peer that meets this worker for the rest of the round, as the library's rendezvous
+     * does when a worker fails. {@code reset()} breaks the peers already waiting, so none runs on as
+     * if they had met, but leaves a fresh barrier for a peer arriving later, which would wait for
+     * this worker until the round timed out. A zero-timeout await then breaks the barrier and it
+     * stays broken; if every peer had arrived again in between, that await completes their meeting
+     * instead, and the next one breaks it.
+     */
+    private static void breakForGood(CyclicBarrier meeting) {
+        meeting.reset();
+        while (meeting.getParties() > 1 && !meeting.isBroken()) {
+            try {
+                meeting.await(0, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt(); // await broke the barrier before throwing
+                return;
+            } catch (BrokenBarrierException | TimeoutException e) {
+                // broken now, which is the point
+            }
+        }
     }
     // plain-runner-end
 
@@ -176,9 +264,54 @@ final class LibraryDefectRuns {
      * never fatal, so a test can assert either the body's failure or a detector's finding.
      */
     static AsyncTestConfig.Builder config(int threads, int invocations) {
-        return AsyncTestConfig.builder().threads(threads).invocations(invocations)
+        return builder().threads(threads).invocations(invocations)
                 .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true)
                 .failOn(FailOn.NONE).detectAll(true);
+    }
+
+    /**
+     * A new config builder: {@link AsyncTestConfig#builder()}, under a controlled schedule in the
+     * {@code controlled} and {@code replay} modes, with every round on {@link #replaySeed} in
+     * {@code replay} (#1943). A config cannot be copied into a builder, so the mode is applied here.
+     */
+    static AsyncTestConfig.Builder builder() {
+        AsyncTestConfig.Builder b = AsyncTestConfig.builder();
+        switch (mode) {
+            case "controlled" -> b.controlledSchedule(true);
+            case "replay" -> b.controlledSchedule(true).replaySeed(replaySeed);
+            default -> { }
+        }
+        return b;
+    }
+
+    /** The draws of one run: its thread count, and how many of its bodies have drawn. */
+    private static final class Draws {
+        final int threads;
+        final java.util.concurrent.atomic.AtomicInteger drawn = new java.util.concurrent.atomic.AtomicInteger();
+
+        Draws(int threads) {
+            this.threads = threads;
+        }
+    }
+
+    private static volatile Draws draws = new Draws(1);
+
+    /**
+     * A random source for one body's choices that the round's replay seed decides (#1943). Call it
+     * once, as the body's first statement: it numbers the run's bodies in the order they draw, so
+     * each round's bodies are 0 to threads - 1 in that order, and under a controlled schedule that
+     * order is the schedule's, so a replay of the seed draws what the failing round drew, which
+     * {@code ThreadLocalRandom} never does. Outside a round, where there is no seed (the
+     * {@code plain} mode), each body draws at random.
+     */
+    static java.util.SplittableRandom random() {
+        long seed = AsyncTestContext.replaySeed();
+        if (seed == 0L) {
+            return new java.util.SplittableRandom(java.util.concurrent.ThreadLocalRandom.current().nextLong());
+        }
+        Draws d = draws;
+        int body = d.drawn.getAndIncrement() % d.threads;
+        return new java.util.SplittableRandom(Long.rotateLeft(seed, 17) ^ (body + 1) * 0xBF58476D1CE4E5B9L);
     }
 
     /** Every throwable in the cause chain, one per line, so an assertion can search all of them. */

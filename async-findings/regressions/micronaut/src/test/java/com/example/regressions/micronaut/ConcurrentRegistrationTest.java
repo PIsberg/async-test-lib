@@ -2,11 +2,11 @@ package com.example.regressions.micronaut;
 
 // caught-by #2000: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.inject.qualifiers.Qualifiers;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.ConcurrentModificationException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -65,9 +65,9 @@ class ConcurrentRegistrationTest {
     private static int run(boolean locked, int rounds) throws Throwable {
         AtomicInteger seq = new AtomicInteger();
         try (ApplicationContext ctx = ApplicationContext.run()) {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int i = seq.getAndIncrement();
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (locked) {
                     synchronized (LOCK) {
                         registerAndLookUp(ctx, i);
@@ -88,6 +88,7 @@ class ConcurrentRegistrationTest {
     }
 
     @Test
+    @Tag("async-finding-2000")
     void registeringSingletonsWhileOthersLookUpTheTypeCorruptsTheBeanIndex() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 200));
         assertTrue(causeChain(thrown).contains("the bean index was corrupted by a concurrent registration"),

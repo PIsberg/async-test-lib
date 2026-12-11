@@ -2,18 +2,18 @@ package com.example.regressions.r2dbcpool;
 
 // caught-by #2017: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryMetadata;
 import io.r2dbc.spi.Statement;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -88,7 +88,7 @@ class ValidationThrowTest {
 
     private static void run(boolean throwSynchronously, AtomicInteger refused, AtomicInteger reacquired) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             AtomicBoolean dead = new AtomicBoolean();
             ConnectionPool pool = new ConnectionPool(ConnectionPoolConfiguration.builder(dying(h2(), dead, throwSynchronously))
@@ -96,7 +96,7 @@ class ValidationThrowTest {
             try {
                 Connection first = Mono.from(pool.create()).block(WAIT);
                 Mono.from(first.close()).block(WAIT);
-                AsyncTestContext.rendezvous(); // every worker's pool holds one validated idle connection
+                Usefulness.meet(); // every worker's pool holds one validated idle connection
                 dead.set(true);
                 String deadAcquire;
                 try {
@@ -134,6 +134,7 @@ class ValidationThrowTest {
     }
 
     @Test
+    @Tag("async-finding-2017")
     void aSynchronousThrowWhileValidatingStrandsTheSlot() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, new AtomicInteger(), new AtomicInteger()));
         String chain = causeChain(thrown);

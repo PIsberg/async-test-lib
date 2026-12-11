@@ -2,13 +2,13 @@ package com.example.regressions.jberet;
 
 // caught-by #1904: SPEC RunOutcomes.assertRunAtMostOnce
 
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.batch.operations.JobExecutionNotMostRecentException;
 import jakarta.batch.operations.JobOperator;
 import jakarta.batch.runtime.BatchRuntime;
 import jakarta.batch.runtime.BatchStatus;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.Map;
@@ -101,10 +101,10 @@ class ConcurrentRestartTest {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
         ReentrantLock restarting = new ReentrantLock();
-        AsyncTestRunner.run(config(2, 20).build(), () -> {
+        Usefulness.run(config(2, 20).build(), () -> {
             int body = bodies.getAndIncrement();
             Round round = rounds.computeIfAbsent(body / 2, ConcurrentRestartTest::newRound);
-            AsyncTestContext.rendezvous(); // both workers hold the same failed execution
+            Usefulness.meet(); // both workers hold the same failed execution
             Long execution;
             if (serialized) {
                 restarting.lock();
@@ -122,7 +122,7 @@ class ConcurrentRestartTest {
                     throw new AssertionError("restarted execution " + execution + " ended " + status);
                 }
             }
-            AsyncTestContext.rendezvous(); // every accepted restart has run to its end
+            Usefulness.meet(); // every accepted restart has run to its end
             if (body % 2 == 0) {
                 outcomes.assertRunAtMostOnce();
             }
@@ -130,6 +130,7 @@ class ConcurrentRestartTest {
     }
 
     @Test
+    @Tag("async-finding-1904")
     void twoConcurrentRestartsOfOneFailedExecutionAreBothAcceptedAndRunTheJobTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("ran more than once")

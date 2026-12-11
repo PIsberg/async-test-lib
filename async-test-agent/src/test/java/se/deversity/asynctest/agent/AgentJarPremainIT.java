@@ -77,6 +77,34 @@ class AgentJarPremainIT {
     }
 
     /**
+     * The agent must load {@code ThreadLocalRandom} before its transformer can run. A class's first
+     * load runs the transformer on the loading thread, and Byte Buddy's transformer keeps its
+     * circularity lock in a {@code ConcurrentHashMap}; under contention that map's counter
+     * resolves {@code ThreadLocalRandom}, so when the class being loaded is {@code
+     * ThreadLocalRandom} itself, the resolution fails with {@code ClassCircularityError}. The JVM
+     * caches a failed resolution in {@code ConcurrentHashMap}'s constant pool, and every contended
+     * map in the JVM threw it from then on: 139 of 173 agent pairs on JDK 27 in one corpus run.
+     */
+    @Test
+    void theClassesTheTransformersLockResolvesLazilyAreLoadedBeforeIt() throws Exception {
+        String output = assertChildJvmCompletes(
+                List.of("-javaagent:" + packagedAgentJar(), "-Xlog:class+load=info:stdout"),
+                PremainChildMain.class.getName(), PremainChildMain.MARKER);
+        // The transformer's class loads while installOn registers it, before it can run.
+        int transformer = output.indexOf("AgentBuilder$Default$ExecutingTransformer source:");
+        assertTrue(transformer >= 0, "the transformer's class load was not logged:\n" + output);
+        // RandomSupport: ThreadLocalRandom's static initialiser loads it, so loading the class
+        // without initialising it would leave that load to the first contended counter.
+        for (String lazy : List.of("java.util.concurrent.ThreadLocalRandom", "java.util.concurrent.ConcurrentHashMap$ForwardingNode",
+                "java.util.concurrent.ConcurrentHashMap$TreeBin", "java.util.concurrent.ConcurrentHashMap$TreeNode",
+                "jdk.internal.util.random.RandomSupport")) {
+            int loaded = output.indexOf(" " + lazy + " source:");
+            assertTrue(loaded >= 0 && loaded < transformer, lazy + " was not loaded before the transformer, so its"
+                    + " first load can run it (logged at " + loaded + ", the transformer at " + transformer + ")");
+        }
+    }
+
+    /**
      * The second documented attach mode. Surefire's {@code SelfAttachTest} covers the
      * logic pre-shade; this scenario re-runs it against the packaged jar, where
      * {@code selfAttach()} must reach the relocated {@code byte-buddy-agent} bundled

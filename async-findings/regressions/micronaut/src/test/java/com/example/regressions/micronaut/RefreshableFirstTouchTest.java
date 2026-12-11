@@ -2,11 +2,11 @@ package com.example.regressions.micronaut;
 
 // caught-by #2001: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.runtime.context.scope.refresh.RefreshEvent;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -41,14 +41,14 @@ class RefreshableFirstTouchTest {
         AtomicInteger calls = new AtomicInteger();
         try (ApplicationContext ctx = ApplicationContext.run()) {
             Pool pool = ctx.getBean(Pool.class);
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 boolean lead = body % THREADS == 0;
                 if (lead) {
                     ctx.publishEvent(new RefreshEvent());
                     Pool.reset();
                 }
-                AsyncTestContext.rendezvous(); // the old target is disposed of
+                Usefulness.meet(); // the old target is disposed of
                 if (locked) {
                     synchronized (LOCK) {
                         calls.addAndGet(pool.ping());
@@ -56,7 +56,7 @@ class RefreshableFirstTouchTest {
                 } else {
                     calls.addAndGet(pool.ping());
                 }
-                AsyncTestContext.rendezvous(); // every worker's first call has returned
+                Usefulness.meet(); // every worker's first call has returned
                 if (lead) {
                     int built = Pool.BUILT.get();
                     if (built > 1) {
@@ -73,6 +73,7 @@ class RefreshableFirstTouchTest {
     }
 
     @Test
+    @Tag("async-finding-2001")
     void threadsFirstTouchingARefreshableBeanEachBuildATarget() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false, 50));
         assertTrue(causeChain(thrown).contains("targets for one @Refreshable bean"), causeChain(thrown));

@@ -1,0 +1,46 @@
+package com.example.agentfixture;
+
+import java.util.Map;
+
+/**
+ * The check-then-act on a map key that {@code perturb = true} treats as a window (#2072): a
+ * {@code get} and, when it found nothing, a {@code put} of the same key. Two callers that both see
+ * the key absent both build a value. Here rather than in the test so both calls are woven.
+ */
+public final class MapCheckThenAct {
+
+    private MapCheckThenAct() {
+    }
+
+    /** {@return the value under {@code key}, building and storing one when there is none} */
+    public static Object getOrBuild(Map<String, Object> map, String key) {
+        Object value = map.get(key);
+        if (value == null) {
+            value = new Object();
+            map.put(key, value);
+        }
+        return value;
+    }
+
+    /**
+     * {@return the value under {@code key}: a {@code get}, and on a miss a value built and offered
+     * with {@code putIfAbsent}, the winner kept} A caller that reaches {@code putIfAbsent} after
+     * another's built a value for nothing, as Micronaut's {@code RefreshScope.getOrCreate} built 16
+     * beans for 16 threads (#2008). {@code between} runs after the miss.
+     */
+    public static Object getBuildOrLose(Map<String, Object> map, String key, Runnable between) {
+        Object value = map.get(key);
+        if (value == null) {
+            Object mine = new Object();
+            between.run();
+            Object won = map.putIfAbsent(key, mine);
+            value = won == null ? mine : won;
+        }
+        return value;
+    }
+
+    /** {@return the value under {@code key}, built once however many callers race}: the fix */
+    public static Object buildOnce(Map<String, Object> map, String key) {
+        return map.computeIfAbsent(key, k -> new Object());
+    }
+}

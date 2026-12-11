@@ -9,19 +9,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The usefulness comparison measures whether the printed replay seed replays the failing round of
+  each corpus-eval async-finding (#1943). `async-findings/replay-compare.sh`, which
+  `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`
+  and, when a round failed, 10 times with every round on the printed seed and 10 times on other
+  seeds, counting runs that catch the defect in round 1 and in any round. Of 24 defects, 7 printed
+  a seed: #1877, #1879, #1880 and Spring Security #1890 replay their failing round 10 of 10 (other
+  seeds 0 to 4 of 10); Agroal #1896 replays the catch only in a later round, 10 of 10 against 0,
+  because its failure needs the state earlier rounds left and a replay runs every round on one seed
+  (#2108); for Quartz #1882 (9 of 10 in round 1 against 0) and Dropwizard #1883 most other seeds catch
+  it in some round too, so the runs cannot tell. 16 printed none: 9 are caught by a detector's report,
+  with no failing round, and 7 by a check made after the run returns (#2106). Liquibase #1892 timed out
+  under the schedule (#2107). The corpus bodies that chose at random drew from `ThreadLocalRandom`,
+  which no seed controls; they now draw from `LibraryDefectRuns.random()`, which the round's seed
+  decides, and `AsyncFindingsUsefulnessTableTest` fails a defect test that draws otherwise or builds
+  its config without `LibraryDefectRuns`. All five runners were remeasured on the new bodies: the
+  counts move by at most 2 runs per cell. `ReplaySeedTapTest` pins that the seed line is read and that
+  one round on it fails again (one round on another seed turns it red), and
+  `ConcurrencyRunnerLogContractTest` the two phrases the measurement parses.
+- `AsyncAssert.assertDeliveryRecovers` and `LoopbackLink` (experimental, #1948): a ready-made check for
+  work queued on behalf of a connection that outlives it. `LoopbackLink` forwards connections on a
+  loopback port and cuts them all at once; the check times one delivery before a disruption and one
+  after it, and fails naming both times when either is over the bound. A new regression build,
+  `async-findings/regressions/milo/`, pins Eclipse Milo 1.1.8 with it: the first event after a
+  300 ms cut arrived after 10,135 to 10,251 ms in 6 of 6 runs, against 118 to 161 ms before the
+  cut, because the server answers it on a Publish request of the dropped connection. Its twin,
+  which opens a new session after the cut, passed 6 of 6.
+
+- `MISSED_SIGNAL` reports a work-in-progress drain that returned with work still counted (#1950):
+  with `fields=true,collections=true`, an `AtomicInteger` whose add from 0 is followed by an
+  `Executor.execute` on the same thread gates that task, and a run whose threads added to the
+  counter is told, at analysis, when the counter is above 0, nothing has taken from it and no add
+  has found it at 0 for 2 s, and no thread is inside the task. The finding names the task, the
+  executor, what is counted and where the drain was scheduled. On the HiveMQ MQTT client 1.4.2
+  failover probe, where the outgoing handler stops at a smaller send window and its acknowledgement
+  path reschedules it only while resends remain, three runs named `MqttOutgoingQosHandler` with 3
+  publishes counted; with the acknowledgement rescheduling it while the counter is above 0, two runs
+  completed 40 of 40 publishes and reported nothing. A counter first taken from outside the task,
+  or one that schedules the same task from above 0, is not a gate. Graded PROMPT, as
+  `MISSED_SIGNAL` is.
+
+- `CONCURRENT_MAP_CHECK_THEN_ACT` reports a member lost when another thread unlinks the live
+  collection holding it (#1955): with `collections=true`, a thread that adds to a collection it
+  read out of a JDK concurrent map and reads it back from the map, and a conditional
+  `remove(key, value)` that compared the collection without that member and then unlinked it with
+  the member in it, are named with the map, the key, the member and both threads, one finding per
+  map and key. That is netty-socketio 2.0.14's room join against a leave that drops the room with
+  `remove(room, Collections.emptySet())`: three runs of the async-findings probe, which counts a
+  join it finds missing right after joining or just before leaving, reported 4, 7 and 5 lost
+  members where the probe measured 4, 7 and 7. With `compute` and `computeIfPresent`, the patched
+  runs lost nothing and reported nothing. A removal compared with the live collection itself
+  discards its members on purpose and stays silent. The removal makes one extra `get` of the entry
+  first. Graded PROMPT at HIGH severity.
+
+- `ATOMIC_NON_ATOMIC_UPDATE` reports a state published by `compareAndSet` before the field its
+  readers depend on (#1961): with `fields=true`, a thread that swaps an `AtomicReference` and then
+  writes a volatile field of the object holding it, and another thread that saw the new state and
+  read that field before the write, are named with the reference, the field and the stored value.
+  On Sentinel 1.8.10's circuit breaker (`OPEN`, then `nextRetryTimestamp`), three runs of the
+  async-findings probe (`EarlyTest`, 8 threads, 200 rounds) reported 9, 7 and 9 such reads, with 13,
+  14 and 13 breakers half-opened early. With the timestamp written before the swap, two runs had no
+  early half-open and reported nothing. A store or swap of the reference that the
+  publisher makes next withdraws its writes since the swap, so `next = t; state.compareAndSet(..)`
+  run twice stays silent; the update and accumulate forms, `set` and `getAndSet` are not
+  publications. Graded PROMPT at HIGH severity.
+
+- `LOCK_ORDER` reports a lock held through a wait that another thread blocked on (#1972): with
+  `collections=true`, a thread that waits on a `Condition` or a monitor while holding another
+  lock, and a thread that blocks in `lock()` or `lockInterruptibly()` on that lock until the wait
+  ends, are named with the lock, what was waited on and how long the second thread blocked. That
+  is the shape of sshj's SFTP reader, whose 30 s key-exchange wait timed out because the thread
+  that would finish the exchange was blocked on the reader's stream lock: on the sshj 0.41.2
+  probe (`RekeyTest`, 8 rounds) this build names the packet reader and the transport reader
+  in five rounds, with blocks of 30,000 to 30,006 ms, and stays silent with the rekeys turned off (8 of 8
+  downloads). A thread counts as blocked only when the lock still has it queued as the wait
+  ends (or, for a wait still going on, when the run is analysed), and the blocked thread need
+  not belong to any run. Graded PROMPT at HIGH severity, since whether the blocked thread would
+  have signalled is not observed. `LockOrderValidator`'s report
+  now grades its findings one by one: inversions and cycles stay VERDICT, and the detector's row
+  moves to PROMPT, its weakest grade, as `ATOMIC_NON_ATOMIC_UPDATE`'s did (#1157).
+  `INTERRUPT_MISHANDLING`'s row moves from FACT to PROMPT for the same reason: it already emitted
+  PROMPT-graded findings under a FACT row.
+
 - **A measured comparison against a test written without the library (#1936).** Each corpus-eval
   test that pins an async-findings defect now runs its body through `LibraryDefectRuns.run` and
   meets its peers through `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can
-  run the same body on one thread, under a 39-line fixed-pool test with no library, under
+  run the same body on one thread, under a fixed-pool test with no library (61 code lines since #2083), under
   `@AsyncTest` defaults with and without the agent, and as pinned. Over 10 runs of each on 16 cores,
-  for the 22 defects: plain threads catch 8 every time, the defaults 14 every time and 1 sometimes,
-  the pinned settings all 22; no twin failed outside the one-thread mode, where 2 twins depend on
-  their peers. The page also gives the median bodies each mode needed to catch each defect (#2083):
-  the pinned test catches #1880 in 5 and #1896 in 3, where plain threads need 320 and the defaults
-  1,098. `docs/analysis/async-findings-usefulness.md` is generated, and
+  for the 24 defects: plain threads catch 7 every time and 1 sometimes, the defaults 14 and 1, the
+  pinned settings all 24; no twin failed outside the one-thread mode, where 2 twins depend on their
+  peers. The page also gives, per mode, the median bodies started when each defect was caught, over
+  the runs that caught it (#2083): the pinned test catches #1880 within 12 (10 of 10 runs) where
+  plain threads need 480 (8 of 10), and #1896 within 6 where the defaults need 282 in the 6 of 10
+  runs that caught it; for #1892 plain threads are faster, 6 against 18. `docs/analysis/async-findings-usefulness.md` is generated, and
   `AsyncFindingsUsefulnessTableTest` fails a defect method left without its
   `@Tag("async-finding-N")`, a finding the page lacks, a summary that disagrees with the rows, and a
-  bodies table whose dashes disagree with them. The regression builds and the agent pairs are #2083.
+  bodies table whose dashes disagree with them. A "Test code per finding" section gives each defect's
+  test method and class size in code lines and what a plain test would add (#2083): methods run 3 to 32
+  lines, classes 29 to 209, and the gate fails a finding the section lacks. The two agent pairs, JGroups #1885 and MINA #1886, run through
+  `AgentPairLibraryDefectTest`: 10 of 10 as pinned and 0 of 10 in every other mode. Both are
+  detector findings, which plain threads cannot report and the agent-off modes cannot see, so their
+  rows measure the detector, not whether a hand-written check would catch the defect. The
+  regression builds are #2083. They are wired for it: each of the 48 now runs its bodies through
+  `Usefulness.run` and meets through `Usefulness.meet()` (`async-findings/usefulness-support/`,
+  compiled in by `build-helper-maven-plugin`), which with no mode set is exactly
+  `AsyncTestRunner.run` and `rendezvous()`. The plain runner (both copies) now fails every peer of a
+  worker that fails, for the rest of the round, as the library's rendezvous does: `reset()` released
+  only the peers already waiting, so a peer meeting later waited out the round and the comparison read
+  a timeout where the test's own check had failed (`PlainRunnerTest`, 20 s to 0.3 s), and a zero-time
+  await alone would release peers already waiting as if they had met. A timed-out round keeps a
+  recorded failure, a worker a timed-out run left behind can no longer join the next run's barrier,
+  and `AsyncFindingsUsefulnessTableTest` keeps the two copies line for line. The page counts the plain
+  runner's code lines without comments, as it counts the tests'. The two regression tests that assert a
+  hang (rdf4j `LmdbCommitHangTest`, shardingsphere `ConcurrentDdlTest`) also accept the plain
+  runner's timeout. The 74 methods that pin a defect in the 68 regression test classes now carry
+  `@Tag("async-finding-N")`, the line after their `@Test`; `AsyncFindingsUsefulnessTableTest` wants at
+  least one per caught-by line there (corpus-eval: exactly one), so the comparison can tell a defect's
+  test from its twin. smallrye's `TimeoutEdgeInterruptTest` gets 150 rounds instead of 60: with 60 it
+  missed the race in 3 of 23 CI runs. The regression builds can now be measured: dispatching
+  `findings-regressions.yml` with `usefulness-runs` runs each build under four runners
+  (`async-findings/usefulness-regressions.sh`, rows written by the opt-in `UsefulnessRecorder`
+  extension) and uploads the rows, which `usefulness-compare.sh` (`REGRESSION_ROWS`) renders as a
+  regression section of the page.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
@@ -34,7 +143,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ActiveLimitFilter` in `Object.wait` (#2012), each in round 0; the patched
   `ActiveLimitFilter` passed 10 rounds. `InterruptInjectionTest` covers swallowing (fails),
   restoring, rethrowing and wrapping (pass), a rendezvous (never interrupted), and a body that
-  never waits (fails).
+  never waits (fails). The Solr and Dubbo regression builds now use it in place of their
+  hand-built interrupters (#2081), each caught in 5 of 5 local runs with its twin green 5 of 5;
+  the attribution scorecard counts them as `SPEC injectInterrupts`. Neo4j's (#1990) cannot move:
+  its `beginTx()` throws a timeout with the flag cleared, which passes as an exception (#2078).
+  Dubbo's test fixes each worker's role from its first arrival, because starting the injector
+  delayed its target, so roles taken by arrival order handed the target the same role every
+  round (fixed since, #2092).
 - **`@AsyncTest(perturb = true)` pauses a worker inside a race window (#2042).** A window is a
   woven write to a field of an object whose same field the worker read earlier in its body, or an
   `AsyncTestContext.schedulePoint()`. Up to 3 pauses of 20 µs to 1 ms per body, drawn by the
@@ -45,6 +160,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`PerturbationWeavingTest`); a `schedulePoint()` check-then-act 2 plain, 99 perturbed
   (`PerturbationTest`). The seed does not replay an interleaving; `controlledSchedule` does, and
   the two cannot be combined. `runner.config` logs `schedule=perturbed`.
+- **`perturb = true` pauses threads and pool tasks the body starts, not only the workers (#2073).**
+  With the agent weaving the start or the submit (`collections=true`), a thread a worker starts
+  joins the round at its first window and a task it hands to an executor where it runs, each with
+  windows of its own, drawn over what recent adoptees met; a thread or task they start in turn joins
+  too. They share a budget of 3 pauses per worker per round: without it, 1,000 one-window tasks took
+  1.5 s of pauses (`PerturbationLifecycleTest`). The r2dbc-pool (#2016) and
+  Angus Mail `IdleManager` (#2027) races sit in such threads. A `count = count + 1` handed to a
+  started thread lost an update in 11 to 23 of 100 rounds plain and 100 perturbed, handed to a pool
+  task 2 to 6 plain and 99 to 100 perturbed (`PerturbationAdoptionTest`, 3 runs each, Windows,
+  where `parkNanos` stretches every pause to the 1 ms timer tick; on Linux a short pause stays
+  short, and CI's JDK 21 leg measured 39 against 2 once); before this change, perturbed was no
+  better than plain (7 against 17, 3 against 2).
+- **`CONCURRENT_MAP_CHECK_THEN_ACT` names a value built on a miss that lost its `putIfAbsent`
+  (#2008).** With `collections=true`, a `get` or `containsKey` that found the key absent and a
+  refused `putIfAbsent` of that key on the same thread is a `MEDIUM` prompt, one per map, naming
+  the keys, the losing threads and the number of builds that lost. Micronaut 5.3.0's
+  `RefreshScope.getOrCreate` built 16 beans for 16 threads this way, and no detector said anything.
+  A refusal of the instance the map already holds, of the key itself (an interner) or of a box or an
+  enum constant (a claim) built nothing and is not counted, and one thread refused by its own earlier
+  entry is no race (`AgentMapCheckThenActHooksTest`). A fixture racing two workers per round is
+  reported and its `computeIfAbsent` twin is not (`CheckThenActWeavingEndToEndTest`). The
+  detector's advice for a fill on a miss now says `computeIfAbsent`, which builds once.
+- **`INTERRUPT_MISHANDLING` names a handler that restores the flag and retries the call it caught
+  from (#2009).** With the agent, a `catch (InterruptedException e)` that restores the flag and goes
+  round its loop back into that call, with no `break`, `return`, `throw` or read of the flag,
+  is a prompt when its method runs, and a fact when the handler restores the flag twice in one call:
+  the retried call threw at once and the loop went on without that element. ShardingSphere 5.5.3 returned 20 of
+  40 rows this way, and no detector said anything under any agent configuration. A fixture loop of 3
+  `Semaphore.acquire()` calls interrupted once took 0 permits and was reported as a fact through the
+  real agent (`InterruptFeedWeavingTest`); the worker-loop idiom that checks the flag in its loop
+  condition, a local stop flag the handler sets, a restore followed by `break` or `throw`, and a
+  call that only names an interrupt or interrupts another thread are not named, and a multi-catch
+  counts only the runs that restored (`InterruptHandlerWeaverTest`).
+- **`INTERRUPT_MISHANDLING` reports a loop that stops on an interrupt its own thread set (#1964).**
+  With `collections=true`, a `catch (InterruptedException e)` that leaves the loop around the call
+  it caught from is reported, as a prompt, when the interrupt it took was set by the same thread,
+  in code the loop ran, rather than sent from outside. MBassador 1.3.2's dispatcher takes any
+  interrupt from `take()` as shutdown, so a handler that restores the flag ended both dispatchers
+  and 0 of 100 later messages were delivered; 1.15.0 reported nothing under any agent
+  configuration, and this build names the dispatcher's catch and the handler line that set the flag
+  (probe `async-findings/probes/mbassador`, JDK 21; its control, where only `bus.shutdown()`
+  interrupts, stays silent). The agent follows where each thread's flag came from:
+  `Thread.currentThread().interrupt()` on a clear flag sets it there, a catch of
+  `InterruptedException`, `Exception` or `Throwable` that takes an interrupt clears it, and so does
+  a `Thread.interrupted()` that returned true. A restore keeps the taken interrupt's origin while the
+  frame that called the method taking it is still on the stack, a restore of a flag already set
+  changes nothing, and one exception caught twice, as try-with-resources rethrows it, keeps its
+  origin. Dispatchers stopped from outside, by an interrupt restored twice on the way, by one saved
+  with `Thread.interrupted()` and restored, and one that clears the flag after each task stay silent
+  (`LoopStoppedByItsOwnInterruptTest`, `AgentInterruptHooksTest`). It is a prompt because a clear in
+  code the agent does not weave is not seen, so a stop from outside after one reads as the thread's
+  own (#2098).
+- **The agent's unchecked-poll and derived-store analyses compute their own stack size (#1964).** They
+  read a method before the class writer recomputes `max_stack`, so the two values the interrupt
+  hook now inserts at a catch's start made ASM's analyzer fail on a method javac had given a
+  `max_stack` of 2 or less, and the analysis fell back: an unchecked poll inside a
+  `catch (InterruptedException e)` went unreported (`UncheckedPollWeavingEndToEndTest`, red before),
+  and a derived store could be reported again.
+- **`perturb = true` treats a map key read then written by one worker as a race window (#2072).**
+  With `collections=true`, a `put`, `putIfAbsent`, `remove`, `compute` or `merge` of a key after
+  the same worker's `get`, `getOrDefault` or `containsKey` of it in the same map may pause, as a
+  field's write after its read does. A woven get-then-put on a `ConcurrentHashMap`, one worker
+  200 µs behind the other, built two values in 1 to 7 of 100 rounds plain and 95 to 99 perturbed
+  (`PerturbationMapKeyTest`, 3 runs; 0 against 1 before). The Micronaut `RefreshScope` reproduction
+  (#2008) needed a hand-placed `Thread.sleep(1)` at exactly this spot. A key is matched by equality
+  when it is a `String`, a boxed primitive or a `UUID`, and by identity otherwise, so the hook never
+  runs a `hashCode()` of the program's own. A `computeIfAbsent` or `remove(key, value)` on a
+  `ConcurrentMap` checks and acts in one step and is no window. When the last round adopted more
+  threads and tasks than the budget, each is admitted to one pause with the chance that spreads the
+  budget over all of them, so the thousandth task can pause, not only the first three.
 - **`RunOutcomes` asserts acknowledged means applied (#1938).** `recordAck(effect, Ack)` with
   what each caller was told (`ACKED`, `FAILED`, `UNKNOWN`), and `assertAcknowledgedApplied(found)`
   with what a final read returned, names each acknowledged effect that is missing, each failed
@@ -113,7 +298,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Each pinned async-findings test says how it catches its defect (#1937).** A `// caught-by #N: KIND`
   line in 85 test files: of 91 pinned findings a detector reports 9, a ready-made check fails 13, an
-  assertion the test author wrote 65, the library throwing 4, and one is a recorded miss.
+  assertion the test author wrote 65 (15 and 63 since #2081), the library throwing 4, and one is a recorded miss.
   `AsyncFindingsAttributionTest` fails a pinned test without the line and derives
   `docs/analysis/async-findings-attribution.md` from the lines; the README now says how few were
   detector findings.
@@ -128,12 +313,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A lock released by closing its owner is no longer reported as leaked (#1986).** Chronicle Map's
+  query context hands out a write lock and releases it in its own `close()`; nothing calls
+  `unlock()`, so `LockLeakDetector` reported 3,000 leaks per worker, and every lock "currently
+  held", on a probe whose 24,000 updates were all correct. The agent now weaves each `close()` call
+  outside the JDK (`LockOwnerCloseWeaver`, hook `AgentLockHooks.lockOwnerClosing`), and the
+  detector ends the closing thread's holds of every lock from outside the JDK whose class is
+  declared in the closed object's class or a superclass; an `unlock()` that follows counts as the
+  same release. A lock whose context is never closed is still reported, and a JDK lock or a
+  `ReentrantLock` is never released this way (`LockOwnerCloseWeavingTest`,
+  `LockOwnerCloseWeaverTest`, `LockLeakDetectorTest`). The weaver is the innermost one, so a
+  polled job that is then closed is still judged an unchecked poll. The lockset and
+  `LockOrderValidator` still see such a lock as held after the close (#2097).
+- **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
+  `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
+  a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still
+  being loaded. That resolution failed with `ClassCircularityError`, and the JVM caches a failed
+  resolution, so every contended `ConcurrentHashMap` in the JVM threw from then on: 139 of 173 corpus
+  agent pairs in one JDK 27 run. `ConcurrentHashMap`'s `ForwardingNode`, `TreeBin` and `TreeNode`,
+  which a resize or a long bin resolves the same way, are loaded with it. `AgentJarPremainIT` requires
+  all four loaded before the transformer's class; it failed before the fix.
+- **`injectInterrupts` no longer delays the worker it targets (#2092).** The injector thread was
+  started on the target worker after the round's barrier, right before its body, so the target reached
+  its body about 100 microseconds after its peers. A body that hands out roles by arrival (a shared
+  counter, a first-come latch) then gave the target the same role in nearly every round, and the other
+  role was never interrupted: Dubbo's twin interrupted its waiter in 10 of 10 rounds in 3 of 5 runs.
+  The injector now starts when the round opens, before the workers are released, and polls until the
+  target publishes when its body started, so the target pays two volatile writes and its peers
+  nothing. `InterruptInjectionTest` hands two roles out by arrival over 60 rounds and requires each
+  to be interrupted at least 10 times: the first arrival got 0 of 60 in 3 of 3 runs before, and 24 to
+  35 in 6 runs after. Opening the round's injection moved inside the try whose finally closes it, so a
+  thread that fails to start still runs the round's after-hooks. A target still in its body when its
+  round timed out no longer spins forever in its cleanup: it waited for an interrupt the closed
+  injection would never deliver (a new test found it still spinning 3 s later).
+
 - **A thread a class-scoped fixture stops in `@AfterAll` is no longer a `VERDICT` (#2080).**
   `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and `ExecutorShutdownDetector` judged
   what the body started once the test's `@AfterEach` had run, so a server or client started once
   per class and closed in `@AfterAll` was "started but never terminated" at `VERDICT`/`HIGH`
   and failed `failOn = HIGH`. In a class that declares `@AfterAll`, itself or, for a
-  `@Nested` test, on an enclosing class (the nearest that declares one), including a class
+  `@Nested` test, on an enclosing class (see #2086 for both), including a class
   template such as `@ParameterizedClass`, what is alive
   after `@AfterEach` is now reported then as a `PROMPT` that never gates, and does not trip
   `StrictModeListener` either (which fails the class on the judgement after `@AfterAll` instead,
@@ -156,6 +375,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   detectors do, for a pool teardown shut down without `awaitTermination` to terminate: a pool
   winding down at that moment read as "its tasks outlive the test" (red once on CI's JDK 21 leg,
   and in `aPoolWhoseLastTaskEndsWithinTheGraceIsNotStillRunning` before the change).
+
+- **A thread an enclosing class's `@AfterAll` stops no longer fails a `@Nested` class that declares
+  its own (#2086).** Since #2080 a thread or pool the body left running was judged, and gated,
+  after the nearest class's `@AfterAll`, so one the enclosing class's `@AfterAll` stops failed
+  `failOn` in between. It is now judged after every class around the test that declares
+  `@AfterAll`. A judgement while an enclosing one is still to run stays at the detector's tier, so
+  an enclosing `@AfterAll` that asserts on findings still sees it (the `ConsumerClassTeardownTest`
+  shape), but its report ends in a note that an enclosing class also declares `@AfterAll`, it gates
+  nothing, and `StrictModeListener` fails only on the judgement after the outermost class.
+  `HeldTeardown.deferUntilAfterAll(int)` returns one judgement per such class.
+  `ThreadStoppedInTeardownTest` pins both directions: the enclosing-stops shape failed the nested
+  class before the change, and a leak no `@AfterAll` stops now fails the outermost class.
+
+- **A leak held for teardown is reported under `@Timeout(threadMode = SEPARATE_THREAD)` (#2087).**
+  The "never shut down" and "still alive" verdicts of `ExecutorShutdownDetector`,
+  `ThreadLeakDetector` and `DaemonThreadHygieneDetector`, which wait for `@AfterEach` (and for
+  `@AfterAll`, #2080), were kept on the thread that ran the test. That timeout mode runs the test
+  on a thread of its own and `@AfterEach` on the test's, so the verdict was never made: the leak
+  went unreported and `failOn` passed. The extension now takes the held judgement off the running
+  thread with the new `ConcurrencyRunner.takeTeardown()` and keeps it in the invocation's
+  extension store until `afterEach`. `ExecutorClosedInTeardownTest` pins both directions: a pool
+  left open under that timeout fails `failOn = MEDIUM` (it passed before the fix), and one
+  `@AfterEach` shuts down fails nothing. A run nested on the test's thread, as the
+  linearizability shrink's probes are, no longer holds a teardown judgement of its own: it replaced
+  the outer run's whenever the outer run then failed, and the outer leak went unreported
+  (`aNestedRunDoesNotTakeTheHeldVerdict`, red before). A timeout that fires still loses the
+  judgement: JUnit abandons the timed-out thread, and the test fails on the timeout (#2089).
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released
@@ -4217,7 +4463,7 @@ tier, which is now `PROMPT`.
   A library taking the pipe itself in unwoven code stays unobservable without weaving the JDK's own
   pipe classes, which the agent never does. `waitForWithUntakenPipesIsReported` asserts the hint and
   was red before it.
-- **`NON_ATOMIC_CONCURRENT_MAP_UPDATE`: racers that put one cached box or one enum constant are
+- **`CONCURRENT_MAP_CHECK_THEN_ACT`: racers that put one cached box or one enum constant are
   reported (#996, item 1).** The agent-fed check-then-act excused a round whose callers all put the
   same instance, for the idiom of installing one shared object after a `get`. That also excused
   `put(k, get(k) + 1)` when every racer computed `Integer.valueOf(1)`, and `IDLE` to `STARTED`

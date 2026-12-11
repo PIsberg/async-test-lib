@@ -2,15 +2,15 @@ package com.example.regressions.geode;
 
 // caught-by #2030: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.geode.cache.Cache;
 import org.apache.geode.cache.CacheFactory;
 import org.apache.geode.cache.Region;
 import org.apache.geode.cache.RegionShortcut;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -73,14 +73,14 @@ class ConditionalRemoveTest {
         Map<Integer, AtomicInteger> told = new ConcurrentHashMap<>();
         Object lock = new Object();
         try {
-            AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+            Usefulness.run(config(THREADS, rounds).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / THREADS;
                 AtomicInteger removed = told.computeIfAbsent(round, key -> {
                     region.put(key, "a");
                     return new AtomicInteger();
                 });
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 boolean result;
                 if (locked) {
                     synchronized (lock) {
@@ -93,7 +93,7 @@ class ConditionalRemoveTest {
                     removed.incrementAndGet();
                     removals.incrementAndGet();
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
                 if (body % THREADS == 0) {
                     if (region.containsKey(round)) {
                         throw new AssertionError("round " + round + ": the entry is still present after " + THREADS + " removals");
@@ -111,6 +111,7 @@ class ConditionalRemoveTest {
     }
 
     @Test
+    @Tag("async-finding-2030")
     void racingConditionalRemovesAreAllToldTheyRemovedTheEntry() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("racing", false, 200));
         String chain = causeChain(thrown);

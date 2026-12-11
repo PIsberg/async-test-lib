@@ -2594,9 +2594,11 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Spring Security 7.2.0 | simultaneous logins bypass `maximumSessions = 1` | #1890 | `SpringSecurityLibraryDefectTest` | live sessions of the round's user after a rendezvous | the same logins one at a time under a lock |
 | Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | each update a claim on its expected tip, checked against `SequentialSpec.winners(1)` (#1940) | read, commit and update as one locked step |
 | Netflix Hollow 7.17.0 | `HollowSparseIntegerSet` loses ids on every delta that modifies them | #1928 | `HollowLibraryDefectTest` | ids the set holds after 30 deltas | a `HollowPrimaryKeyIndex` on the same deltas keeps all |
+| JGroups 5.5.8 | `NAKACK2` counts sends with `++` on a plain `int` | #1885 | `AgentPairLibraryDefectTest` (#2083), also an agent pair in `Corpus` | AtomicityValidator names `NAKACK2.num_messages_sent` | one sender at a time: no such finding |
+| Apache MINA 2.2.10 | `TextLineEncoder` shares one `CharsetEncoder` per session | #1886 | same | SharedCharsetCoderDetector | a session per call: no finding |
 
 Of the first eight, three are named by a detector, all of them lost interrupts; of the second
-batch's eight, four are (two lost interrupts, Velocity's and Camel's races), and the third batch's three none, so seven of nineteen in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), the third batch's three none, and both agent-pair defect tests are (#2083), so nine of twenty-one in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
 rendezvous; [the attribution scorecard](async-findings-attribution.md) counts that split across every
 pinned finding (#1937). `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.

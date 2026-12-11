@@ -2,15 +2,15 @@ package com.example.regressions.artemis;
 
 // caught-by #1894: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.activemq.artemis.api.core.ActiveMQDuplicateIdException;
 import org.apache.activemq.artemis.api.core.ActiveMQException;
 import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -69,7 +69,7 @@ class TransactedDuplicateIdTest {
             commits[r] = new AtomicInteger();
             refusals[r] = new AtomicInteger();
         }
-        AsyncTestRunner.run(config(THREADS, ROUNDS).build(), () -> {
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             boolean checker = body % THREADS == 0;
@@ -78,7 +78,7 @@ class TransactedDuplicateIdTest {
             if (checker) {
                 broker.createQueue(queue);
             }
-            AsyncTestContext.rendezvous(); // the round's queue exists
+            Usefulness.meet(); // the round's queue exists
             try (ClientSession session = broker.factory.createSession(false, false)) {
                 ClientProducer producer = session.createProducer(queue);
                 if (oneAtATime) {
@@ -89,14 +89,14 @@ class TransactedDuplicateIdTest {
                     } finally {
                         lock.unlock();
                     }
-                    AsyncTestContext.rendezvous();
+                    Usefulness.meet();
                 } else {
                     producer.send(Broker.job(session, id));
-                    AsyncTestContext.rendezvous(); // every session has sent, none has committed
+                    Usefulness.meet(); // every session has sent, none has committed
                     commit(session, commits[round], refusals[round]);
                 }
             }
-            AsyncTestContext.rendezvous(); // every commit has returned or thrown
+            Usefulness.meet(); // every commit has returned or thrown
             if (checker) {
                 int delivered = broker.drainAndDelete(queue);
                 if (delivered != 1) {
@@ -124,6 +124,7 @@ class TransactedDuplicateIdTest {
     }
 
     @Test
+    @Tag("async-finding-1894")
     void transactedSendsWithOneDuplicateIdAreAllCommittedAndDelivered() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

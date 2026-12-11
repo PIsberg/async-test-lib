@@ -2,13 +2,13 @@ package com.example.regressions.hudi;
 
 // caught-by #1920: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import org.apache.hudi.client.HoodieJavaWriteClient;
 import org.apache.hudi.common.model.HoodieAvroPayload;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -69,12 +69,12 @@ class PostCommitCleanTest {
         }
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Queue<Throwable>> thrown = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(WRITERS, rounds).build(), () -> {
+        Usefulness.run(config(WRITERS, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / WRITERS;
             int w = body % WRITERS; // rounds run one after another, so each round has writers 0 to 3
             List<String> ids = List.of("p" + w + "/r" + round + "-a", "p" + w + "/r" + round + "-b");
-            AsyncTestContext.rendezvous(); // the writers of the round start their jobs together
+            Usefulness.meet(); // the writers of the round start their jobs together
             for (int attempt = 1; ; attempt++) {
                 try (HoodieJavaWriteClient<HoodieAvroPayload> client = table.writer()) {
                     table.insert(client, ids);
@@ -87,7 +87,7 @@ class PostCommitCleanTest {
                 }
             }
             keys.addAll(ids);
-            AsyncTestContext.rendezvous(); // every job of the round has returned
+            Usefulness.meet(); // every job of the round has returned
             if (w == 0) {
                 int rows = table.rows();
                 if (rows != keys.size()) {
@@ -106,6 +106,7 @@ class PostCommitCleanTest {
     }
 
     @Test
+    @Tag("async-finding-1920")
     @EnabledOnOs(value = OS.LINUX, disabledReason = "Hadoop's local file system needs winutils.exe on Windows,"
             + " which is not on Maven Central; without it no table can be created")
     void aCommitThatThrowsAfterCommittingMakesTheRerunDuplicateRows() {

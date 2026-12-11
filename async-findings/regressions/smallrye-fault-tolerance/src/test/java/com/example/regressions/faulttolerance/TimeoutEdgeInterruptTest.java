@@ -2,10 +2,11 @@ package com.example.regressions.faulttolerance;
 
 // caught-by #2018: INVARIANT
 
+import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.TimeoutException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.ThreadLocalRandom;
@@ -33,8 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * spread the report used, and a retry returns at once. The offset tracks where the timer actually
  * fires (see {@link #track}): with a fixed 0 to 200, a 4-core CI runner whose timer thread fired
  * later than that let every action finish first and ran 24,000 calls with no timeout to race. Every call must end with its value or the documented
- * {@code TimeoutException}, and never with the caller interrupted. This allows 60 rounds (24,000
- * calls), and the runner stops at the first failing round. The twin is the same workload with a
+ * {@code TimeoutException}, and never with the caller interrupted. This allows 150 rounds (60,000
+ * calls), and the runner stops at the first failing round: with 60 rounds (24,000 calls) a 4-core CI
+ * runner missed the race in 3 of 23 runs, though its first attempts sat on the timer's median (12,000
+ * of 24,000 timed out), about two late interrupts per 24,000 calls. The twin is the same workload with a
  * 1,000 ms timeout, a margin no attempt reaches, and every call must return its value.
  */
 class TimeoutEdgeInterruptTest {
@@ -67,7 +70,7 @@ class TimeoutEdgeInterruptTest {
         AtomicInteger timedOut = new AtomicInteger();
         AtomicInteger firstAttempts = new AtomicInteger();
         try {
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             int round = bodies.getAndIncrement() / THREADS;
             for (int i = 0; i < CALLS; i++) {
                 long spinNanos = SPIN_MS * 1_000_000L
@@ -127,9 +130,10 @@ class TimeoutEdgeInterruptTest {
     }
 
     @Test
+    @Tag("async-finding-2018")
     void aCallFinishingAtItsTimeoutIsInterruptedAfterItReturned() {
         Throwable thrown = assertThrows(Throwable.class,
-                () -> run(SPIN_MS, 60, true, edge -> System.out.println("Timeout edge: " + edge)));
+                () -> run(SPIN_MS, 150, true, edge -> System.out.println("Timeout edge: " + edge)));
         System.out.println("Seen: " + causeChain(thrown).lines().findFirst().orElse(""));
         assertTrue(causeChain(thrown).contains("a late timeout interrupt reached a call that finished at its 10 ms timeout"),
                 causeChain(thrown));

@@ -17,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Random;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntPredicate;
 import java.util.logging.Level;
@@ -118,12 +117,13 @@ class HollowLibraryDefectTest {
     private static int heldAfterDeltas(Feed feed, IntPredicate contains) throws Throwable {
         AtomicInteger slots = new AtomicInteger();
         LibraryDefectRuns.run(config(THREADS, 30).build(), () -> {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             if (slots.getAndIncrement() % THREADS == 0) {
                 feed.advance(); // one worker per round publishes and applies a delta
                 return;
             }
             for (int i = 0; i < 50; i++) {
-                contains.test(ThreadLocalRandom.current().nextInt(IDS));
+                contains.test(random.nextInt(IDS));
             }
         });
         return held(contains);

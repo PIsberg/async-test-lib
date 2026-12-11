@@ -2,14 +2,14 @@ package com.example.regressions.statemachine;
 
 // caught-by #1907: SPEC RunOutcomes.assertRunAtMostOnce
 
+import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.statemachine.StateMachine;
 import org.springframework.statemachine.StateMachineEventResult;
 import org.springframework.statemachine.config.StateMachineBuilder;
 import reactor.core.publisher.Mono;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.RunOutcomes;
 
 import java.util.EnumSet;
@@ -93,12 +93,12 @@ class PayOrCancelTest {
         RunOutcomes outcomes = new RunOutcomes();
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Order> orders = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+        Usefulness.run(config(2, ROUNDS).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / 2;
             E event = body % 2 == 0 ? E.PAY : E.CANCEL;
             Order order = orders.computeIfAbsent(round, r -> new Order(r, outcomes));
-            AsyncTestContext.rendezvous(); // both callers hold the same NEW machine
+            Usefulness.meet(); // both callers hold the same NEW machine
             boolean accepted;
             if (serialized) {
                 synchronized (order) {
@@ -108,7 +108,7 @@ class PayOrCancelTest {
                 accepted = order.send(event);
             }
             outcomes.recordSubmission(id(round, event), accepted);
-            AsyncTestContext.rendezvous(); // both sends have completed
+            Usefulness.meet(); // both sends have completed
             if (event == E.PAY) {
                 try {
                     if (order.actions.get() != 1) {
@@ -125,6 +125,7 @@ class PayOrCancelTest {
     }
 
     @Test
+    @Tag("async-finding-1907")
     void bothCallersAreToldAcceptedWhileOneEventIsDropped() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         assertTrue(causeChain(thrown).contains("were accepted and never ran: round "), causeChain(thrown));

@@ -143,8 +143,12 @@ One finding can arrive twice. In a test class that declares `@AfterAll`, or a `@
 one that does, a thread or pool `ThreadLeakDetector`, `DaemonThreadHygieneDetector` or
 `ExecutorShutdownDetector` finds alive after `@AfterEach` is reported then at `PROMPT`, its report
 ending in a note that `@AfterAll` may still stop it, and again, at the detector's tier, if it is
-still alive once `@AfterAll` has run (#2080). A listener that counts or files findings can skip the
-first by that note, or by its `trustTier`.
+still alive once `@AfterAll` has run (#2080). When a `@Nested` class and an enclosing class both
+declare `@AfterAll`, it is judged after each, so it can arrive once more: after the nested class's,
+at the detector's tier, its report ending in a note that an enclosing class also declares
+`@AfterAll`; only the judgement after the outermost class's is gated (#2086). A listener that counts
+or files findings can skip the prompt by its note or its `trustTier`, and the judgement before an
+enclosing `@AfterAll` by its note.
 
 To assert on findings from a test rather than route them, use
 [`AsyncFindings`](ASYNC_ASSERT.md#asserting-on-detector-findings-asyncfindings-190), which is a

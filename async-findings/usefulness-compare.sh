@@ -2,10 +2,13 @@
 # Usefulness comparison (#1936): runs every corpus-eval test that pins an async-findings defect,
 # and its twin, under five runners (one thread, a plain threaded test, @AsyncTest defaults with and
 # without the agent, and the test's own settings), RUNS times each in a fresh JVM, and regenerates
-# docs/analysis/async-findings-usefulness.md from the results.
+# docs/analysis/async-findings-usefulness.md from the results, through replay-compare.sh, which adds
+# whether each defect's printed seed replays its failing round (#1943).
 #
 # Usage: async-findings/usefulness-compare.sh [RUNS]     (default 10)
 # MAVEN_ARGS is passed to mvn, e.g. a local repository holding this branch's library build.
+# REGRESSION_ROWS names the regression builds' rows (one directory per build, from the usefulness-<build>
+# artifacts of findings-regressions.yml dispatched with usefulness-runs; #2083), adding their section.
 # The library and agent resolve from the Maven repository, so install the branch first.
 set -euo pipefail
 
@@ -57,7 +60,5 @@ for i in $(seq 1 "$runs"); do
     done
 done
 
-java -cp "$cp" com.example.corpus.UsefulnessComparison report "$(native "$out")" \
-    "$(native "$root/docs/analysis/async-findings-usefulness.md")" \
-    "$(native "$root/corpus-eval/src/test/java/com/example/corpus")"
-echo "wrote docs/analysis/async-findings-usefulness.md"
+# The replay step (#1943) reads the rows above, and renders the page with them.
+exec "$root/async-findings/replay-compare.sh"

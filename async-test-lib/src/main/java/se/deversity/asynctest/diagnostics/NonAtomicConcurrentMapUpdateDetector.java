@@ -75,6 +75,24 @@ import org.jspecify.annotations.Nullable;
  * on the check, so the finding is graded {@code PROMPT}; a keyed pair stays {@code VERDICT}. See
  * {@link #agentSizeCheck}.
  *
+ * <p>With the agent attached, a {@code get} or {@code containsKey} that found the key absent and
+ * then a {@code putIfAbsent} of that key that was refused is counted too (#2008): the thread built
+ * a value on its miss and another thread's won, so the loser's value was built for nothing. A
+ * refusal of the instance the map already holds, of the key itself or of a box or an enum
+ * constant built nothing and is not counted.
+ * Micronaut's {@code RefreshScope.getOrCreate} built 16 beans for 16 threads, with 16
+ * {@code @PostConstruct} calls. A cache of a cheap, pure value only builds it twice, and the agent
+ * cannot see whether building had side effects, so the finding is a {@code MEDIUM}
+ * {@code PROMPT}, one per map. See {@link #agentPutIfAbsent}.
+ *
+ * <p>With the agent attached, a member lost when another thread unlinks the live collection holding
+ * it is reported too (#1955): a thread adds to a collection it read out of a concurrent map and reads
+ * it back from the map, still mapped, and a conditional {@code remove(key, value)} then unlinks that
+ * collection with the member still in it. netty-socketio's room {@code join} against a
+ * {@code leave} that drops the room with {@code remove(room, Collections.emptySet())} loses members
+ * this way. A member the compared value holds was discarded on purpose and is not counted. Graded
+ * {@code PROMPT} at {@code HIGH}, one finding per map and key. See {@link #agentValueUnlinked}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -443,6 +461,73 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 Thread.currentThread(), absent && !remove, remove ? null : value);
     }
 
+    /**
+     * Records a woven {@code putIfAbsent}. When the calling thread's last check was on the same map
+     * and key, in the same round, and found the key absent, the check is consumed; when the call was
+     * also refused, the thread built a value on that miss and another thread's won, so the loser's
+     * value was built for nothing, as Micronaut's {@code RefreshScope.getOrCreate} built 16 beans
+     * for 16 threads (#2008). A refusal of nothing the caller built is not counted: the very
+     * instance the map holds (a class loaded once and cached), the key itself (an interner), and a
+     * box or an enum constant (a claim such as {@code putIfAbsent(k, TRUE)}).
+     *
+     * @param map     the map the call was made on, matched by identity with the pending check
+     * @param key     the key offered, matched by equality with the pending check
+     * @param value   the value offered; the very instance {@code present}, the key or a box built nothing
+     * @param present what the call returned: {@code null} when it stored {@code value}
+     * @since 1.15.2
+     */
+    @SuppressWarnings("ReferenceEquality") // one map, one instance, by identity
+    public void agentPutIfAbsent(Map<?, ?> map, @Nullable Object key, @Nullable Object value,
+                                 @Nullable Object present) {
+        PendingCheck pending = pendingChecks.get();
+        if (pending.map != map // NOPMD CompareObjectsWithEquals - one map, by identity
+                || !pending.absent || !Objects.equals(pending.key, key)
+                || pending.round != SelfGuard.RoundThreads.roundNow()) {
+            return;
+        }
+        boolean read = pending.read;
+        pending.clear();
+        if (present == null || present == value || value == key // NOPMD CompareObjectsWithEquals - nothing of its own built
+                || isValueConstant(value)) {
+            return;
+        }
+        LostBuilds lost = lostBuilds.get(IdentityKey.lookup(map));
+        if (lost == null) {
+            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String firstUse = SiteCapture.capture()
+                    .map(at -> " (first lost at " + at.render() + ")").orElse("");
+            lost = lostBuilds.computeIfAbsent(new IdentityKey(map), k -> new LostBuilds(label, firstUse));
+        }
+        lost.count.incrementAndGet();
+        if (lost.keys.size() < LostBuilds.KEYS_SHOWN) {
+            lost.keys.add(unnamedLabels.textOf(key));
+        }
+        lost.threadNames.add(Thread.currentThread().getName());
+        if (!read) {
+            lost.operation = "containsKey-then-putIfAbsent";
+        }
+    }
+
+    /** One map whose {@code putIfAbsent} after a miss was refused: how often, on which keys and threads (#2008). */
+    private static final class LostBuilds {
+        /** How many keys a finding names; a test that races a fresh key every round names the first few. */
+        static final int KEYS_SHOWN = 5;
+        final String mapLabel;
+        final String firstUse;
+        final AtomicInteger count = new AtomicInteger();
+        final Set<String> keys = ConcurrentHashMap.newKeySet();
+        final Set<String> threadNames = ConcurrentHashMap.newKeySet();
+        volatile String operation = "get-then-putIfAbsent";
+
+        LostBuilds(String mapLabel, String firstUse) {
+            this.mapLabel = mapLabel;
+            this.firstUse = firstUse;
+        }
+    }
+
+    /** The values built on a miss that lost their {@code putIfAbsent}, per map (#2008). */
+    private final Map<IdentityKey, LostBuilds> lostBuilds = new ConcurrentHashMap<>();
+
     /** Renders where this thread's check on {@code map} runs, once per map that has a pair. */
     private void noteCheckSite(Map<?, ?> map) {
         String at = checkSites.get(IdentityKey.lookup(map));
@@ -541,6 +626,261 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         // Both halves only move towards a finding, so whichever caller completes the pair sees it.
         s.judge(round);
     }
+    // ---- #1955: a member lost when another thread unlinks the live collection holding it ----
+
+    /** How many collections held as concurrent-map values one run follows. */
+    static final int MAX_HELD_VALUES = 4096;
+    /** How many threads' marks one followed collection keeps. */
+    static final int MAX_MARKS = 256;
+    /** How many lost members one finding names; the count stays exact. */
+    static final int MAX_LOST_SHOWN = 8;
+
+    /**
+     * Set once this detector saw a collection as a concurrent map's value, so a woven {@code add}
+     * on any other collection costs one volatile read until then.
+     */
+    private volatile boolean valuesWatched;
+
+    /** One thread's last add to a followed collection and its last read of it out of the map. */
+    private static final class Mark {
+        final String threadName;
+        volatile long addOrder;
+        volatile @Nullable Object added;
+        volatile long readOrder;
+
+        Mark(String threadName) {
+            this.threadName = threadName;
+        }
+    }
+
+    /** A collection read out of a concurrent map: where it was mapped, and each thread's marks. */
+    private static final class Held {
+        final Site site;
+        final String mapLabel;
+        /** Keyed by the thread itself, not its id, which would box on every call. */
+        final Map<Thread, Mark> marks = new ConcurrentHashMap<>();
+        /** Claimed by the one unlink that judges this collection. */
+        final java.util.concurrent.atomic.AtomicBoolean judged = new java.util.concurrent.atomic.AtomicBoolean();
+        /**
+         * Set once the collection was read under a second map or key: a read-back through the other
+         * one confirms nothing about the entry a removal unlinks, so it is never judged.
+         */
+        volatile boolean aliased;
+
+        Held(Site site, String mapLabel) {
+            this.site = site;
+            this.mapLabel = mapLabel;
+        }
+
+        /** {@return the calling thread's mark, or {@code null} once {@link #MAX_MARKS} threads have one} */
+        @Nullable Mark markOf(Thread thread) {
+            Mark mark = marks.get(thread);
+            if (mark != null) return mark;
+            if (marks.size() >= MAX_MARKS) return null;
+            return marks.computeIfAbsent(thread, t -> new Mark(t.getName()));
+        }
+
+        /** {@return whether this collection was first read under {@code map} and {@code key}} */
+        @SuppressWarnings("ReferenceEquality") // the map by identity, as Site keys it
+        boolean at(Map<?, ?> map, @Nullable Object key) {
+            if (site.map().referent() != map) return false; // NOPMD CompareObjectsWithEquals - the map by identity
+            try {
+                return Objects.equals(site.key(), key);
+            } catch (RuntimeException unreadable) {
+                return false;
+            }
+        }
+    }
+
+    /** One map and key that lost members: the exact count and the first few named. */
+    private static final class LostSite {
+        final String mapLabel;
+        final String key;
+        final AtomicInteger count = new AtomicInteger();
+        final List<String> shown = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        LostSite(String mapLabel, String key) {
+            this.mapLabel = mapLabel;
+            this.key = key;
+        }
+    }
+
+    /**
+     * The collections followed, keyed weakly: following one never keeps it alive, so a map that
+     * holds its values weakly behaves as it would without the agent.
+     */
+    private final Map<Object, Held> heldValues = new ConcurrentHashMap<>();
+    private final java.lang.ref.ReferenceQueue<Object> collectedValues = new java.lang.ref.ReferenceQueue<>();
+    /** Collections not followed because {@link #MAX_HELD_VALUES} were. */
+    private final AtomicInteger heldDropped = new AtomicInteger();
+    /** Orders every thread's adds, reads and removals; a smaller number came first. */
+    private final java.util.concurrent.atomic.AtomicLong valueOrder = new java.util.concurrent.atomic.AtomicLong();
+    private final Map<Site, LostSite> lostSites = new ConcurrentHashMap<>();
+
+    /**
+     * Records a collection the calling thread read out of a JDK concurrent map (#1955). A thread that
+     * adds a member and then reads the same collection back has confirmed it is still mapped, which
+     * is how netty-socketio's {@code join} checks for a concurrent {@code leave}.
+     *
+     * @param map   the map read
+     * @param key   the key read
+     * @param value what the map held; anything but a collection is ignored
+     * @since 1.15.2
+     */
+    public void agentValueSeen(Map<?, ?> map, @Nullable Object key, @Nullable Object value) {
+        if (!(value instanceof java.util.Collection<?>) || map == null) return;
+        Held held = heldValues.get(IdentityKey.lookup(value));
+        if (held == null) {
+            purgeCollected();
+            if (heldValues.size() >= MAX_HELD_VALUES) {
+                heldDropped.incrementAndGet();
+                return;
+            }
+            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            Site site = new Site(new IdentityKey(map), key);
+            held = heldValues.computeIfAbsent(new IdentityKey.Weak(value, collectedValues), k -> new Held(site, label));
+            valuesWatched = true;
+        } else if (!held.aliased && !held.at(map, key)) {
+            held.aliased = true;
+        }
+        Mark mark = held.markOf(Thread.currentThread());
+        if (mark != null) {
+            mark.readOrder = valueOrder.incrementAndGet();
+        }
+    }
+
+    /** Drops the entries of collections the garbage collector took. */
+    private void purgeCollected() {
+        for (java.lang.ref.Reference<?> gone = collectedValues.poll(); gone != null; gone = collectedValues.poll()) {
+            heldValues.remove(gone);
+        }
+    }
+
+    /**
+     * Records a woven {@code add} to a collection, before it stores (#1955); only one held as a
+     * concurrent map's value is followed. Numbered before the store, so a removal judged while the
+     * element is already in finds this add, not an older confirmed one of an equal element; an add
+     * that turns out to change nothing only makes a finding less likely.
+     *
+     * @param collection the collection added to
+     * @param element    what is being added
+     * @since 1.15.2
+     */
+    public void agentElementAdding(java.util.Collection<?> collection, @Nullable Object element) {
+        if (!valuesWatched || collection == null) return;
+        Held held = heldValues.get(IdentityKey.lookup(collection));
+        if (held == null) return;
+        Mark mark = held.markOf(Thread.currentThread());
+        if (mark == null) return;
+        mark.added = element;
+        mark.addOrder = valueOrder.incrementAndGet();
+    }
+
+    /**
+     * {@return a number for a conditional removal about to run, ordered with every add and read, or
+     * {@code -1} while no collection is followed} The hook takes it before it reads the live entry.
+     *
+     * @since 1.15.2
+     */
+    public long agentRemovalStarts() {
+        return valuesWatched ? valueOrder.incrementAndGet() : -1;
+    }
+
+    /**
+     * Records that a successful conditional {@code remove(key, value)}, numbered {@code startedAt}
+     * by {@link #agentRemovalStarts}, unlinked {@code removed} from {@code map} (#1955), and counts
+     * each member still in it whose adder read the collection back from the map after adding it:
+     * that thread took the member as mapped, and the map no longer holds it. netty-socketio's
+     * {@code leave} compares the live set with an empty one and then unlinks it, so a {@code join}
+     * whose add lands between the comparison and the unlink, and whose recheck reads the set before
+     * the unlink, is lost. A join whose recheck ran after the unlink saw the set gone and retried,
+     * so its add follows its last read and stays silent.
+     *
+     * <p>Only a member {@code expected}, the value the removal compared against, does not hold is
+     * counted: {@code remove(key, liveSet)} discards its members on purpose, while
+     * {@code remove(key, Collections.emptySet())} meant to drop an empty collection. And only one
+     * added after the removal started: an earlier add was in the collection when the map compared
+     * it, so the removal would have refused, unless the add's mark is stale or another collection
+     * was swapped in under the key between the hook's read of the entry and the removal.
+     *
+     * @param map       the map the entry was removed from
+     * @param key       the key removed
+     * @param removed   the collection the entry held, as the hook read it before the removal
+     * @param expected  the value the removal compared the entry with
+     * @param startedAt the removal's number from {@link #agentRemovalStarts}
+     * @since 1.15.2
+     */
+    @SuppressWarnings("ReferenceEquality") // the live collection itself, by identity
+    public void agentValueUnlinked(Map<?, ?> map, @Nullable Object key, @Nullable Object removed,
+                                   @Nullable Object expected, long startedAt) {
+        if (!valuesWatched || startedAt < 0 || removed == expected // NOPMD CompareObjectsWithEquals - the live collection itself is a deliberate discard
+                || !(removed instanceof java.util.Collection<?> collection)
+                || !(expected instanceof java.util.Collection<?> compared)) return;
+        // Judged while still followed, and dropped after: an add landing during the judgement must
+        // still find its collection to be numbered.
+        Held held = heldValues.get(IdentityKey.lookup(removed));
+        if (held == null || !held.judged.compareAndSet(false, true)) return;
+        try {
+            if (!held.aliased && held.at(map, key)) {
+                judgeUnlinked(held, collection, compared, startedAt);
+            }
+        } finally {
+            heldValues.remove(new IdentityKey(removed), held);
+        }
+    }
+
+    /** Counts each member of an unlinked collection whose adder confirmed it mapped (#1955). */
+    private void judgeUnlinked(Held held, java.util.Collection<?> collection, java.util.Collection<?> compared,
+                               long startedAt) {
+        String remover = Thread.currentThread().getName();
+        List<Object> counted = new ArrayList<>(2);
+        for (Mark mark : held.marks.values()) {
+            Object member = mark.added;
+            // Membership first, the numbers after: an add is numbered before it stores, so once the
+            // collection holds the member, the add that put it there is already numbered. Read the
+            // other way round, a re-add landing in between passes under an older, confirmed number.
+            if (member == null || !holds(collection, member, false) || holds(compared, member, true)) continue;
+            long added = mark.addOrder;
+            if (added < startedAt || added > mark.readOrder || holdsEqual(counted, member)) continue;
+            counted.add(member);
+            LostSite site = lostSites.get(held.site);
+            if (site == null) {
+                site = lostSites.computeIfAbsent(held.site,
+                        s -> new LostSite(held.mapLabel, unnamedLabels.textOf(s.key())));
+            }
+            site.count.incrementAndGet();
+            if (site.shown.size() < MAX_LOST_SHOWN) {
+                site.shown.add("'" + unnamedLabels.textOf(member) + "' added by thread '" + mark.threadName
+                        + "', unlinked by thread '" + remover + "'");
+            }
+        }
+    }
+
+    /**
+     * {@return whether {@code collection} holds {@code member}}, or {@code unreadable} when asking
+     * throws: an unreadable collection the member was lost from says no, an unreadable compared
+     * value says yes, so either way the member is not counted
+     */
+    private static boolean holds(java.util.Collection<?> collection, Object member, boolean unreadable) {
+        try {
+            return collection.contains(member);
+        } catch (RuntimeException e) {
+            return unreadable;
+        }
+    }
+
+    /** {@return whether {@code members} holds one equal to {@code member}}; an {@code equals} that throws says yes */
+    private static boolean holdsEqual(List<Object> members, Object member) {
+        for (Object seen : members) {
+            try {
+                if (seen.equals(member)) return true;
+            } catch (RuntimeException unreadable) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Analyses what has been recorded about the observation and builds the report for it.
      *
@@ -560,7 +900,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             + "on a ConcurrentMap is not atomic, so every caller filled the entry and "
                             + "the last put won. A cache filled from the key only computes it twice; a check "
                             + "that also decides other work, such as starting or registering something "
-                            + "once, does that twice. Use computeIfAbsent or putIfAbsent"
+                            + "once, does that twice. Use computeIfAbsent, which builds the value once"
                             + SelfGuard.REPORT_NOTE + "."
                     : "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s) — "
                             + "check-then-act on a ConcurrentMap is not atomic; concurrent callers "
@@ -594,6 +934,36 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                     : new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.VERDICT, msg,
                             DetectorTrust.Evidence.CONTEXTUAL));
         }
+        for (LostBuilds s : lostBuilds.values()) {
+            List<String> keys = s.keys.stream().sorted().map(k -> "'" + k + "'").toList();
+            String msg = String.format(
+                    "'%s' on %s%s for key(s) %s%s: %d time(s) a thread found the key absent, built "
+                            + "its own value and lost the putIfAbsent to another thread's (losers: %s), "
+                            + "so each loser's value was built for nothing. If building it has side "
+                            + "effects (a resource opened, a thread started, a @PostConstruct run), they "
+                            + "ran once per loser too: build it once with computeIfAbsent. A cache of a "
+                            + "cheap, pure value only builds it twice"
+                            + SelfGuard.REPORT_NOTE + ".",
+                    s.operation, s.mapLabel, s.firstUse, String.join(", ", keys),
+                    s.count.get() > keys.size() && keys.size() == LostBuilds.KEYS_SHOWN ? " and others" : "",
+                    s.count.get(), String.join(", ", s.threadNames));
+            r.violations.add(msg);
+            r.structuredViolations.add(new Violation(
+                    "NonAtomicConcurrentMapUpdate",
+                    IssueSeverity.MEDIUM,
+                    msg,
+                    List.of(),
+                    Map.of(
+                            "map", s.mapLabel,
+                            "operation", s.operation,
+                            "lostBuilds", s.count.get(),
+                            "losingThreads", s.threadNames.size()),
+                    Instant.now()));
+            // Seen, not inferred; whether a loser's build mattered is not: a prompt, and MEDIUM, since
+            // the common case is a cheap value built twice (#2008).
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.MEDIUM, TrustTier.PROMPT, msg,
+                    DetectorTrust.Evidence.HEURISTIC));
+        }
         for (KeylessState s : keyless.values()) {
             int overtaken = s.overtaken.get();
             if (overtaken == 0) continue;
@@ -620,7 +990,41 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
                     DetectorTrust.Evidence.HEURISTIC));
         }
+        addLostMembers(r);
         return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /** One finding per map and key that lost a member (#1955), the first lost members named. */
+    private void addLostMembers(Report r) {
+        int dropped = heldDropped.get();
+        for (LostSite site : lostSites.values()) {
+            int lost = site.count.get();
+            String msg = String.format("Collection held by %s under key '%s': %d member(s) lost (%s%s). Each "
+                            + "adder read the same collection back from the map after adding to it, so it took "
+                            + "the member as mapped, and a conditional remove(key, value) that had compared the "
+                            + "collection without it then unlinked it with the member still in it: the map no "
+                            + "longer holds it. A check of the collection then a removal of the entry is not "
+                            + "atomic; drop the entry inside computeIfPresent, and add inside compute, so both "
+                            + "run under the entry's lock%s"
+                            + SelfGuard.REPORT_NOTE + ".",
+                    site.mapLabel, site.key, lost, String.join(", ", site.shown),
+                    lost > site.shown.size() ? " and others" : "",
+                    dropped > 0 ? "; " + dropped + " collection(s) were not followed, past the "
+                            + MAX_HELD_VALUES + " one run follows" : "");
+            r.violations.add(msg);
+            r.structuredViolations.add(new Violation(
+                    "NonAtomicConcurrentMapUpdate",
+                    IssueSeverity.HIGH,
+                    msg,
+                    List.of(),
+                    Map.of("map", site.mapLabel, "key", site.key, "lostMembers", lost),
+                    Instant.now()));
+            // Seen, not inferred: the member is in a collection the map no longer holds, after its
+            // adder read that collection back. Whether the program checks membership again is not
+            // seen, so a prompt.
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
+                    DetectorTrust.Evidence.OBSERVED));
+        }
     }
 
     public static final class Report implements GradedFindings {
@@ -635,7 +1039,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * {@return one grade per finding: a keyed pair is a {@code VERDICT}, unless every pair of
          * its round was a fill the agent saw after a check that found the key absent and every one
          * put an equal value, which is a {@code PROMPT} (#1604); a size or emptiness check then a
-         * put is a {@code PROMPT} (#1249)}
+         * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
+         * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
+         * unlinked is a {@code HIGH} {@code PROMPT} (#1955)}
          *
          * @since 1.14.3
          */
@@ -653,9 +1059,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             StringBuilder sb = new StringBuilder("NON-ATOMIC CONCURRENT MAP UPDATE DETECTED:\n");
             for (String v : violations) sb.append("  - ").append(v).append('\n');
             sb.append("  Fix:\n")
-              .append("    - Replace containsKey/get-then-put with putIfAbsent or computeIfAbsent.\n")
+              .append("    - Replace containsKey/get-then-put with computeIfAbsent, or putIfAbsent for a value cheap to build.\n")
+              .append("    - Build a value with side effects once, with computeIfAbsent, not on every miss.\n")
               .append("    - Replace get-then-put read-modify-write with compute or merge.\n")
               .append("    - Hold one lock across a size or isEmpty check and the put it decides.\n")
+              .append("    - Drop an entry whose value is a collection inside computeIfPresent, and add to it inside compute.\n")
               .append("    - These methods perform the whole compound operation atomically.\n");
             return sb.toString();
         }
