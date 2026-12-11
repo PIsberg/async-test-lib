@@ -64,11 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `CONCURRENT_MAP_CHECK_THEN_ACT` also reports such a member when its adder never read the key
   again (#2101): `map.computeIfAbsent(k, ...).add(v)` with no recheck, against
-  `remove(k, emptySet())`, loses the member the same way and no thread ever looks. Every read of a
-  key a followed collection was read under is now noted, whatever it returned, so an adder that
-  rechecks after the unlink and finds the key gone or holding another collection, as a retrying
-  join does, stays silent. Graded PROMPT at MEDIUM severity, below the confirmed loss, as
-  "member(s) lost unless rechecked". On the netty-socketio probe, whose join rechecks, the full
+  `remove(k, emptySet())`, loses the member the same way and no thread ever looks. Such a member is
+  judged at analysis: it is reported unless its thread later added under the same key again, as a
+  join that finds its collection gone and retries does. A thread that only reads the key again, as
+  a leave does, is still reported. Graded PROMPT at MEDIUM severity, below the confirmed loss, as
+  "member(s) lost unless rechecked". A map that orders its keys with a comparator is not judged
+  this way. On the netty-socketio probe, whose join rechecks, the full
   probe run reported none of these (`RoomsSilentTest`, 4 threads, 200 rounds, 800 worker
   threads), while the confirmed losses were reported as before; `LostRoomMemberWeavingTest`
   reports all 10 joiners of its new no-recheck rounds and nothing on its retrying and

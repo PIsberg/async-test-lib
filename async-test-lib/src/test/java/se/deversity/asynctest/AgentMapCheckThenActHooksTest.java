@@ -791,8 +791,8 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
-    @DisplayName("an add inside a removal whose thread then reads the key and finds it gone is not lost (#2101)")
-    void anAddWhoseThreadRereadsTheKeyAndFindsItGoneIsNotLost() throws InterruptedException {
+    @DisplayName("an add inside a removal whose thread then finds the key gone and rejoins is not lost (#2101)")
+    void anAddWhoseThreadFindsTheKeyGoneAndRejoinsIsNotLost() throws InterruptedException {
         AsyncTestContext context = newContext();
         Map<Object, Object> rooms = new ConcurrentHashMap<>();
         HeldAddSet room = new HeldAddSet();
@@ -841,6 +841,11 @@ class AgentMapCheckThenActHooksTest {
                 await(compared);
                 AgentCollectionHooks.collectionAdd(room, "m"); // stored inside the removal
                 assertNull(AgentCollectionHooks.mapGet(rooms, "lobby"), "the recheck finds the room gone");
+                Object again = AgentCollectionHooks.mapComputeIfAbsent(rooms, "lobby",
+                        k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+                @SuppressWarnings("unchecked")
+                java.util.Collection<Object> rejoined = (java.util.Collection<Object>) again;
+                AgentCollectionHooks.collectionAdd(rejoined, "m"); // and rejoins
             } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
                 failure.set(e);
             } finally {
@@ -868,8 +873,8 @@ class AgentMapCheckThenActHooksTest {
         }
         assertTrue(room.contains("m"), "the re-add went into the unlinked set");
         assertFalse(reportOf(context).hasIssues(),
-                "the member read the key again after its add and found it gone, so it saw the change; a read "
-                        + "that returns no collection must still reach the detector");
+                () -> "the member found the room gone after its add and joined it again, as a retrying join does: "
+                        + reportOf(context));
     }
 
     /**
@@ -955,7 +960,7 @@ class AgentMapCheckThenActHooksTest {
             rooms.put("lobby", ConcurrentHashMap.newKeySet());
             return AgentCollectionHooks.mapGet(rooms, "lobby");
         });
-        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
     @Test
@@ -966,7 +971,7 @@ class AgentMapCheckThenActHooksTest {
             assertNull(AgentCollectionHooks.mapPutIfAbsent(rooms, "lobby", fresh));
             return fresh;
         });
-        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
     @Test
@@ -974,7 +979,7 @@ class AgentMapCheckThenActHooksTest {
     void aJoinThatCreatedTheSetWithComputeIfAbsentIsReportedLost() throws InterruptedException {
         var report = lostJoinThroughTheHooks(rooms ->
                 AgentCollectionHooks.mapComputeIfAbsent(rooms, "lobby", k -> ConcurrentHashMap.newKeySet()));
-        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost"), report::toString);
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
     /** A concurrent map outside the JDK that counts its gets. */

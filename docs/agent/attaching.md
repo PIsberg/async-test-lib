@@ -455,12 +455,16 @@ not followed, since their `get` may reorder or refresh an entry. Not followed ei
 collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
 `List.add(int, E)`, and a `remove(key)` without a value. A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
-its thread did not read the key again after the add: every `get`, `putIfAbsent` or
-`computeIfAbsent` of a key a followed collection was read under is noted for the threads that
-added under it, whatever it returned. A recheck through another call (`containsKey`,
-`getOrDefault`) is not seen, so such code draws the finding. Up to 4,096 collections, held weakly,
-256 threads per collection, 4,096 live adders per key and 4,096 unread members are followed per
-run; a finding names how many collections or members went unfollowed past that.
+its thread never added under the same key again after the add. A join that finds its collection
+gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
+the new collection, and stays silent; a thread that only reads the key again, as a leave does, is
+still reported. So is a retry that adds to a collection the hooks do not follow, such as one built
+and added to inside `compute`, and a later add of any member under the key counts as a retry. A map
+that orders its keys with a comparator is not judged this way, since `equals` does not say which
+keys it holds as one. Up to 4,096 collections, held weakly, 256 threads per collection, 4,096 keys,
+4,096 live adders per key and 4,096 unread members are followed per run. A finding names how many
+collections went unfollowed past that, and an unread-member finding how many members; adders and
+keys past their cap are dropped without a count.
 
 A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
 `AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,

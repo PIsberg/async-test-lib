@@ -482,8 +482,8 @@ lost members the probe measured itself; with `join` in `compute` and `leave` in
 [attaching the agent](agent/attaching.md). Graded `PROMPT` at `HIGH` severity, one finding per map
 and key, naming the first 8 lost members. A member whose adder had not read the collection back
 when it was unlinked is judged at analysis instead (#2101): reported as lost unless rechecked,
-`PROMPT` at `MEDIUM`, when that thread never read the key again after its add; a recheck that
-finds the key gone or holding another collection, as a retrying join makes, keeps it silent.
+`PROMPT` at `MEDIUM`, when that thread never added under the key again after its add; a join
+that finds its collection gone and retries adds again and stays silent.
 
 `ExecutorShutdownDetector` and `FutureIgnoredDetector` joined in the same change.
 `ExecutorShutdownDetector` reports only an executor it was told the code created, which is what

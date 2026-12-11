@@ -323,11 +323,10 @@ public final class AgentCollectionHooks {
     /**
      * Tells the check-then-act detector which collection the calling thread read out of a JDK
      * concurrent map (#1955), so an add to it and a later conditional removal of its entry can be
-     * judged. A read that returned no collection is passed too: it may be the adder rechecking a
-     * key whose collection was unlinked (#2101).
+     * judged.
      */
     private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
-        if (!followsValues(receiver)) {
+        if (!(value instanceof Collection<?>) || !followsValues(receiver)) {
             return;
         }
         NonAtomicConcurrentMapUpdateDetector detector =
