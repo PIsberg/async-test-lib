@@ -495,9 +495,10 @@ final class FieldAccessWeaver {
                 return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
-            // the weaving visitor with the reader flags the rest of the chain expects (#1191).
+            // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
+            // range ending inside an instruction would not read back, so it is dropped (#2024).
             ClassWriter buffer = new ClassWriter(0);
-            return new ClassVisitor(Opcodes.ASM9, buffer) {
+            return new ClassVisitor(Opcodes.ASM9, StrayCodeLabels.dropping(buffer)) {
                 @Override
                 public void visitEnd() {
                     super.visitEnd();

@@ -418,6 +418,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A class whose local variable range ends inside an instruction is woven (#2024).** With
+  `fields=true` or `collections=true` the agent printed `Failed to instrument
+  org.apache.calcite.runtime.SqlFunctions: java.lang.ArrayIndexOutOfBoundsException: Index 65536`
+  and left Calcite's largest runtime class unwoven: javac attached two `@Nullable` local variable
+  annotations of a lambda to its `<clinit>`, with ranges ending at offsets 54 and 63, each inside
+  an instruction. ASM never places a label there, writes it as offset 0, and the weavers that buffer
+  a class and read it back (the field weaver's store verdicts, a table's poll verdicts) could not
+  read their own buffer. Both now drop such a local variable entry or type annotation first; neither
+  is visible at run time. `StrayCodeLabelWeavingTest` builds a class with the same shape and weaves
+  it through both (red before with the same exception); the real class now loads woven under all
+  three option sets.
 - A controlled schedule no longer counts an escape when a worker blocks entering a `synchronized`
   method that a peer paused at a scheduling point holds (#2112). The method takes its monitor from
   its access flag, before the first woven call, so no point could hold the worker back, and the
