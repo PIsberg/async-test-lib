@@ -40,7 +40,8 @@ plugin, has no Maven twin and is watched by the gradle Dependabot ecosystem.
 
 ```bash
 mvn test                                   # local tier (@Tag("e2e") engine tests excluded)
-mvn test -P fast                           # same 190 classes, ~3x faster (no jacoco, 0.5C forks)
+mvn test -P fast                           # same classes, ~3x faster (no jacoco, 0.5C forks)
+mvn test -P fast -Dsuite=detectors         # one suite: core, detectors, agent or governance
 mvn test -P e2e                            # full suite: what CI runs (auto via env.CI)
 mvn -pl async-test-lib test                # one module
 mvn -Dtest=AsyncTestContextTest test       # one class
@@ -167,8 +168,11 @@ cd async-test-lib
 # Run the local tier (plain JUnit; @Tag("e2e") engine tests excluded)
 mvn test
 
-# Same 190 test classes, ~3x faster: no coverage agent, forks across half the cores
+# Same test classes, ~3x faster: no coverage agent, forks across half the cores
 mvn test -P fast
+
+# One test suite (core, detectors, agent or governance); see "Test suites" below
+mvn test -P fast -Dsuite=detectors
 
 # Run the full suite including the e2e tier (what CI runs automatically)
 mvn test -P e2e
@@ -189,6 +193,38 @@ mvn clean package -DskipTests
 # Generate Javadoc
 mvn javadoc:javadoc
 ```
+
+#### Test suites
+
+`-Dsuite=NAME` (Maven) or `-Psuite=NAME` (Gradle) runs one of four suites. Without it, all four
+run. Every test class is in exactly one suite: `core` is defined as what the other three leave,
+and `TestSuitePartitionTest` pins that, along with the Gradle twin.
+
+| Suite | What it holds | Classes | `-P fast,e2e` |
+|---|---|---|---|
+| `core` | async-test-lib outside the two packages below (runner, config, extension, SPI, reports, telemetry, benchmark), plus async-test-analysis | 241 | 390 s |
+| `detectors` | `se.deversity.asynctest.diagnostics`, the detectors | 238 | 260 s |
+| `agent` | the async-test-agent module: weavers and agent end-to-end tests | 201 | 349 s |
+| `governance` | `se.deversity.asynctest.architecture`: tests that read the repository itself (docs, workflows, build files, ArchUnit rules), so they do not depend on the JDK | 64 | 251 s |
+| all four | | 744 | 1,057 s |
+
+Measured on 2026-12-12 on the 16-core box above, one `mvn test -P fast,e2e -Dsuite=...` per row,
+compile included. The 744 class names from the four suite runs equal the full run's, with none
+repeated. Running the four one after another takes 1,250 s, against 1,057 s for the full run,
+because each run pays the compile again. The split pays off when the suites run side by side, as
+in CI, or when you only need one of them:
+
+- a detector change: `detectors`
+- the runner, the config or the extension: `core`
+- a weaver: `agent`
+- a workflow, a doc or a pom: `governance`. Those tests read the files you changed, so this is
+  the suite a docs-only change can break.
+
+A suite composes with the other switches. `-P e2e` still decides whether the `@Tag("e2e")` tier
+runs inside it, and `-Dtest=X` replaces the suite's selection. Every suite skips the JaCoCo
+check, because a partial run cannot meet the whole suite's 70%/65% ratios. A misspelt suite fails
+the build: Maven's `suite-unknown` profile selects nothing and fails with "No tests were
+executed!", and Gradle names the four suites.
 
 #### Local test runtime
 
