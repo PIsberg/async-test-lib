@@ -82,6 +82,18 @@ with only the old name and 7 with the new one. The same measurement means the
 `aether.connector.http.retryHandler.requestSentEnabled` line below does nothing on Maven 3.10, and
 resolver 2 has no such setting to move it to.
 
+**Only main saves a CI cache; a pull request restores what main saved.** Retries soften a 429
+burst; a restored cache prevents it, and a cache that misses everywhere at once is what causes it.
+GitHub gives a repository 10 GB of Actions cache and evicts the least recently used entries past
+that. A cache a pull request saves is readable by that pull request alone, so on 2026-12-12, with
+the quota at 10.9 GB (one release PR held 21 entries, 6.5 GB, and the findings regression matrix one
+entry of 200 to 590 MB per leg), main's entries had been evicted and the next run fetched
+everything from Central. Every workflow therefore restores with `actions/cache/restore` and saves
+with `actions/cache/save` under `if: github.ref == 'refs/heads/main'`. A pull request that changes
+a pom misses the exact key and restores main's previous entry through `restore-keys`, so it fetches
+only what changed. `WorkflowMavenCacheTest` pins this. The setup-java `cache: maven` jobs (a few
+tens of MB each) still save from every branch: setup-java has no read-only switch.
+
 Both property families are set because Maven 3.9 resolves through
 `maven-resolver-transport-http`, which reads `aether.connector.http.*` and contains no reference
 to any `maven.wagon.*` key (`maven-core` 3.9.9 maps none across), while Maven 3.8 ships only the
