@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A lock-free stack's correct pushes and pops could be reported as unordered** (#2127, #1331).
+  A read of a swapped reference slot looks for the release that stored the object it returned,
+  among the slot's last sixteen. A reader that lost its processor while more than sixteen other
+  swaps completed found nothing and took nothing, so its use of a node another thread had
+  initialised before publishing it was reported as a race: `AtomicityValidator` on a Treiber
+  stack's `Node.next`, once, in the corpus idiom lane on a four-core runner. A release that
+  leaves a swapped slot's window is now kept under the object it stored, as a guarded hand-off's
+  is (#1753), and the read finds it there.
+
 ## [1.15.2] - 2026-12-12
 
 ### Upgrading

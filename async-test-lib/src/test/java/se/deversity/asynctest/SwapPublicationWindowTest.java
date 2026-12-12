@@ -539,6 +539,88 @@ class SwapPublicationWindowTest {
                         + "sixteen releases, and the box's is still among them ten stores later.");
     }
 
+    /**
+     * A reader that notes what the slot had released, reads the box a swap just stored, loses its
+     * processor while twenty more swaps complete, and only then looks for the box's release
+     * (#1331, #2127). {@code woven} says whether the box went in through the woven swap or behind
+     * the hooks' back. {@return whether the reader's use was reported}
+     */
+    private static boolean swapsLateReported(boolean woven) throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        AtomicReference<Object> slot = new AtomicReference<>();
+        TelemetryRegistry.compareAndSetAtomicReference(slot, null, new Object()); // swapped before
+        CountDownLatch noted = new CountDownLatch(1);
+        CountDownLatch stored = new CountDownLatch(1);
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch movedOn = new CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            try {
+                // The halves of the get hook, with the reader's lost processor in between.
+                Object released = HappensBefore.releasedSoFar(slot, "value");
+                noted.countDown();
+                stored.await();
+                Box got = (Box) slot.get();
+                read.countDown();
+                movedOn.await();
+                HappensBefore.acquireVolatileReference(slot, "value", got, released);
+                detector.recordFieldRead(got, "value");
+                got.value++;
+                detector.recordFieldWrite(got, "value");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        Thread writer = new Thread(() -> {
+            box.value = 1;
+            detector.recordFieldWrite(box, "value");
+            Object held = slot.get();
+            if (woven) {
+                TelemetryRegistry.compareAndSetAtomicReference(slot, held, box);
+            } else {
+                slot.compareAndSet(held, box); // unwoven: a store no release records
+            }
+        });
+        reader.start();
+        noted.await();
+        writer.start();
+        writer.join();
+        stored.countDown();
+        read.await();
+        // Swaps of other objects, from a thread the reader never synchronises with.
+        Thread swapper = new Thread(() -> {
+            for (int i = 0; i < 20; i++) {
+                TelemetryRegistry.compareAndSetAtomicReference(slot, slot.get(), new Object());
+            }
+        });
+        swapper.start();
+        swapper.join();
+        movedOn.countDown();
+        reader.join();
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a reader that looks for its value's release twenty swaps late still finds it (#1331)")
+    void aReleaseTwentySwapsBehindTheLookupIsStillFound() throws InterruptedException {
+        assertFalse(swapsLateReported(true),
+                "The writer wrote the box and swapped it in, and the reader's read returned it: "
+                        + "ordered. The box's release landed after the reader noted what the slot "
+                        + "had released, and twenty completed swaps pushed it out of the sixteen "
+                        + "the slot keeps before the reader looked. A release that left the window "
+                        + "is kept under the object it stored, so the read still finds it. A "
+                        + "six-thread Treiber stack on a four-core runner hit this (#2127).");
+    }
+
+    @Test
+    @DisplayName("a box no release stored is not found among the releases that left the window")
+    void anObjectStoredBehindTheHooksTakesNoAgedRelease() throws InterruptedException {
+        assertTrue(swapsLateReported(false),
+                "The box went in through an unwoven compareAndSet, so no release stored it: "
+                        + "whatever left the slot's window was the release of another object, and "
+                        + "the reader's use races the writer's write.");
+    }
+
     /** A field a {@link VarHandle} swaps; typed, so a swap expecting another type throws. */
     static final class Holder {
         volatile Box box;
