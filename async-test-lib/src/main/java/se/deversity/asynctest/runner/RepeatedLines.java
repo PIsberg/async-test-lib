@@ -28,10 +28,13 @@ final class RepeatedLines {
     private static final Pattern NUMBERED = Pattern.compile("\\[[0-9]+] .*");
 
     /**
-     * A list of two or more parts that are the same once numbers are gone, such as
-     * {@code Thread-#, Thread-#, Thread-#}: one part, however many threads it names (#1794).
+     * A list of two or more names that carry a number and are the same once numbers are gone, such
+     * as {@code Thread-#, Thread-#, Thread-#}: one part, however many threads it names (#1794). A
+     * name with no number is kept as it is, so {@code (thenApply, thenApply)} and a three-stage
+     * chain stay apart. The list may end a sentence.
      */
-    private static final Pattern SAME_PARTS = Pattern.compile("(?<![^\\s(\\[])([^\\s,()\\[\\]]+)(?:, \\1)+(?![^\\s,)\\]])");
+    private static final Pattern SAME_PARTS = Pattern.compile(
+            "(?<![^\\s(\\[])([^\\s,()\\[\\]]*#[^\\s,()\\[\\]]*)(?:, \\1)+(?=$|[\\s,)\\];]|[.:](?:\\s|$))");
 
     /** One line and the more indented lines below it. */
     private record Block(String line, int indent, List<Block> below) {

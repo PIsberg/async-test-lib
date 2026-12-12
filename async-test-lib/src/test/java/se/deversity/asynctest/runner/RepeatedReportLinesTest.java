@@ -7,10 +7,12 @@ import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.diagnostics.UnboundedQueueDetector;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -154,7 +156,7 @@ class RepeatedReportLinesTest {
         assertEquals(3, banner.lines().count(), banner);
     }
 
-@Test
+    @Test
     void linesThatListADifferentNumberOfThreadsAreAlike() {
         assertEquals("""
                 RACES:
@@ -177,19 +179,47 @@ class RepeatedReportLinesTest {
     }
 
     @Test
-    void numberedFindingsAreCountedLikeDashedOnes() {
+    void aThreadListThatEndsASentenceIsOnePartToo() {
         assertEquals("""
-                UNBOUNDED QUEUES:
-                  [1] LinkedBlockingQueue@1a2b grew to 5000 elements
-                    ... and 2 more like it, different only in numbers
-                  [4] ArrayDeque@77 grew to 900 elements
+                ISSUES:
+                  - lock@1: tryLock without unlock detected by threads w-1, w-2. Threads called it in a loop
+                    ... and 1 more like it, different only in numbers
                 """, RunReporter.onConsole("""
-                UNBOUNDED QUEUES:
-                  [1] LinkedBlockingQueue@1a2b grew to 5000 elements
-                  [2] LinkedBlockingQueue@3c4d grew to 6100 elements
-                  [3] LinkedBlockingQueue@5e6f grew to 7000 elements
-                  [4] ArrayDeque@77 grew to 900 elements
-                """), "UnboundedQueueDetector numbers its findings [1], [2] (#1794)");
+                ISSUES:
+                  - lock@1: tryLock without unlock detected by threads w-1, w-2. Threads called it in a loop
+                  - lock@2: tryLock without unlock detected by threads w-1, w-2, w-3. Threads called it in a loop
+                """), "TryLockMisuseDetector ends its thread list with a period (#1794)");
+    }
+
+    @Test
+    void namesWithoutANumberAreNotOnePart() {
+        String chains = """
+                ISSUES:
+                  - chain@1: chain operations (thenApply, thenApply)
+                  - chain@2: chain operations (thenApply, thenApply, thenApply)
+                """;
+        assertEquals(chains, RunReporter.onConsole(chains), "two chains of different length are two findings");
+        String locks = """
+                ISSUES:
+                  - order@1: nested (lock, lockB)
+                  - order@2: nested (lock, lock, lockB)
+                """;
+        assertEquals(locks, RunReporter.onConsole(locks), "a repeated name with no number is not a thread list");
+    }
+
+    @Test
+    void numberedFindingsAreCountedLikeDashedOnes() {
+        UnboundedQueueDetector detector = new UnboundedQueueDetector();
+        for (int i = 1; i <= 3; i++) {
+            detector.recordQueueCreation(new LinkedBlockingQueue<String>(), "jobs-" + i, -1);
+        }
+        detector.recordQueueCreation(new LinkedBlockingQueue<String>(), "results", -1);
+        String console = RunReporter.onConsole(detector.analyze().toString());
+        assertEquals(1, console.lines().filter(line -> line.contains("] jobs-")).count(), console);
+        assertTrue(console.contains("... and 2 more like it, different only in numbers"), console);
+        assertEquals(1, console.lines().filter(line -> line.contains("] results")).count(),
+                "a queue with another name is another finding: " + console);
+        assertTrue(console.contains("Capacity: Unbounded"), "the lines below a finding go with it: " + console);
     }
 
     private static GradedFindings.Grade grade(TrustTier tier, String summary) {

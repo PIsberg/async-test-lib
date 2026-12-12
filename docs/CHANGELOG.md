@@ -32,11 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **More near-identical console lines are counted instead of repeated** (#1794). A list of threads
-  is one part when two lines are compared, so a race reported once with two threads and once with
-  three is one line with a count, and findings numbered `[1]`, `[2]` (`UnboundedQueueDetector`)
-  are counted like the ones that start with a dash. Listeners and report files still get every
-  line. How often either shape appears in the corpus log was not counted.
+- **More near-identical console lines are counted instead of repeated** (#1794). A list of two or
+  more names that differ only in numbers is one part when two lines are compared, so a race
+  reported once with two threads and once with three is one line with a count. Findings numbered
+  `[1]`, `[2]` (`UnboundedQueueDetector`, `SleepInLockDetector`, `ThreadLeakDetector`,
+  `ThreadStarvationDetector`) are counted like the ones that start with a dash, so eight leaked
+  pool threads print as one with "7 more". Listeners and report files still get every line. How
+  often either shape appears in the corpus log was not counted.
 
 ## [1.15.2] - 2026-12-12
 

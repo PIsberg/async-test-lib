@@ -32,9 +32,10 @@ Pass `-Dasync-test.report.full=true` to print every report in full. A report tha
 always prints in full, and so does every report of a test that failed or timed out, because there
 a prompt is a candidate cause. In both cases, lines that differ only in numbers, such as the same race
 on ten objects, are shown once with `... and 9 more like it, different only in numbers` below; the same
-option shows them all. A list of threads counts as one part however many it names, so
-`(Thread-1, Thread-2)` and `(Thread-1, Thread-2, Thread-3)` are alike, and findings numbered
-`[1]`, `[2]` are counted like those that start with a dash (#1794). Listeners, and the JSON, JUnit XML and SARIF output, receive the full
+option shows them all. A list of two or more names that differ only in numbers counts as one
+part however long it is, so `(Thread-1, Thread-2)` and `(Thread-1, Thread-2, Thread-3)` are
+alike; one name against two, or a list that mixes names, stays apart. Findings numbered `[1]`,
+`[2]` are counted like those that start with a dash (#1794). Listeners, and the JSON, JUnit XML and SARIF output, receive the full
 text either way.
 
 ### Adopting into an existing suite
