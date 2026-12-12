@@ -452,8 +452,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@AfterEach` shuts down fails nothing. A run nested on the test's thread, as the
   linearizability shrink's probes are, no longer holds a teardown judgement of its own: it replaced
   the outer run's whenever the outer run then failed, and the outer leak went unreported
-  (`aNestedRunDoesNotTakeTheHeldVerdict`, red before). A timeout that fires still loses the
-  judgement: JUnit abandons the timed-out thread, and the test fails on the timeout (#2089).
+  (`aNestedRunDoesNotTakeTheHeldVerdict`, red before).
+
+- **A leak held for teardown is still reported when a `SEPARATE_THREAD` timeout fires (#2089).**
+  JUnit then fails the test and runs `@AfterEach` without waiting for the thread it abandoned, so
+  the run had not handed its judgement over yet: `afterEach` found none, and the run's later
+  hand-off went into a store JUnit had already closed, where nobody saw it fail. The extension now
+  puts a hand-off into the invocation's store before the run starts; `afterEach` waits up to 5 s
+  for the run to end and judges, and past that the run judges itself when it ends, so the verdict
+  is still printed. Exactly one side judges. `ExecutorClosedInTeardownTest` pins it with a 200 ms
+  timeout over a 1 s body that leaves a pool open.
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released

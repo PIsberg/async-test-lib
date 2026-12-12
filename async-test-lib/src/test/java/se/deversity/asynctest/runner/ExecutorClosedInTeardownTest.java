@@ -191,6 +191,29 @@ class ExecutorClosedInTeardownTest {
         }
     }
 
+    /**
+     * {@link NeverClosedOnATimeoutThread} whose timeout fires: the run outlives it, so JUnit moves on to
+     * {@code @AfterEach} while the run still holds its verdict on the abandoned thread (#2089).
+     */
+    public static class NeverClosedPastAFiredTimeout {
+        static volatile ExecutorService pool;
+
+        @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN)
+        @Timeout(value = 200, unit = TimeUnit.MILLISECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        void body() {
+            pool = openAPool();
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_000);
+            while (System.nanoTime() < until) {
+                Thread.onSpinWait(); // past the timeout, whether or not the timeout interrupts
+            }
+        }
+
+        @AfterEach
+        void closeNothing() {
+            // A teardown that forgets the pool.
+        }
+    }
+
     /** {@link ClosedInAfterEach} under a timeout that runs the test on a thread of its own (#2087). */
     public static class ClosedInAfterEachOnATimeoutThread {
         static volatile ExecutorService pool;
@@ -267,6 +290,32 @@ class ExecutorClosedInTeardownTest {
                 .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable).orElseThrow();
         assertTrue(failure.getMessage().contains("at or above failOn")
                         && failure.getMessage().contains(DETECTOR), failure.getMessage());
+    }
+
+    @Test
+    @DisplayName("a held verdict is still reported when a SEPARATE_THREAD timeout fires before the run ends (#2089)")
+    void theHeldVerdictSurvivesAFiredTimeout() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events results;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedPastAFiredTimeout.class))
+                    .execute().testEvents();
+        } finally {
+            if (NeverClosedPastAFiredTimeout.pool != null) {
+                NeverClosedPastAFiredTimeout.pool.shutdownNow();
+            }
+        }
+        assertTrue(results.failed().count() == 1, "the 200 ms timeout fails the test: " + results.list());
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains("teardown-pool"),
+                "afterEach ran while the run was still in its body; it must wait for the run's judgement"
+                        + " rather than find none and drop the never-shut-down verdict: " + REPORTS);
     }
 
     @Test

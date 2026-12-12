@@ -91,16 +91,15 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
                 && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
+            // In the store before the run starts: under @Timeout(threadMode = SEPARATE_THREAD) this is
+            // not the thread afterEach runs on (#2087), and a timeout that fires lets afterEach run
+            // before the run has ended, so the judgement cannot be put there afterwards (#2089).
+            Handoff handoff = new Handoff();
+            extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, handoff);
             try {
                 ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
             } finally {
-                // Taken on the thread that ran the test, which under @Timeout(threadMode =
-                // SEPARATE_THREAD) is not the one afterEach runs on, so the judgement travels in the
-                // invocation's store rather than on a thread (#2087).
-                ConcurrencyRunner.HeldTeardown held = ConcurrencyRunner.takeTeardown();
-                if (held != null) {
-                    extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, held);
-                }
+                handoff.complete(ConcurrencyRunner.takeTeardown());
             }
         }
     }
@@ -115,8 +114,8 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        ConcurrencyRunner.HeldTeardown held =
-                context.getStore(NAMESPACE).remove(HELD_TEARDOWN, ConcurrencyRunner.HeldTeardown.class);
+        Handoff handoff = context.getStore(NAMESPACE).remove(HELD_TEARDOWN, Handoff.class);
+        ConcurrencyRunner.HeldTeardown held = handoff == null ? null : handoff.await(HANDOFF_WAIT_MS);
         if (held == null) {
             return;
         }
@@ -148,6 +147,62 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
 
     /** The invocation store's key for the run's judgement held until after {@code @AfterEach} (#2087). */
     private static final String HELD_TEARDOWN = "heldTeardown";
+
+    /**
+     * How long {@code afterEach} waits for a run that has not ended yet, as one a fired
+     * {@code SEPARATE_THREAD} timeout left behind (#2089). The test has already failed on its
+     * timeout; past this the run judges itself when it ends, so the verdict is still printed.
+     */
+    static final long HANDOFF_WAIT_MS = 5_000;
+
+    /**
+     * Carries one run's held judgement from the thread that ran it to the one that runs
+     * {@code afterEach} (#2087, #2089). Exactly one side judges: {@code afterEach} when the run has
+     * handed over by the time it stops waiting, the run's own thread when {@code afterEach} gave up
+     * first. The state moves once, from {@code PENDING}, by compare-and-set.
+     */
+    static final class Handoff {
+        private static final Object PENDING = new Object();
+        private static final Object ABANDONED = new Object();
+        private static final Object NOTHING_HELD = new Object();
+
+        private final java.util.concurrent.atomic.AtomicReference<Object> state =
+                new java.util.concurrent.atomic.AtomicReference<>(PENDING);
+        private final java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
+
+        /**
+         * Called once on the thread that ran the test, when the run has ended. Judges here when
+         * {@code afterEach} has already stopped waiting.
+         *
+         * @param held the run's held judgement, or {@code null} when it held none
+         */
+        void complete(ConcurrencyRunner.@Nullable HeldTeardown held) {
+            boolean handed = state.compareAndSet(PENDING, held == null ? NOTHING_HELD : held);
+            ended.countDown();
+            if (!handed && held != null) {
+                held.judge(); // afterEach is past; the test failed on its timeout, but the leak is still said
+            }
+        }
+
+        /**
+         * Called once by {@code afterEach}. {@return the run's held judgement, or {@code null} when it
+         * held none or did not end within {@code waitMs}; in that case the run judges it itself}
+         *
+         * @param waitMs how long to wait for a run still in progress
+         */
+        ConcurrencyRunner.@Nullable HeldTeardown await(long waitMs) {
+            try {
+                ended.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (state.compareAndSet(PENDING, ABANDONED)) {
+                return null;
+            }
+            Object handed = state.get();
+            return handed instanceof ConcurrencyRunner.HeldTeardown held ? held : null;
+        }
+    }
 
     private static boolean declares(Class<?> testClass, Class<? extends Annotation> lifecycle) {
         return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();
