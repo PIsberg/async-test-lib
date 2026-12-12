@@ -541,13 +541,20 @@ class SwapPublicationWindowTest {
                         + "sixteen releases, and the box's is still among them ten stores later.");
     }
 
+    /** How long a latch in these tests waits before the test fails instead of hanging. */
+    private static final long LATCH_SECONDS = 30;
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertTrue(latch.await(LATCH_SECONDS, TimeUnit.SECONDS), "a step of the test never happened");
+    }
+
     /**
      * A reader that notes what the slot had released, reads the box a swap just stored, loses its
-     * processor while twenty more swaps complete, and only then looks for the box's release
+     * processor while {@code later} more swaps complete, and only then looks for the box's release
      * (#1331, #2127). {@code woven} says whether the box went in through the woven swap or behind
      * the hooks' back. {@return whether the reader's use was reported}
      */
-    private static boolean swapsLateReported(boolean woven) throws InterruptedException {
+    private static boolean swapsLateReported(boolean woven, int later) throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
         Box box = new Box();
         AtomicReference<Object> slot = new AtomicReference<>();
@@ -556,21 +563,24 @@ class SwapPublicationWindowTest {
         CountDownLatch stored = new CountDownLatch(1);
         CountDownLatch read = new CountDownLatch(1);
         CountDownLatch movedOn = new CountDownLatch(1);
+        AtomicReference<Throwable> failed = new AtomicReference<>();
         Thread reader = new Thread(() -> {
             try {
                 // The halves of the get hook, with the reader's lost processor in between.
                 Object released = HappensBefore.releasedSoFar(slot, "value");
                 noted.countDown();
-                stored.await();
+                await(stored);
                 Box got = (Box) slot.get();
                 read.countDown();
-                movedOn.await();
+                await(movedOn);
                 HappensBefore.acquireVolatileReference(slot, "value", got, released);
                 detector.recordFieldRead(got, "value");
                 got.value++;
                 detector.recordFieldWrite(got, "value");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } catch (Throwable e) {
+                failed.set(e);
             }
         });
         Thread writer = new Thread(() -> {
@@ -584,56 +594,71 @@ class SwapPublicationWindowTest {
             }
         });
         reader.start();
-        noted.await();
+        await(noted);
         writer.start();
         writer.join();
         stored.countDown();
-        read.await();
+        await(read);
         // Swaps of other objects, from a thread the reader never synchronises with.
         Thread swapper = new Thread(() -> {
-            for (int i = 0; i < 20; i++) {
+            for (int i = 0; i < later; i++) {
                 TelemetryRegistry.compareAndSetAtomicReference(slot, slot.get(), new Object());
             }
         });
         swapper.start();
         swapper.join();
         movedOn.countDown();
-        reader.join();
+        reader.join(TimeUnit.SECONDS.toMillis(LATCH_SECONDS));
+        assertFalse(reader.isAlive(), "the reader never finished");
+        assertEquals(null, failed.get(), "the reader failed");
         return detector.analyzeRaceConditions().hasIssues();
     }
 
     @Test
     @DisplayName("a reader that looks for its value's release twenty swaps late still finds it (#1331)")
     void aReleaseTwentySwapsBehindTheLookupIsStillFound() throws InterruptedException {
-        assertFalse(swapsLateReported(true),
+        assertFalse(swapsLateReported(true, 20),
                 "The writer wrote the box and swapped it in, and the reader's read returned it: "
                         + "ordered. The box's release landed after the reader noted what the slot "
                         + "had released, and twenty completed swaps pushed it out of the sixteen "
-                        + "the slot keeps before the reader looked. A release that left the window "
-                        + "is kept under the object it stored, so the read still finds it. A "
-                        + "six-thread Treiber stack on a four-core runner hit this (#2127).");
+                        + "the slot keeps before the reader looked. The slot keeps the releases "
+                        + "that last left its window, so the read still finds it. A six-thread "
+                        + "Treiber stack on a four-core runner can reach this (#2127).");
     }
 
     @Test
     @DisplayName("a box no release stored is not found among the releases that left the window")
     void anObjectStoredBehindTheHooksTakesNoAgedRelease() throws InterruptedException {
-        assertTrue(swapsLateReported(false),
+        assertTrue(swapsLateReported(false, 20),
                 "The box went in through an unwoven compareAndSet, so no release stored it: "
                         + "whatever left the slot's window was the release of another object, and "
                         + "the reader's use races the writer's write.");
     }
 
     @Test
-    @DisplayName("a get waits for a ninth thread's stalled swap as for the first eight's (#1330)")
-    void aNinthConcurrentSwapperIsAnnouncedToo() throws InterruptedException {
+    @DisplayName("the releases a swapped slot keeps past its window are bounded: 52 swaps late finds nothing")
+    void aReleaseBeyondTheKeptRingIsGone() throws InterruptedException {
+        assertTrue(swapsLateReported(true, 52),
+                "The slot keeps sixteen releases in its window and the last thirty-two to leave "
+                        + "it, so a release fifty-two completed swaps behind the lookup is gone and "
+                        + "the read takes nothing. This pins the bound the class javadoc states: "
+                        + "a reader that late is reported, which can only add a finding.");
+    }
+
+    /**
+     * {@code others} threads announce swaps of other objects into {@code slot} and stay announced;
+     * one more sets {@code box.value}, announces a swap of the box, stores it and stalls before its
+     * release; a reader gets the box and uses it. Every thread ends before this returns, so the
+     * slot's tables are empty again. {@return whether the reader's use was reported}
+     */
+    private static boolean lastSwapperReported(AtomicReference<Object> slot, int others)
+            throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
         Box box = new Box();
-        AtomicReference<Object> slot = new AtomicReference<>();
-        // Eight threads that announce swaps of other objects and stay announced: the first table.
-        CountDownLatch announced = new CountDownLatch(8);
+        CountDownLatch announced = new CountDownLatch(others);
         CountDownLatch done = new CountDownLatch(1);
-        List<Thread> others = new ArrayList<>();
-        for (int i = 0; i < 8; i++) {
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < others; i++) {
             Thread other = new Thread(() -> {
                 HappensBefore.swapping(slot, "value", new Object());
                 announced.countDown();
@@ -645,9 +670,9 @@ class SwapPublicationWindowTest {
                 HappensBefore.swapEnded();
             });
             other.start();
-            others.add(other);
+            threads.add(other);
         }
-        announced.await();
+        await(announced);
         CountDownLatch stored = new CountDownLatch(1);
         Thread writer = new Thread(() -> {
             box.value = 1;
@@ -663,6 +688,7 @@ class SwapPublicationWindowTest {
             }
             HappensBefore.swapEnded();
         });
+        threads.add(writer);
         Thread reader = new Thread(() -> {
             try {
                 stored.await();
@@ -677,19 +703,102 @@ class SwapPublicationWindowTest {
         });
         writer.start();
         reader.start();
-        reader.join();
+        reader.join(TimeUnit.SECONDS.toMillis(LATCH_SECONDS));
+        boolean returned = !reader.isAlive();
         done.countDown();
-        writer.join();
-        for (Thread other : others) {
-            other.join();
+        for (Thread thread : threads) {
+            thread.join(TimeUnit.SECONDS.toMillis(LATCH_SECONDS));
+        }
+        reader.join();
+        assertTrue(returned, "the get must return although the swap it waited for never ended");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a get waits for a ninth thread's stalled swap as for the first eight's, also once they have ended (#1330)")
+    void aNinthConcurrentSwapperIsAnnouncedToo() throws InterruptedException {
+        AtomicReference<Object> slot = new AtomicReference<>();
+        String ordered = "Eight other threads were swapping the slot when the writer announced its swap "
+                + "of the box, stored it, and stalled before its release. The reader's get returned "
+                + "the box, so that swap put it there: the writer's write is ordered before the read, "
+                + "whichever table of the swappers the writer found. With an eight-entry table the "
+                + "ninth went unannounced and the read took nothing.";
+        assertFalse(lastSwapperReported(slot, 8), ordered);
+        assertFalse(lastSwapperReported(slot, 8), "The same again on the same slot, whose second table "
+                + "now exists: each ended swap must have left the entry it took, not one in another "
+                + "table, or a live swapper's entry is gone. " + ordered);
+    }
+
+    @Test
+    @DisplayName("a ninth swap that ended leaves the first eight's announcements in place (#1330)")
+    void anEndedOverflowSwapLeavesTheOthersAnnounced() throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        AtomicReference<Object> slot = new AtomicReference<>();
+        List<Box> boxes = new ArrayList<>();
+        CountDownLatch announced = new CountDownLatch(8);
+        CountDownLatch done = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            Box box = new Box();
+            boxes.add(box);
+            Thread swapper = new Thread(() -> {
+                box.value = 1;
+                detector.recordFieldWrite(box, "value");
+                // Stalled between the store of its box and the release, as a slow swapper is.
+                HappensBefore.swapping(slot, "value", box);
+                announced.countDown();
+                try {
+                    done.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                HappensBefore.swapEnded();
+            });
+            swapper.start();
+            threads.add(swapper);
+        }
+        try {
+            await(announced);
+            // A ninth swap that fails and ends while the eight are still announced.
+            Thread ninth = new Thread(() -> {
+                HappensBefore.swapping(slot, "value", new Object());
+                HappensBefore.swapEnded();
+            });
+            ninth.start();
+            ninth.join();
+            for (Box box : boxes) {
+                // What a get that returned this box does: no release stored it, so it waits for
+                // the announced swap of it and takes that thread's clock.
+                Thread reader = new Thread(() -> {
+                    HappensBefore.acquireVolatileReference(slot, "value", box);
+                    detector.recordFieldRead(box, "value");
+                    box.value++;
+                    detector.recordFieldWrite(box, "value");
+                });
+                reader.start();
+                reader.join(TimeUnit.SECONDS.toMillis(LATCH_SECONDS));
+            }
+        } finally {
+            done.countDown();
+            for (Thread thread : threads) {
+                thread.join(TimeUnit.SECONDS.toMillis(LATCH_SECONDS));
+            }
         }
         assertFalse(detector.analyzeRaceConditions().hasIssues(),
-                "Eight other threads were swapping the slot when the writer announced its swap of "
-                        + "the box, stored it, and stalled before its release. The reader's get "
-                        + "returned the box, so that swap put it there: the writer's write is "
-                        + "ordered before the read, whichever entry of the swappers' table the "
-                        + "writer found. With an eight-entry table the ninth went unannounced and "
-                        + "the read took nothing.");
+                "Each of the eight boxes is being swapped in by the thread that wrote it, still "
+                        + "announced. The ninth thread's swap went to the second table and ended "
+                        + "there: had it cleared the entry of the same index in the first table, "
+                        + "one box's reader would find no announcement and take nothing.");
+    }
+
+    @Test
+    @DisplayName("up to 256 threads swapping one slot at once are announced, and the 257th is not")
+    void announcementsStopAt256ConcurrentSwappers() throws InterruptedException {
+        assertFalse(lastSwapperReported(new AtomicReference<>(), 255),
+                "the 256th swapper is in the last of the 32 tables, so its reader waits for it");
+        assertTrue(lastSwapperReported(new AtomicReference<>(), 256),
+                "a 257th finds every table full and swaps unannounced, the limit the javadoc states; "
+                        + "its reader takes nothing");
     }
 
     /** A field a {@link VarHandle} swaps; typed, so a swap expecting another type throws. */

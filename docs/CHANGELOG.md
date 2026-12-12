@@ -13,14 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A read of a swapped reference slot looks for the release that stored the object it returned,
   among the slot's last sixteen. A reader that lost its processor while more than sixteen other
   swaps completed found nothing and took nothing, so its use of a node another thread had
-  initialised before publishing it was reported as a race: `AtomicityValidator` on a Treiber
-  stack's `Node.next`, once, in the corpus idiom lane on a four-core runner. A release that
-  leaves a swapped slot's window is now kept under the object it stored, as a guarded hand-off's
-  is (#1753), and the read finds it there.
+  initialised before publishing it was reported as a race. That is the likely cause of
+  `AtomicityValidator` reporting a Treiber stack's `Node.next` once in the corpus idiom lane on a
+  four-core runner (#2127); that run was not reproduced. A swapped slot now also keeps the last 32
+  releases to leave its window, in a ring allocated once per slot, and the read finds its
+  release there up to 48 completed swaps late.
 - **A ninth thread swapping one reference slot at once went unannounced** (#1330). The table of
   threads in a swap held eight; a ninth swapped unlisted, so a read that returned its object
   before its release had nothing to wait for and took nothing. A full table now chains to
-  another, up to 256 swappers per slot, made only when that many swap at once.
+  another, made the first time more threads swap the slot at once than its tables hold and kept
+  after, up to 32 tables (256 swappers).
 - **A lock held by a stuck worker is no longer counted as a potential leak when a run times out**
   (#1849). `LockLeakDetector` reported `acquired 1 times but released only 0 times (1 potential
   leaks)` at FACT for a worker the runner stopped inside `lock(); try { ... } finally { unlock(); }`,

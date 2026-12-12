@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -155,9 +156,13 @@ import org.jspecify.annotations.Nullable;
  *       its store and its release is still announced, and the read takes that thread's clock
  *       (#1334). Every thread swapping a slot at once is announced, up to 256 (#1330). A release
  *       that more than sixteen completed swaps pushed out of the window before the read looked
- *       is kept under the object it stored, as a guarded hand-off's is, and found there (#1331).
- *       What is left, a 257th thread swapping one slot at once, leaves the read with nothing,
- *       which can only add a finding.
+ *       is found among the slot's last 32 releases to leave the window (#1331). What is left: a
+ *       257th thread swapping one slot at once, and a release more than 48 completed swaps
+ *       behind the read's lookup, each of which leaves the read with nothing and can only add a
+ *       finding. One limit hides a finding instead: an object swapped out and back in after the
+ *       read, by another thread that wrote to it in between, matches the read through its later
+ *       store, which the read never saw, while that store is within reach (#813 has the same
+ *       limit in the window).
  *   <li>A withdrawn release was visible for the length of the refused call, and one another
  *       thread folded into its own release in that time stays. An {@code addAll} into a queue
  *       that inherits {@code AbstractQueue}'s is offered element by element and withdraws the
@@ -543,7 +548,7 @@ public final class HappensBefore {
                 // A reader that lost its processor while more swaps completed than the slot keeps
                 // finds its value's release only where the slot keeps what left the window, by
                 // the object it stored (#1331). A swap still announced is the later store.
-                published = stalled != null ? stalled : clock.agedPublishedBy(hash, value);
+                published = stalled != null ? stalled : clock.leftPublishedBy(hash, value);
             }
         }
         acquireStamp(me, published);
@@ -1615,6 +1620,9 @@ public final class HappensBefore {
         private static final AtomicReferenceFieldUpdater<FieldClock, Swappers> SWAPPERS =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Swappers.class, "swappers");
 
+        private static final AtomicReferenceFieldUpdater<FieldClock, LeftWindow> LEFT =
+                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, LeftWindow.class, "left");
+
         private static final AtomicReferenceFieldUpdater<FieldClock, AgedReleases> AGED =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, AgedReleases.class, "aged");
 
@@ -1641,10 +1649,16 @@ public final class HappensBefore {
         volatile boolean guarded;
 
         /**
-         * For a guarded field or a swapped reference slot, the last release of each object that
-         * has left the window, by the object; {@code null} until the first leaves (#1753, #1331).
+         * For a guarded field, the last release of each object that has left the window, by the
+         * object; {@code null} until the first leaves (#1753).
          */
         private volatile @Nullable AgedReleases aged;
+
+        /**
+         * For a swapped reference slot, the releases that last left the window; {@code null} until
+         * the first leaves (#1331).
+         */
+        private volatile @Nullable LeftWindow left;
 
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
@@ -1673,7 +1687,7 @@ public final class HappensBefore {
                     // A guarded field's take, and a swapped slot's late read (#1331), look for an
                     // object's release after it left the window.
                     if (dropped != null && (guarded || swappers != null)) {
-                        age(dropped);
+                        ageFrom(dropped, kept());
                     }
                     return next;
                 }
@@ -1746,28 +1760,63 @@ public final class HappensBefore {
         }
 
         /**
-         * Keeps {@code dropped}, a guarded release that just left the window, under the object it
-         * stored, so a take of that object under the lock still finds it (#1753). An object
-         * stored under a lock is the one a later take under it returns, however many other
-         * objects the lock saw in between, unlike a volatile read, which returns the latest value.
-         * A swapped reference slot keeps them too (#1331): a read returned the latest value, but
-         * on a busy slot more swaps than the window holds can complete before its lookup. When
-         * the object went in more than once, the one kept is its latest store's, which may be one
-         * made after the read: a read ordered after too much, never after too little.
+         * Keeps {@code dropped}, a release that just left the window, and any older one a trim
+         * racing this one left linked behind it, oldest first, at most {@code depth} of them. Two
+         * releases trimming at once can each cut one link, and the one whose walk meets the
+         * other's cut returns nothing, so the release past that cut is kept only by this walk
+         * (#1331).
+         */
+        private void ageFrom(Release dropped, int depth) {
+            Release older = dropped.previous;
+            if (older != null && depth > 1) {
+                ageFrom(older, depth - 1);
+            }
+            age(dropped);
+        }
+
+        /**
+         * Keeps {@code dropped}, a release that just left the window. A guarded field keeps it
+         * under the object it stored, so a take of that object under the lock still finds it
+         * (#1753): an object stored under a lock is the one a later take under it returns,
+         * however many other objects the lock saw in between, unlike a volatile read, which
+         * returns the latest value. A swapped reference slot keeps its last
+         * {@value LeftWindow#SIZE} in a ring (#1331): a read returned the latest value, but on a
+         * busy slot more swaps than the window holds can complete before its lookup.
          */
         private void age(Release dropped) {
             Object stored = dropped.reference ? dropped.get() : null;
             if (stored == null) {
                 return;
             }
-            AgedReleases table = aged;
-            if (table == null) {
-                AGED.compareAndSet(this, null, new AgedReleases());
-                table = aged;
+            if (guarded) {
+                AgedReleases table = aged;
+                if (table == null) {
+                    AGED.compareAndSet(this, null, new AgedReleases());
+                    table = aged;
+                }
+                if (table != null) {
+                    table.put(stored, dropped);
+                }
             }
-            if (table != null) {
-                table.put(stored, dropped);
+            if (swappers != null) {
+                LeftWindow ring = left;
+                if (ring == null) {
+                    LEFT.compareAndSet(this, null, new LeftWindow());
+                    ring = left;
+                }
+                if (ring != null) {
+                    ring.add(dropped);
+                }
             }
+        }
+
+        /**
+         * {@return what the latest release that stored {@code read}, as {@code value}, published
+         * among the swapped slot's releases that last left the window; {@code null} for none}
+         */
+        @Nullable Stamp leftPublishedBy(long value, Object read) {
+            LeftWindow ring = left;
+            return ring == null ? null : ring.publishedBy(value, read);
         }
 
         /**
@@ -1819,8 +1868,8 @@ public final class HappensBefore {
     }
 
     /**
-     * The releases of one guarded field, or one swapped reference slot (#1331), that have left its
-     * window, by stored object, which is held weakly (#1753): for each object the last release per owner, since a pool may put one
+     * The releases of one guarded field that have left its window, by stored object, which is
+     * held weakly (#1753): for each object the last release per owner, since a pool may put one
      * object into several containers under the same lock (HttpClient 4 puts an entry back into
      * its route's list and then the pool's), and a take matches the container it reads.
      * Bounded at {@value #MAX} objects and {@value #OWNERS} owners per object: past that a take
@@ -1877,6 +1926,49 @@ public final class HappensBefore {
                     if (release.value == value) {
                         return release;
                     }
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
+     * The releases that last left one swapped reference slot's window, a fixed ring of
+     * {@value #SIZE} written in turn (#1331). A read whose value's release more than sixteen
+     * completed swaps pushed out of the window before its lookup finds it here, up to
+     * {@value #SIZE} swaps further. Allocated once per slot, the first time a release leaves its
+     * window; adding one allocates nothing. It keeps that many releases, and their clocks, alive
+     * beside the window's sixteen.
+     */
+    private static final class LeftWindow extends AtomicReferenceArray<Release> {
+
+        private static final long serialVersionUID = 1L;
+
+        /** Releases kept, a power of two. */
+        static final int SIZE = 32;
+
+        private final AtomicInteger written = new AtomicInteger();
+
+        LeftWindow() {
+            super(SIZE);
+        }
+
+        void add(Release release) {
+            set(written.getAndIncrement() & (SIZE - 1), release);
+        }
+
+        /**
+         * {@return what the newest kept release that stored the object {@code read}, as
+         * {@code value}, published; {@code null} for none} Only a release that said what it stored
+         * counts: one that did not would match every read.
+         */
+        @Nullable Stamp publishedBy(long value, Object read) {
+            int newest = written.get();
+            for (int i = 1; i <= SIZE; i++) {
+                Release release = get((newest - i) & (SIZE - 1));
+                if (release != null && release.known && release.reference
+                        && release.matches(value, read, true)) {
+                    return release.stamp;
                 }
             }
             return null;
