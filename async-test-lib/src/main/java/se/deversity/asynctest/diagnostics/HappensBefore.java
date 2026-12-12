@@ -176,7 +176,9 @@ import org.jspecify.annotations.Nullable;
  *       still working, went before every ended worker. Inside a run, a worker of an earlier
  *       round that has ended is retired at the next round's start, and stamps built from then on
  *       leave it out (#1857): the detectors pair only accesses of one round, and virtual workers
- *       are a new thread per body, so a shared clock otherwise grew by one entry per body.
+ *       are a new thread per body, so a shared clock otherwise grew by one entry per body. So
+ *       is a thread a body started through a woven {@code Thread.start}, once it has ended
+ *       (#1861); one still running keeps its entry.
  *   <li>A submitted task's end is found by the future its submitter was handed, among the last
  *       16 that thread submitted and has not got yet; a get on another thread, or of an older
  *       future, receives nothing. An object handed through an {@code Exchanger} is released by

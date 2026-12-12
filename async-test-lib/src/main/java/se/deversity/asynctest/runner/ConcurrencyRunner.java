@@ -484,6 +484,7 @@ public class ConcurrencyRunner {
                 markRoundStart(phase2Context, pinningStream);
                 // After the flush above, which may still stamp the last round's events.
                 retireEndedWorkers(madeWorkers, retiredWorkers);
+                retireEndedSpawned(phase2Context, retiredWorkers);
                 // Before the workers exist, so every one of them sees this round's rendezvous.
                 phase2Context.openRendezvousForRound(actualThreads, remainingMs);
                 AsyncTestListenerRegistry.fireInvocationStarted(i, actualThreads);
@@ -849,6 +850,21 @@ public class ConcurrencyRunner {
         if (retiredWorkers.size() > before) {
             HappensBefore.retire(retiredWorkers.subList(before, retiredWorkers.size()).stream()
                     .mapToLong(Long::longValue).toArray());
+        }
+    }
+
+    /**
+     * Retires the threads the bodies started that have ended (#1861), for the reason
+     * {@link #retireEndedWorkers} gives; their ids join the workers' so the run forgets them all
+     * again when it ends.
+     */
+    private static void retireEndedSpawned(AsyncTestContext context, List<Long> retiredWorkers) {
+        long[] ended = context.takeEndedSpawnedThreads();
+        if (ended.length > 0) {
+            for (long id : ended) {
+                retiredWorkers.add(id);
+            }
+            HappensBefore.retire(ended);
         }
     }
 

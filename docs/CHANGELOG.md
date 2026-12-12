@@ -27,8 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#1849). `LockLeakDetector` reported `acquired 1 times but released only 0 times (1 potential
   leaks)` at FACT for a worker the runner stopped inside `lock(); try { ... } finally { unlock(); }`,
   as `SemaphoreMisuseDetector` did for permits before #1841. The runner now tells it the round
-  timed out, and holds of threads still alive are named beside the count instead of in it. The
-  "currently held" line stays, and a thread that ended holding a lock still leaked it.
+  timed out, and the holds that threads still alive opened in that round are left out of the
+  count and named on a line of thread activity. The "currently held" line stays. A thread that
+  ended holding a lock still leaked it, and so did a live one whose hold dates from an earlier,
+  completed round.
+- **Threads a test body starts are retired from the happens-before clocks once they end**
+  (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
+  started a new thread each time and passed a shared field or lock through it still made every
+  clock gain an entry per body ever run, up to the 4,096 cap, which costs memory and time on each
+  merge. With the agent, a thread a body started through `Thread.start` that has ended is now
+  retired the same way; one still running keeps its entry.
 
 ### Changed
 
