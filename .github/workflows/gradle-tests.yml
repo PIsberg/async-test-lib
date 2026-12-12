@@ -76,6 +76,13 @@ jobs:
       - name: Run library tests and generate coverage report
         run: ./gradlew test jacocoTestReport
 
+      # `test` excludes *IT, so AgentJarPremainIT runs only here, against the jar this build
+      # shades: premain must not abort startup, and a Byte-Buddy-free classpath must still reach
+      # main. Until #2094 nothing ran this task, so the Gradle-built agent was never attached in CI.
+      # Measured locally: about 6 s of tests plus the shadowJar the step builds.
+      - name: Attach the Gradle-built agent jar (AgentJarPremainIT)
+        run: ./gradlew :async-test-agent:agentJarIntegrationTest
+
       # build.gradle.kts configures PMD and SpotBugs (same pmd-ruleset.xml and
       # spotbugs-exclude.xml as the Maven build), but those tasks hang off `check`, and this job
       # only ever ran `test`, so the Gradle side of both gates was configured and never executed.

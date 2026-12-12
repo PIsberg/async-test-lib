@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Gradle CI job attaches the agent jar the Gradle build packages (#2094).** `AgentJarPremainIT`
+  attaches the shaded agent to a JVM with no Byte Buddy on the classpath and requires it to reach
+  `main`. Gradle's `test` excludes `*IT`, and `gradle-tests.yml` ran only `./gradlew test`, so
+  `agentJarIntegrationTest` existed and nothing ran it: the jar Gradle shades was never attached in
+  CI. The workflow now runs it after the library tests (7 tests, about 6 s locally on JDK 21), and
+  `GradleCiAttachesTheAgentJarTest` pins the step.
 - **`Map.replace`, `putAll` and `Properties.getProperty`/`setProperty` are woven (#2095).** With
   `collections=true` the agent had no hook for them, so a `get` then `replace(k, v)` was no
   `perturb = true` window (#2072), was never reported as a check-then-act, and a value stored by any

@@ -254,7 +254,9 @@ so the jar has to carry Byte Buddy: nothing on a consumer classpath provides it,
 Gradle does the same with the Shadow plugin, and both are held to one gate. `AgentJarPremainIT`
 attaches the packaged jar to a JVM with every Byte Buddy entry filtered off the classpath and
 requires it to reach `main`; Maven runs it under Failsafe, Gradle as
-`./gradlew :async-test-agent:agentJarIntegrationTest`.
+`./gradlew :async-test-agent:agentJarIntegrationTest`, which `gradle-tests.yml` runs after the
+library tests (#2094; until then CI ran only `./gradlew test`, which excludes `*IT`, so the
+Gradle-built jar was never attached in CI). `GradleCiAttachesTheAgentJarTest` pins the step.
 
 Until [#719](https://github.com/PIsberg/async-test-lib/issues/719) only Maven shaded. The jar
 `publishToMavenLocal` published carried `Premain-Class` and none of Byte Buddy, so any JVM
