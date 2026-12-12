@@ -255,7 +255,7 @@ final class RegressionUsefulness {
               .append(".\n");
         }
         if (!unmeasured.isEmpty()) {
-            md.append("\nNot measured (no rows, so the build's leg failed or did not run): ")
+            md.append("\nNot measured (no rows: the build's leg failed or did not run, or the test is disabled on the CI runner's OS): ")
               .append(String.join(", ", unmeasured.stream().map(f -> "#" + f + " (" + builds.get(f) + ")").toList()))
               .append(".\n");
         }
