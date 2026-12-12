@@ -336,8 +336,11 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Tells the check-then-act detector about an add to a collection, before it stores (#1955). */
-    private static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+    /**
+     * Tells the check-then-act detector about an add to a collection, before it stores (#1955).
+     * Package-private for the {@code BlockingQueue} hooks in {@link AgentConcurrencyUtilHooks} (#2102).
+     */
+    static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
@@ -346,22 +349,15 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Tells the check-then-act detector about an {@code addAll}, before it stores (#2102). One
+     * Tells the check-then-act detector about an {@code addAll}, right before it stores (#2102). One
      * mark, for the first element: the detector keeps one add per thread, and every element of the
-     * batch goes in together. Reading the first element is the recording path, so whatever it
-     * throws is dropped and the call itself reports it.
+     * batch goes in together. The detector reads the source only when it follows the receiver.
      */
     private static void addingFirstOf(Collection<Object> receiver, @Nullable Collection<?> elements) {
-        if (elements == null || AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() == null) {
-            return;
-        }
-        try {
-            java.util.Iterator<?> first = elements.iterator();
-            if (first.hasNext()) {
-                elementAdding(receiver, first.next());
-            }
-        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
-            // addAll below reads the same source and reports what is wrong with it.
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentElementsAdding(receiver, elements); // reads elements only for a followed receiver
         }
     }
 
@@ -873,6 +869,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "push", true);
         publishing(receiver, element);
+        elementAdding(receiver, element); // a stack held as a map's value (#2102)
         return receiver.push(element);
     }
 
@@ -2327,7 +2324,6 @@ public final class AgentCollectionHooks {
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addAll", true);
-        addingFirstOf(receiver, elements);
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }
@@ -2341,6 +2337,7 @@ public final class AgentCollectionHooks {
                 // addAll below reads the same source and reports what is wrong with it.
             }
             boolean completed = false;
+            addingFirstOf(receiver, elements);
             try {
                 boolean changed = receiver.addAll(elements);
                 completed = true;
@@ -2352,6 +2349,7 @@ public final class AgentCollectionHooks {
             }
         }
         if (elements == null || !HappensBefore.publishesElements(receiver)) {
+            addingFirstOf(receiver, elements);
             return receiver.addAll(elements);
         }
         Object[] released = null;
@@ -2367,6 +2365,7 @@ public final class AgentCollectionHooks {
         }
         boolean changed = false;
         boolean completed = false;
+        addingFirstOf(receiver, elements);
         try {
             changed = receiver.addAll(elements);
             completed = true;
@@ -2446,6 +2445,7 @@ public final class AgentCollectionHooks {
             throw new IllegalArgumentException();
         }
         boolean modified = false;
+        addingFirstOf(receiver, elements); // once, before the first add stores
         for (Object element : elements) {
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
@@ -2949,6 +2949,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "putFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putFirst(element);
@@ -2966,6 +2967,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "putLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putLast(element);
@@ -2983,6 +2985,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element, timeout, unit);
@@ -3000,6 +3003,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element, timeout, unit);

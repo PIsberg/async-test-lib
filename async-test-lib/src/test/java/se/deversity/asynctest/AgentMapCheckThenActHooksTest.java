@@ -991,16 +991,191 @@ class AgentMapCheckThenActHooksTest {
     @Test
     @DisplayName("a join added at either end of a deque-valued room is reported lost (#2102)")
     void aJoinAddedToADequeIsReportedLost() throws InterruptedException {
-        java.util.List<java.util.function.BiConsumer<java.util.Deque<Object>, Object>> ends = List.of(
-                AgentCollectionHooks::dequeAddFirst, AgentCollectionHooks::dequeAddLast,
-                AgentCollectionHooks::dequePush,
-                (d, m) -> AgentCollectionHooks.dequeOfferFirst(d, m),
-                (d, m) -> AgentCollectionHooks.dequeOfferLast(d, m));
-        for (var end : ends) {
+        Map<String, java.util.function.BiConsumer<java.util.Deque<Object>, Object>> ends = new java.util.LinkedHashMap<>();
+        ends.put("addFirst", AgentCollectionHooks::dequeAddFirst);
+        ends.put("addLast", AgentCollectionHooks::dequeAddLast);
+        ends.put("push", AgentCollectionHooks::dequePush);
+        ends.put("offerFirst", (d, m) -> AgentCollectionHooks.dequeOfferFirst(d, m));
+        ends.put("offerLast", (d, m) -> AgentCollectionHooks.dequeOfferLast(d, m));
+        for (var end : ends.entrySet()) {
             var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.ConcurrentLinkedDeque<>()),
-                    (room, member) -> end.accept((java.util.Deque<Object>) room, member));
-            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+                    (room, member) -> end.getValue().accept((java.util.Deque<Object>) room, member));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> end.getKey() + ": " + report);
         }
+    }
+
+    @Test
+    @DisplayName("a join offered or put into a BlockingQueue-valued room is reported lost (#2102 review)")
+    void aJoinOfferedIntoABlockingQueueIsReportedLost() throws InterruptedException {
+        Map<String, java.util.function.BiConsumer<java.util.concurrent.BlockingQueue<Object>, Object>> adds =
+                new java.util.LinkedHashMap<>();
+        adds.put("offer", (q, m) -> AgentConcurrencyUtilHooks.offer(q, m));
+        adds.put("put", (q, m) -> {
+            try {
+                AgentConcurrencyUtilHooks.put(q, m);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        for (var add : adds.entrySet()) {
+            var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.LinkedBlockingQueue<>()),
+                    (room, member) -> add.getValue().accept((java.util.concurrent.BlockingQueue<Object>) room, member));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> add.getKey() + ": " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("a join made with addAll into a queue-valued room is reported lost (#2102 review)")
+    void aJoinMadeWithAddAllIntoAQueueIsReportedLost() throws InterruptedException {
+        // LinkedBlockingQueue inherits AbstractQueue.addAll, so the hook adds one by one (#806).
+        for (java.util.Collection<Object> fresh : List.<java.util.Collection<Object>>of(
+                new java.util.concurrent.LinkedBlockingQueue<>(), new java.util.concurrent.ConcurrentLinkedQueue<>())) {
+            var report = lostJoinThroughTheHooks(roomOf(fresh),
+                    (room, member) -> AgentCollectionHooks.collectionAddAll(room, List.of(member)));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> fresh.getClass().getSimpleName() + ": " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("addAll reads its source only for a collection held as a followed map's value (#2102 review)")
+    void addAllLeavesTheSourceAloneWhereNothingIsFollowed() {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger iterated = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Collection<Object> source = new java.util.AbstractCollection<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                iterated.incrementAndGet();
+                return List.<Object>of("a").iterator();
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public Object[] toArray() {
+                return new Object[] {"a"};
+            }
+        };
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        AsyncTestContext.install(context);
+        try {
+            AgentCollectionHooks.mapGet(rooms, "nothing"); // the detector is live, but follows nothing
+            AgentCollectionHooks.collectionAddAll(new java.util.ArrayList<>(), source);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        assertEquals(0, iterated.get(), "ArrayList.addAll reads toArray only; numbering must not iterate it");
+    }
+
+    /** A list whose indexed add, once armed, holds after storing until {@code release} opens. */
+    private static final class HeldAddList extends java.util.concurrent.CopyOnWriteArrayList<Object> {
+        private static final long serialVersionUID = 1L;
+        transient volatile boolean armed;
+        final transient CountDownLatch stored = new CountDownLatch(1);
+        final transient CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public void add(int index, Object e) {
+            super.add(index, e);
+            if (armed) {
+                stored.countDown();
+                await(release);
+            }
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    @Test
+    @DisplayName("a list join that finds the room gone after its insert and rejoins is not lost (#2102 twin)")
+    void aListJoinThatFindsTheKeyGoneAndRejoinsIsNotLost() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        HeldAddList room = new HeldAddList();
+        rooms.put("lobby", room);
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        java.util.Set<Object> empty = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                return Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                boolean equal = o instanceof java.util.Collection<?> c && c.isEmpty();
+                if (equal) {
+                    compared.countDown();
+                    await(room.stored);
+                }
+                return equal;
+            }
+
+            @Override
+            public int hashCode() {
+                return 0;
+            }
+        };
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread member = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                AgentCollectionHooks.mapGet(rooms, "lobby");
+                room.armed = true;
+                read.countDown();
+                await(compared);
+                AgentCollectionHooks.listAddAt(room, 0, "m"); // stored inside the removal
+                assertNull(AgentCollectionHooks.mapGet(rooms, "lobby"), "the recheck finds the room gone");
+                @SuppressWarnings("unchecked")
+                List<Object> rejoined = (List<Object>) AgentCollectionHooks.mapComputeIfAbsent(rooms, "lobby",
+                        k -> new java.util.concurrent.CopyOnWriteArrayList<>());
+                AgentCollectionHooks.listAddAt(rejoined, 0, "m"); // and rejoins
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "member");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(read);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                room.release.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        member.start();
+        remover.start();
+        member.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        assertTrue(room.contains("m"), "the insert went into the unlinked list");
+        assertFalse(reportOf(context).hasIssues(),
+                () -> "the member found the room gone after its insert and joined again: " + reportOf(context));
     }
 
     @Test

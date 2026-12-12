@@ -9,13 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A member lost from a queue, deque or list held as a map's value is reported (#2102).** The
-  lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered only a `Collection.add` on
-  a collection that is not a queue, so a `Map<K, Queue<V>>` or a list-valued map lost members with
-  no report. `List.add(int, E)`, a queue's `add` and `offer`, a deque's `offerFirst`,
-  `offerLast`, `addFirst`, `addLast` and `push`, and `addAll` (one mark, for its first
-  element) are now numbered before they store. `AgentMapCheckThenActHooksTest` pins each path with
-  the lost-join interleaving the `Set.add` cases use.
+- **A member added by `addAll`, `List.add(int, E)` or into a queue or deque held as a map's value
+  is numbered (#2102).** The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered
+  only a `Collection.add` on a collection that is not a queue, so a list-valued map, or members
+  added with `addAll`, were lost with no report. `List.add(int, E)`, a queue's `add`, `offer` and
+  `put`, a deque's `offerFirst`, `offerLast`, `addFirst`, `addLast`, `putFirst`, `putLast`
+  and `push`, `Stack.push`, and `addAll` (one mark, for its first element, read from the source
+  only when the receiver is followed) are now numbered right before they store. A JDK queue or deque
+  compares by identity, so it reaches the rule only through a compared value equal to it by
+  content; the `isEmpty()`-then-`remove(key, sameQueue)` idiom stays unreported (#2115).
+  `AgentMapCheckThenActHooksTest` pins each path with the lost-join interleaving the `Set.add` cases
+  use, a list twin that rechecks and rejoins and stays silent, and that `addAll` reads nothing where
+  no collection is followed.
 - **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` keeps at most 64 holds per
   thread (`HeldLocks.MAX_DEPTH`, now public): nested locks, re-entries and holds whose release was
   never seen all count. It used to drop an acquisition past that without a trace, so the accesses

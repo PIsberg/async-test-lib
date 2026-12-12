@@ -449,8 +449,9 @@ act depended on the check. Under the map's own monitor it stays silent.
 A collection held as a map's value is followed through the same hooks (#1955), on a JDK
 `ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
 notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
-`List.add(int, E)`, a `Queue` `offer` or `add`, a `Deque`'s `offerFirst`, `offerLast`,
-`addFirst`, `addLast` and `push`, and `addAll`, which numbers its first element, #2102), and a
+`List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
+`addFirst`, `addLast`, `putFirst`, `putLast` and `push`, a `Stack`'s `push`, and `addAll`,
+which numbers its first element, #2102), and a
 conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
 entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
 the unlinked collection is reported when its adder added it after the removal began, read the
@@ -461,8 +462,12 @@ after the removal and retries). A member added before the removal began would ha
 comparison fail, so an older mark, or a collection swapped in under the key between the read and the
 removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
 not followed, since their `get` may reorder or refresh an entry. Not followed either: a
-collection read under a second map or key, and a `remove(key)` without a value. A thread's
-`addAll` counts as one add of its first element, so of a batch lost whole one member is reported. A join that never reads the collection
+collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
+value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
+member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
+removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is never
+counted: a queue value reaches this rule only when the compared value equals it by content. The
+`isEmpty()`-then-`remove(key, sameQueue)` idiom that loses a racing offer is not reported (#2115). A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns

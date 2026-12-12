@@ -874,6 +874,34 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Records a woven {@code addAll} to a collection, right before it stores (#2102), as one add of
+     * its first element: a thread keeps one add, and the batch goes in together. The source is read
+     * only when the collection is followed, so an {@code addAll} anywhere else iterates nothing
+     * extra; whatever reading it throws is dropped, and the call itself reports it.
+     *
+     * @param collection the collection added to
+     * @param elements   what is being added
+     * @since 1.15.2
+     */
+    public void agentElementsAdding(java.util.Collection<?> collection, java.util.@Nullable Collection<?> elements) {
+        if (!valuesWatched || collection == null || elements == null
+                || heldValues.get(IdentityKey.lookup(collection)) == null) {
+            return;
+        }
+        Object first;
+        try {
+            java.util.Iterator<?> it = elements.iterator();
+            if (!it.hasNext()) {
+                return;
+            }
+            first = it.next();
+        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - the caller's addAll reports it
+            return;
+        }
+        agentElementAdding(collection, first);
+    }
+
+    /**
      * {@return a number for a conditional removal about to run, ordered with every add and read, or
      * {@code -1} while no collection is followed} The hook takes it before it reads the live entry.
      *
