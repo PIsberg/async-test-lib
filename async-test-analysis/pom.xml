@@ -78,4 +78,19 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- -Dsuite=agent runs async-test-agent alone; this module belongs to core (see the suite-* profiles in the parent). -->
+        <profile>
+            <id>suite-agent-skips-this-module</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>agent</value>
+                </property>
+            </activation>
+            <properties>
+                <skipTests>true</skipTests>
+            </properties>
+        </profile>
+    </profiles>
 </project>

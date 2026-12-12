@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Test suites: `-Dsuite=core|detectors|agent|governance` in Maven, `-Psuite=` in Gradle.** The
+  full suite is 744 classes and 1,057 s on a 16-core box under `-P fast,e2e`. A detector change
+  needed all of it to get any answer, and CI could only run it as one job per JDK. The suites are
+  `core` (241 classes, 390 s), `detectors` (238, 260 s), `agent` (201, 349 s) and `governance`
+  (64, 251 s, the tests that read the repository rather than run the library). Every class is in
+  exactly one: the four runs' class names equal the full run's with none repeated, and
+  `TestSuitePartitionTest` fails if `core` stops being the complement of the others, if the
+  Gradle twin drifts, or if a misspelt `-Dsuite` stops failing the build. Each suite skips the
+  JaCoCo check, which a partial run cannot meet. See docs/BUILDING.md#test-suites.
+
 ### Maintenance
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
