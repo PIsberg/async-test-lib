@@ -219,11 +219,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`async-findings/usefulness-regressions.sh`, rows written by the opt-in `UsefulnessRecorder`
   extension) and uploads the rows, which `usefulness-compare.sh` (`REGRESSION_ROWS`) renders as a
   regression section of the page. The page now carries it: over 3 CI runs per mode (Linux, 4 cores),
-  of 61 findings in 45 builds the pinned settings caught all 61 in every run, the defaults 59 (solr
-  #1996 and dubbo #2012 need their pinned settings), plain threads 48 every run and 3 in some (the 10
-  they never catch are SPEC findings, which have no check without the library), and one thread 19.
-  Twins failed 0 of 204 runs as pinned, 9 under the defaults, 6 under plain threads and 150 on one
-  thread. `AsyncFindingsUsefulnessTableTest` holds the section to the tagged regression tests: each
+  of 66 findings in 49 builds the pinned settings caught all 66 in every run, the defaults 64 (solr
+  #1996 and dubbo #2012 need their pinned settings), plain threads 53 every run and 3 in some (the 10
+  they never catch are SPEC findings, which have no check without the library), and one thread 20.
+  Twins failed 0 of 222 runs as pinned, 9 under the defaults, 6 under plain threads and 162 on one
+  thread. rdf4j's #1922 is not measured: its test runs only on Windows, and the legs run on Linux. `AsyncFindingsUsefulnessTableTest` holds the section to the tagged regression tests: each
   finding has a row or a not-measured entry naming its build, the kinds match the caught-by lines, the
   bodies table's dashes match the rows, and the summary is its rows.
 

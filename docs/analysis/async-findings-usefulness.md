@@ -156,16 +156,16 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 
 ## The regression builds
 
-The tagged tests of the 45 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 41 builds, JDK 25.0.5.1 for micronaut and rdf4j and rdf4j-milestone, JDK 27.0.1.1 for helidon. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
+The tagged tests of the 49 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 44 builds, JDK 25.0.5.1 for 4 builds, JDK 27.0.1.1 for helidon. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
 
 ### Summary of the regression builds
 
 | Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |
 |---|---|---|---|---|---|
-| 1 thread | 19 | 0 | 42 | 0 | 150 of 204 |
-| Plain threads | 48 | 3 | 10 | 0 | 6 of 204 |
-| @AsyncTest defaults | 59 | 0 | 2 | 0 | 9 of 204 |
-| As pinned | 61 | 0 | 0 | 0 | 0 of 204 |
+| 1 thread | 20 | 0 | 46 | 0 | 162 of 222 |
+| Plain threads | 53 | 3 | 10 | 0 | 6 of 222 |
+| @AsyncTest defaults | 64 | 0 | 2 | 0 | 9 of 222 |
+| As pinned | 66 | 0 | 0 | 0 | 0 of 222 |
 
 ### Every regression finding
 
@@ -173,6 +173,7 @@ The tagged tests of the 45 regression builds under `async-findings/regressions/`
 |---|---|---|---|---|---|---|
 | #1875 | dropwizard-metrics | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1893 | axon | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1894 | artemis | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1897 | openjpa | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1899 | spring-batch | SPEC | 0/3 | no check | 3/3 | 3/3 |
 | #1900 | spring-integration-jdbc | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
@@ -180,6 +181,7 @@ The tagged tests of the 45 regression builds under `async-findings/regressions/`
 | #1902 | spring-modulith | SPEC | 0/3 | no check | 3/3 | 3/3 |
 | #1903 | ebean | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1904 | jberet | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1905 | cayenne | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1906 | datanucleus | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1907 | spring-statemachine | SPEC | 0/3 | no check | 3/3 | 3/3 |
 | #1909 | delta-kernel | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
@@ -200,10 +202,13 @@ The tagged tests of the 45 regression builds under `async-findings/regressions/`
 | #1930 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1931 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1932 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1933 | tupl | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1934 | tupl | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1948 | milo | SPEC | 3/3 | no check | 3/3 | 3/3 |
 | #1988 | jedis | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
 | #1990 | neo4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1991 | lmdbjava | INVARIANT | 0/3 | 1/3 | 3/3 | 3/3 |
+| #1994 | coherence | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1995 | cxf | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1996 | solr | SPEC | 0/3 | no check | 0/3 | 3/3 |
 | #2000 | micronaut | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
@@ -241,6 +246,7 @@ As above: the median over the runs that caught it, here the fewest bodies any of
 |---|---|---|---|---|
 | #1875 | - | 540 | 16 | 56 |
 | #1893 | 1 | 4 | 4 | 4 |
+| #1894 | - | 8 | 8 | 8 |
 | #1897 | - | 2 | 2 | 2 |
 | #1899 | - | - | 2 | 2 |
 | #1900 | - | 2 | 2 | 2 |
@@ -248,6 +254,7 @@ As above: the median over the runs that caught it, here the fewest bodies any of
 | #1902 | - | - | 2 | 2 |
 | #1903 | - | 2 | 2 | 2 |
 | #1904 | - | - | 2 | 2 |
+| #1905 | - | 2 | 2 | 2 |
 | #1906 | - | 8 | 8 | 8 |
 | #1907 | - | - | 2 | 2 |
 | #1909 | - | 4 | 16 | 8 |
@@ -268,10 +275,13 @@ As above: the median over the runs that caught it, here the fewest bodies any of
 | #1930 | - | 2 | 2 | 2 |
 | #1931 | - | 2 | 2 | 2 |
 | #1932 | - | 40 | 2592 | 5440 |
+| #1933 | 1 | 4 | 4 | 4 |
+| #1934 | - | 56 | 12 | 22 |
 | #1948 | 1 | - | 1 | 1 |
 | #1988 | 1 | 8 | 8 | 8 |
 | #1990 | - | 2 | 2 | 2 |
 | #1991 | - | 1164 | 326 | 76 |
+| #1994 | - | 4 | 4 | 4 |
 | #1995 | - | 104 | 96 | 76 |
 | #1996 | - | - | - | 1 |
 | #2000 | - | 8 | 16 | 24 |
@@ -309,8 +319,11 @@ Twins with a failed run in some mode; a cell is how many runs passed. Every othe
 |---|---|---|---|---|---|
 | angus-mail | StopBeforeStartTest.aStopAfterTheSelectTaskStartedEndsIt | 0/3 | 3/3 | 3/3 | 3/3 |
 | arrow | RefusedAllocationTest.requestsUnderOneLockAreGrantedWhenTheyFit | 0/3 | 3/3 | 3/3 | 3/3 |
+| artemis | AutoCommitDuplicateIdTest.sendsOneAtATimeDeliverTheIdOnce | 0/3 | 3/3 | 3/3 | 3/3 |
+| artemis | TransactedDuplicateIdTest.sendAndCommitOneSessionAtATimeDeliversTheIdOnce | 0/3 | 3/3 | 3/3 | 3/3 |
 | axon | ClosedStreamTest.anOpenStreamIsCalledBackByTheCommit | 0/3 | 3/3 | 3/3 | 3/3 |
 | calcite | SharedConnectionStatementsTest.aConnectionPerWorkerAnswersEveryQuery | 0/3 | 3/3 | 3/3 | 3/3 |
+| coherence | InvokeAllLostUpdateTest.concurrentInvokeAllOnTheServiceThreadKeepsEveryUpdate | 0/3 | 3/3 | 3/3 | 3/3 |
 | cxf | ContentLengthAfterCloseTest.contentLengthUnderThePublishersMonitorNeverThrows | 0/3 | 3/3 | 3/3 | 3/3 |
 | datanucleus | EvictedCacheLostCommitTest.withTheSecondLevelCacheOffEveryCommittedIncrementIsInTheRow | 0/3 | 3/3 | 3/3 | 3/3 |
 | delta-kernel | ConcurrentCommitsTest.commitsSerializedByTheApplicationAreAllInTheTable | 0/3 | 3/3 | 3/3 | 3/3 |
@@ -357,8 +370,9 @@ Twins with a failed run in some mode; a cell is how many runs passed. Every othe
 | thrift | AsyncManagerStopTest.stoppingAfterTheCallbackRanLosesNoCall | 0/3 | 3/3 | 3/3 | 3/3 |
 | thrift | InterruptedServeTest.stoppingAfterAnInterruptedServeEndsItsIoThreads | 0/3 | 3/3 | 3/3 | 3/3 |
 | thrift | StopBeforeServingTest.aStopAfterTheServerIsServingEndsServe | 0/3 | 3/3 | 3/3 | 3/3 |
+| tupl | ReopenAfterRollbackTest.withoutRollbacksEveryRoundReopens | 0/3 | 3/3 | 3/3 | 3/3 |
 
-Not measured (no rows: the build's leg failed or did not run, or the test is disabled on the CI runner's OS): #1894 (artemis), #1905 (cayenne), #1922 (rdf4j), #1933 (tupl), #1934 (tupl), #1994 (coherence).
+Not measured (no rows: the build's leg failed or did not run, or the test is disabled on the CI runner's OS): #1922 (rdf4j).
 
 ## Does the printed seed replay the failing round
 
