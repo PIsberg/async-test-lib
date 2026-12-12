@@ -448,7 +448,9 @@ act depended on the check. Under the map's own monitor it stays silent.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a JDK
 `ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
-notes it for the calling thread, an `add` to that collection is numbered before it stores, and a
+notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
+`List.add(int, E)`, a `Queue` `offer` or `add`, a `Deque`'s `offerFirst`, `offerLast`,
+`addFirst`, `addLast` and `push`, and `addAll`, which numbers its first element, #2102), and a
 conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
 entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
 the unlinked collection is reported when its adder added it after the removal began, read the
@@ -459,8 +461,8 @@ after the removal and retries). A member added before the removal began would ha
 comparison fail, so an older mark, or a collection swapped in under the key between the read and the
 removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
 not followed, since their `get` may reorder or refresh an entry. Not followed either: a
-collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
-`List.add(int, E)`, and a `remove(key)` without a value. A join that never reads the collection
+collection read under a second map or key, and a `remove(key)` without a value. A thread's
+`addAll` counts as one add of its first element, so of a batch lost whole one member is reported. A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns

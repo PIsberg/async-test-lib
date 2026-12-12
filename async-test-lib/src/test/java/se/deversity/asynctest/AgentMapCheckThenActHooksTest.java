@@ -884,6 +884,16 @@ class AgentMapCheckThenActHooksTest {
      */
     private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinThroughTheHooks(
             java.util.function.Function<Map<Object, Object>, Object> firstRead) throws InterruptedException {
+        return lostJoinThroughTheHooks(firstRead, AgentCollectionHooks::collectionAdd);
+    }
+
+    /**
+     * {@link #lostJoinThroughTheHooks(java.util.function.Function)} with the joiner's add made by
+     * {@code add}, a woven hook other than {@code Collection.add} (#2102).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinThroughTheHooks(
+            java.util.function.Function<Map<Object, Object>, Object> firstRead,
+            java.util.function.BiConsumer<java.util.Collection<Object>, Object> add) throws InterruptedException {
         AsyncTestContext context = newContext();
         Map<Object, Object> rooms = new ConcurrentHashMap<>();
         CountDownLatch read = new CountDownLatch(1);
@@ -902,7 +912,8 @@ class AgentMapCheckThenActHooksTest {
 
             @Override
             public boolean equals(Object o) {
-                boolean equal = super.equals(o);
+                // Any empty collection, as a queue or list is never equal to a set (#2102).
+                boolean equal = o instanceof java.util.Collection<?> c && c.isEmpty();
                 if (equal) {
                     compared.countDown();
                     await(joined);
@@ -920,10 +931,10 @@ class AgentMapCheckThenActHooksTest {
             AsyncTestContext.install(context);
             try {
                 @SuppressWarnings("unchecked")
-                java.util.Set<Object> set = (java.util.Set<Object>) firstRead.apply(rooms);
+                java.util.Collection<Object> set = (java.util.Collection<Object>) firstRead.apply(rooms);
                 read.countDown();
                 await(compared);
-                AgentCollectionHooks.collectionAdd(set, "j");
+                add.accept(set, "j");
                 assertTrue(AgentCollectionHooks.mapGet(rooms, "lobby") == set, "read back, still mapped");
             } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
                 failure.set(e);
@@ -951,6 +962,61 @@ class AgentMapCheckThenActHooksTest {
             throw new AssertionError(failure.get());
         }
         return reportOf(context);
+    }
+
+    /** A room read with {@code get}, first put in as {@code fresh}. */
+    private static java.util.function.Function<Map<Object, Object>, Object> roomOf(java.util.Collection<Object> fresh) {
+        return rooms -> {
+            rooms.put("lobby", fresh);
+            return AgentCollectionHooks.mapGet(rooms, "lobby");
+        };
+    }
+
+    @Test
+    @DisplayName("a join offered into a queue-valued room is reported lost (#2102)")
+    void aJoinOfferedIntoAQueueIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.ConcurrentLinkedQueue<>()),
+                (room, member) -> AgentCollectionHooks.queueOffer((java.util.Queue<Object>) room, member));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join added to a queue-valued room with Collection.add is reported lost (#2102)")
+    void aJoinAddedToAQueueIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.LinkedBlockingQueue<>()),
+                AgentCollectionHooks::collectionAdd);
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join added at either end of a deque-valued room is reported lost (#2102)")
+    void aJoinAddedToADequeIsReportedLost() throws InterruptedException {
+        java.util.List<java.util.function.BiConsumer<java.util.Deque<Object>, Object>> ends = List.of(
+                AgentCollectionHooks::dequeAddFirst, AgentCollectionHooks::dequeAddLast,
+                AgentCollectionHooks::dequePush,
+                (d, m) -> AgentCollectionHooks.dequeOfferFirst(d, m),
+                (d, m) -> AgentCollectionHooks.dequeOfferLast(d, m));
+        for (var end : ends) {
+            var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.ConcurrentLinkedDeque<>()),
+                    (room, member) -> end.accept((java.util.Deque<Object>) room, member));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+        }
+    }
+
+    @Test
+    @DisplayName("a join made with addAll is reported lost (#2102)")
+    void aJoinMadeWithAddAllIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(ConcurrentHashMap.newKeySet()),
+                (room, member) -> AgentCollectionHooks.collectionAddAll(room, List.of(member)));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join inserted into a list-valued room with add(index, e) is reported lost (#2102)")
+    void aJoinInsertedIntoAListIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.CopyOnWriteArrayList<>()),
+                (room, member) -> AgentCollectionHooks.listAddAt((List<Object>) room, 0, member));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
     @Test

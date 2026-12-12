@@ -470,8 +470,9 @@ read and reads the room back to confirm the set is still mapped, and `leave` dro
 with `remove(room, Collections.emptySet())`. An add that lands after the map compared the set
 with the empty one, and whose read-back runs before the unlink, leaves the member in a set the map
 no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
-`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each `add` to it before
-it stores, and number a conditional `remove(key, value)` of a collection before reading the live
+`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each add to it before
+it stores (a set's or list's `add`, `List.add(int, E)`, a queue's or deque's offers and adds, and
+`addAll`, #2102), and number a conditional `remove(key, value)` of a collection before reading the live
 entry. When the removal succeeds, a member still in the unlinked collection is counted when its
 adder added it after the removal began and read the collection back afterwards under the same map
 and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`

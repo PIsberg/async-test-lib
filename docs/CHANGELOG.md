@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A member lost from a queue, deque or list held as a map's value is reported (#2102).** The
+  lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered only a `Collection.add` on
+  a collection that is not a queue, so a `Map<K, Queue<V>>` or a list-valued map lost members with
+  no report. `List.add(int, E)`, a queue's `add` and `offer`, a deque's `offerFirst`,
+  `offerLast`, `addFirst`, `addLast` and `push`, and `addAll` (one mark, for its first
+  element) are now numbered before they store. `AgentMapCheckThenActHooksTest` pins each path with
+  the lost-join interleaving the `Set.add` cases use.
 - **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` records at most 64 nested
   locks per thread (`HeldLocks.MAX_DEPTH`, now public) and used to drop one taken past that without a
   trace, so the accesses under it looked unguarded and a race reported among them could be a lost

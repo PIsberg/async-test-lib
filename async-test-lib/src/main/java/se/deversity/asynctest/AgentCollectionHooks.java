@@ -345,6 +345,26 @@ public final class AgentCollectionHooks {
         }
     }
 
+    /**
+     * Tells the check-then-act detector about an {@code addAll}, before it stores (#2102). One
+     * mark, for the first element: the detector keeps one add per thread, and every element of the
+     * batch goes in together. Reading the first element is the recording path, so whatever it
+     * throws is dropped and the call itself reports it.
+     */
+    private static void addingFirstOf(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        if (elements == null || AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() == null) {
+            return;
+        }
+        try {
+            java.util.Iterator<?> first = elements.iterator();
+            if (first.hasNext()) {
+                elementAdding(receiver, first.next());
+            }
+        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
+            // addAll below reads the same source and reports what is wrong with it.
+        }
+    }
+
     /** {@return whether {@code collection} is one of the {@code Collections.synchronized*} wrappers} */
     private static boolean synchronizedWrapper(Object collection) {
         return collection.getClass().getName().startsWith("java.util.Collections$Synchronized");
@@ -2215,6 +2235,7 @@ public final class AgentCollectionHooks {
             // Queue.add is an offer that throws instead of returning false (#630).
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+            elementAdding(receiver, element); // a queue held as a map's value loses members too (#2102)
             boolean added = false;
             try {
                 added = receiver.add(element);
@@ -2306,6 +2327,7 @@ public final class AgentCollectionHooks {
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addAll", true);
+        addingFirstOf(receiver, elements);
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }
@@ -2506,6 +2528,8 @@ public final class AgentCollectionHooks {
         record(receiver, "add", true);
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean added = false;
         try {
             receiver.add(index, element);
@@ -2544,6 +2568,8 @@ public final class AgentCollectionHooks {
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offer(element);
@@ -2696,6 +2722,8 @@ public final class AgentCollectionHooks {
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element);
@@ -2719,6 +2747,8 @@ public final class AgentCollectionHooks {
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element);
@@ -2742,6 +2772,8 @@ public final class AgentCollectionHooks {
         record(receiver, "addFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addFirst(element);
@@ -2765,6 +2797,8 @@ public final class AgentCollectionHooks {
         record(receiver, "addLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addLast(element);
@@ -2788,6 +2822,8 @@ public final class AgentCollectionHooks {
         record(receiver, "push", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.push(element);
