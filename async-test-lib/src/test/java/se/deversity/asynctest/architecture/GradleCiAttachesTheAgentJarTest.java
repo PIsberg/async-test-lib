@@ -28,13 +28,23 @@ class GradleCiAttachesTheAgentJarTest {
     @Test
     @DisplayName("the Gradle job runs agentJarIntegrationTest, the only place *IT runs in that build")
     void theGradleJobAttachesItsAgentJar() {
-        String workflow = read(repoRoot().resolve(WORKFLOW));
-        assertTrue(workflow.contains("run: ./gradlew :async-test-agent:agentJarIntegrationTest"),
-                "gradle-tests.yml must run :async-test-agent:agentJarIntegrationTest, or the agent jar the "
-                        + "Gradle build packages is never attached anywhere (#2094)");
+        String workflow = read(repoRoot().resolve(WORKFLOW)).replace("\r\n", "\n");
+        int job = workflow.indexOf("\n  gradle-test:\n");
+        int nextJob = workflow.indexOf("\n  intellij-plugin:\n", job);
+        assertTrue(job >= 0 && nextJob > job, "no gradle-test job ahead of intellij-plugin in " + WORKFLOW);
+        String steps = workflow.substring(job, nextJob);
+        int step = steps.indexOf("\n      - name: Attach the Gradle-built agent jar (AgentJarPremainIT)\n"
+                + "        run: ./gradlew :async-test-agent:agentJarIntegrationTest\n");
+        assertTrue(step >= 0,
+                "the gradle-test job must run :async-test-agent:agentJarIntegrationTest as a plain step, with no "
+                        + "if:, suffix or continue-on-error, or the agent jar the Gradle build packages is never "
+                        + "attached anywhere (#2094)");
+        assertTrue(step < steps.indexOf("skipped_tests_gate.py"),
+                "ahead of the skipped-tests gate, which must see its results");
         String root = read(repoRoot().resolve("build.gradle.kts"));
         assertTrue(root.contains("excludeTestsMatching(\"*IT\")"),
-                "if test stops excluding *IT, this step duplicates it and can go: revisit #2094");
+                "test excludes *IT, so agentJarIntegrationTest is the only task that runs AgentJarPremainIT "
+                        + "in the Gradle build; if that changes, revisit this step (#2094)");
     }
 
     private static String read(Path path) {
