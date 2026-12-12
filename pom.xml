@@ -67,6 +67,14 @@
              a skipped gate is logged by jacoco, and CI always runs it. -->
         <surefire.excludedGroups>e2e</surefire.excludedGroups>
         <jacoco.check.skip>true</jacoco.check.skip>
+        <!-- Which test classes Surefire runs: its own defaults, written out so the suite-*
+             profiles below can replace them. -Dsuite=core|detectors|agent|governance picks one
+             suite; no -Dsuite runs all four. docs/BUILDING.md#test-suites says what each holds.
+             Includes and excludes are comma-separated lists, which Surefire splits itself. -->
+        <suite.includes>**/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java</suite.includes>
+        <suite.excludes>**/*$*</suite.excludes>
+        <!-- Set to true only by the suite-unknown profile; see there. -->
+        <suite.failIfNoTests>false</suite.failIfNoTests>
         <!-- Concurrent test JVMs. reuseForks=false already gives every class its own JVM, so
              raising this changes wall-clock only: concurrent forks share no static state
              (ThreadLocal contexts, static registries, per-JVM license and benchmark state), and
@@ -341,6 +349,15 @@
                     <!-- Local default skips the @Tag("e2e") engine tier; the e2e profile
                          (auto-active in CI) clears this. E2eTagGuardTest pins the tag set. -->
                     <excludedGroups>${surefire.excludedGroups}</excludedGroups>
+                    <failIfNoTests>${suite.failIfNoTests}</failIfNoTests>
+                    <includes>
+                        <include>${suite.includes}</include>
+                    </includes>
+                    <!-- **/*$* stays in every suite's excludes: nested classes are the
+                         EngineTestKit subjects, run only from the meta-tests that own them. -->
+                    <excludes>
+                        <exclude>${suite.excludes}</exclude>
+                    </excludes>
                     <!-- @{argLine} preserves JaCoCo's late-bound agent argLine.
                          allowAttachSelf permits AsyncTestAgent.selfAttach() to attach to the
                          forked test JVM (self-attach is disabled by default since JDK 9).
@@ -717,6 +734,86 @@
                      normally defines. With the agent skipped nothing defines it and Surefire
                      would hand the forked JVM the literal string, so define it empty here. -->
                 <argLine></argLine>
+            </properties>
+        </profile>
+        <!-- Test suites, picked with -Dsuite=NAME; no -Dsuite runs every suite. Every test class
+             is in exactly one: core excludes exactly the packages the other three take, which
+             TestSuitePartitionTest pins together with build.gradle.kts's -Psuite twin. A suite
+             that runs part of the tests cannot be held to the whole suite's coverage ratios, so
+             each one skips the JaCoCo check; CI checks the merged coverage instead. The agent
+             suite is a module rather than a package: async-test-lib and async-test-analysis skip
+             their tests under it, and async-test-agent skips its own under core.
+             Declared after e2e so a suite's jacoco.check.skip wins when both are active. -->
+        <!-- Any -Dsuite at all: selects a test name no class has and fails on running none, so a
+             misspelt suite stops the build instead of quietly running all four. Each suite-*
+             profile below, declared later and so winning, puts both back. -->
+        <profile>
+            <id>suite-unknown</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                </property>
+            </activation>
+            <properties>
+                <suite.includes>**/No-suite-named-${suite}-use-core-detectors-agent-or-governance</suite.includes>
+                <suite.failIfNoTests>true</suite.failIfNoTests>
+            </properties>
+        </profile>
+        <profile>
+            <id>suite-core</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>core</value>
+                </property>
+            </activation>
+            <properties>
+                <suite.includes>**/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java</suite.includes>
+                <suite.excludes>**/*$*, se/deversity/asynctest/diagnostics/**, se/deversity/asynctest/architecture/**</suite.excludes>
+                <suite.failIfNoTests>false</suite.failIfNoTests>
+                <jacoco.check.skip>true</jacoco.check.skip>
+            </properties>
+        </profile>
+        <profile>
+            <id>suite-detectors</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>detectors</value>
+                </property>
+            </activation>
+            <properties>
+                <suite.includes>se/deversity/asynctest/diagnostics/**/Test*.java, se/deversity/asynctest/diagnostics/**/*Test.java, se/deversity/asynctest/diagnostics/**/*Tests.java, se/deversity/asynctest/diagnostics/**/*TestCase.java</suite.includes>
+                <suite.failIfNoTests>false</suite.failIfNoTests>
+                <jacoco.check.skip>true</jacoco.check.skip>
+            </properties>
+        </profile>
+        <profile>
+            <id>suite-governance</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>governance</value>
+                </property>
+            </activation>
+            <properties>
+                <suite.includes>se/deversity/asynctest/architecture/**/Test*.java, se/deversity/asynctest/architecture/**/*Test.java, se/deversity/asynctest/architecture/**/*Tests.java, se/deversity/asynctest/architecture/**/*TestCase.java</suite.includes>
+                <suite.failIfNoTests>false</suite.failIfNoTests>
+                <jacoco.check.skip>true</jacoco.check.skip>
+            </properties>
+        </profile>
+        <profile>
+            <id>suite-agent</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>agent</value>
+                </property>
+            </activation>
+            <properties>
+                <suite.includes>**/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java</suite.includes>
+                <suite.failIfNoTests>false</suite.failIfNoTests>
+                <jacoco.check.skip>true</jacoco.check.skip>
             </properties>
         </profile>
     </profiles>

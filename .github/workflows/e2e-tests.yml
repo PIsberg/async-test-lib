@@ -121,7 +121,8 @@ jobs:
       # every run (#890). The library itself is never cached: each run installs it from source, and
       # a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -165,6 +166,16 @@ jobs:
             consumer-fixture/target/surefire-reports/
             consumer-fixture-langs/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   junit-compatibility:
     name: JUnit ${{ matrix.junit-version }} (Java 21)
@@ -216,7 +227,8 @@ jobs:
       # the plugins they need are the same; each cell's Jupiter jars are small, and seven entries
       # would crowd the repository's cache quota. The library itself is never cached.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -271,6 +283,16 @@ jobs:
           name: e2e-junit-compat-${{ matrix.junit-version }}
           path: consumer-fixture/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   examples-detect:
     name: Detect changed examples (PR)
@@ -494,7 +516,8 @@ jobs:
       # came from Central on every run (#890). The library itself is never cached: each run installs
       # it from source, and a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -529,6 +552,16 @@ jobs:
           name: e2e-example-reactor-reports-shard-${{ matrix.shard }}
           path: examples/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   # The examples' baseline is JDK 21, so a JDK 24+ API cannot appear in any job above. Example
   # 116's jdk24-gatherer profile activates on JDK 24 or later and runs its real-Gatherer test
@@ -566,7 +599,8 @@ jobs:
       # Its own key, as for examples-all (#890): only this job resolves on JDK 25, and the library
       # itself is never cached.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -596,6 +630,16 @@ jobs:
           name: e2e-examples-jdk25-reports
           path: examples/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   e2e-summary:
     name: E2E Tests

@@ -18,6 +18,7 @@ Maven is canonical. Gradle is a secondary developer build for faster local itera
 ```bash
 mvn test                     # local tier, e2e engine tests excluded
 mvn test -P fast             # same classes, roughly 3x faster: no jacoco, 0.5C forks
+mvn test -P fast -Dsuite=detectors   # one suite: core, detectors, agent or governance
 mvn test -P e2e              # the full suite, which is what CI runs
 mvn -Dtest=SomeTest test     # one class
 ```

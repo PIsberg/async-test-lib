@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Test suites: `-Dsuite=core|detectors|agent|governance` in Maven, `-Psuite=` in Gradle.** The
+  full suite is 744 classes and 1,057 s on a 16-core box under `-P fast,e2e`. A detector change
+  needed all of it to get any answer, and CI could only run it as one job per JDK. The suites are
+  `core` (241 classes, 390 s), `detectors` (238, 260 s), `agent` (201, 349 s) and `governance`
+  (64, 251 s, the tests that read the repository rather than run the library). Every class is in
+  exactly one: the four runs' class names equal the full run's with none repeated, and
+  `TestSuitePartitionTest` fails if `core` stops being the complement of the others, if the
+  Gradle twin drifts, or if a misspelt `-Dsuite` stops failing the build. Each suite skips the
+  JaCoCo check, which a partial run cannot meet. See docs/BUILDING.md#test-suites.
+
+### Maintenance
+
+- **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
+  repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
+  request is readable by that pull request alone, and PR #2123 had saved 21 of them (6.5 GB); the
+  findings regression matrix saved one entry per leg, 200 to 590 MB each, about 50 legs. GitHub
+  evicts the least recently used entries past the quota, so main's entries went, the next pull
+  request restored nothing, and every job fetched its whole dependency set from Central at once:
+  the 429s that #1548's retries and #1570's per-job keys only softened. Every `actions/cache` step
+  is now an `actions/cache/restore` step plus an `actions/cache/save` step that runs on main
+  alone; Build Maven Project and the Dependabot regeneration restore only, and the findings
+  regression legs restore the Test Suite's entry instead of saving their own.
+  `WorkflowMavenCacheTest.onlyMainSavesACache` fails on an `actions/cache` step, on a save without
+  the main-only condition, and on a save keyed per matrix leg.
+
 ## [1.15.2] - 2026-12-12
 
 ### Upgrading
