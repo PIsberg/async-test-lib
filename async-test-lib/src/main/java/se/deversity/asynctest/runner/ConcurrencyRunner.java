@@ -2037,6 +2037,19 @@ public class ConcurrencyRunner {
     }
 
     /**
+     * Internal: {@return how long a run whose workers are stuck takes, at most, to unwind them after
+     * its test was abandoned}: the two quiesce graces and the executor shutdown wait. The JUnit
+     * extension waits this long for the held teardown judgement of a run a fired
+     * {@code SEPARATE_THREAD} timeout left behind (#2089). Not part of the stable public API.
+     *
+     * @since 1.15.2
+     */
+    @org.apiguardian.api.API(status = org.apiguardian.api.API.Status.INTERNAL, since = "1.15.2")
+    public static long unwindBoundMillis() {
+        return 2 * resolveQuiesceGraceMillis() + TimeUnit.SECONDS.toMillis(1);
+    }
+
+    /**
      * Resolves the quiesce grace from {@code -Dasync-test.quiesce.grace.ms}, defaulting to
      * {@value #DEFAULT_QUIESCE_GRACE_MS}ms. Parsing is defensive — a missing, blank,
      * non-numeric or negative value falls back to the default rather than throwing.

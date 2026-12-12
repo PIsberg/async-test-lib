@@ -94,7 +94,8 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
             // In the store before the run starts: under @Timeout(threadMode = SEPARATE_THREAD) this is
             // not the thread afterEach runs on (#2087), and a timeout that fires lets afterEach run
             // before the run has ended, so the judgement cannot be put there afterwards (#2089).
-            Handoff handoff = new Handoff();
+            Handoff<ConcurrencyRunner.HeldTeardown> handoff =
+                    new Handoff<>(ConcurrencyRunner.HeldTeardown.class, ConcurrencyRunner.HeldTeardown::judge);
             extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, handoff);
             try {
                 ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
@@ -114,8 +115,12 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        Handoff handoff = context.getStore(NAMESPACE).remove(HELD_TEARDOWN, Handoff.class);
-        ConcurrencyRunner.HeldTeardown held = handoff == null ? null : handoff.await(HANDOFF_WAIT_MS);
+        @SuppressWarnings("unchecked") // put as Handoff<HeldTeardown> by interceptTestTemplateMethod
+        Handoff<ConcurrencyRunner.HeldTeardown> handoff = context.getStore(NAMESPACE).remove(HELD_TEARDOWN, Handoff.class);
+        // As long as the runner takes to unwind workers a fired timeout left stuck, so a run that
+        // is ending is still judged here, against this test, and not during a later one (#2089).
+        ConcurrencyRunner.HeldTeardown held = handoff == null ? null
+                : handoff.await(ConcurrencyRunner.unwindBoundMillis() + HANDOFF_MARGIN_MS);
         if (held == null) {
             return;
         }
@@ -149,19 +154,20 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
     private static final String HELD_TEARDOWN = "heldTeardown";
 
     /**
-     * How long {@code afterEach} waits for a run that has not ended yet, as one a fired
-     * {@code SEPARATE_THREAD} timeout left behind (#2089). The test has already failed on its
-     * timeout; past this the run judges itself when it ends, so the verdict is still printed.
+     * What {@code afterEach} waits beyond the runner's own unwind bound for a run that has not ended
+     * yet: the report and the hand-off itself (#2089).
      */
-    static final long HANDOFF_WAIT_MS = 5_000;
+    static final long HANDOFF_MARGIN_MS = 2_000;
 
     /**
      * Carries one run's held judgement from the thread that ran it to the one that runs
      * {@code afterEach} (#2087, #2089). Exactly one side judges: {@code afterEach} when the run has
-     * handed over by the time it stops waiting, the run's own thread when {@code afterEach} gave up
-     * first. The state moves once, from {@code PENDING}, by compare-and-set.
+     * handed over by the time it stops waiting, the run's own thread, through {@code lateJudge}, when
+     * {@code afterEach} gave up first. The state moves once, from {@code PENDING}, by compare-and-set.
+     *
+     * @param <T> what is handed over: {@link ConcurrencyRunner.HeldTeardown} in the extension
      */
-    static final class Handoff {
+    static final class Handoff<T> {
         private static final Object PENDING = new Object();
         private static final Object ABANDONED = new Object();
         private static final Object NOTHING_HELD = new Object();
@@ -169,18 +175,25 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         private final java.util.concurrent.atomic.AtomicReference<Object> state =
                 new java.util.concurrent.atomic.AtomicReference<>(PENDING);
         private final java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.function.Consumer<T> lateJudge;
+        private final Class<T> type;
+
+        Handoff(Class<T> type, java.util.function.Consumer<T> lateJudge) {
+            this.type = type;
+            this.lateJudge = lateJudge;
+        }
 
         /**
-         * Called once on the thread that ran the test, when the run has ended. Judges here when
-         * {@code afterEach} has already stopped waiting.
+         * Called once on the thread that ran the test, when the run has ended. Judges here, with
+         * {@code lateJudge}, when {@code afterEach} has already stopped waiting.
          *
          * @param held the run's held judgement, or {@code null} when it held none
          */
-        void complete(ConcurrencyRunner.@Nullable HeldTeardown held) {
+        void complete(@Nullable T held) {
             boolean handed = state.compareAndSet(PENDING, held == null ? NOTHING_HELD : held);
             ended.countDown();
             if (!handed && held != null) {
-                held.judge(); // afterEach is past; the test failed on its timeout, but the leak is still said
+                lateJudge.accept(held); // afterEach is past; the test failed on its timeout, but the leak is still said
             }
         }
 
@@ -190,17 +203,21 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
          *
          * @param waitMs how long to wait for a run still in progress
          */
-        ConcurrencyRunner.@Nullable HeldTeardown await(long waitMs) {
+        @Nullable T await(long waitMs) {
+            boolean endedInTime;
             try {
-                ended.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                endedInTime = ended.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                endedInTime = false;
             }
-            if (state.compareAndSet(PENDING, ABANDONED)) {
+            // Ended or not, the CAS decides: a run that handed over just after the wait timed out
+            // has already moved the state, and its judgement is still ours to make.
+            if (!endedInTime && state.compareAndSet(PENDING, ABANDONED)) {
                 return null;
             }
             Object handed = state.get();
-            return handed instanceof ConcurrencyRunner.HeldTeardown held ? held : null;
+            return type.isInstance(handed) ? type.cast(handed) : null;
         }
     }
 

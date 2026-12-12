@@ -469,10 +469,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JUnit then fails the test and runs `@AfterEach` without waiting for the thread it abandoned, so
   the run had not handed its judgement over yet: `afterEach` found none, and the run's later
   hand-off went into a store JUnit had already closed, where nobody saw it fail. The extension now
-  puts a hand-off into the invocation's store before the run starts; `afterEach` waits up to 5 s
-  for the run to end and judges, and past that the run judges itself when it ends, so the verdict
-  is still printed. Exactly one side judges. `ExecutorClosedInTeardownTest` pins it with a 200 ms
-  timeout over a 1 s body that leaves a pool open.
+  puts a hand-off into the invocation's store before the run starts. `afterEach` waits for the run
+  to end for as long as the runner takes to unwind stuck workers (twice
+  `async-test.quiesce.grace.ms` plus 1 s, 5 s by default) and 2 s more, and judges; past that the
+  run judges itself when it ends, so the verdict is still printed. Exactly one side judges. The cost:
+  a fired timeout over a body stuck past it adds that wait, about 7 s by default, to the test's
+  teardown. The limit: a verdict the run judges itself is final even when the class declares
+  `@AfterAll`, which may still stop what it names, and it goes to the listeners registered when the
+  run ends. `HandoffTest` pins both orders; `ExecutorClosedInTeardownTest` pins the whole path
+  with a 2 s timeout over a body that runs until `@AfterEach` and leaves a pool open.
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released

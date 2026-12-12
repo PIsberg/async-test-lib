@@ -198,19 +198,27 @@ class ExecutorClosedInTeardownTest {
     public static class NeverClosedPastAFiredTimeout {
         static volatile ExecutorService pool;
 
+        static volatile boolean tornDown;
+
         @AsyncTest(threads = 1, invocations = 1, includes = DetectorType.EXECUTOR_SHUTDOWN)
-        @Timeout(value = 200, unit = TimeUnit.MILLISECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+        @Timeout(value = 2, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
         void body() {
             pool = openAPool();
-            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_000);
+            // Until @AfterEach has run, so the timeout has fired and JUnit moved on without this
+            // thread, then a little longer, whether or not the timeout interrupts; capped.
+            long cap = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!tornDown && System.nanoTime() < cap) {
+                Thread.onSpinWait();
+            }
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
             while (System.nanoTime() < until) {
-                Thread.onSpinWait(); // past the timeout, whether or not the timeout interrupts
+                Thread.onSpinWait();
             }
         }
 
         @AfterEach
         void closeNothing() {
-            // A teardown that forgets the pool.
+            tornDown = true; // a teardown that forgets the pool
         }
     }
 
@@ -302,6 +310,7 @@ class ExecutorClosedInTeardownTest {
                 REPORTS.put(detectorName, report);
             }
         };
+        NeverClosedPastAFiredTimeout.tornDown = false;
         org.junit.platform.testkit.engine.Events results;
         try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
             results = EngineTestKit.engine("junit-jupiter").selectors(selectClass(NeverClosedPastAFiredTimeout.class))
@@ -311,7 +320,7 @@ class ExecutorClosedInTeardownTest {
                 NeverClosedPastAFiredTimeout.pool.shutdownNow();
             }
         }
-        assertTrue(results.failed().count() == 1, "the 200 ms timeout fails the test: " + results.list());
+        assertTrue(results.failed().count() == 1, "the 2 s timeout fails the test: " + results.list());
         String report = REPORTS.get(DETECTOR);
         assertTrue(report != null && report.contains("teardown-pool"),
                 "afterEach ran while the run was still in its body; it must wait for the run's judgement"
