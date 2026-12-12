@@ -418,6 +418,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A class with a method that weaving grows past 32 KB is woven (#1992).** With `fields=true` the
+  agent printed `Failed to instrument
+  org.neo4j.cypher.internal.plandescription.LogicalPlan2PlanDescription: LimitExceededException: Too
+  many operations` and left the class unwoven, so every field access in it was invisible. A jump
+  that no longer fits in 16 bits makes ASM rewrite the method with wide jumps and recompute its
+  frames, and ASM 9.9 caps that at 100 million operations and 10 MB per method; the 29,500-byte
+  Scala method needed between 1 and 2 billion operations and between 64 and 256 MB. The agent's class
+  writer and the two weavers' buffers now allow 10 billion operations and 1 GiB per method, about
+  five times that. Weaving the class takes about 0.5 s longer than the failed attempt took, and the
+  woven class links and initializes. `LargeWovenMethodTest` builds a method with 200 int locals and
+  1,500 branching field reads under one jump, and weaves it through the agent's Byte Buddy and
+  through the field weaver's buffer after a transformer padded it: both failed before with the same
+  exception. A method that grows past 64 KB still stays unwoven.
 - **A class whose local variable range ends inside an instruction is woven (#2024).** With
   `fields=true` or `collections=true` the agent printed `Failed to instrument
   org.apache.calcite.runtime.SqlFunctions: java.lang.ArrayIndexOutOfBoundsException: Index 65536`
