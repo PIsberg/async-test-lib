@@ -58,6 +58,11 @@ missed, and a `NonAtomicConcurrentMapUpdateDetector` finding text that per-findi
 no longer match, listed under Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for
 1.15.1 on 2026-12-07.
 
+**The 1.15.2 exception.** 1.15.2 is a patch release carrying minor content again: two new
+`@AsyncTest` attributes, `perturb` and `injectInterrupts`, new public API on `RunOutcomes`,
+`SequentialSpec` and `OperationHistory`, and detectors that now fire on cases they missed, listed
+under Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for 1.15.2 on 2026-12-12.
+
 **What is not covered.** Anything in a package containing `internal`,
 the exact text of a report or an assertion message, and the `async-test-agent` and
 `async-test-analysis` artifacts' internals. The agent's `-javaagent` contract and the analysis
