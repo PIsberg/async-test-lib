@@ -998,8 +998,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="WeakHashMapSharedDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5857.4" y="5873.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5532.0 4428.7 Q5837.2 5417.1 6212.0 6381.2" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5854.6" y="5405.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 224.0 Q1785.7 273.3 3368.0 247.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1785.9" y="248.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
+<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 231.5 Q1785.8 277.1 3368.0 247.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1785.9" y="252.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
 <path class="edge-line" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" d="M3548.0 419.0 Q4834.4 475.6 6122.0 457.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" x="4834.7" y="450.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">severities</text>
 <path class="edge-line" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" d="M3548.0 794.0 Q3568.6 768.1 3568.0 735.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1063,7 +1063,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3376.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checkHalf(Map&lt;Object,Objec…</text>
   <text x="3376.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keylessCheck(Map&lt;Object,Ob…</text>
   <text x="3376.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">actHalf(Map&lt;Object,Object&gt;…</text>
-  <text x="3376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+181 more)</text>
+  <text x="3376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+182 more)</text>
 </g>
 <g id="AgentConcurrencyUtilHooks">
   <title>AgentConcurrencyUtilHooks [CLASS]</title>
@@ -1228,18 +1228,19 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AsyncAssert">
   <title>AsyncAssert [CLASS]</title>
-  <rect class="node-rect" x="3168.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3168.0" y="204.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3258.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncAssert</text>
   <line x1="3168.0" y1="248.0" x2="3348.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_POLL_INTERVAL: Dur…</text>
-  <line x1="3168.0" y1="275.0" x2="3348.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3176.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="3176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_DELIVERY_BOUND: Durati…</text>
+  <text x="3176.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_POLL_INTERVAL: Dur…</text>
+  <line x1="3168.0" y1="290.0" x2="3348.0" y2="290.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3176.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
   <text x="3176.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
   <text x="3176.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
-  <text x="3176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutError(Duration, Str…</text>
-  <text x="3176.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(CompletableFuture&lt;…</text>
-  <text x="3176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <text x="3176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="3176.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutError(Duration, Str…</text>
+  <text x="3176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(CompletableFuture&lt;…</text>
+  <text x="3176.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="AsyncFindings">
   <title>AsyncFindings [CLASS]</title>
@@ -1328,7 +1329,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3576.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LENT: ThreadLocal&lt;AsyncTes…</text>
   <text x="3576.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">registry: DetectorRegistry</text>
   <text x="3576.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharingScope: SelfGuard.Sc…</text>
-  <text x="3576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+157 more)</text>
+  <text x="3576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+158 more)</text>
   <line x1="3568.0" y1="365.0" x2="3748.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedVisibilityMonitor():…</text>
   <text x="3576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedLivelockDetector(): …</text>
@@ -1336,7 +1337,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+256 more)</text>
+  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+258 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -1441,7 +1442,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6130.0" y="790.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CYCLE_SEARCH_BUDGET: int</text>
   <text x="6130.0" y="805.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NO_GUARD: Guard</text>
   <text x="6130.0" y="820.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">labels: Map&lt;IdentityKey,St…</text>
-  <text x="6130.0" y="835.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <text x="6130.0" y="835.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
   <line x1="6122.0" y1="849.3" x2="6302.0" y2="849.3" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="6130.0" y="862.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexOfReferent(IdentityKe…</text>
   <text x="6130.0" y="877.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">label(IdentityKey): String</text>
@@ -1449,7 +1450,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6130.0" y="907.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sequence(): LockSequence</text>
   <text x="6130.0" y="922.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordLockAcquisition(Obje…</text>
   <text x="6130.0" y="937.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordLockAcquisition(Obje…</text>
-  <text x="6130.0" y="952.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+24 more)</text>
+  <text x="6130.0" y="952.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
 </g>
 <g id="SynchronizerMonitor">
   <title>SynchronizerMonitor [CLASS]</title>
@@ -1653,8 +1654,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6130.0" y="675.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordLockReleased(Lock, S…</text>
   <text x="6130.0" y="690.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordHelperAcquired(Lock,…</text>
   <text x="6130.0" y="705.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordOwnerClosed(Object):…</text>
-  <text x="6130.0" y="720.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">declaredIn(Class&lt;?&gt;, Class…</text>
-  <text x="6130.0" y="735.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
+  <text x="6130.0" y="720.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordHelperReleased(Lock)…</text>
+  <text x="6130.0" y="735.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
 </g>
 <g id="SharedRandomDetector">
   <title>SharedRandomDetector [CLASS]</title>
@@ -2840,7 +2841,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6130.0" y="1152.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lostBuilds: Map&lt;IdentityKe…</text>
   <text x="6130.0" y="1167.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">pendingChecks: ThreadLocal…</text>
   <text x="6130.0" y="1182.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keyless: Map&lt;IdentityKey,K…</text>
-  <text x="6130.0" y="1197.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+9 more)</text>
+  <text x="6130.0" y="1197.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+15 more)</text>
   <line x1="6122.0" y1="1211.3" x2="6302.0" y2="1211.3" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="6130.0" y="1224.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCheckThenAct(Concurr…</text>
   <text x="6130.0" y="1239.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCheckThenAct(Concurr…</text>
@@ -2848,7 +2849,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6130.0" y="1269.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">agentSizeCheck(Map&lt;?,?&gt;, b…</text>
   <text x="6130.0" y="1284.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keylessAct(Map&lt;?,?&gt;, boole…</text>
   <text x="6130.0" y="1299.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">agentAct(Map&lt;?,?&gt;, Object,…</text>
-  <text x="6130.0" y="1314.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+15 more)</text>
+  <text x="6130.0" y="1314.8" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+18 more)</text>
 </g>
 <g id="SharedDeflaterDetector">
   <title>SharedDeflaterDetector [CLASS]</title>
@@ -3601,7 +3602,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5450.0" y="2071.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_RECORDS: long</text>
   <text x="5450.0" y="2086.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCap: long</text>
   <text x="5450.0" y="2101.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">storedRecords: java.util.c…</text>
-  <text x="5450.0" y="2116.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+33 more)</text>
+  <text x="5450.0" y="2116.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+34 more)</text>
   <line x1="5442.0" y1="2129.7" x2="5622.0" y2="2129.7" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5450.0" y="2143.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">guardKey(String, int): Str…</text>
   <text x="5450.0" y="2158.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">instanceOf(Object): int</text>
@@ -3609,7 +3610,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5450.0" y="2188.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">pollCollected(): void</text>
   <text x="5450.0" y="2203.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseConfinedOwners(): v…</text>
   <text x="5450.0" y="2218.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">worthReleasing(): boolean</text>
-  <text x="5450.0" y="2233.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+69 more)</text>
+  <text x="5450.0" y="2233.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+70 more)</text>
 </g>
 <g id="AsyncTestListenerRegistry">
   <title>AsyncTestListenerRegistry [CLASS]</title>
@@ -4124,21 +4125,22 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="HeldLocks">
   <title>HeldLocks [CLASS]</title>
-  <rect class="node-rect" x="6792.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="6792.0" y="114.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="6882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">HeldLocks</text>
   <line x1="6792.0" y1="158.0" x2="6972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="6800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NONE: int</text>
   <text x="6800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_DEPTH: int</text>
   <text x="6800.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EVERY_ACQUISITION: long</text>
   <text x="6800.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMES: ThreadLocal&lt;Frame&gt;</text>
-  <line x1="6792.0" y1="230.0" x2="6972.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="6800.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): Frame</text>
-  <text x="6800.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holding(Object): Guard</text>
-  <text x="6800.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object): void</text>
-  <text x="6800.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object, boolean):…</text>
-  <text x="6800.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">released(Object): void</text>
-  <text x="6800.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">released(Object, boolean):…</text>
-  <text x="6800.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+27 more)</text>
+  <text x="6800.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CLOSING_OWNERS: ClassValue…</text>
+  <line x1="6792.0" y1="245.0" x2="6972.0" y2="245.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="6800.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): Frame</text>
+  <text x="6800.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holding(Object): Guard</text>
+  <text x="6800.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object): void</text>
+  <text x="6800.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object, boolean):…</text>
+  <text x="6800.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ownerClosed(Object): void</text>
+  <text x="6800.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">closable(Object): boolean</text>
+  <text x="6800.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+32 more)</text>
 </g>
 <g id="IdentityKey">
   <title>IdentityKey [CLASS]</title>
@@ -4459,20 +4461,21 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AsyncTestInvocationInterceptor">
   <title>AsyncTestInvocationInterceptor [CLASS]</title>
-  <rect class="node-rect" x="24.0" y="114.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="24.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="114.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="9.0" font-weight="bold" fill="#1f2937">AsyncTestInvocationInterceptor</text>
   <line x1="24.0" y1="158.0" x2="204.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="32.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">asyncTest: AsyncTest</text>
   <text x="32.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadCount: int</text>
   <text x="32.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NAMESPACE: ExtensionContex…</text>
   <text x="32.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HELD_TEARDOWN: String</text>
-  <line x1="24.0" y1="230.0" x2="204.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="32.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">interceptTestTemplateMetho…</text>
-  <text x="32.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">afterEach(ExtensionContext…</text>
-  <text x="32.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldUntilAfterAll(Extensio…</text>
-  <text x="32.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">declares(Class&lt;?&gt;, Class&lt;?…</text>
-  <text x="32.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">everyDeclaring(ExtensionCo…</text>
-  <text x="32.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">nearestDeclaring(Extension…</text>
+  <text x="32.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HANDOFF_MARGIN_MS: long</text>
+  <line x1="24.0" y1="245.0" x2="204.0" y2="245.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="32.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">interceptTestTemplateMetho…</text>
+  <text x="32.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">afterEach(ExtensionContext…</text>
+  <text x="32.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldUntilAfterAll(Extensio…</text>
+  <text x="32.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">declares(Class&lt;?&gt;, Class&lt;?…</text>
+  <text x="32.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">everyDeclaring(ExtensionCo…</text>
+  <text x="32.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">nearestDeclaring(Extension…</text>
 </g>
 <g id="InvalidAsyncTestListener">
   <title>InvalidAsyncTestListener [CLASS]</title>
@@ -4542,21 +4545,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="LoopbackLink">
   <title>LoopbackLink [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="294.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3968.0" y="294.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4058.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LoopbackLink</text>
   <line x1="3968.0" y1="338.0" x2="4148.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">listen: ServerSocket</text>
+  <text x="3976.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONNECT_TIMEOUT_MILLIS: int</text>
   <text x="3976.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">target: InetSocketAddress</text>
-  <text x="3976.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open: Set&lt;Connection&gt;</text>
-  <text x="3976.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">refusing: boolean</text>
-  <line x1="3968.0" y1="410.0" x2="4148.0" y2="410.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(int): LoopbackLink</text>
-  <text x="3976.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(InetSocketAddress): Loo…</text>
-  <text x="3976.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port(): int</text>
-  <text x="3976.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(): int</text>
-  <text x="3976.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(Duration): int</text>
-  <text x="3976.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">close(): void</text>
-  <text x="3976.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <text x="3976.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">listen: ServerSocketChannel</text>
+  <text x="3976.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">selector: Selector</text>
+  <text x="3976.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port: int</text>
+  <text x="3976.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open: Set&lt;Connection&gt;</text>
+  <text x="3976.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <line x1="3968.0" y1="455.0" x2="4148.0" y2="455.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(int): LoopbackLink</text>
+  <text x="3976.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(InetSocketAddress): Loo…</text>
+  <text x="3976.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port(): int</text>
+  <text x="3976.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(): int</text>
+  <text x="3976.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(Duration): int</text>
+  <text x="3976.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">close(): void</text>
+  <text x="3976.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
 </g>
 <g id="NoopAsyncTestListener">
   <title>NoopAsyncTestListener [CLASS]</title>
@@ -4788,7 +4794,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="2128.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">carriersAreFree(Method, in…</text>
   <text x="2128.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutNotes(boolean, long…</text>
   <text x="2128.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newBenchmarkRecorder(Refle…</text>
-  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+51 more)</text>
+  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+53 more)</text>
 </g>
 <g id="InterruptInjection">
   <title>InterruptInjection [CLASS]</title>
@@ -5014,7 +5020,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1504.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SPIN_LIMIT: int</text>
   <text x="1504.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OPEN: AtomicInteger</text>
   <text x="1504.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CURRENT: ThreadLocal&lt;Worke…</text>
-  <text x="1504.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
+  <text x="1504.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+33 more)</text>
   <line x1="1496.0" y1="185.0" x2="1676.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="1504.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): Worker</text>
   <text x="1504.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(int, long): Controlle…</text>
@@ -5022,7 +5028,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1504.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stepOutside(): boolean</text>
   <text x="1504.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rejoin(): void</text>
   <text x="1504.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">joinIfAdopted(): void</text>
-  <text x="1504.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+49 more)</text>
+  <text x="1504.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+60 more)</text>
 </g>
 <g id="Perturbation">
   <title>Perturbation [CLASS]</title>
