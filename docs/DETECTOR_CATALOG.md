@@ -577,9 +577,9 @@ the method taking it is still on the stack; a restore of a flag already set chan
 one exception caught twice keeps its origin. When such a catch takes an interrupt the same thread
 set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
 a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
-after one reads as the thread's own (#2098), and a thread that interrupts itself through a stored
-`Thread` reference is not seen setting the flag. A loop stopped from outside, a stop in a `run()`
-included, stays silent.
+after one reads as the thread's own (#2117). A thread that interrupts itself through a stored
+`Thread` reference, `self.interrupt()`, sets the flag as its own too (#2098). A loop stopped from
+outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

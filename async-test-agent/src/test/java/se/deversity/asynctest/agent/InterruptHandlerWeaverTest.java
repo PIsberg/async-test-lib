@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,6 +43,9 @@ class InterruptHandlerWeaverTest {
     /** Where a {@code Thread.currentThread().interrupt()} ran, once per run of it (#1964). */
     static final ConcurrentLinkedQueue<String> SET = new ConcurrentLinkedQueue<>();
 
+    /** Where a {@code Thread.interrupt()} on any other receiver ran, and whether it was this thread (#2098). */
+    static final ConcurrentLinkedQueue<String> SET_ON = new ConcurrentLinkedQueue<>();
+
     /** How often a {@code Thread.interrupted()} ran (#1964). */
     static final java.util.concurrent.atomic.AtomicInteger CLEARED = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -71,6 +75,10 @@ class InterruptHandlerWeaverTest {
         public static void interruptFlagCleared(boolean wasSet) {
             CLEARED.incrementAndGet();
         }
+
+        public static void interruptSetOnThread(Thread target, String location) {
+            SET_ON.add((target == Thread.currentThread() ? "self|" : "other|") + location);
+        }
     }
 
     @BeforeEach
@@ -81,6 +89,7 @@ class InterruptHandlerWeaverTest {
         RETRIED_METHODS.clear();
         CAUGHT.clear();
         SET.clear();
+        SET_ON.clear();
         CLEARED.set(0);
     }
 
@@ -323,6 +332,29 @@ class InterruptHandlerWeaverTest {
                 "the task's interrupt() is named where it ran: " + SET);
         assertTrue(SET.stream().anyMatch(s -> s.startsWith(owner + ".dispatchUntilInterrupted:")),
                 "so is the catch's own restore, after the catch was named: " + SET);
+    }
+
+    @Test
+    @DisplayName("an interrupt() through a stored Thread is handed its receiver; currentThread().interrupt() keeps its own hook (#2098)")
+    void anInterruptThroughAStoredThreadIsNamed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+
+        invokeAndClearTheFlag(sample, "interruptThroughAStoredReference");
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("self|" + owner + ".interruptThroughAStoredReference:"),
+                "the stored reference is this thread, so the hook is handed it with the call's location: " + SET_ON);
+        assertTrue(SET.isEmpty(), "not the currentThread() form, so its hook did not run: " + SET);
+
+        SET_ON.clear();
+        sample.getClass().getMethod("interruptAnotherThread").invoke(sample);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("other|"), "another thread's interrupt is handed that thread: " + SET_ON);
+
+        SET_ON.clear();
+        invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
+        assertTrue(SET_ON.isEmpty(), "Thread.currentThread().interrupt() goes to its own hook only, once: " + SET_ON);
+        assertFalse(SET.isEmpty(), SET.toString());
     }
 
     @Test

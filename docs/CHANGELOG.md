@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A thread that interrupts itself through a stored `Thread` sets its own flag (#2098).** The
+  loop-stop attribution of `INTERRUPT_MISHANDLING` (#1964) saw a thread set its own flag only through
+  `Thread.currentThread().interrupt()`, so a task that called `self.interrupt()` on a reference it
+  kept left the loop's stop unattributed and missed. `InterruptHandlerWeaver` now inserts a copy of
+  the receiver and a call of `AgentThreadHooks.interruptSetOnThread` before every other
+  `Thread.interrupt()`, which hands a receiver that is the calling thread to the same bookkeeping
+  and costs one comparison for any other thread. `InterruptHandlerWeaverTest` pins the insertion
+  (and that `currentThread().interrupt()` still calls only its own hook), `AgentInterruptHooksTest`
+  that a stored self-interrupt is reported and an interrupt of another thread is not. A clear in
+  unwoven code is still not seen (#2117).
 - **The Gradle CI job attaches the agent jar the Gradle build packages (#2094).** `AgentJarPremainIT`
   attaches the shaded agent to a JVM with no Byte Buddy on the classpath and requires it to reach
   `main`. Gradle's `test` excludes `*IT`, and `gradle-tests.yml` ran only `./gradlew test`, so
@@ -280,7 +290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `Thread.interrupted()` and restored, and one that clears the flag after each task stay silent
   (`LoopStoppedByItsOwnInterruptTest`, `AgentInterruptHooksTest`). It is a prompt because a clear in
   code the agent does not weave is not seen, so a stop from outside after one reads as the thread's
-  own (#2098).
+  own (#2117).
 - **The agent's unchecked-poll and derived-store analyses compute their own stack size (#1964).** They
   read a method before the class writer recomputes `max_stack`, so the two values the interrupt
   hook now inserts at a catch's start made ASM's analyzer fail on a method javac had given a
