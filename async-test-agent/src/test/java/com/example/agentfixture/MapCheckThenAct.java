@@ -39,6 +39,19 @@ public final class MapCheckThenAct {
         return value;
     }
 
+    /**
+     * {@return the value under {@code key}, building and storing one with {@code replace} over a
+     * placeholder when the one there is the placeholder} The get-then-replace window (#2095).
+     */
+    public static Object getOrReplace(Map<String, Object> map, String key, Object placeholder) {
+        Object value = map.get(key);
+        if (value == placeholder) {
+            value = new Object();
+            map.replace(key, value);
+        }
+        return value;
+    }
+
     /** {@return the value under {@code key}, built once however many callers race}: the fix */
     public static Object buildOnce(Map<String, Object> map, String key) {
         return map.computeIfAbsent(key, k -> new Object());

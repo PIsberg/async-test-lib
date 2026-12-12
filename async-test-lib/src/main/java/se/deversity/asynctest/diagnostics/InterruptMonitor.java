@@ -200,7 +200,7 @@ public class InterruptMonitor {
      * interrupt this same thread had set itself, in code the loop ran (#1964). A loop that takes an
      * interrupt as its stop signal, as MBassador's dispatcher does, then ends with no stop asked
      * for, and the work it was there to do waits for ever. A prompt: the agent follows the flag only
-     * through woven code (#2098).
+     * through woven code (#2117).
      *
      * @param loopExit the catch, {@code Owner.method:line} (null-safe)
      * @param setAt    where the thread set the flag, {@code Owner.method:line} (null-safe)
@@ -214,7 +214,23 @@ public class InterruptMonitor {
         ownInterruptLoopExits.putIfAbsent(loopExit, new String[] {setAt, thread.getName()});
     }
 
+    /**
+     * Ends a set location that came through a stored reference to the thread rather than
+     * {@code Thread.currentThread()} (#2098), so the finding can say that such a call is often the
+     * loop's own shutdown.
+     */
+    public static final String THROUGH_A_REFERENCE = " (through a reference to the thread)";
+
     private static String ownInterruptLoopExitFinding(String loopExit, String setAt, String thread) {
+        String finding = ownInterruptLoopExitText(loopExit, setAt, thread);
+        return setAt.endsWith(THROUGH_A_REFERENCE)
+                ? finding + ". The flag was set through a reference to the thread, as a shutdown() that "
+                        + "interrupts its own dispatcher does: if that call is the loop's shutdown, the stop "
+                        + "was asked for and this is no finding"
+                : finding;
+    }
+
+    private static String ownInterruptLoopExitText(String loopExit, String setAt, String thread) {
         return String.format("The catch of InterruptedException at %s left its loop on thread '%s' "
                 + "for an interrupt the thread set itself at %s: code the loop ran set the flag, and "
                 + "the loop took it as its stop signal, so the thread stopped with no stop asked for "
@@ -450,7 +466,7 @@ public class InterruptMonitor {
             }
             for (String finding : ownInterruptLoopExits) {
                 // A prompt: a clear in code the agent does not weave is not seen, so a flag recorded
-                // as this thread's may have been cleared before an outside stop (#2098).
+                // as this thread's may have been cleared before an outside stop (#2117).
                 out.add(new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC));
             }
             for (String finding : blockingWithoutHandling) {

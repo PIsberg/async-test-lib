@@ -87,7 +87,10 @@ import java.util.function.Consumer;
  * location or an {@code ACONST_NULL}, and a call of {@value #CAUGHT_HOOK} before the first
  * instruction of each catch of {@code InterruptedException}, {@code Exception} or
  * {@code Throwable}; an {@code LDC} of the location and a call of {@value #SET_HOOK} right before
- * each {@code Thread.currentThread().interrupt()}; and a {@code DUP} and a call of
+ * each {@code Thread.currentThread().interrupt()}; a {@code DUP} of the receiver, an {@code LDC} of
+ * the location and a call of {@value #SET_ON_HOOK} right before every other {@code Thread.interrupt()}
+ * call site owned by {@code Thread}, which hands it on when the receiver is the calling thread
+ * (#2098); and a {@code DUP} and a call of
  * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A catch gets its location
  * when a third walk finds it leaves the loop around its range: a backward jump spans the whole
  * range, and every path from each range it protects returns or throws without coming back into it
@@ -117,6 +120,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
     /** Runs after each {@code Thread.interrupted()} (#1964). */
     static final String CLEARED_HOOK = "interruptFlagCleared";
+
+    /** Takes the receiver and the location of every other {@code Thread.interrupt()} (#2098). */
+    static final String SET_ON_HOOK = "interruptSetOnThread";
+
+    private static final String SET_ON_DESCRIPTOR = "(Ljava/lang/Thread;Ljava/lang/String;)V";
 
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/String;)V";
 
@@ -151,6 +159,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, CAUGHT_HOOK, Throwable.class, String.class);
         requireHook(hooks, SET_HOOK, String.class);
         requireHook(hooks, CLEARED_HOOK, boolean.class);
+        requireHook(hooks, SET_ON_HOOK, Thread.class, String.class);
         return new InterruptHandlerWeaver(hooks);
     }
 
@@ -250,8 +259,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private boolean atCatchStart;
         /** The last line number visited, for a location outside the walk (#1964). */
         private int line;
-        /** The previous instruction was {@code Thread.currentThread()} (#1964). */
+        /** The previous instruction was {@code Thread.currentThread()}, with no join since (#1964). */
         private boolean afterCurrentThread;
+        /** Indexes of the instructions a stack map frame precedes, while buffering: joins (#2098 review). */
+        private final BitSet joinAt = new BitSet();
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
                               boolean threadRun, TypePool typePool) {
@@ -418,6 +429,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            // A frame marks a join: a jump may land here with another receiver on the stack, as in
+            // (c ? other : Thread.currentThread()).interrupt(), so the receiver is no longer known to
+            // be this thread and the call falls to the receiver-checking hook (#2098 review).
+            afterCurrentThread = false;
+            if (buffering) {
+                joinAt.set(insns.size());
+            }
             if (!buffering) {
                 target.visitFrame(type, numLocal, local, numStack, stack);
                 return;
@@ -484,8 +502,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             boolean thread = "java/lang/Thread".equals(owner);
-            boolean setsTheFlag = afterCurrentThread && thread && opcode == Opcodes.INVOKEVIRTUAL
+            boolean interrupts = thread && opcode == Opcodes.INVOKEVIRTUAL
                     && "interrupt".equals(name) && "()V".equals(descriptor);
+            boolean setsTheFlag = afterCurrentThread && interrupts;
+            boolean mayBeThisThread = interrupts && !afterCurrentThread;
             boolean clearsTheFlag = thread && opcode == Opcodes.INVOKESTATIC
                     && "interrupted".equals(name) && "()Z".equals(descriptor);
             if (setsTheFlag) {
@@ -496,6 +516,16 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 action(mv -> {
                     mv.visitLdcInsn(location);
                     mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_HOOK, HOOK_DESCRIPTOR, false);
+                });
+            } else if (mayBeThisThread) {
+                // Any other receiver, a Thread stored earlier among them (#2098): a copy of it and the
+                // location, taken by a call returning nothing, so the stack is as it was. Never a
+                // method's or a catch's first instruction either: the receiver was loaded before it.
+                String location = methodName + ":" + line;
+                action(mv -> {
+                    mv.visitInsn(Opcodes.DUP);
+                    mv.visitLdcInsn(location);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_ON_HOOK, SET_ON_DESCRIPTOR, false);
                 });
             }
             instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
@@ -859,7 +889,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /** {@return whether the instruction at {@code at} is {@code Thread.currentThread().interrupt()}} */
         private boolean interruptsThisThread(int at) {
             Insn insn = insns.get(at);
-            if (at == 0 || insn.opcode() != Opcodes.INVOKEVIRTUAL || !"interrupt".equals(insn.name())
+            if (at == 0 || joinAt.get(at) || insn.opcode() != Opcodes.INVOKEVIRTUAL
+                    || !"interrupt".equals(insn.name())
                     || !"java/lang/Thread".equals(insn.owner())) {
                 return false;
             }

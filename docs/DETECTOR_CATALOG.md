@@ -451,7 +451,9 @@ value goes along, so a round whose callers all put one instance is excused, as a
 absent check is: callers that install one shared object after a `get` are correct. A boxed
 primitive or an enum constant is not excused that way (#996): it is one instance because the JVM
 caches small boxes and an enum has one constant per value, so racers that read 0 and put 1, or saw
-`IDLE` and put `STARTED`, lost an increment or both believe they started the job.
+`IDLE` and put `STARTED`, lost an increment or both believe they started the job. A
+`replace(k, v)` that stored completes a pair as a `put` does, `replace(k, old, new)` never does (it is
+the fix), and `Properties.getProperty` and `setProperty` are a `get` and a `put` (#2095).
 
 A `get` or `containsKey` that found the key absent and then a refused `putIfAbsent` of that key on
 the same thread is counted too (#2008): the thread built its own value on the miss and another
@@ -470,8 +472,10 @@ read and reads the room back to confirm the set is still mapped, and `leave` dro
 with `remove(room, Collections.emptySet())`. An add that lands after the map compared the set
 with the empty one, and whose read-back runs before the unlink, leaves the member in a set the map
 no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
-`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each `add` to it before
-it stores, and number a conditional `remove(key, value)` of a collection before reading the live
+`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each add to it before
+it stores (a set's or list's `add`, `List.add(int, E)`, a queue's or deque's offers, puts and adds,
+and `addAll`, #2102; a JDK queue compares by identity, so it is reached only through a compared
+value that equals it by content, #2115), and number a conditional `remove(key, value)` of a collection before reading the live
 entry. When the removal succeeds, a member still in the unlinked collection is counted when its
 adder added it after the removal began and read the collection back afterwards under the same map
 and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`
@@ -573,9 +577,11 @@ the method taking it is still on the stack; a restore of a flag already set chan
 one exception caught twice keeps its origin. When such a catch takes an interrupt the same thread
 set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
 a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
-after one reads as the thread's own (#2098), and a thread that interrupts itself through a stored
-`Thread` reference is not seen setting the flag. A loop stopped from outside, a stop in a `run()`
-included, stays silent.
+after one reads as the thread's own (#2117). A thread that interrupts itself through a stored
+`Thread` reference, `self.interrupt()` on a call owned by `Thread`, sets the flag as its own too
+(#2098), and the finding then says such a call may be the loop's own shutdown; a `Thread` subclass's
+own `interrupt()` and `self::interrupt` are not seen (#2118). A loop stopped from
+outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

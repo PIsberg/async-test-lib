@@ -64,6 +64,34 @@ public class PollOneQueueBean {
     }
 
     /**
+     * {@return a bean whose jobs are unstarted threads, for {@link #pollOneUncheckedAndInterrupt}}
+     *
+     * @param queue the queue to take from, which also names it in a report
+     * @param jobs  how many threads to put in it first
+     */
+    public static PollOneQueueBean ofThreads(BlockingQueue<Object> queue, int jobs) {
+        PollOneQueueBean bean = new PollOneQueueBean(queue, 0);
+        for (int i = 0; i < jobs; i++) {
+            queue.add(new Thread(() -> { }, "job-" + i));
+        }
+        return bean;
+    }
+
+    /**
+     * The unchecked take that interrupts what it took. The interrupt weaver inserts a hook before
+     * the call with a copy of the polled thread (#2098), which must not read as a test of it.
+     *
+     * @param afterCheck run between the check and the take
+     */
+    public void pollOneUncheckedAndInterrupt(Runnable afterCheck) {
+        boolean any = !blocking.isEmpty();
+        afterCheck.run();
+        if (any) {
+            ((Thread) blocking.poll()).interrupt();
+        }
+    }
+
+    /**
      * {@return a bean whose jobs can be closed, for {@link #pollOneUncheckedAndClose}}
      *
      * @param queue the queue to take from, which also names it in a report

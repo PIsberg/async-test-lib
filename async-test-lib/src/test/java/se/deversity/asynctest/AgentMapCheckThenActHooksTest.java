@@ -143,6 +143,147 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("get then replace of a derived value on a ConcurrentHashMap from two threads is reported (#2095)")
+    void readModifyReplaceIsReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            AgentCollectionHooks.mapReplace(counts, "hits", seen + 1);
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "replace(k, v) overwrites whatever is there, like put: both threads read 1000 and "
+                        + "wrote 1001: " + reportOf(context));
+        assertEquals(1_001, counts.get("hits"), "the lost update really happened");
+    }
+
+    @Test
+    @DisplayName("a get then replace(k, old, new) retry loop from two threads stays silent (#2095)")
+    void compareAndReplaceLoopIsSilent() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            while (!AgentCollectionHooks.mapReplace(counts, "hits", seen, seen + 1)) {
+                seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            }
+        });
+
+        assertEquals(1_002, counts.get("hits"), "no increment lost: the compare refused the stale one");
+        assertFalse(reportOf(context).hasIssues(),
+                "replace(k, old, new) compares and swaps in one step, the fix for get-then-put: "
+                        + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a swap that went through consumes its own key's check, so a later put of the key is no pair (#2095)")
+    void aSwapConsumesItsOwnCheck() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            while (!AgentCollectionHooks.mapReplace(counts, "hits", seen, seen + 1)) {
+                seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            }
+            AgentCollectionHooks.mapPut(counts, "last", Thread.currentThread().getName());
+            AgentCollectionHooks.mapPut(counts, "hits", 5_000 + seen); // after the swap, not after a check
+        });
+
+        assertFalse(reportOf(context).hasIssues(),
+                "the get was the swap's own read, consumed by the swap: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a swap on another map leaves this map's pending check, which a put then completes (#2095)")
+    void aSwapOnAnotherMapLeavesTheCheck() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+        Map<Object, Object> other = new ConcurrentHashMap<>();
+        other.put("hits", 0);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            String mine = Thread.currentThread().getName(); // a key of its own, so every swap goes through
+            other.put(mine, 0);
+            assertTrue(AgentCollectionHooks.mapReplace(other, mine, 0, 1));
+            AgentCollectionHooks.mapPut(counts, "hits", seen + 1);
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "the swap was on another map, so the get-then-put on this one still lost an update: "
+                        + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("getProperty then setProperty of one shared literal by every racer stays silent (#2095 twin)")
+    void settingOneSharedPropertyValueIsExcused() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.Properties props = new java.util.Properties();
+
+        together(context, meet -> {
+            String state = AgentCollectionHooks.propertiesGetProperty(props, "state");
+            meet.run();
+            if (state == null) {
+                AgentCollectionHooks.propertiesSetProperty(props, "state", "started");
+            }
+        });
+
+        assertFalse(reportOf(context).hasIssues(),
+                "every caller set the same instance, which is what one setProperty would have left, "
+                        + "as for a put: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a replace that found no key stored nothing and is no act (#2095)")
+    void aReplaceOfAnAbsentKeyIsNoAct() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> sessions = new ConcurrentHashMap<>();
+
+        together(context, meet -> {
+            Object seen = AgentCollectionHooks.mapGet(sessions, "s-1");
+            meet.run();
+            if (seen == null) {
+                assertNull(AgentCollectionHooks.mapReplace(sessions, "s-1", new Object()));
+            }
+        });
+
+        assertTrue(sessions.isEmpty());
+        assertFalse(reportOf(context).hasIssues(),
+                "replace on an absent key writes nothing, so nothing was lost: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("getProperty then setProperty on a shared Properties from two threads is reported (#2095)")
+    void getPropertyThenSetPropertyIsReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.Properties props = new java.util.Properties();
+
+        together(context, meet -> {
+            String owner = AgentCollectionHooks.propertiesGetProperty(props, "owner");
+            meet.run();
+            if (owner == null) {
+                AgentCollectionHooks.propertiesSetProperty(props, "owner", Thread.currentThread().getName());
+            }
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "both threads found no owner and each set itself; the second overwrote the first: "
+                        + reportOf(context));
+    }
+
+    @Test
     @DisplayName("get then put of one shared instance by every racer stays silent")
     void installingOneSharedInstanceAfterAGetIsExcused() throws InterruptedException {
         AsyncTestContext context = newContext();
@@ -884,6 +1025,16 @@ class AgentMapCheckThenActHooksTest {
      */
     private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinThroughTheHooks(
             java.util.function.Function<Map<Object, Object>, Object> firstRead) throws InterruptedException {
+        return lostJoinThroughTheHooks(firstRead, AgentCollectionHooks::collectionAdd);
+    }
+
+    /**
+     * {@link #lostJoinThroughTheHooks(java.util.function.Function)} with the joiner's add made by
+     * {@code add}, a woven hook other than {@code Collection.add} (#2102).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinThroughTheHooks(
+            java.util.function.Function<Map<Object, Object>, Object> firstRead,
+            java.util.function.BiConsumer<java.util.Collection<Object>, Object> add) throws InterruptedException {
         AsyncTestContext context = newContext();
         Map<Object, Object> rooms = new ConcurrentHashMap<>();
         CountDownLatch read = new CountDownLatch(1);
@@ -902,7 +1053,8 @@ class AgentMapCheckThenActHooksTest {
 
             @Override
             public boolean equals(Object o) {
-                boolean equal = super.equals(o);
+                // Any empty collection, as a queue or list is never equal to a set (#2102).
+                boolean equal = o instanceof java.util.Collection<?> c && c.isEmpty();
                 if (equal) {
                     compared.countDown();
                     await(joined);
@@ -920,10 +1072,10 @@ class AgentMapCheckThenActHooksTest {
             AsyncTestContext.install(context);
             try {
                 @SuppressWarnings("unchecked")
-                java.util.Set<Object> set = (java.util.Set<Object>) firstRead.apply(rooms);
+                java.util.Collection<Object> set = (java.util.Collection<Object>) firstRead.apply(rooms);
                 read.countDown();
                 await(compared);
-                AgentCollectionHooks.collectionAdd(set, "j");
+                add.accept(set, "j");
                 assertTrue(AgentCollectionHooks.mapGet(rooms, "lobby") == set, "read back, still mapped");
             } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
                 failure.set(e);
@@ -951,6 +1103,236 @@ class AgentMapCheckThenActHooksTest {
             throw new AssertionError(failure.get());
         }
         return reportOf(context);
+    }
+
+    /** A room read with {@code get}, first put in as {@code fresh}. */
+    private static java.util.function.Function<Map<Object, Object>, Object> roomOf(java.util.Collection<Object> fresh) {
+        return rooms -> {
+            rooms.put("lobby", fresh);
+            return AgentCollectionHooks.mapGet(rooms, "lobby");
+        };
+    }
+
+    @Test
+    @DisplayName("a join offered into a queue-valued room is reported lost (#2102)")
+    void aJoinOfferedIntoAQueueIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.ConcurrentLinkedQueue<>()),
+                (room, member) -> AgentCollectionHooks.queueOffer((java.util.Queue<Object>) room, member));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join added to a queue-valued room with Collection.add is reported lost (#2102)")
+    void aJoinAddedToAQueueIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.LinkedBlockingQueue<>()),
+                AgentCollectionHooks::collectionAdd);
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join added at either end of a deque-valued room is reported lost (#2102)")
+    void aJoinAddedToADequeIsReportedLost() throws InterruptedException {
+        Map<String, java.util.function.BiConsumer<java.util.Deque<Object>, Object>> ends = new java.util.LinkedHashMap<>();
+        ends.put("addFirst", AgentCollectionHooks::dequeAddFirst);
+        ends.put("addLast", AgentCollectionHooks::dequeAddLast);
+        ends.put("push", AgentCollectionHooks::dequePush);
+        ends.put("offerFirst", (d, m) -> AgentCollectionHooks.dequeOfferFirst(d, m));
+        ends.put("offerLast", (d, m) -> AgentCollectionHooks.dequeOfferLast(d, m));
+        for (var end : ends.entrySet()) {
+            var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.ConcurrentLinkedDeque<>()),
+                    (room, member) -> end.getValue().accept((java.util.Deque<Object>) room, member));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> end.getKey() + ": " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("a join offered or put into a BlockingQueue-valued room is reported lost (#2102 review)")
+    void aJoinOfferedIntoABlockingQueueIsReportedLost() throws InterruptedException {
+        Map<String, java.util.function.BiConsumer<java.util.concurrent.BlockingQueue<Object>, Object>> adds =
+                new java.util.LinkedHashMap<>();
+        adds.put("offer", (q, m) -> AgentConcurrencyUtilHooks.offer(q, m));
+        adds.put("put", (q, m) -> {
+            try {
+                AgentConcurrencyUtilHooks.put(q, m);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        for (var add : adds.entrySet()) {
+            var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.LinkedBlockingQueue<>()),
+                    (room, member) -> add.getValue().accept((java.util.concurrent.BlockingQueue<Object>) room, member));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> add.getKey() + ": " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("a join made with addAll into a queue-valued room is reported lost (#2102 review)")
+    void aJoinMadeWithAddAllIntoAQueueIsReportedLost() throws InterruptedException {
+        // LinkedBlockingQueue inherits AbstractQueue.addAll, so the hook adds one by one (#806).
+        for (java.util.Collection<Object> fresh : List.<java.util.Collection<Object>>of(
+                new java.util.concurrent.LinkedBlockingQueue<>(), new java.util.concurrent.ConcurrentLinkedQueue<>())) {
+            var report = lostJoinThroughTheHooks(roomOf(fresh),
+                    (room, member) -> AgentCollectionHooks.collectionAddAll(room, List.of(member)));
+            assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("),
+                    () -> fresh.getClass().getSimpleName() + ": " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("addAll reads its source only for a collection held as a followed map's value (#2102 review)")
+    void addAllLeavesTheSourceAloneWhereNothingIsFollowed() {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger iterated = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Collection<Object> source = new java.util.AbstractCollection<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                iterated.incrementAndGet();
+                return List.<Object>of("a").iterator();
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public Object[] toArray() {
+                return new Object[] {"a"};
+            }
+        };
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        AsyncTestContext.install(context);
+        try {
+            AgentCollectionHooks.mapGet(rooms, "nothing"); // the detector is live, but follows nothing
+            AgentCollectionHooks.collectionAddAll(new java.util.ArrayList<>(), source);
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        assertEquals(0, iterated.get(), "ArrayList.addAll reads toArray only; numbering must not iterate it");
+    }
+
+    /** A list whose indexed add, once armed, holds after storing until {@code release} opens. */
+    private static final class HeldAddList extends java.util.concurrent.CopyOnWriteArrayList<Object> {
+        private static final long serialVersionUID = 1L;
+        transient volatile boolean armed;
+        final transient CountDownLatch stored = new CountDownLatch(1);
+        final transient CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public void add(int index, Object e) {
+            super.add(index, e);
+            if (armed) {
+                stored.countDown();
+                await(release);
+            }
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    @Test
+    @DisplayName("a list join that finds the room gone after its insert and rejoins is not lost (#2102 twin)")
+    void aListJoinThatFindsTheKeyGoneAndRejoinsIsNotLost() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> rooms = new ConcurrentHashMap<>();
+        HeldAddList room = new HeldAddList();
+        rooms.put("lobby", room);
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        java.util.Set<Object> empty = new java.util.AbstractSet<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                return Collections.emptyIterator();
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                boolean equal = o instanceof java.util.Collection<?> c && c.isEmpty();
+                if (equal) {
+                    compared.countDown();
+                    await(room.stored);
+                }
+                return equal;
+            }
+
+            @Override
+            public int hashCode() {
+                return 0;
+            }
+        };
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread member = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                AgentCollectionHooks.mapGet(rooms, "lobby");
+                room.armed = true;
+                read.countDown();
+                await(compared);
+                AgentCollectionHooks.listAddAt(room, 0, "m"); // stored inside the removal
+                assertNull(AgentCollectionHooks.mapGet(rooms, "lobby"), "the recheck finds the room gone");
+                @SuppressWarnings("unchecked")
+                List<Object> rejoined = (List<Object>) AgentCollectionHooks.mapComputeIfAbsent(rooms, "lobby",
+                        k -> new java.util.concurrent.CopyOnWriteArrayList<>());
+                AgentCollectionHooks.listAddAt(rejoined, 0, "m"); // and rejoins
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "member");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(read);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                room.release.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        member.start();
+        remover.start();
+        member.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        assertTrue(room.contains("m"), "the insert went into the unlinked list");
+        assertFalse(reportOf(context).hasIssues(),
+                () -> "the member found the room gone after its insert and joined again: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a join made with addAll is reported lost (#2102)")
+    void aJoinMadeWithAddAllIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(ConcurrentHashMap.newKeySet()),
+                (room, member) -> AgentCollectionHooks.collectionAddAll(room, List.of(member)));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
+    }
+
+    @Test
+    @DisplayName("a join inserted into a list-valued room with add(index, e) is reported lost (#2102)")
+    void aJoinInsertedIntoAListIsReportedLost() throws InterruptedException {
+        var report = lostJoinThroughTheHooks(roomOf(new java.util.concurrent.CopyOnWriteArrayList<>()),
+                (room, member) -> AgentCollectionHooks.listAddAt((List<Object>) room, 0, member));
+        assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
     @Test

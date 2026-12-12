@@ -391,6 +391,15 @@ final class CollectionAccessWeaver {
             Entry.call(Map.class, "merge", "mapMerge", Object.class, Object.class, BiFunction.class),
             // The other ways a value goes into or comes out of a map that publishes it (#1294).
             Entry.call(Map.class, "putIfAbsent", "mapPutIfAbsent", Object.class, Object.class),
+            // The rest of the keyed writes, and Properties' string forms of get and put (#2095).
+            Entry.call(Map.class, "replace", "mapReplace", Object.class, Object.class),
+            Entry.call(Map.class, "replace", "mapReplace", Object.class, Object.class, Object.class),
+            Entry.call(Map.class, "putAll", "mapPutAll", Map.class),
+            Entry.call(java.util.Properties.class, "getProperty", "propertiesGetProperty", String.class),
+            Entry.call(java.util.Properties.class, "getProperty", "propertiesGetProperty", String.class,
+                    String.class),
+            Entry.call(java.util.Properties.class, "setProperty", "propertiesSetProperty", String.class,
+                    String.class),
             Entry.call(Map.class, "getOrDefault", "mapGetOrDefault", Object.class, Object.class),
             Entry.call(Map.class, "forEach", "mapForEach", BiConsumer.class),
             Entry.call(Iterable.class, "forEach", "iterableForEach", Consumer.class),

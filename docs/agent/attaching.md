@@ -389,7 +389,8 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 ```
 
 What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
-`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`,
+`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
+`Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,
 `Queue.offer/poll/peek/remove/isEmpty/element`,
 and the `Deque` end-specific offers and takes. Each call becomes a
@@ -430,7 +431,9 @@ A map whose calls are each atomic, a `ConcurrentHashMap`, a `Hashtable` or a
 loses an update. The map hooks hand those pairs to `NonAtomicConcurrentMapUpdateDetector` with no
 recording call: a `containsKey` that found the key absent, or any `get`, is held as the calling
 thread's pending check, and a `put` or `remove` on the same map and key in the same round completes
-it. The pair is reported when two threads complete it in one round with no lock held across both
+it. A `replace(k, v)` that stored acts as a `put` does; `replace(k, old, new)` never completes a pair,
+being the compare-and-swap that fixes one, and `Properties.getProperty` and `setProperty` are a
+`get` and a `put` (#2095). The pair is reported when two threads complete it in one round with no lock held across both
 calls; under the map's own monitor it is atomic and stays silent
 (`CheckThenActWeavingEndToEndTest`). A round whose callers all put one shared object is excused;
 a boxed primitive such as `Integer.valueOf(1)` or an enum constant is not, since it is the same
@@ -448,7 +451,10 @@ act depended on the check. Under the map's own monitor it stays silent.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a JDK
 `ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
-notes it for the calling thread, an `add` to that collection is numbered before it stores, and a
+notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
+`List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
+`addFirst`, `addLast`, `putFirst`, `putLast` and `push`, a `Stack`'s `push`, and `addAll`,
+which numbers its first element, #2102), and a
 conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
 entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
 the unlinked collection is reported when its adder added it after the removal began, read the
@@ -459,8 +465,12 @@ after the removal and retries). A member added before the removal began would ha
 comparison fail, so an older mark, or a collection swapped in under the key between the read and the
 removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
 not followed, since their `get` may reorder or refresh an entry. Not followed either: a
-collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
-`List.add(int, E)`, and a `remove(key)` without a value. A join that never reads the collection
+collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
+value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
+member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
+removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is never
+counted: a queue value reaches this rule only when the compared value equals it by content. The
+`isEmpty()`-then-`remove(key, sameQueue)` idiom that loses a racing offer is not reported (#2115). A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
@@ -764,7 +774,8 @@ the event, since the drain thread's own clock orders nothing. The edges are the 
 model names for the woven calls: an element offered to and taken from a `java.util.concurrent` queue
 (or any `BlockingQueue` or `ConcurrentMap`, and the synchronized wrappers), where an offer the queue
 refused publishes nothing, and a `BlockingQueue.drainTo` takes each element it moved, into a
-`List` (#1295) or any other collection (#1294), a value put into and read back from such a map,
+`List` (#1295) or any other collection (#1294), a value put into and read back from such a map
+(with `put`, `replace`, `putAll` or `Properties.setProperty`, #2095),
 an element added to such a collection with `add`, `addAll` or `List.set` and read back with
 `List.get`, `Queue.peek` or `element`, `Deque.peekFirst` or `peekLast`, or a for-each, `forEach`
 or `stream()` over it, a value stored with `putIfAbsent` and one read with `getOrDefault` or
@@ -931,7 +942,11 @@ Three limits worth knowing before switching it on:
   thread instead: a thread holding more than 16 of them at once has its oldest hold taken for a
   one-shot flag and dropped from its lockset (#2063). One narrow window survives for those forms: a release landing between
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
-  the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
+  the new holder records itself (#658; the forms are listed in `SpinLocks`). A thread's lockset keeps at most 64 holds (nested
+  locks, re-entries and holds whose release was never seen); an acquisition past that is not
+  recorded, so accesses under it look unguarded. The run then logs
+  `runner.telemetry.lockset-overflow` at INFO with how many acquisitions were dropped, and an
+  atomicity report with findings ends with a "Caveat" line giving the count (#2065). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, including a shaded copy or a subclass calling it, and its

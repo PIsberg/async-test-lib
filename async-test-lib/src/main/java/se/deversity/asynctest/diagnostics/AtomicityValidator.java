@@ -778,6 +778,9 @@ public class AtomicityValidator implements RoundScoped {
     /** Set by the run before analysis: array accesses it could not record (#1262). */
     private volatile long untrackedArrayAccesses;
 
+    /** Set by {@link #noteLocksetOverflows}: acquisitions a full lockset did not record (#2065). */
+    private volatile long locksetOverflows;
+
     /** Set with {@link #untrackedArrayAccesses}: the elements of an array that were recorded. */
     private volatile int trackedArrayElements;
 
@@ -1713,6 +1716,19 @@ public class AtomicityValidator implements RoundScoped {
     }
 
     /**
+     * Tells the next {@link #analyzeAtomicity()} how many lock acquisitions the run's threads made
+     * past the {@link HeldLocks#MAX_DEPTH} holds their lockset keeps (#2065). Accesses under such a
+     * lock look unguarded, so a race this report names among them may be a lost guard, and the
+     * report says so instead of reading as fully checked.
+     *
+     * @param count the run's dropped acquisitions; zero or less says nothing
+     * @since 1.15.2
+     */
+    public void noteLocksetOverflows(long count) {
+        locksetOverflows = count;
+    }
+
+    /**
      * Analyses what has been recorded about atomicity and builds the report for it.
      *
      * @return the findings this detector collected during the run
@@ -1720,6 +1736,7 @@ public class AtomicityValidator implements RoundScoped {
     public AtomicityReport analyzeAtomicity() {
         AtomicityReport report = new AtomicityReport();
         report.untrackedArrayAccesses = untrackedArrayAccesses;
+        report.locksetOverflows = locksetOverflows;
         report.droppedRecords = droppedRecords.sum();
         report.trackedArrayElements = trackedArrayElements;
         for (String violation : atomicityViolations) {
@@ -2914,6 +2931,7 @@ public class AtomicityValidator implements RoundScoped {
 
         /** Array element accesses the run did not record, past the tracked bound (#1262). */
         long untrackedArrayAccesses;
+        long locksetOverflows;
 
         /** The tracked bound itself: how many leading elements of an array were recorded. */
         int trackedArrayElements;
@@ -2982,6 +3000,12 @@ public class AtomicityValidator implements RoundScoped {
                         .append(" accesses to array elements past the first ").append(trackedArrayElements)
                         .append(" were not checked; a race on them would not appear above (arrays=true tracks "
                                 + "the first ").append(trackedArrayElements).append(" elements, #1262).\n");
+            }
+            if (locksetOverflows > 0) {
+                sb.append("\nCaveat: ").append(locksetOverflows)
+                        .append(" lock acquisitions past the ").append(HeldLocks.MAX_DEPTH)
+                        .append(" holds a thread's lockset keeps were not recorded; a race above among accesses"
+                                + " made under such a lock may be a lost guard rather than a real race (#2065).\n");
             }
             if (droppedRecords > 0) {
                 sb.append("\nNot checked: ").append(droppedRecords)

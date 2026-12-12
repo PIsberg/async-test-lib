@@ -102,6 +102,9 @@ class ConcurrencyRunnerLogContractTest {
         assertTrue(config.contains("detectors=" + se.deversity.asynctest.DetectorType.values().length
                 + " selection=all"), "how many detectors ran, and which selection: " + config);
         assertTrue(config.contains("schedule=os"), "who decides the interleaving: " + config);
+        assertTrue(config.contains("interrupts=off"), "no interrupt is injected unless asked: " + config);
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.interrupt ")),
+            "a run that injects nothing narrates no injection: " + events());
 
         assertEquals(2, events().stream().filter(m -> m.startsWith("runner.round.start")).count(),
             "one start event per invocation: " + events());
@@ -898,6 +901,54 @@ class ConcurrencyRunnerLogContractTest {
                 "runner.telemetry.arrays-untracked test=untracked accesses=2 tracked="
                     + TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX + " "),
             "two workers, one write past the bound each: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("locks a full per-thread lockset dropped are counted per test at INFO (#2065)")
+    void locksDroppedFromAFullLocksetAreAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(OverflowingLocksetDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.lockset-overflow"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.lockset-overflow test=overflowing acquisitions=2 max=64 "),
+            "two workers, 65 nested locks each: the 65th is the one each drops, so 64 fit: "
+                + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run whose locksets never filled says nothing about them (#2065)")
+    void aRunWithinTheLocksetBoundSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.lockset-overflow")),
+            "no drop, no line: " + events());
+    }
+
+    /** Each worker nests 65 distinct locks, one past the per-thread bound, and releases them. */
+    static class OverflowingLocksetDummy {
+        @AsyncTest(threads = 2, invocations = 1, includes = DetectorType.ATOMICITY_VIOLATIONS)
+        void overflowing() {
+            Object[] locks = new Object[65];
+            for (int i = 0; i < locks.length; i++) {
+                locks[i] = new Object();
+                se.deversity.asynctest.diagnostics.HeldLocks.acquired(locks[i]);
+            }
+            for (int i = locks.length - 1; i >= 0; i--) {
+                se.deversity.asynctest.diagnostics.HeldLocks.released(locks[i]);
+            }
+        }
     }
 
     /** Each worker publishes one access as if from a thread no worker started or handed work to. */

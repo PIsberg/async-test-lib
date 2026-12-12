@@ -874,6 +874,52 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Drops the calling thread's pending check when it is on {@code map} and {@code key}: a woven
+     * {@code replace(k, old, new)} that went through (#2095). A compare-and-swap is the fix for a
+     * check-then-act, so the {@code get} of its retry loop must not pair with a later write of the
+     * key; a pending check on another map or key is left as it is.
+     *
+     * @param map the map the swap was made on, matched by identity
+     * @param key the key swapped, matched by equality
+     * @since 1.15.2
+     */
+    @SuppressWarnings("ReferenceEquality") // one map, by identity
+    public void agentCheckSettled(Map<?, ?> map, @Nullable Object key) {
+        PendingCheck pending = pendingChecks.get();
+        if (pending.map == map && Objects.equals(pending.key, key)) { // NOPMD CompareObjectsWithEquals - one map, by identity
+            pending.clear();
+        }
+    }
+
+    /**
+     * Records a woven {@code addAll} to a collection, right before it stores (#2102), as one add of
+     * its first element: a thread keeps one add, and the batch goes in together. The source is read
+     * only when the collection is followed, so an {@code addAll} anywhere else iterates nothing
+     * extra; whatever reading it throws is dropped, and the call itself reports it.
+     *
+     * @param collection the collection added to
+     * @param elements   what is being added
+     * @since 1.15.2
+     */
+    public void agentElementsAdding(java.util.Collection<?> collection, java.util.@Nullable Collection<?> elements) {
+        if (!valuesWatched || collection == null || elements == null
+                || heldValues.get(IdentityKey.lookup(collection)) == null) {
+            return;
+        }
+        Object first;
+        try {
+            java.util.Iterator<?> it = elements.iterator();
+            if (!it.hasNext()) {
+                return;
+            }
+            first = it.next();
+        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - the caller's addAll reports it
+            return;
+        }
+        agentElementAdding(collection, first);
+    }
+
+    /**
      * {@return a number for a conditional removal about to run, ordered with every add and read, or
      * {@code -1} while no collection is followed} The hook takes it before it reads the live entry.
      *

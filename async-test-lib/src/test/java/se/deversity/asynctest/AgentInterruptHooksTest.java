@@ -184,12 +184,55 @@ class AgentInterruptHooksTest {
                             && text.contains(Thread.currentThread().getName()),
                     "the finding names the loop, the code that set the flag and the thread: " + text);
             assertEquals(List.of(TrustTier.PROMPT), tiers(report),
-                    "a clear in code the agent does not weave is not seen (#2098), so it is a prompt: " + report);
+                    "a clear in code the agent does not weave is not seen (#2117), so it is a prompt: " + report);
             assertEquals(1, report.structuredViolations.size(), report.structuredViolations.toString());
         } finally {
             Thread.interrupted();
             AsyncTestContext.uninstall();
         }
+    }
+
+    @Test
+    @DisplayName("a loop stopped by its task's interrupt() through a stored Thread is reported too (#2098)")
+    void aSelfInterruptThroughAStoredThreadIsTheThreadsOwn() {
+        inARun(() -> {
+            Thread self = Thread.currentThread();
+            AgentThreadHooks.interruptSetOnThread(self, TASK); // a woven self.interrupt()
+            self.interrupt();
+            caught(new InterruptedException(), LOOP);
+            List<String> exits = loopExits();
+            assertEquals(1, exits.size(), "the task set the flag through a stored reference: " + exits);
+            assertTrue(exits.get(0).contains(TASK), exits.toString());
+            assertTrue(AsyncTestContext.interruptMonitor().analyze().toString().contains("the loop's shutdown"),
+                    "a call through a reference is often a shutdown of the loop's own, and the finding says so");
+        });
+    }
+
+    @Test
+    @DisplayName("an interrupt() of another thread does not mark this thread's flag as its own (#2098)")
+    void anInterruptOfAnotherThreadIsNotThisThreadsOwn() {
+        Thread other = new Thread(() -> { });
+        inARun(() -> {
+            AgentThreadHooks.interruptSetOnThread(other, TASK); // a woven other.interrupt()
+            other.interrupt();
+            Thread.currentThread().interrupt();                  // then a stop from outside
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the woven interrupt() was of another thread");
+        });
+    }
+
+    @Test
+    @DisplayName("an outside interrupt restored through a stored Thread stays outside (#2098 review)")
+    void anOutsideInterruptRestoredThroughAStoredThreadStaysOutside() {
+        inARun(() -> {
+            caught(new InterruptedException(), null);          // the task's sleep, interrupted by shutdown
+            Thread self = Thread.currentThread();
+            AgentThreadHooks.interruptSetOnThread(self, TASK); // a woven self.interrupt(), restoring it
+            self.interrupt();
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(),
+                    "the restore put back the interrupt from outside, through a reference or not");
+        });
     }
 
     @Test

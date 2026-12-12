@@ -1,8 +1,15 @@
 package se.deversity.asynctest;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import se.deversity.asynctest.runner.ConcurrencyRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -106,6 +113,57 @@ class InterruptInjectionTest {
             AsyncTestContext.rendezvous(); // an interrupt here would leave the spinner waiting for nobody
             Thread.sleep(300); // the wait the interrupt lands in; let it out
         });
+    }
+
+    /**
+     * The DEBUG narrative says the run injects interrupts, and where each round's landed (#2079).
+     * Pinned here, not in {@code ConcurrencyRunnerLogContractTest}: the injector never interrupts a
+     * wait whose first frame outside the JDK is in the runner's package, which that test's bodies are.
+     */
+    @Test
+    void theRunNarratesItsInterrupts() throws Throwable {
+        List<String> events = runnerEvents(() -> AsyncTestRunner.run(config(), () -> Thread.sleep(300)));
+        String config = events.stream().filter(m -> m.startsWith("runner.config ")).findFirst()
+                .orElseThrow(() -> new AssertionError("no runner.config: " + events));
+        assertTrue(config.contains(" interrupts=injected "), "the option reached the runner: " + config);
+        List<String> rounds = events.stream().filter(m -> m.startsWith("runner.interrupt ")).toList();
+        assertEquals(ROUNDS, rounds.size(), "one interrupt event per round: " + events);
+        String first = rounds.get(0);
+        assertTrue(first.matches("runner\\.interrupt test=\\S+ round=0 target=[01] delivered=true site=\".*"),
+            "the test, the round, the worker slot drawn and whether the interrupt landed: " + first);
+        assertTrue(first.contains("site=\"Thread.sleep called from InterruptInjectionTest."),
+            "the wait it reached, as the lost-interrupt failure names it: " + first);
+    }
+
+    /** A round whose interrupt found no wait says so, with no site (#2079 review). */
+    @Test
+    void aRoundThatDeliveredNothingNarratesNoSite() throws Throwable {
+        List<String> events = runnerEvents(() -> assertThrows(AssertionError.class,
+                () -> AsyncTestRunner.run(config(), () -> assertTrue(System.nanoTime() != 0))));
+        List<String> rounds = events.stream().filter(m -> m.startsWith("runner.interrupt ")).toList();
+        assertEquals(ROUNDS, rounds.size(), "one interrupt event per round: " + events);
+        assertTrue(rounds.stream().allMatch(m -> m.endsWith(" delivered=false site=\"none\"")),
+                "no body waited, so no round delivered and none names a wait: " + rounds);
+    }
+
+    /** {@return the runner's DEBUG events while {@code action} ran} */
+    private static List<String> runnerEvents(org.junit.jupiter.api.function.Executable action) throws Throwable {
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        ch.qos.logback.classic.Logger runnerLog = context.getLogger(ConcurrencyRunner.class);
+        Level previous = runnerLog.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.setContext(context);
+        appender.start();
+        runnerLog.setLevel(Level.DEBUG);
+        runnerLog.addAppender(appender);
+        try {
+            action.execute();
+        } finally {
+            runnerLog.detachAppender(appender);
+            appender.stop();
+            runnerLog.setLevel(previous);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
     }
 
     @Test

@@ -1091,6 +1091,7 @@ public final class AgentConcurrencyUtilHooks {
         }
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
         boolean added = false;
         try {
             added = receiver.offer(element);
@@ -1128,6 +1129,7 @@ public final class AgentConcurrencyUtilHooks {
             detector.observeQueue(receiver);
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
         boolean added = false;
         try {
             added = receiver.offer(element, timeout, unit);
@@ -1509,6 +1511,7 @@ public final class AgentConcurrencyUtilHooks {
             detector.observeQueue(receiver);
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.put(element);

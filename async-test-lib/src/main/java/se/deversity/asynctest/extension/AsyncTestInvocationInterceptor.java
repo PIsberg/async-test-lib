@@ -91,16 +91,16 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
                 && nearestDeclaring(extensionContext, AfterAll.class) == null) {
             ConcurrencyRunner.execute(invocationContext, config);
         } else {
+            // In the store before the run starts: under @Timeout(threadMode = SEPARATE_THREAD) this is
+            // not the thread afterEach runs on (#2087), and a timeout that fires lets afterEach run
+            // before the run has ended, so the judgement cannot be put there afterwards (#2089).
+            Handoff<ConcurrencyRunner.HeldTeardown> handoff =
+                    new Handoff<>(ConcurrencyRunner.HeldTeardown.class, ConcurrencyRunner.HeldTeardown::judge);
+            extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, handoff);
             try {
                 ConcurrencyRunner.executeBeforeTeardown(invocationContext, config);
             } finally {
-                // Taken on the thread that ran the test, which under @Timeout(threadMode =
-                // SEPARATE_THREAD) is not the one afterEach runs on, so the judgement travels in the
-                // invocation's store rather than on a thread (#2087).
-                ConcurrencyRunner.HeldTeardown held = ConcurrencyRunner.takeTeardown();
-                if (held != null) {
-                    extensionContext.getStore(NAMESPACE).put(HELD_TEARDOWN, held);
-                }
+                handoff.complete(ConcurrencyRunner.takeTeardown());
             }
         }
     }
@@ -115,8 +115,12 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
      */
     @Override
     public void afterEach(ExtensionContext context) {
-        ConcurrencyRunner.HeldTeardown held =
-                context.getStore(NAMESPACE).remove(HELD_TEARDOWN, ConcurrencyRunner.HeldTeardown.class);
+        @SuppressWarnings("unchecked") // put as Handoff<HeldTeardown> by interceptTestTemplateMethod
+        Handoff<ConcurrencyRunner.HeldTeardown> handoff = context.getStore(NAMESPACE).remove(HELD_TEARDOWN, Handoff.class);
+        // As long as the runner takes to unwind workers a fired timeout left stuck, so a run that
+        // is ending is still judged here, against this test, and not during a later one (#2089).
+        ConcurrencyRunner.HeldTeardown held = handoff == null ? null
+                : handoff.await(ConcurrencyRunner.unwindBoundMillis() + HANDOFF_MARGIN_MS);
         if (held == null) {
             return;
         }
@@ -148,6 +152,74 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
 
     /** The invocation store's key for the run's judgement held until after {@code @AfterEach} (#2087). */
     private static final String HELD_TEARDOWN = "heldTeardown";
+
+    /**
+     * What {@code afterEach} waits beyond the runner's own unwind bound for a run that has not ended
+     * yet: the report and the hand-off itself (#2089).
+     */
+    static final long HANDOFF_MARGIN_MS = 2_000;
+
+    /**
+     * Carries one run's held judgement from the thread that ran it to the one that runs
+     * {@code afterEach} (#2087, #2089). Exactly one side judges: {@code afterEach} when the run has
+     * handed over by the time it stops waiting, the run's own thread, through {@code lateJudge}, when
+     * {@code afterEach} gave up first. The state moves once, from {@code PENDING}, by compare-and-set.
+     *
+     * @param <T> what is handed over: {@link ConcurrencyRunner.HeldTeardown} in the extension
+     */
+    static final class Handoff<T> {
+        private static final Object PENDING = new Object();
+        private static final Object ABANDONED = new Object();
+        private static final Object NOTHING_HELD = new Object();
+
+        private final java.util.concurrent.atomic.AtomicReference<Object> state =
+                new java.util.concurrent.atomic.AtomicReference<>(PENDING);
+        private final java.util.concurrent.CountDownLatch ended = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.function.Consumer<T> lateJudge;
+        private final Class<T> type;
+
+        Handoff(Class<T> type, java.util.function.Consumer<T> lateJudge) {
+            this.type = type;
+            this.lateJudge = lateJudge;
+        }
+
+        /**
+         * Called once on the thread that ran the test, when the run has ended. Judges here, with
+         * {@code lateJudge}, when {@code afterEach} has already stopped waiting.
+         *
+         * @param held the run's held judgement, or {@code null} when it held none
+         */
+        void complete(@Nullable T held) {
+            boolean handed = state.compareAndSet(PENDING, held == null ? NOTHING_HELD : held);
+            ended.countDown();
+            if (!handed && held != null) {
+                lateJudge.accept(held); // afterEach is past; the test failed on its timeout, but the leak is still said
+            }
+        }
+
+        /**
+         * Called once by {@code afterEach}. {@return the run's held judgement, or {@code null} when it
+         * held none or did not end within {@code waitMs}; in that case the run judges it itself}
+         *
+         * @param waitMs how long to wait for a run still in progress
+         */
+        @Nullable T await(long waitMs) {
+            boolean endedInTime;
+            try {
+                endedInTime = ended.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                endedInTime = false;
+            }
+            // Ended or not, the CAS decides: a run that handed over just after the wait timed out
+            // has already moved the state, and its judgement is still ours to make.
+            if (!endedInTime && state.compareAndSet(PENDING, ABANDONED)) {
+                return null;
+            }
+            Object handed = state.get();
+            return type.isInstance(handed) ? type.cast(handed) : null;
+        }
+    }
 
     private static boolean declares(Class<?> testClass, Class<? extends Annotation> lifecycle) {
         return !AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, HierarchyTraversalMode.TOP_DOWN).isEmpty();

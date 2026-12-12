@@ -9,6 +9,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A thread that interrupts itself through a stored `Thread` sets its own flag (#2098).** The
+  loop-stop attribution of `INTERRUPT_MISHANDLING` (#1964) saw a thread set its own flag only through
+  `Thread.currentThread().interrupt()`, so a task that called `self.interrupt()` on a reference it
+  kept left the loop's stop unattributed and missed. `InterruptHandlerWeaver` now inserts a copy of
+  the receiver and a call of `AgentThreadHooks.interruptSetOnThread` before every other
+  `Thread.interrupt()`, which hands a receiver that is the calling thread to the same bookkeeping
+  and costs one comparison for any other thread. `InterruptHandlerWeaverTest` pins the insertion
+  (and that `currentThread().interrupt()` still calls only its own hook), `AgentInterruptHooksTest`
+  that a stored self-interrupt is reported and an interrupt of another thread is not. Such a finding
+  adds that a call through a reference may be the loop's own shutdown. A receiver chosen at a join,
+  `(c ? other : Thread.currentThread()).interrupt()`, now goes to the receiver-checking hook, and
+  `QueuePollAnalysis` no longer reads the hook's copy of a polled thread as a test of it. A clear in
+  unwoven code is still not seen (#2117), nor an `interrupt()` owned by a `Thread` subclass or a
+  `self::interrupt` (#2118).
+- **The Gradle CI job attaches the agent jar the Gradle build packages (#2094).** `AgentJarPremainIT`
+  attaches the shaded agent to a JVM with no Byte Buddy on the classpath and requires it to reach
+  `main`. Gradle's `test` excludes `*IT`, and `gradle-tests.yml` ran only `./gradlew test`, so
+  `agentJarIntegrationTest` existed and nothing ran it: the jar Gradle shades was never attached in
+  CI. The workflow now runs it after the library tests (7 tests, about 6 s locally on JDK 21), and
+  `GradleCiAttachesTheAgentJarTest` pins the step.
+- **`Map.replace`, `putAll` and `Properties.getProperty`/`setProperty` are woven (#2095).** With
+  `collections=true` the agent had no hook for them, so a `get` then `replace(k, v)` was no
+  `perturb = true` window (#2072), was never reported as a check-then-act, and a value stored by any
+  of them published nothing to the thread that read it back. `replace(k, v)` is now a window like
+  `put` and, when it stored, the act half of a check-then-act; one that found no key stores and
+  acts on nothing. `replace(k, old, new)` is a window, as `putIfAbsent` is, since its expected
+  value was read before it, but never an act: it is the compare-and-swap that fixes a get-then-put,
+  and one that went through consumes the thread's pending check. `putAll` is a write of the map and
+  publishes every key and value it copies. `getProperty` and `setProperty` are observed as `get`
+  and `put` on the `Hashtable` they are, so `if (props.getProperty(k) == null) props.setProperty(k, v)`
+  from two threads is reported (both pairs are named with the `get-then-put` shape). On a map that
+  may hold null values a `replace(k, v)` that returned `null` may have stored, so its release is
+  kept; a `putAll` that throws part way withdraws the release of every entry the map does not hold;
+  a `getProperty` that returned its default receives nothing. `AgentMapCheckThenActHooksTest` pins
+  a get-then-replace and a getProperty-then-setProperty that are reported, a compare-and-replace
+  retry loop, a replace of an absent key and racers setting one shared value that stay silent, and
+  that a swap consumes only its own key's check; `AgentHappensBeforeFeedTest` the publication of
+  `replace`, `putAll` and `setProperty` with unwoven and refused twins; `AgentHookExceptionPathsTest`
+  a `putAll` that throws part way; `PerturbationMapKeyTest` the get-then-replace window.
+- **A member added by `addAll`, `List.add(int, E)` or into a queue or deque held as a map's value
+  is numbered (#2102).** The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered
+  only a `Collection.add` on a collection that is not a queue, so a list-valued map, or members
+  added with `addAll`, were lost with no report. `List.add(int, E)`, a queue's `add`, `offer` and
+  `put`, a deque's `offerFirst`, `offerLast`, `addFirst`, `addLast`, `putFirst`, `putLast`
+  and `push`, `Stack.push`, and `addAll` (one mark, for its first element, read from the source
+  only when the receiver is followed) are now numbered right before they store. A JDK queue or deque
+  compares by identity, so it reaches the rule only through a compared value equal to it by
+  content; the `isEmpty()`-then-`remove(key, sameQueue)` idiom stays unreported (#2115).
+  `AgentMapCheckThenActHooksTest` pins each path with the lost-join interleaving the `Set.add` cases
+  use, a list twin that rechecks and rejoins and stays silent, and that `addAll` reads nothing where
+  no collection is followed.
+- **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` keeps at most 64 holds per
+  thread (`HeldLocks.MAX_DEPTH`, now public): nested locks, re-entries and holds whose release was
+  never seen all count. It used to drop an acquisition past that without a trace, so the accesses
+  under it looked unguarded and a race reported among them could be a lost guard. Each dropped
+  acquisition is now counted against the run, which logs
+  `runner.telemetry.lockset-overflow test=... acquisitions=N max=64` at INFO when any was dropped,
+  beside `runner.telemetry.arrays-untracked`, and an atomicity report with findings ends with a
+  "Caveat" line giving the count. `ConcurrencyRunnerLogContractTest` pins the line for two workers
+  nesting 65 locks each and its absence within the bound, `AtomicityValidatorTest` the caveat, and
+  `HeldLocksTest` that a thread of no run overflows without throwing.
+- **`runner.config` says whether interrupts are injected, and each round narrates its interrupt
+  (#2079).** `runner.config` gains `interrupts=injected` or `interrupts=off`, and a run with
+  `injectInterrupts = true` logs `runner.interrupt test=... round=... target=... delivered=... site="..."`
+  at DEBUG once per round that opened an injection (`delivered=false site="none"` when the interrupt
+  found no wait), so the narrative of a passing run shows which wait each interrupt reached. Both are
+  pinned by `InterruptInjectionTest` and `ConcurrencyRunnerLogContractTest`.
 - The usefulness comparison measures whether the printed replay seed replays the failing round of
   each corpus-eval async-finding (#1943). `async-findings/replay-compare.sh`, which
   `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`
@@ -151,7 +218,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `findings-regressions.yml` with `usefulness-runs` runs each build under four runners
   (`async-findings/usefulness-regressions.sh`, rows written by the opt-in `UsefulnessRecorder`
   extension) and uploads the rows, which `usefulness-compare.sh` (`REGRESSION_ROWS`) renders as a
-  regression section of the page.
+  regression section of the page. The page now carries it: over 3 CI runs per mode (Linux, 4 cores),
+  of 66 findings in 49 builds the pinned settings caught all 66 in every run, the defaults 64 (solr
+  #1996 and dubbo #2012 need their pinned settings), plain threads 53 every run and 3 in some (the 10
+  they never catch are SPEC findings, which have no check without the library), and one thread 20.
+  Twins failed 0 of 222 runs as pinned, 9 under the defaults, 6 under plain threads and 162 on one
+  thread. rdf4j's #1922 is not measured: its test runs only on Windows, and the legs run on Linux. `AsyncFindingsUsefulnessTableTest` holds the section to the tagged regression tests: each
+  finding has a row or a not-measured entry naming its build, the kinds match the caught-by lines, the
+  bodies table's dashes match the rows, and the summary is its rows.
 
 - **`@AsyncTest(injectInterrupts = true)` checks that a body passes an interrupt on (#2041).**
   Each round interrupts one worker, picked by the seed, the first time it waits in its body's own
@@ -232,7 +306,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `Thread.interrupted()` and restored, and one that clears the flag after each task stay silent
   (`LoopStoppedByItsOwnInterruptTest`, `AgentInterruptHooksTest`). It is a prompt because a clear in
   code the agent does not weave is not seen, so a stop from outside after one reads as the thread's
-  own (#2098).
+  own (#2117).
 - **The agent's unchecked-poll and derived-store analyses compute their own stack size (#1964).** They
   read a method before the class writer recomputes `max_stack`, so the two values the interrupt
   hook now inserts at a catch's start made ASM's analyzer fail on a method javac had given a
@@ -326,6 +400,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **One thread dump per analysis pass, none at construction (#1830).** `StaticInitDeadlockDetector`
+  took a JSON thread dump (3 to 6 ms) when built, to baseline virtual threads already stuck in an
+  initializer, and the end-of-run sweep took two, one for it and one for `DeadlockDetector`. It now
+  notes the next thread id at construction, as `DeadlockDetector` does since #1682, and leaves out any
+  virtual thread older than that; platform threads keep the stack-walk baseline. `DetectorRegistry`
+  opens a `ThreadDumpSweep` around its analysis, so both detectors read one dump; the static-init
+  detector's second sample, which must be later than the first, still takes its own. A virtual thread
+  older than the run that gets stuck during it is no longer reported, nor a wedge between it and one of
+  the run's threads, where `DeadlockDetector` keeps a cycle with any new member. `DeadlockDetectorTest` pins
+  zero dumps at construction and one per sweep, `AnalysisSweepThreadDumpTest` the whole pass.
 - **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog
   says the jar is built from the same sources. Checked: 24 of its 26 classes are byte-identical,
   and in `KeygenValidator` and `LemonSqueezyValidator` the only difference `javap -c -v` shows
@@ -440,8 +524,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@AfterEach` shuts down fails nothing. A run nested on the test's thread, as the
   linearizability shrink's probes are, no longer holds a teardown judgement of its own: it replaced
   the outer run's whenever the outer run then failed, and the outer leak went unreported
-  (`aNestedRunDoesNotTakeTheHeldVerdict`, red before). A timeout that fires still loses the
-  judgement: JUnit abandons the timed-out thread, and the test fails on the timeout (#2089).
+  (`aNestedRunDoesNotTakeTheHeldVerdict`, red before).
+
+- **A leak held for teardown is still reported when a `SEPARATE_THREAD` timeout fires (#2089).**
+  JUnit then fails the test and runs `@AfterEach` without waiting for the thread it abandoned, so
+  the run had not handed its judgement over yet: `afterEach` found none, and the run's later
+  hand-off went into a store JUnit had already closed, where nobody saw it fail. The extension now
+  puts a hand-off into the invocation's store before the run starts. `afterEach` waits for the run
+  to end for as long as the runner takes to unwind stuck workers (twice
+  `async-test.quiesce.grace.ms` plus 1 s, 5 s by default) and 2 s more, and judges; past that the
+  run judges itself when it ends, so the verdict is still printed. Exactly one side judges. The cost:
+  a fired timeout over a body stuck past it adds that wait, about 7 s by default, to the test's
+  teardown. The limit: a verdict the run judges itself is final even when the class declares
+  `@AfterAll`, which may still stop what it names, and it goes to the listeners registered when the
+  run ends. `HandoffTest` pins both orders; `ExecutorClosedInTeardownTest` pins the whole path
+  with a 2 s timeout over a body that runs until `@AfterEach` and leaves a pool open.
 
 - **A worker a rendezvous released is not failed by a peer throwing right after it.** A peer that
   threw immediately after a rendezvous broke it while a worker the meeting had already released

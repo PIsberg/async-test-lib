@@ -234,6 +234,47 @@ public class DeadlockDetectorTest {
     }
 
     @Test
+    void constructingTheStaticInitDetectorTakesNoThreadDump() {
+        long before = VirtualThreadLockGraph.dumpsTaken();
+        new StaticInitDeadlockDetector();
+
+        assertEquals(0, VirtualThreadLockGraph.dumpsTaken() - before,
+                "every @AsyncTest method with STATIC_INIT_DEADLOCK on builds one, so a dump here costs "
+                        + "every such method 3 to 6 ms before its body has run (#1830)");
+    }
+
+    @Test
+    void oneSweepReadsOneDumpForBothDetectors() {
+        boolean canSee = DeadlockDetector.canSeeVirtualThreadDeadlocks(); // the one dump per JVM, cached
+        DeadlockDetector deadlocks = new DeadlockDetector();
+        deadlocks.enableVirtualThreadScan();
+        StaticInitDeadlockDetector inits = new StaticInitDeadlockDetector();
+
+        long before = VirtualThreadLockGraph.dumpsTaken();
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
+            deadlocks.analyze();
+            inits.analyze();
+            VirtualThreadLockGraph.threadsWithState();
+            assertEquals(1, VirtualThreadLockGraph.dumpsTaken() - before, "every read of the sweep shared it");
+            VirtualThreadLockGraph.threadsWithStateNow();
+            VirtualThreadLockGraph.threadsWithState();
+            assertEquals(2, VirtualThreadLockGraph.dumpsTaken() - before,
+                    "a second sample must be later than the first, so it takes its own, which later "
+                            + "reads then share; a shared one would confirm threads merely initializing");
+        }
+        assertEquals(2, VirtualThreadLockGraph.dumpsTaken() - before,
+                "the end-of-run reads of one sweep share one dump, the later sample its own (#1830); canSee=" + canSee);
+
+        DeadlockDetector alone = new DeadlockDetector();
+        alone.enableVirtualThreadScan();
+        before = VirtualThreadLockGraph.dumpsTaken();
+        alone.analyze();
+        new StaticInitDeadlockDetector().analyze();
+        assertEquals(canSee ? 2 : 1, VirtualThreadLockGraph.dumpsTaken() - before,
+                "outside a sweep each read takes its own, so a later sweep never sees a stale dump");
+    }
+
+    @Test
     void analyzeReadsTheDumpOnlyWhereTheDumpCanNameMonitors() {
         boolean canSee = DeadlockDetector.canSeeVirtualThreadDeadlocks();
         DeadlockDetector detector = new DeadlockDetector();

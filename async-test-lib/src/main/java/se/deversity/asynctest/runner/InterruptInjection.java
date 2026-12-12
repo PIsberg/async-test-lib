@@ -81,6 +81,8 @@ final class InterruptInjection {
         private volatile @Nullable Thread worker;
         private volatile long due;
         private volatile String site = "an unknown call";
+        /** Set by the injector right after the interrupt, for the round's narrative. */
+        private volatile boolean landed;
 
         RoundInjection(int target, long delayNanos, int round) {
             this.target = target;
@@ -122,6 +124,7 @@ final class InterruptInjection {
                         String where = bodyWait(worker.getStackTrace());
                         if (where != null && state.compareAndSet(ARMED, FIRING)) {
                             site = where;
+                            landed = true; // before the interrupt, so a narrative read after it never misses one
                             worker.interrupt();
                             delivered.incrementAndGet();
                             state.set(DELIVERED);
@@ -174,6 +177,24 @@ final class InterruptInjection {
                     + " was lost in round " + round + ": the body returned normally with the interrupt flag cleared."
                     + " An interrupted caller must learn of it: rethrow InterruptedException, or restore the flag"
                     + " with Thread.currentThread().interrupt() (injectInterrupts = true, #2041)");
+        }
+
+        /** {@return the worker slot the round's seed drew, for {@code runner.interrupt} (#2079)} */
+        int target() {
+            return target;
+        }
+
+        /**
+         * {@return whether the round's interrupt was sent, for {@code runner.interrupt} (#2079)} Read
+         * after {@link #close}, which waits up to 1 s for the injector to end.
+         */
+        boolean landed() {
+            return landed;
+        }
+
+        /** {@return the wait the round's interrupt reached, or {@code none}, for {@code runner.interrupt} (#2079)} */
+        String siteOrNone() {
+            return landed ? site : "none";
         }
 
         /** Ends the round's injection, for a round that failed before its target left. */

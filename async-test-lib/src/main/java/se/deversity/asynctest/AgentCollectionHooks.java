@@ -6,6 +6,7 @@ import java.util.AbstractQueue;
 import java.util.Collection;
 import java.util.BitSet;
 import java.util.Deque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -19,6 +20,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
@@ -336,12 +338,28 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Tells the check-then-act detector about an add to a collection, before it stores (#1955). */
-    private static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+    /**
+     * Tells the check-then-act detector about an add to a collection, before it stores (#1955).
+     * Package-private for the {@code BlockingQueue} hooks in {@link AgentConcurrencyUtilHooks} (#2102).
+     */
+    static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
             detector.agentElementAdding(receiver, element);
+        }
+    }
+
+    /**
+     * Tells the check-then-act detector about an {@code addAll}, right before it stores (#2102). One
+     * mark, for the first element: the detector keeps one add per thread, and every element of the
+     * batch goes in together. The detector reads the source only when it follows the receiver.
+     */
+    private static void addingFirstOf(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentElementsAdding(receiver, elements); // reads elements only for a followed receiver
         }
     }
 
@@ -853,6 +871,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "push", true);
         publishing(receiver, element);
+        elementAdding(receiver, element); // a stack held as a map's value (#2102)
         return receiver.push(element);
     }
 
@@ -1642,9 +1661,27 @@ public final class AgentCollectionHooks {
 
     /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
+        return put(receiver, key, value, false);
+    }
+
+    /**
+     * Weaves {@code Properties.setProperty}, a {@code put} of two strings on a {@code Hashtable},
+     * observed as one (#2095).
+     *
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with the pending check by equality
+     * @param value    what the name is set to, released to whoever reads it back
+     * @return the previous value
+     */
+    public static @Nullable Object propertiesSetProperty(java.util.Properties receiver, String key, String value) { // NOPMD LooseCoupling - the hook takes the class that declares the call
+        return put(receiver, key, value, true);
+    }
+
+    /** {@link #mapPut}, through {@code setProperty} when {@code setProperty} is set (#2095). */
+    private static @Nullable Object put(Map<Object, Object> receiver, Object key, Object value, boolean setProperty) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
-        record(receiver, "put", true);
+        record(receiver, setProperty ? "setProperty" : "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
         // release comes before the put, so every get that can return the value finds it. The key
@@ -1656,7 +1693,9 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
-            Object previous = receiver.put(key, value);
+            Object previous = setProperty
+                    ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
+                    : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
             return previous;
@@ -1727,9 +1766,211 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "get", false);
         Object value = receiver.get(key);
-        checkHalf(receiver, key, value == null, true);
+        return seen(receiver, key, value, value == null);
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String)}, observed as a {@code get} (#2095): the check
+     * half of a {@code getProperty} then {@code setProperty}.
+     *
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with a later write of the same name by equality
+     * @return the value, or {@code null}
+     */
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key) { // NOPMD LooseCoupling - the hook takes the class that declares the call
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key);
+        seen(receiver, key, value, value == null);
+        return value;
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String, String)}, as {@link #propertiesGetProperty(
+     * java.util.Properties, String)}; the very default handed back counts as the name found absent,
+     * and is not received, since nothing came out of the map (#2095).
+     *
+     * @param receiver     the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key          the property name, matched with a later write of the same name by equality
+     * @param defaultValue what the caller gets back for a name with no value, compared by identity
+     * @return the value, or {@code defaultValue}
+     */
+    @SuppressFBWarnings(value = "ES_COMPARING_PARAMETER_STRING_WITH_EQ",
+            justification = "the default instance itself came back, which is what absent means here")
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key, // NOPMD LooseCoupling - the hook takes the class that declares the call
+                                                         @Nullable String defaultValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key, defaultValue);
+        @SuppressWarnings("ReferenceEquality") // the default instance itself, not an equal string
+        boolean absent = value == defaultValue; // NOPMD CompareObjectsWithEquals - the default instance came back
+        if (absent) {
+            checkHalf(receiver, key, true, true);
+            valueSeen(receiver, key, null);
+            return value;
+        }
+        seen(receiver, key, value, false);
+        return value;
+    }
+
+    /** The check half, the value seen and the value received, of a keyed read that returned {@code value}. */
+    private static @Nullable Object seen(Map<Object, Object> receiver, Object key, @Nullable Object value,
+                                         boolean absent) {
+        checkHalf(receiver, key, absent, true);
         valueSeen(receiver, key, value);
         return received(receiver, value);
+    }
+
+    /**
+     * Weaves {@code Map.replace(K, V)}, a {@code put} that stores only over a present key (#2095).
+     * It is a window like {@code put}, and when it stored, the act half of a check-then-act: a
+     * {@code get} then {@code replace} of a value built from it loses an update as a {@code put}
+     * would. On a map that holds no null value ({@code ConcurrentMap}, {@code Hashtable}), a
+     * {@code null} back means the key was absent: nothing was stored, so nothing is published or
+     * acted on. Any other map may have stored over a key mapped to {@code null}, so its release stays
+     * (a missed race at worst, never a false one), and it acts on nothing.
+     *
+     * @param receiver the map
+     * @param key      the key whose present value is overwritten, matched with the pending check by equality
+     * @param value    what goes in over a present key, released to whoever reads it back
+     * @return the value replaced, or {@code null} when the key was absent
+     */
+    public static @Nullable Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, value);
+        storingGuarded(receiver, value);
+        boolean stored = false;
+        try {
+            Object previous = receiver.replace(key, value);
+            stored = previous != null || !nullFree(receiver);
+            if (previous != null) {
+                storedFuture(receiver, key, value);
+                actHalf(receiver, key, value, false);
+            }
+            return previous;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(value);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.replace(K, V, V)}, a compare-and-swap of one key (#2095). It stays a window,
+     * as {@code putIfAbsent} does, since the value it compares against was read before it and may
+     * have gone stale; but it is never the act half of a check-then-act, being the fix for one. A
+     * swap that went through consumes the thread's pending check, so the {@code get} of a retry loop
+     * does not pair with a later write.
+     *
+     * @param receiver the map
+     * @param key      the key swapped, whose pending check on this map the swap consumes
+     * @param oldValue what the caller read before, compared with what the key holds now
+     * @param newValue what goes in when the comparison holds, released to whoever reads it back
+     * @return whether the value was replaced
+     */
+    public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue, Object newValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a read value goes stale between the get and the swap (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, newValue);
+        storingGuarded(receiver, newValue);
+        boolean stored = false;
+        try {
+            stored = receiver.replace(key, oldValue, newValue);
+            if (stored) {
+                storedFuture(receiver, key, newValue);
+                checkSettled(receiver, key);
+            }
+            return stored;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(newValue);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.putAll} (#2095): a write of the map, and on a map that publishes its values,
+     * each key and value is released before the call, as {@link #mapPut} releases one. When the call
+     * throws part way, as a {@code ConcurrentHashMap} does at a null value, the release of every
+     * entry the map does not hold afterwards is withdrawn (#1418). Reading the source is the
+     * recording path, so whatever it throws is dropped and the call reports it.
+     *
+     * @param receiver the map copied into
+     * @param entries  the mappings copied, each published as a put of one would be
+     */
+    public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
+        ControlledSchedule.point();
+        record(receiver, "putAll", true);
+        if (entries == null || !HappensBefore.publishesElements(receiver)) {
+            receiver.putAll(entries);
+            return;
+        }
+        List<Object[]> released = new ArrayList<>();
+        try {
+            for (Map.Entry<?, ?> entry : entries.entrySet()) {
+                Object key = entry.getKey();
+                Object value = entry.getValue();
+                HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+                publishingKey(receiver, key);
+                released.add(new Object[] {key, value, slot, HappensBefore.releaseWithdrawable(value)});
+            }
+        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
+            // nothing published past here
+        }
+        boolean completed = false;
+        try {
+            receiver.putAll(entries);
+            completed = true;
+        } finally {
+            if (!completed) {
+                withdrawWhatPutAllDidNotStore(receiver, released);
+            }
+        }
+    }
+
+    /** Withdraws the releases of the entries a {@code putAll} that threw left out of {@code receiver}. */
+    @SuppressWarnings("ReferenceEquality") // the very value released
+    private static void withdrawWhatPutAllDidNotStore(Map<Object, Object> receiver, List<Object[]> released) {
+        for (Object[] entry : released) {
+            try {
+                if (receiver.get(entry[0]) != entry[1]) { // NOPMD CompareObjectsWithEquals - the instance released
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[2]);
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[3]);
+                }
+            } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - recording never fails the caller
+                // a key the map refuses to look up was not stored either; its release stays
+            }
+        }
+    }
+
+    /** {@return whether {@code map} holds no null value, so a null back from it means absent} */
+    private static boolean nullFree(Map<?, ?> map) {
+        return map instanceof java.util.concurrent.ConcurrentMap || map instanceof java.util.Hashtable;
+    }
+
+    /**
+     * Hands a compare-and-swap that went through to the check-then-act detector, which drops this
+     * thread's pending check only when it is on the same map and key (#2095).
+     */
+    private static void checkSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentCheckSettled(receiver, key);
+        }
     }
 
     /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
@@ -2215,6 +2456,7 @@ public final class AgentCollectionHooks {
             // Queue.add is an offer that throws instead of returning false (#630).
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+            elementAdding(receiver, element); // a queue held as a map's value loses members too (#2102)
             boolean added = false;
             try {
                 added = receiver.add(element);
@@ -2319,6 +2561,7 @@ public final class AgentCollectionHooks {
                 // addAll below reads the same source and reports what is wrong with it.
             }
             boolean completed = false;
+            addingFirstOf(receiver, elements);
             try {
                 boolean changed = receiver.addAll(elements);
                 completed = true;
@@ -2330,6 +2573,7 @@ public final class AgentCollectionHooks {
             }
         }
         if (elements == null || !HappensBefore.publishesElements(receiver)) {
+            addingFirstOf(receiver, elements);
             return receiver.addAll(elements);
         }
         Object[] released = null;
@@ -2345,6 +2589,7 @@ public final class AgentCollectionHooks {
         }
         boolean changed = false;
         boolean completed = false;
+        addingFirstOf(receiver, elements);
         try {
             changed = receiver.addAll(elements);
             completed = true;
@@ -2424,6 +2669,7 @@ public final class AgentCollectionHooks {
             throw new IllegalArgumentException();
         }
         boolean modified = false;
+        addingFirstOf(receiver, elements); // once, before the first add stores
         for (Object element : elements) {
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
@@ -2506,6 +2752,8 @@ public final class AgentCollectionHooks {
         record(receiver, "add", true);
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean added = false;
         try {
             receiver.add(index, element);
@@ -2544,6 +2792,8 @@ public final class AgentCollectionHooks {
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offer(element);
@@ -2696,6 +2946,8 @@ public final class AgentCollectionHooks {
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element);
@@ -2719,6 +2971,8 @@ public final class AgentCollectionHooks {
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element);
@@ -2742,6 +2996,8 @@ public final class AgentCollectionHooks {
         record(receiver, "addFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addFirst(element);
@@ -2765,6 +3021,8 @@ public final class AgentCollectionHooks {
         record(receiver, "addLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addLast(element);
@@ -2788,6 +3046,8 @@ public final class AgentCollectionHooks {
         record(receiver, "push", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.push(element);
@@ -2913,6 +3173,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "putFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putFirst(element);
@@ -2930,6 +3191,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "putLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putLast(element);
@@ -2947,6 +3209,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element, timeout, unit);
@@ -2964,6 +3227,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element, timeout, unit);

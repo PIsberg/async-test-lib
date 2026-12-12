@@ -144,7 +144,7 @@ the start barrier and records how many windows it met in a finally around the bo
 record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
 same worker read that field of that object (tracked in an 8-entry ring per body), a map hook's key
 write after the same worker's read of that key in that map (`Perturbation.key`, from
-`AgentCollectionHooks`, #2072), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+`AgentCollectionHooks`, #2072; `replace` and `Properties.setProperty` are such writes too, #2095), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
 waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
 `Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first
@@ -172,7 +172,9 @@ makes sure no interrupt lands after the body: the worker claims DONE before anyt
 cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
 closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
 A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
-run that delivered no interrupt fails (#2041).
+run that delivered no interrupt fails (#2041). After closing each round's injection the runner logs
+`runner.interrupt` at DEBUG with the target slot, whether the interrupt landed and the wait it
+reached, and `runner.config` says `interrupts=injected` (#2079).
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The

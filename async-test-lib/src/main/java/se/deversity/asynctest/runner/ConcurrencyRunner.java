@@ -24,6 +24,7 @@ import se.deversity.asynctest.diagnostics.DeadlockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
@@ -520,6 +521,11 @@ public class ConcurrencyRunner {
                     }
                     if (interrupts != null) {
                         interrupts.close();
+                        if (log.isDebugEnabled()) {
+                            log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
+                                testMethod.getName(), i, interrupts.target(), interrupts.landed(),
+                                interrupts.siteOrNone());
+                        }
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
@@ -621,6 +627,7 @@ public class ConcurrencyRunner {
                 detachTelemetry(telemetryBridge, testMethod.getName());
             }
             announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
+            announceLocksetOverflows(phase2Context.locksetOverflows(), testMethod.getName());
             if (pinningStream != null) {
                 closePinningStream(pinningStream, testMethod.getName());
             }
@@ -873,11 +880,12 @@ public class ConcurrencyRunner {
         if (log.isDebugEnabled()) {
             log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
                     + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
-                    + "replaySeed={} schedule={} benchmarking={} detectors={} selection={}",
+                    + "replaySeed={} schedule={} interrupts={} benchmarking={} detectors={} selection={}",
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
                 config.virtualThreadStressMode, config.replaySeed,
                 config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
+                config.injectInterrupts ? "injected" : "off",
                 config.enableBenchmarking,
                 config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
         }
@@ -2029,6 +2037,19 @@ public class ConcurrencyRunner {
     }
 
     /**
+     * Internal: {@return how long a run whose workers are stuck takes, at most, to unwind them after
+     * its test was abandoned}: the two quiesce graces and the executor shutdown wait. The JUnit
+     * extension waits this long for the held teardown judgement of a run a fired
+     * {@code SEPARATE_THREAD} timeout left behind (#2089). Not part of the stable public API.
+     *
+     * @since 1.15.2
+     */
+    @org.apiguardian.api.API(status = org.apiguardian.api.API.Status.INTERNAL, since = "1.15.2")
+    public static long unwindBoundMillis() {
+        return 2 * resolveQuiesceGraceMillis() + TimeUnit.SECONDS.toMillis(1);
+    }
+
+    /**
      * Resolves the quiesce grace from {@code -Dasync-test.quiesce.grace.ms}, defaulting to
      * {@value #DEFAULT_QUIESCE_GRACE_MS}ms. Parsing is defensive — a missing, blank,
      * non-numeric or negative value falls back to the default rather than throwing.
@@ -2216,6 +2237,24 @@ public class ConcurrencyRunner {
                     + "of each array only\"",
                 testName, untrackedArrayAccesses, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX,
                 TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX);
+        }
+    }
+
+    /**
+     * Says how many lock acquisitions this run's threads made while their lockset was full (#2065).
+     * A thread's lockset keeps at most {@link HeldLocks#MAX_DEPTH} holds, nested, re-entered or never
+     * seen released; an acquisition past that is dropped, so the accesses made under it look
+     * unguarded and a race reported among them may be a lost guard.
+     * Per test, like {@code runner.telemetry.arrays-untracked}, because it is about this body.
+     */
+    private static void announceLocksetOverflows(long dropped, String testName) {
+        if (dropped > 0) {
+            log.info("runner.telemetry.lockset-overflow test={} acquisitions={} max={} "
+                    + "reason=\"a thread's lockset keeps {} holds (nested, re-entered or never seen released),"
+                    + " and these acquisitions came past that, so accesses under them look unguarded\" "
+                    + "hint=\"check a reported race among accesses under these locks against the code"
+                    + " before trusting it\"",
+                testName, dropped, HeldLocks.MAX_DEPTH, HeldLocks.MAX_DEPTH);
         }
     }
 

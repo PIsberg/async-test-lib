@@ -817,6 +817,31 @@ public class InterruptHandlingShapes {
         }
     }
 
+    /** Sets this thread's flag through a reference stored earlier, not through currentThread() (#2098). */
+    public void interruptThroughAStoredReference() {
+        Thread self = Thread.currentThread();
+        Runnable task = () -> { };
+        task.run();
+        self.interrupt();
+    }
+
+    /** Interrupts a thread that is not this one (#2098). */
+    public void interruptAnotherThread() {
+        Thread other = new Thread(() -> { });
+        other.interrupt(); // not started: sets nothing that outlives it
+    }
+
+    /**
+     * Interrupts {@code other} or this thread, chosen at a join: with {@code another} the receiver
+     * comes from the branch that does not call {@code currentThread()} (#2098 review).
+     *
+     * @param another whether to interrupt a thread that is not this one
+     */
+    public void interruptEitherThread(boolean another) {
+        Thread other = new Thread(() -> { });
+        (another ? other : Thread.currentThread()).interrupt();
+    }
+
     /** Sets this thread's interrupt flag, as a task that restores one would. */
     private static void interruptThisThread() {
         Thread.currentThread().interrupt();
