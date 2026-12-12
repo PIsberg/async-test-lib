@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-12
+
+### Upgrading
+
+1.15.2 is a patch release carrying minor content: new public API (`@AsyncTest(perturb)` and
+`@AsyncTest(injectInterrupts)`, #2042, #2041; `RunOutcomes.recordAck`, `recordSubmission` and
+`expectCallback`, #1938, #1939, #1970; `SequentialSpec.winners` and `cleanLoans`, #1940, #1941;
+`OperationHistory.sequentialRuns()`, #2043) and new detections. These can turn a green build red,
+on a real defect:
+
+- With the agent and `collections=true`, a `get` then `Map.replace(k, v)` and a `getProperty`
+  then `setProperty` are reported as a check-then-act (#2095); members added by `addAll`,
+  `List.add(int, E)` or into a queue or deque held as a map's value count toward the lost-member
+  rule (#2102); a value built on a miss that lost its `putIfAbsent` is a `MEDIUM` prompt (#2008);
+  and a loop that stops on an interrupt its own thread set is reported, also when the thread set
+  it through a stored `Thread` (#1964, #2098).
+- With the agent, a handler that restores the interrupt flag and retries the call it caught from
+  is reported (#2009), and the default mode reports a `synchronized (owner.field)` on a field
+  reassigned under its users (#1976).
+- Under `@Timeout(threadMode = SEPARATE_THREAD)`, a pool or thread left running past `@AfterEach`
+  is now judged and can fail `failOn`, also when the timeout fires (#2087, #2089).
+
+These change a result or the shape of the output:
+
+- In a class that declares `@AfterAll`, itself or on an enclosing class of a `@Nested` test, a
+  thread or pool still alive after `@AfterEach` is a `PROMPT` then and is judged again after
+  `@AfterAll` (#2080, #2086).
+- `runner.config` gains `interrupts=injected` or `interrupts=off` (#2079). A run whose lockset
+  overflowed logs `runner.telemetry.lockset-overflow` at INFO and its atomicity report ends with a
+  caveat line (#2065).
+- On stderr, the first clean run in a JVM names the agent options it runs without (#2045), and an
+  `includes=` entry that wove no class is named (#2044).
+- A virtual thread older than the run that gets stuck in a static initializer during it is no
+  longer reported (#1830).
+
+Most Fixed entries below go the other way: false positives on correct code that are gone (#1986,
+#2056, #2057, #2058).
+
 ### Added
 
 - **A thread that interrupts itself through a stored `Thread` sets its own flag (#2098).** The
