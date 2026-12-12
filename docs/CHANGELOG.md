@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the 429s that #1548's retries and #1570's per-job keys only softened. Every `actions/cache` step
   is now an `actions/cache/restore` step plus an `actions/cache/save` step that runs on main
   alone; Build Maven Project and the Dependabot regeneration restore only, and the findings
-  regression legs restore the Test Suite's entry instead of saving their own.
+  regression legs restore the Test Suite's entry instead of saving their own. Without their own
+  entries, eight legs at once drew 429s on three legs, so they run four at a time and resolve in a
+  step of its own that retries twice with `-U`, so a red regression test is always a test.
   `WorkflowMavenCacheTest.onlyMainSavesACache` fails on an `actions/cache` step, on a save without
   the main-only condition, and on a save keyed per matrix leg.
 

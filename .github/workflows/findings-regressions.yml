@@ -63,8 +63,10 @@ jobs:
     strategy:
       fail-fast: false
       # 19 to 25 legs resolving their dependency sets at once drew 429 Too Many Requests from Maven
-      # Central on two runs in a row (#1999, #2028); eight at a time keeps the run under that.
-      max-parallel: 8
+      # Central on two runs in a row (#1999, #2028), so they ran eight at a time. With no cache of
+      # their own (see the restore step below), eight still drew 429s on three legs of PR #2124, so
+      # four, and the resolve step below retries what Central refused.
+      max-parallel: 4
       matrix:
         include:
           - build: tinkerpop
@@ -237,6 +239,26 @@ jobs:
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
+
+      - name: Resolve the regression build's dependencies
+        # Apart from the test run, so a 429 from Central is retried here and a red test below is
+        # always a test. A failed attempt keeps what it fetched, and -U makes the next one ask again
+        # for what Central refused instead of trusting the failure cached in the local repository.
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          update=""
+          for attempt in 1 2 3; do
+            if mvn -B $update -f "async-findings/regressions/$BUILD/pom.xml" test-compile; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || break
+            echo "::warning::resolving $BUILD failed on attempt $attempt; retrying in $((attempt * 90)) s"
+            sleep $((attempt * 90))
+            update="-U"
+          done
+          exit 1
 
       - name: Run the regression build
         if: ${{ !(inputs.usefulness-runs > 0) }}
