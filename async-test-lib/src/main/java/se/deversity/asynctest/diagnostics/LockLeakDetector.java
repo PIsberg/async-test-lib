@@ -57,7 +57,11 @@ public class LockLeakDetector implements RoundScoped {
     private static final class Hold {
         long since;
         int depth;
-        /** The round the outermost acquire of the current hold was made in ({@link #markInvocationStart}). */
+        /**
+         * The round the outermost acquire of the current hold was made in ({@link #markInvocationStart}).
+         * A re-entry keeps it, so a hold opened in an earlier round and re-entered in the timed-out
+         * one is reported whole.
+         */
         int round;
         /**
          * Releases a close of the lock's owner credited to this hold (#1986) that no
@@ -228,11 +232,12 @@ public class LockLeakDetector implements RoundScoped {
             // acquire/release imbalance became invisible under contention.
             state = locks.computeIfAbsent(id, k -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         }
-        state.releaseCount.incrementAndGet();
         state.releasingThreads.add(Thread.currentThread().threadId());
         state.threads.add(Thread.currentThread());
         state.currentlyHeld = false;
 
+        // The depth first, the count after: an analysis that reads the count, then the stuck holds,
+        // and sees this release in neither reports more, never less (#1849).
         // Time the hold when this release ends it; an inner release of a re-entered lock does not.
         if (hold != null && hold.depth > 0) {
             hold.depth--;
@@ -247,6 +252,7 @@ public class LockLeakDetector implements RoundScoped {
                 }
             }
         }
+        state.releaseCount.incrementAndGet();
     }
 
     /**
@@ -373,11 +379,12 @@ public class LockLeakDetector implements RoundScoped {
     /** Adds what one lock's record shows to {@code report}: each check below is independent. */
     private static void analyzeLock(@Nullable Object lock, LockState state, PlatformThreads platformThreads,
                                     int timedOutRound, LockLeakReport report) {
-        // The stuck holds first: one read stale by a hold that opens after this counts it short,
-        // and the counts read after see the acquire, so a race can only report more.
+        // Releases, then the stuck holds, then acquires: a release lowers the depth before it
+        // counts, and an acquire counts before it raises the depth, so one in flight is missed by
+        // at most one of the reads and the race can only report more.
+        int releases = state.releaseCount.get();
         int stuck = timedOutRound >= 0 ? heldByRunningThreads(state, timedOutRound) : 0;
         int acquires = state.acquireCount.get();
-        int releases = state.releaseCount.get();
         int open = acquires - releases - stuck;
         boolean leaked = open > 0;
         // The lock is asked only about a leak the counts already show, so a confirmation can
@@ -471,6 +478,8 @@ public class LockLeakDetector implements RoundScoped {
     /**
      * Opens the next round, so a hold can tell whether it was opened in the round a timeout stops
      * (#1849). Called by the runner at each round's start.
+     *
+     * @since 1.15.3
      */
     @Override
     public void markInvocationStart() {

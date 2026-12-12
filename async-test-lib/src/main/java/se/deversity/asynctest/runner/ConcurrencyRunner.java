@@ -321,9 +321,10 @@ public class ConcurrencyRunner {
         // list of all threads leaves out virtual threads, which are the default (#1840).
         Set<Thread> liveWorkers = ConcurrentHashMap.newKeySet();
         // Every worker made, until it has ended and a later round retires it from the clocks
-        // (#1857), and the ids retired, which the run forgets again when it ends.
+        // (#1857), and the ids retired, the threads the bodies started included (#1861), which
+        // the run forgets again when it ends.
         Set<Thread> madeWorkers = ConcurrentHashMap.newKeySet();
-        List<Long> retiredWorkers = new ArrayList<>();
+        List<Long> retiredThreads = new ArrayList<>();
         ExecutorService executor = newWorkerExecutor(virtualWorkers, actualThreads, liveWorkers, madeWorkers);
 
         // setAccessible once per test, not once per invocation round
@@ -481,10 +482,13 @@ public class ConcurrencyRunner {
                     benchmarkStart = benchmarkRecorder.recordInvocationStart();
                 }
 
+                // Which started threads have ended is decided before the round opens: one that ended
+                // after markRoundStart could have recorded in the new round, and retiring it would
+                // drop an entry that round's stamps need (#1861). Workers are done by now.
+                long[] endedSpawned = phase2Context.takeEndedSpawnedThreads();
                 markRoundStart(phase2Context, pinningStream);
                 // After the flush above, which may still stamp the last round's events.
-                retireEndedWorkers(madeWorkers, retiredWorkers);
-                retireEndedSpawned(phase2Context, retiredWorkers);
+                retireEnded(madeWorkers, endedSpawned, retiredThreads);
                 // Before the workers exist, so every one of them sees this round's rendezvous.
                 phase2Context.openRendezvousForRound(actualThreads, remainingMs);
                 AsyncTestListenerRegistry.fireInvocationStarted(i, actualThreads);
@@ -618,7 +622,7 @@ public class ConcurrencyRunner {
             throw thrown;
         } finally {
             // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
-            HappensBefore.unretire(retiredWorkers.stream().mapToLong(Long::longValue).toArray());
+            HappensBefore.unretire(retiredThreads.stream().mapToLong(Long::longValue).toArray());
             BodyThreadFailures.uninstall();
             overlap.exit();
             shutDownWorkers(executor);
@@ -833,38 +837,28 @@ public class ConcurrencyRunner {
 
     /**
      * Retires from the happens-before clocks every worker of an earlier round that has ended
-     * (#1857). Virtual workers are a new thread per body, so a clock passed through one shared
-     * field otherwise gained an entry per body ever run, and a long run with many objects ran out
-     * of memory. The detectors pair only accesses of one round, so no stamp built from here on
-     * needs those entries. A platform worker serves every round and is never retired.
+     * (#1857), and the threads the bodies started that had ended before this round opened
+     * (#1861), in one call. Virtual workers are a new thread per body, and so is a helper a body
+     * starts each time, so a clock passed through one shared field otherwise gained an entry per
+     * body ever run, and a long run with many objects ran out of memory. The detectors pair only
+     * accesses of one round, so no stamp built from here on needs those entries. A platform worker
+     * serves every round and is never retired.
      */
-    private static void retireEndedWorkers(Set<Thread> madeWorkers, List<Long> retiredWorkers) {
-        int before = retiredWorkers.size();
+    private static void retireEnded(Set<Thread> madeWorkers, long[] endedSpawned, List<Long> retiredThreads) {
+        int before = retiredThreads.size();
         madeWorkers.removeIf(worker -> {
             if (worker.isAlive()) {
                 return false;
             }
-            retiredWorkers.add(worker.threadId());
+            retiredThreads.add(worker.threadId());
             return true;
         });
-        if (retiredWorkers.size() > before) {
-            HappensBefore.retire(retiredWorkers.subList(before, retiredWorkers.size()).stream()
-                    .mapToLong(Long::longValue).toArray());
+        for (long id : endedSpawned) {
+            retiredThreads.add(id);
         }
-    }
-
-    /**
-     * Retires the threads the bodies started that have ended (#1861), for the reason
-     * {@link #retireEndedWorkers} gives; their ids join the workers' so the run forgets them all
-     * again when it ends.
-     */
-    private static void retireEndedSpawned(AsyncTestContext context, List<Long> retiredWorkers) {
-        long[] ended = context.takeEndedSpawnedThreads();
-        if (ended.length > 0) {
-            for (long id : ended) {
-                retiredWorkers.add(id);
-            }
-            HappensBefore.retire(ended);
+        if (retiredThreads.size() > before) {
+            HappensBefore.retire(retiredThreads.subList(before, retiredThreads.size()).stream()
+                    .mapToLong(Long::longValue).toArray());
         }
     }
 

@@ -262,8 +262,8 @@ public final class HappensBefore {
     private static final ReferenceQueue<Thread> ENDED = new ReferenceQueue<>();
 
     /**
-     * Workers of rounds that have finished, by id, ascending, whose entries no stamp built since
-     * needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
+     * Workers of rounds that have finished, and threads the bodies started that had ended before a
+     * later round opened (#1861), by id, ascending, whose entries no stamp built since needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
      * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
      * past its allocation budget on JDK 21 and 25.
      * A detector pairs only accesses of the same round, and stamps never change once built, so a
@@ -1143,12 +1143,13 @@ public final class HappensBefore {
     }
 
     /**
-     * Retires a worker of a round that has finished (#1857): stamps built from now on leave its
+     * Retires a thread of a round that has finished (#1857): stamps built from now on leave its
      * entry out. Only the runner calls this, at the start of a later round of the same run, for a
-     * worker that has ended; the run's detectors never pair that worker's accesses with anything
-     * built after it. Stamps already built keep the entry.
+     * worker that has ended or a thread a body started that ended before the round opened
+     * (#1861); the run's detectors never pair that thread's accesses with anything built after it.
+     * Stamps already built keep the entry.
      *
-     * @param threads the ids of the ended workers
+     * @param threads the ids of the ended threads
      */
     @API(status = Status.INTERNAL)
     public static void retire(long... threads) {
@@ -1161,7 +1162,7 @@ public final class HappensBefore {
     }
 
     /**
-     * Forgets retirements once their run has ended, so the array holds the running runs' workers.
+     * Forgets retirements once their run has ended, so the array holds the running runs' threads.
      *
      * @param threads the ids passed to {@link #retire}
      */

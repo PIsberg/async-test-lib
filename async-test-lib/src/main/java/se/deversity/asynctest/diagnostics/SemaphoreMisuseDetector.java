@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * }
  * }</pre>
  */
-public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreMisuseDetector.SemaphoreState> {
+public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreMisuseDetector.SemaphoreState> implements RoundScoped {
 
     static final class SemaphoreState {
         final String name;
@@ -95,6 +95,12 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         /** The thread these permits belong to, so a timed-out round can ask whether it still runs (#1841). */
         final Thread owner;
         final AtomicLong held = new AtomicLong();
+        /**
+         * The round in which this thread last went from holding none to holding some
+         * ({@link #markInvocationStart}). Permits taken on top of ones still held keep the older
+         * round, so a timeout excuses them only when all were taken in the round it stopped.
+         */
+        volatile int round;
         volatile boolean acquiredBefore;
         final AtomicLong returnedTwice = new AtomicLong();
 
@@ -189,7 +195,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         SemaphoreState state = stateFor(semaphore, name, "semaphore");
         state.acquireCount.addAndGet(permits);
         ThreadPermits mine = permitsOf(state);
-        mine.held.addAndGet(permits);
+        if (mine.held.getAndAdd(permits) <= 0) {
+            mine.round = round.get();
+        }
         mine.acquiredBefore = true;
         state.acquiringThreads.add(Thread.currentThread().threadId());
         long current = state.currentAcquires.addAndGet(permits);
@@ -258,7 +266,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         SemaphoreState state = stateFor(semaphore, name, "semaphore");
         state.drainedCount.addAndGet(permits);
         ThreadPermits mine = permitsOf(state);
-        mine.held.addAndGet(permits);
+        if (mine.held.getAndAdd(permits) <= 0) {
+            mine.round = round.get();
+        }
         mine.acquiredBefore = true;
     }
 
@@ -324,6 +334,20 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     /** Set by the runner when a round timed out: permits a still-running thread holds are then not leaks. */
     private volatile boolean roundTimedOut;
 
+    /** The round in progress, counted up at each {@link #markInvocationStart}. */
+    private final AtomicInteger round = new AtomicInteger();
+
+    /**
+     * Opens the next round, so the permits a thread holds can tell whether it took them in the
+     * round a timeout stops. Called by the runner at each round's start.
+     *
+     * @since 1.15.3
+     */
+    @Override
+    public void markInvocationStart() {
+        round.incrementAndGet();
+    }
+
     /**
      * Tells the detector the runner timed the current round out. Called by the runner, not by test
      * bodies.
@@ -332,8 +356,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * {@code finally}, so the permit it holds is not a leak: the code was stopped, and nothing says
      * it would not have returned the permit. Until this, such permits were reported as leaked at
      * VERDICT, the highest trust tier (#1841). After a timeout, {@link #analyze()} leaves out the
-     * permits held by threads that are still alive. A thread that ended holding a permit still
-     * leaked it.
+     * permits that threads still alive took in the round that timed out. A thread that ended holding
+     * a permit still leaked it, and so did one still alive that took it in an earlier round, which
+     * completed without returning it.
      *
      * @since 1.15.1
      */
@@ -341,14 +366,18 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         roundTimedOut = true;
     }
 
-    /** {@return the permits held by threads still alive, or 0 when the round did not time out} */
+    /**
+     * {@return the permits held by threads still alive that took them in the round that timed out,
+     * or 0 when the round did not time out}
+     */
     private long heldByRunningThreads(SemaphoreState state) {
         if (!roundTimedOut) {
             return 0;
         }
         long held = 0;
+        int timedOut = round.get();
         for (ThreadPermits permits : state.byThread.values()) {
-            if (permits.owner.isAlive()) {
+            if (permits.owner.isAlive() && permits.round == timedOut) {
                 held += Math.max(0, permits.held.get());
             }
         }

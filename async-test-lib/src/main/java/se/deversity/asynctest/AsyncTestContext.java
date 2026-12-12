@@ -276,6 +276,9 @@ public final class AsyncTestContext {
     private final java.util.Queue<SpawnedThread> unretiredSpawned =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
 
+    /** What {@link #takeEndedSpawnedThreads} returns when nothing ended: most rounds. */
+    private static final long[] NO_IDS = new long[0];
+
     /** A started thread, held weakly, and its id, which outlives it. */
     private static final class SpawnedThread extends WeakReference<Thread> {
         final long id;
@@ -932,21 +935,20 @@ public final class AsyncTestContext {
      */
     public long[] takeEndedSpawnedThreads() {
         requireRunnerThread("takeEndedSpawnedThreads");
-        long[] ended = new long[0];
-        int size = 0;
+        java.util.stream.LongStream.Builder ended = null;
         for (java.util.Iterator<SpawnedThread> it = unretiredSpawned.iterator(); it.hasNext(); ) {
             SpawnedThread spawned = it.next();
             Thread thread = spawned.get();
             // Collected means ended: a thread that runs is reachable. A NEW one is about to start.
             if (thread == null || thread.getState() == Thread.State.TERMINATED) {
-                if (size == ended.length) {
-                    ended = java.util.Arrays.copyOf(ended, Math.max(4, size * 2));
+                if (ended == null) {
+                    ended = java.util.stream.LongStream.builder();
                 }
-                ended[size++] = spawned.id;
+                ended.add(spawned.id);
                 it.remove();
             }
         }
-        return size == ended.length ? ended : java.util.Arrays.copyOf(ended, size);
+        return ended == null ? NO_IDS : ended.build().toArray();
     }
 
     /**

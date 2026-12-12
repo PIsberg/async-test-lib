@@ -622,7 +622,16 @@ class ConcurrencyRunnerLogContractTest {
         STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
         STUCK_ENTERED.set(0);
         List<Throwable> failures = new java.util.ArrayList<>();
-        try {
+        List<String> reports = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (se.deversity.asynctest.AsyncTestListenerRegistry.Registration ignored =
+                 se.deversity.asynctest.AsyncTestListenerRegistry.registerScoped(new se.deversity.asynctest.AsyncTestListener() {
+                     @Override
+                     public void onDetectorReport(String detectorName, String report) {
+                         if (detectorName.contains("LockLeak")) {
+                             reports.add(report);
+                         }
+                     }
+                 })) {
             EngineTestKit.engine("junit-jupiter")
                 .selectors(selectClass(StuckHoldingALockDummy.class))
                 .execute()
@@ -639,12 +648,14 @@ class ConcurrencyRunnerLogContractTest {
         }
         assertEquals(1, failures.size(), "the run times out: " + failures);
         assertTrue(STUCK_ENTERED.get() > 0, "a worker reached the stuck code while holding the lock");
-        String message = failures.get(0).getMessage();
-        assertTrue(!message.contains("potential leaks"),
+        String report = String.join("\n", reports);
+        assertTrue(report.contains("currently held"),
+            "the lock leak report reached the listener, and a held lock is still context on a stuck run: " + report);
+        assertTrue(!report.contains("potential leaks"),
             "the worker was stopped inside try, before the finally that unlocks, so the lock it "
-                + "holds is not leaked (#1849): " + message);
-        assertTrue(message.contains("currently held"),
-            "that the lock is held is still context on a stuck run: " + message);
+                + "holds is not leaked (#1849): " + report);
+        assertTrue(report.contains("opened in the timed-out round"),
+            "the report says a hold was left out of the count: " + report);
     }
 
     private static final java.util.concurrent.locks.ReentrantLock STUCK_LOCK =
@@ -653,8 +664,10 @@ class ConcurrencyRunnerLogContractTest {
     /** Holds a lock while stuck, and would unlock it in finally (#1849). */
     static class StuckHoldingALockDummy {
         @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000, includes = DetectorType.LOCK_LEAKS)
-        void holdsALock() {
-            STUCK_LOCK.lock();
+        void holdsALock() throws InterruptedException {
+            // Interruptibly, so the worker that waits here is freed by the runner's interrupt and
+            // does not outlive the test and touch the next one's latch.
+            STUCK_LOCK.lockInterruptibly();
             AsyncTestContext.lockLeakDetector().recordLockAcquired(STUCK_LOCK, "lock");
             try {
                 ignoresInterruptsUntilReleased();

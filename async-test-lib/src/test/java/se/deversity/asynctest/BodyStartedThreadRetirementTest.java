@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,6 +50,17 @@ class BodyStartedThreadRetirementTest {
         }
     }
 
+    /** {@return how many threads {@code stamp} knows}, read through the package's own accessor. */
+    private static int stampSize(HappensBefore.Stamp stamp) {
+        try {
+            java.lang.reflect.Method size = HappensBefore.Stamp.class.getDeclaredMethod("size");
+            size.setAccessible(true);
+            return (int) size.invoke(stamp);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     @Test
     @DisplayName("a field each body's own helper thread passes along remembers one round's helpers, not every body's (#1861)")
     void aSharedClockForgetsTheHelpersOfFinishedRounds() throws Throwable {
@@ -60,7 +72,7 @@ class BodyStartedThreadRetirementTest {
         AtomicInteger size = new AtomicInteger();
         Thread reader = new Thread(() -> {
             HappensBefore.acquireVolatile(hub, "Hub.value");
-            size.set(HappensBefore.current().size());
+            size.set(stampSize(HappensBefore.current()));
         });
         reader.start();
         reader.join();
@@ -71,21 +83,71 @@ class BodyStartedThreadRetirementTest {
     }
 
     @Test
-    @DisplayName("what a body did before starting its helper is still ordered before the helper, in every round")
-    void aHelpersForkEdgeIsKeptInItsRound() throws Throwable {
+    @DisplayName("what a helper did is ordered before what the body does after joining it, in every round")
+    void aHelpersJoinEdgeIsKeptInItsRound() throws Throwable {
         RaceConditionDetector detector = new RaceConditionDetector();
         AsyncTestRunner.run(config(), () -> {
             Box box = new Box();
-            box.value = 1;
-            detector.recordFieldWrite(box, "value");
-            startAndJoin(() -> {
-                detector.recordFieldRead(box, "value");
-                box.value++;
+            Thread helper = new Thread(() -> {
+                box.value = 1;
                 detector.recordFieldWrite(box, "value");
             });
+            AsyncTestContext.threadSpawned(helper);
+            HappensBefore.fork(helper);
+            helper.start();
+            try {
+                helper.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            HappensBefore.join(helper); // as the woven Thread.join records it
+            detector.recordFieldRead(box, "value");
         });
         assertFalse(detector.analyzeRaceConditions().hasIssues(),
-                "the body wrote the box and then started the helper that used it: the start orders "
-                        + "the two in every round, retired helpers of earlier rounds or not");
+                "the join orders the helper's write before the body's read through the helper's own "
+                        + "entry, which a helper keeps for the round it ran in");
+    }
+
+    @Test
+    @DisplayName("only a started thread that has ended is taken for retirement, once")
+    void onlyEndedThreadsAreTaken() throws InterruptedException {
+        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().threads(1).build());
+        java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+        Thread unstarted = new Thread(() -> { });
+        Thread running = new Thread(() -> {
+            try {
+                hold.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        Thread ended = new Thread(() -> { });
+        Thread announcer = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                AsyncTestContext.threadSpawned(unstarted);
+                AsyncTestContext.threadSpawned(running);
+                AsyncTestContext.threadSpawned(ended);
+                AsyncTestContext.threadSpawned(ended); // a second announcement adds nothing
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+        announcer.start();
+        announcer.join();
+        running.start();
+        ended.start();
+        ended.join();
+        try {
+            assertArrayEquals(new long[] {ended.threadId()}, context.takeEndedSpawnedThreads(),
+                    "a thread not yet started, or still running, may still record in this round");
+            assertArrayEquals(new long[0], context.takeEndedSpawnedThreads(), "an ended thread is taken once");
+        } finally {
+            hold.countDown();
+            running.join();
+        }
+        assertArrayEquals(new long[] {running.threadId()}, context.takeEndedSpawnedThreads(),
+                "once it has ended, the running one is taken too");
     }
 }
