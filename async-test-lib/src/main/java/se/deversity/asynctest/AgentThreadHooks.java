@@ -704,7 +704,11 @@ public final class AgentThreadHooks {
         }
     }
 
-    /** Where the woven method that called a hook sits in {@link #frames()}, called from a helper the hook called: frames, the helper, the hook, the woven method. */
+    /**
+     * Where the woven method that called a hook sits in {@link #frames()}, called from a helper the
+     * hook called: frames, the helper, the hook, the woven method. {@link #interruptSetOnThread}
+     * adds one frame above that; the check reads the frame's height from the bottom, so it holds.
+     */
     private static final int WOVEN = 3;
 
     /**
@@ -805,7 +809,8 @@ public final class AgentThreadHooks {
     @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the calling thread itself
     public static void interruptSetOnThread(@Nullable Thread target, String location) {
         if (target == Thread.currentThread()) {
-            interruptSetOnThisThread(location);
+            // Marked, since a call through a reference is often a shutdown() of the loop's own.
+            interruptSetOnThisThread(location + InterruptMonitor.THROUGH_A_REFERENCE);
         }
     }
 

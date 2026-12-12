@@ -578,7 +578,9 @@ one exception caught twice keeps its origin. When such a catch takes an interrup
 set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
 a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
 after one reads as the thread's own (#2117). A thread that interrupts itself through a stored
-`Thread` reference, `self.interrupt()`, sets the flag as its own too (#2098). A loop stopped from
+`Thread` reference, `self.interrupt()` on a call owned by `Thread`, sets the flag as its own too
+(#2098), and the finding then says such a call may be the loop's own shutdown; a `Thread` subclass's
+own `interrupt()` and `self::interrupt` are not seen (#2118). A loop stopped from
 outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread

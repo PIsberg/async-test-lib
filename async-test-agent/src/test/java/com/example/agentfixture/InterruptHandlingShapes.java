@@ -826,10 +826,20 @@ public class InterruptHandlingShapes {
     }
 
     /** Interrupts a thread that is not this one (#2098). */
-    public void interruptAnotherThread() throws InterruptedException {
+    public void interruptAnotherThread() {
         Thread other = new Thread(() -> { });
         other.interrupt(); // not started: sets nothing that outlives it
-        other.join();
+    }
+
+    /**
+     * Interrupts {@code other} or this thread, chosen at a join: with {@code another} the receiver
+     * comes from the branch that does not call {@code currentThread()} (#2098 review).
+     *
+     * @param another whether to interrupt a thread that is not this one
+     */
+    public void interruptEitherThread(boolean another) {
+        Thread other = new Thread(() -> { });
+        (another ? other : Thread.currentThread()).interrupt();
     }
 
     /** Sets this thread's interrupt flag, as a task that restores one would. */

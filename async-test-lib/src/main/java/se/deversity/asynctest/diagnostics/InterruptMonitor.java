@@ -214,7 +214,23 @@ public class InterruptMonitor {
         ownInterruptLoopExits.putIfAbsent(loopExit, new String[] {setAt, thread.getName()});
     }
 
+    /**
+     * Ends a set location that came through a stored reference to the thread rather than
+     * {@code Thread.currentThread()} (#2098), so the finding can say that such a call is often the
+     * loop's own shutdown.
+     */
+    public static final String THROUGH_A_REFERENCE = " (through a reference to the thread)";
+
     private static String ownInterruptLoopExitFinding(String loopExit, String setAt, String thread) {
+        String finding = ownInterruptLoopExitText(loopExit, setAt, thread);
+        return setAt.endsWith(THROUGH_A_REFERENCE)
+                ? finding + ". The flag was set through a reference to the thread, as a shutdown() that "
+                        + "interrupts its own dispatcher does: if that call is the loop's shutdown, the stop "
+                        + "was asked for and this is no finding"
+                : finding;
+    }
+
+    private static String ownInterruptLoopExitText(String loopExit, String setAt, String thread) {
         return String.format("The catch of InterruptedException at %s left its loop on thread '%s' "
                 + "for an interrupt the thread set itself at %s: code the loop ran set the flag, and "
                 + "the loop took it as its stop signal, so the thread stopped with no stop asked for "

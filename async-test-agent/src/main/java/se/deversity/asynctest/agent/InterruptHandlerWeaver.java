@@ -259,8 +259,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private boolean atCatchStart;
         /** The last line number visited, for a location outside the walk (#1964). */
         private int line;
-        /** The previous instruction was {@code Thread.currentThread()} (#1964). */
+        /** The previous instruction was {@code Thread.currentThread()}, with no join since (#1964). */
         private boolean afterCurrentThread;
+        /** Indexes of the instructions a stack map frame precedes, while buffering: joins (#2098 review). */
+        private final BitSet joinAt = new BitSet();
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
                               boolean threadRun, TypePool typePool) {
@@ -427,6 +429,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            // A frame marks a join: a jump may land here with another receiver on the stack, as in
+            // (c ? other : Thread.currentThread()).interrupt(), so the receiver is no longer known to
+            // be this thread and the call falls to the receiver-checking hook (#2098 review).
+            afterCurrentThread = false;
+            if (buffering) {
+                joinAt.set(insns.size());
+            }
             if (!buffering) {
                 target.visitFrame(type, numLocal, local, numStack, stack);
                 return;
@@ -880,7 +889,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /** {@return whether the instruction at {@code at} is {@code Thread.currentThread().interrupt()}} */
         private boolean interruptsThisThread(int at) {
             Insn insn = insns.get(at);
-            if (at == 0 || insn.opcode() != Opcodes.INVOKEVIRTUAL || !"interrupt".equals(insn.name())
+            if (at == 0 || joinAt.get(at) || insn.opcode() != Opcodes.INVOKEVIRTUAL
+                    || !"interrupt".equals(insn.name())
                     || !"java/lang/Thread".equals(insn.owner())) {
                 return false;
             }

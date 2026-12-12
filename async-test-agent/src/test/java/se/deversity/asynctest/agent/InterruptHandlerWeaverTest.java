@@ -358,6 +358,24 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("an interrupt() whose receiver meets at a join is handed it, not taken as this thread's (#2098 review)")
+    void anInterruptAtAJoinIsHandedItsReceiver() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        java.lang.reflect.Method either = sample.getClass().getMethod("interruptEitherThread", boolean.class);
+
+        either.invoke(sample, true);
+        assertTrue(SET.isEmpty(), "currentThread() was on the branch not taken, so this thread set nothing: " + SET);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("other|"), "the receiver is handed over and checked: " + SET_ON);
+
+        SET_ON.clear();
+        either.invoke(sample, false);
+        Thread.interrupted();
+        assertTrue(SET_ON.peek() != null && SET_ON.peek().startsWith("self|"),
+                "the other branch hands this thread, which the hook then counts as its own: " + SET_ON);
+    }
+
+    @Test
     @DisplayName("Thread.interrupted() is counted, and a loop that clears the flag runs every task (#1964)")
     void clearingTheFlagIsCounted() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();

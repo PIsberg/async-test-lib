@@ -17,8 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Thread.interrupt()`, which hands a receiver that is the calling thread to the same bookkeeping
   and costs one comparison for any other thread. `InterruptHandlerWeaverTest` pins the insertion
   (and that `currentThread().interrupt()` still calls only its own hook), `AgentInterruptHooksTest`
-  that a stored self-interrupt is reported and an interrupt of another thread is not. A clear in
-  unwoven code is still not seen (#2117).
+  that a stored self-interrupt is reported and an interrupt of another thread is not. Such a finding
+  adds that a call through a reference may be the loop's own shutdown. A receiver chosen at a join,
+  `(c ? other : Thread.currentThread()).interrupt()`, now goes to the receiver-checking hook, and
+  `QueuePollAnalysis` no longer reads the hook's copy of a polled thread as a test of it. A clear in
+  unwoven code is still not seen (#2117), nor an `interrupt()` owned by a `Thread` subclass or a
+  `self::interrupt` (#2118).
 - **The Gradle CI job attaches the agent jar the Gradle build packages (#2094).** `AgentJarPremainIT`
   attaches the shaded agent to a JVM with no Byte Buddy on the classpath and requires it to reach
   `main`. Gradle's `test` excludes `*IT`, and `gradle-tests.yml` ran only `./gradlew test`, so

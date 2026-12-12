@@ -113,6 +113,16 @@ final class QueuePollAnalysis {
         return verdicts;
     }
 
+    /**
+     * {@return whether {@code call} is a hook the interrupt weaver inserts before
+     * {@code Thread.interrupt()} with a copy of its receiver (#2098)}: its own name, not every hook,
+     * since a hook that replaces a call takes its arguments as that call did.
+     */
+    private static boolean copiesTheReceiver(MethodInsnNode call) {
+        return call.getOpcode() == Opcodes.INVOKESTATIC && "interruptSetOnThread".equals(call.name)
+                && call.owner.endsWith("/AgentThreadHooks");
+    }
+
     private static boolean contains(byte[] haystack, byte[] needle) {
         outer:
         for (int i = 0; i <= haystack.length - needle.length; i++) {
@@ -212,6 +222,11 @@ final class QueuePollAnalysis {
             }
             BasicValue result = basic.naryOperation(insn, types);
             int opcode = insn.getOpcode();
+            if (insn instanceof MethodInsnNode call && copiesTheReceiver(call)) {
+                // A copy of the receiver the next call dereferences, handed to an observing hook an
+                // outer weaver inserted: no test of it (#2098 review).
+                return result == null ? null : new Polled(result, 0L);
+            }
             boolean hasReceiver = opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE
                     || opcode == Opcodes.INVOKESPECIAL;
             for (int i = 0; i < values.size(); i++) {
