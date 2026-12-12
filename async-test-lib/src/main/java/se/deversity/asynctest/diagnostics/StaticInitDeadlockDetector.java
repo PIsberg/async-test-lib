@@ -191,7 +191,10 @@ public final class StaticInitDeadlockDetector {
      * The lowest id a thread created after this detector can have (#1830), the mark
      * {@link DeadlockDetector} takes since #1682. A virtual thread with a lower id predates the run;
      * one found inside an initializer is left out, whether it was stuck there at construction or got
-     * stuck later. Virtual threads are not pooled, so the run's own are always newer.
+     * stuck later, and an entry is dropped on its own: a wedge between one of the run's threads and
+     * an older virtual thread shows one initializer and is not reported, where {@link
+     * DeadlockDetector} keeps a cycle with any new member. Virtual threads are not pooled, so the
+     * run's own are always newer.
      */
     private final long firstNewThreadId;
 
@@ -357,7 +360,7 @@ public final class StaticInitDeadlockDetector {
     private List<Parked> withoutPreexisting(List<Parked> parked) {
         List<Parked> fresh = new ArrayList<>();
         for (Parked p : parked) {
-            boolean olderVirtual = p.virtual() && p.threadId() >= 0 && p.threadId() < firstNewThreadId;
+            boolean olderVirtual = p.virtual() && p.threadId() < firstNewThreadId; // no id (-1) counts as old
             if (!olderVirtual && !preexistingParked.contains(key(p))) {
                 fresh.add(p);
             }

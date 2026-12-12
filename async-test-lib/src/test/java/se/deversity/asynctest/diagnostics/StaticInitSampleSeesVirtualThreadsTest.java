@@ -305,6 +305,74 @@ class StaticInitSampleSeesVirtualThreadsTest {
         second.interrupt();
     }
 
+    /**
+     * Virtual threads have no baseline walk: the detector leaves out a virtual thread older than
+     * itself by thread id (#1830), so construction takes no thread dump. A detector built before the
+     * wedge is the control: the same pair reaches its sample.
+     */
+    @Test
+    @DisplayName("virtual threads already parked in an initializer at construction are left out by thread id (#1830)")
+    void aVirtualWedgeOlderThanTheDetectorIsLeftOut() throws Exception {
+        StaticInitDeadlockDetector builtBefore = new StaticInitDeadlockDetector();
+        Thread.ofVirtual().name("old-clinit-e").start(() -> touchLoading(Epsilon.class));
+        Thread.ofVirtual().name("old-clinit-z").start(() -> touchLoading(Zeta.class));
+        assertTrue(OLD_BOTH_INSIDE.await(5, TimeUnit.SECONDS),
+                "both initializers must be entered before they wait on each other");
+        Thread.sleep(400);      // and then park, each waiting for the other's class
+        if (VirtualThreadLockGraph.threadsWithState().isEmpty()) {
+            return;     // this JDK's dump carries no state; nothing can be sampled here
+        }
+
+        StaticInitDeadlockDetector builtAfter = new StaticInitDeadlockDetector();
+        String before;
+        String after;
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
+            before = builtBefore.analyze().toString();
+            after = builtAfter.analyze().toString();
+        }
+        assertTrue(before.contains("old-clinit-e") || before.contains("old-clinit-z"),
+                "the control: a detector older than the wedge samples it. Report was: " + before);
+        assertFalse(after.contains("old-clinit-e") || after.contains("old-clinit-z"),
+                "a virtual wedge older than the detector belongs to an earlier test, and its thread "
+                        + "ids are below the detector's mark. Report was: " + after);
+    }
+
+    private static final CountDownLatch OLD_BOTH_INSIDE = new CountDownLatch(2);
+
+    /** Its initializer waits for Zeta's, and Zeta's waits for its: wedged on virtual threads. */
+    static class Epsilon {
+        static void touchMe() {
+            // referencing the class is enough to require its initialization
+        }
+
+        static {
+            OLD_BOTH_INSIDE.countDown();
+            try {
+                OLD_BOTH_INSIDE.await(5, TimeUnit.SECONDS);
+                Zeta.touchMe();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** The other half of the virtual pair. */
+    static class Zeta {
+        static {
+            OLD_BOTH_INSIDE.countDown();
+            try {
+                OLD_BOTH_INSIDE.await(5, TimeUnit.SECONDS);
+                Epsilon.touchMe();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        static void touchMe() {
+            // referencing the class is enough to require its initialization
+        }
+    }
+
     /** Counted down by each progressing initializer on entry, so "both inside" is a fact. */
     private static final CountDownLatch PROGRESSING_BOTH_INSIDE = new CountDownLatch(2);
 

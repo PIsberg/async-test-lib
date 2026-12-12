@@ -18,6 +18,7 @@ import org.apiguardian.api.API;
 public final class ThreadDumpSweep implements AutoCloseable {
 
     private final boolean opened;
+    private final Thread opener = Thread.currentThread();
 
     private ThreadDumpSweep(boolean opened) {
         this.opened = opened;
@@ -30,10 +31,11 @@ public final class ThreadDumpSweep implements AutoCloseable {
         return new ThreadDumpSweep(VirtualThreadLockGraph.openSweep());
     }
 
-    /** Ends the sweep this call opened, if it opened one. */
+    /** Ends the sweep this call opened, if it opened one; on another thread it ends nothing. */
     @Override
+    @SuppressWarnings("ReferenceEquality") // the opening thread itself
     public void close() {
-        if (opened) {
+        if (opened && opener == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - the opening thread
             VirtualThreadLockGraph.closeSweep();
         }
     }

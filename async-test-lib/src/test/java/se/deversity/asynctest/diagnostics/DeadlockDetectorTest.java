@@ -251,12 +251,19 @@ public class DeadlockDetectorTest {
         StaticInitDeadlockDetector inits = new StaticInitDeadlockDetector();
 
         long before = VirtualThreadLockGraph.dumpsTaken();
-        try (ThreadDumpSweep sweep = ThreadDumpSweep.open()) {
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
             deadlocks.analyze();
             inits.analyze();
+            VirtualThreadLockGraph.threadsWithState();
+            assertEquals(1, VirtualThreadLockGraph.dumpsTaken() - before, "every read of the sweep shared it");
+            VirtualThreadLockGraph.threadsWithStateNow();
+            VirtualThreadLockGraph.threadsWithState();
+            assertEquals(2, VirtualThreadLockGraph.dumpsTaken() - before,
+                    "a second sample must be later than the first, so it takes its own, which later "
+                            + "reads then share; a shared one would confirm threads merely initializing");
         }
-        assertEquals(1, VirtualThreadLockGraph.dumpsTaken() - before,
-                "the two end-of-run reads of one sweep share one dump (#1830); canSee=" + canSee);
+        assertEquals(2, VirtualThreadLockGraph.dumpsTaken() - before,
+                "the end-of-run reads of one sweep share one dump, the later sample its own (#1830); canSee=" + canSee);
 
         DeadlockDetector alone = new DeadlockDetector();
         alone.enableVirtualThreadScan();

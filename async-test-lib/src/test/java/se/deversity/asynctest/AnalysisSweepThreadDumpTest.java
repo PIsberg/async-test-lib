@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * One analysis pass shares one thread dump between DEADLOCKS and STATIC_INIT_DEADLOCK (#1830).
@@ -33,7 +33,7 @@ class AnalysisSweepThreadDumpTest {
         context.analyzeAllNamed();
         long taken = dumpsTaken() - before;
 
-        assertTrue(taken <= 1, "construction takes none and the sweep shares one between both detectors; took "
-                + taken + " (three before #1830)");
+        assertEquals(1, taken, "construction takes none and the sweep shares one between both detectors "
+                + "(three before #1830); none would mean the detectors never read it");
     }
 }

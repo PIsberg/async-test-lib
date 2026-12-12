@@ -400,7 +400,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   virtual thread older than that; platform threads keep the stack-walk baseline. `DetectorRegistry`
   opens a `ThreadDumpSweep` around its analysis, so both detectors read one dump; the static-init
   detector's second sample, which must be later than the first, still takes its own. A virtual thread
-  older than the run that gets stuck during it is no longer reported. `DeadlockDetectorTest` pins
+  older than the run that gets stuck during it is no longer reported, nor a wedge between it and one of
+  the run's threads, where `DeadlockDetector` keeps a cycle with any new member. `DeadlockDetectorTest` pins
   zero dumps at construction and one per sweep, `AnalysisSweepThreadDumpTest` the whole pass.
 - **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog
   says the jar is built from the same sources. Checked: 24 of its 26 classes are byte-identical,

@@ -666,7 +666,7 @@ final class DetectorRegistry {
      */
     Map<String, String> analyzeAllNamed() {
         // One thread dump for the pass, not one per detector that reads it (#1830).
-        try (se.deversity.asynctest.diagnostics.ThreadDumpSweep sweep =
+        try (se.deversity.asynctest.diagnostics.ThreadDumpSweep ignored =
                      se.deversity.asynctest.diagnostics.ThreadDumpSweep.open()) {
             return analyzeEach();
         }
