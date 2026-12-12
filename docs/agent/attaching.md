@@ -389,7 +389,8 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 ```
 
 What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
-`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`,
+`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
+`Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,
 `Queue.offer/poll/peek/remove/isEmpty/element`,
 and the `Deque` end-specific offers and takes. Each call becomes a

@@ -144,8 +144,7 @@ the start barrier and records how many windows it met in a finally around the bo
 record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
 same worker read that field of that object (tracked in an 8-entry ring per body), a map hook's key
 write after the same worker's read of that key in that map (`Perturbation.key`, from
-`AgentCollectionHooks`, #2072; a `put`, `replace`, `putIfAbsent`, `compute`, `merge` or
-`Properties.setProperty`, #2095), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+`AgentCollectionHooks`, #2072; `replace` and `Properties.setProperty` are such writes too, #2095), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
 waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
 `Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first

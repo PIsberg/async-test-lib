@@ -183,6 +183,69 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("a swap that went through consumes its own key's check, so a later put of the key is no pair (#2095)")
+    void aSwapConsumesItsOwnCheck() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            while (!AgentCollectionHooks.mapReplace(counts, "hits", seen, seen + 1)) {
+                seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            }
+            AgentCollectionHooks.mapPut(counts, "last", Thread.currentThread().getName());
+            AgentCollectionHooks.mapPut(counts, "hits", 5_000 + seen); // after the swap, not after a check
+        });
+
+        assertFalse(reportOf(context).hasIssues(),
+                "the get was the swap's own read, consumed by the swap: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a swap on another map leaves this map's pending check, which a put then completes (#2095)")
+    void aSwapOnAnotherMapLeavesTheCheck() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+        Map<Object, Object> other = new ConcurrentHashMap<>();
+        other.put("hits", 0);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            String mine = Thread.currentThread().getName(); // a key of its own, so every swap goes through
+            other.put(mine, 0);
+            assertTrue(AgentCollectionHooks.mapReplace(other, mine, 0, 1));
+            AgentCollectionHooks.mapPut(counts, "hits", seen + 1);
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "the swap was on another map, so the get-then-put on this one still lost an update: "
+                        + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("getProperty then setProperty of one shared literal by every racer stays silent (#2095 twin)")
+    void settingOneSharedPropertyValueIsExcused() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.Properties props = new java.util.Properties();
+
+        together(context, meet -> {
+            String state = AgentCollectionHooks.propertiesGetProperty(props, "state");
+            meet.run();
+            if (state == null) {
+                AgentCollectionHooks.propertiesSetProperty(props, "state", "started");
+            }
+        });
+
+        assertFalse(reportOf(context).hasIssues(),
+                "every caller set the same instance, which is what one setProperty would have left, "
+                        + "as for a put: " + reportOf(context));
+    }
+
+    @Test
     @DisplayName("a replace that found no key stored nothing and is no act (#2095)")
     void aReplaceOfAnAbsentKeyIsNoAct() throws InterruptedException {
         AsyncTestContext context = newContext();

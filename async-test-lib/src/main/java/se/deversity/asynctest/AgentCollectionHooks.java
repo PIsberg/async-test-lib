@@ -6,6 +6,7 @@ import java.util.AbstractQueue;
 import java.util.Collection;
 import java.util.BitSet;
 import java.util.Deque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -19,6 +20,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
@@ -1666,12 +1668,12 @@ public final class AgentCollectionHooks {
      * Weaves {@code Properties.setProperty}, a {@code put} of two strings on a {@code Hashtable},
      * observed as one (#2095).
      *
-     * @param receiver the properties
-     * @param key      the key
-     * @param value    the value
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with the pending check by equality
+     * @param value    what the name is set to, released to whoever reads it back
      * @return the previous value
      */
-    public static @Nullable Object propertiesSetProperty(java.util.Properties receiver, String key, String value) {
+    public static @Nullable Object propertiesSetProperty(java.util.Properties receiver, String key, String value) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         return put(receiver, key, value, true);
     }
 
@@ -1771,11 +1773,11 @@ public final class AgentCollectionHooks {
      * Weaves {@code Properties.getProperty(String)}, observed as a {@code get} (#2095): the check
      * half of a {@code getProperty} then {@code setProperty}.
      *
-     * @param receiver the properties
-     * @param key      the key
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with a later write of the same name by equality
      * @return the value, or {@code null}
      */
-    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key) {
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getProperty", false);
@@ -1786,14 +1788,17 @@ public final class AgentCollectionHooks {
 
     /**
      * Weaves {@code Properties.getProperty(String, String)}, as {@link #propertiesGetProperty(
-     * java.util.Properties, String)}; the very default handed back counts as the key found absent.
+     * java.util.Properties, String)}; the very default handed back counts as the name found absent,
+     * and is not received, since nothing came out of the map (#2095).
      *
-     * @param receiver     the properties
-     * @param key          the key
-     * @param defaultValue what to return for an absent key
+     * @param receiver     the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key          the property name, matched with a later write of the same name by equality
+     * @param defaultValue what the caller gets back for a name with no value, compared by identity
      * @return the value, or {@code defaultValue}
      */
-    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key,
+    @SuppressFBWarnings(value = "ES_COMPARING_PARAMETER_STRING_WITH_EQ",
+            justification = "the default instance itself came back, which is what absent means here")
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key, // NOPMD LooseCoupling - the hook takes the class that declares the call
                                                          @Nullable String defaultValue) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
@@ -1801,7 +1806,12 @@ public final class AgentCollectionHooks {
         String value = receiver.getProperty(key, defaultValue);
         @SuppressWarnings("StringEquality") // the default instance itself, not an equal string
         boolean absent = value == defaultValue; // NOPMD CompareObjectsWithEquals - the default instance came back
-        seen(receiver, key, value, absent);
+        if (absent) {
+            checkHalf(receiver, key, true, true);
+            valueSeen(receiver, key, null);
+            return value;
+        }
+        seen(receiver, key, value, false);
         return value;
     }
 
@@ -1817,11 +1827,14 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.replace(K, V)}, a {@code put} that stores only over a present key (#2095).
      * It is a window like {@code put}, and when it stored, the act half of a check-then-act: a
      * {@code get} then {@code replace} of a value built from it loses an update as a {@code put}
-     * would. A call that found no key stored nothing, so it acts on nothing and publishes nothing.
+     * would. On a map that holds no null value ({@code ConcurrentMap}, {@code Hashtable}), a
+     * {@code null} back means the key was absent: nothing was stored, so nothing is published or
+     * acted on. Any other map may have stored over a key mapped to {@code null}, so its release stays
+     * (a missed race at worst, never a false one), and it acts on nothing.
      *
      * @param receiver the map
-     * @param key      the key
-     * @param value    the value stored over a present key
+     * @param key      the key whose present value is overwritten, matched with the pending check by equality
+     * @param value    what goes in over a present key, released to whoever reads it back
      * @return the value replaced, or {@code null} when the key was absent
      */
     public static @Nullable Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
@@ -1834,8 +1847,8 @@ public final class AgentCollectionHooks {
         boolean stored = false;
         try {
             Object previous = receiver.replace(key, value);
-            stored = previous != null;
-            if (stored) {
+            stored = previous != null || !nullFree(receiver);
+            if (previous != null) {
                 storedFuture(receiver, key, value);
                 actHalf(receiver, key, value, false);
             }
@@ -1858,9 +1871,9 @@ public final class AgentCollectionHooks {
      * does not pair with a later write.
      *
      * @param receiver the map
-     * @param key      the key
-     * @param oldValue the value expected under the key
-     * @param newValue the value stored when it was there
+     * @param key      the key swapped, whose pending check on this map the swap consumes
+     * @param oldValue what the caller read before, compared with what the key holds now
+     * @param newValue what goes in when the comparison holds, released to whoever reads it back
      * @return whether the value was replaced
      */
     public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue, Object newValue) {
@@ -1875,7 +1888,7 @@ public final class AgentCollectionHooks {
             stored = receiver.replace(key, oldValue, newValue);
             if (stored) {
                 storedFuture(receiver, key, newValue);
-                checkHalf(receiver, key, false, false); // a found key: clears the pending check
+                checkSettled(receiver, key);
             }
             return stored;
         } finally {
@@ -1890,27 +1903,74 @@ public final class AgentCollectionHooks {
 
     /**
      * Weaves {@code Map.putAll} (#2095): a write of the map, and on a map that publishes its values,
-     * each key and value is released before the call, as {@link #mapPut} releases one. Reading the
-     * source is the recording path, so whatever it throws is dropped and the call reports it.
+     * each key and value is released before the call, as {@link #mapPut} releases one. When the call
+     * throws part way, as a {@code ConcurrentHashMap} does at a null value, the release of every
+     * entry the map does not hold afterwards is withdrawn (#1418). Reading the source is the
+     * recording path, so whatever it throws is dropped and the call reports it.
      *
-     * @param receiver the map
-     * @param entries  the mappings to copy in
+     * @param receiver the map copied into
+     * @param entries  the mappings copied, each published as a put of one would be
      */
     public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
         ControlledSchedule.point();
         record(receiver, "putAll", true);
-        if (entries != null && HappensBefore.publishesElements(receiver)) {
-            try {
-                for (Map.Entry<?, ?> entry : entries.entrySet()) {
-                    publishingSlot(receiver, entry.getKey());
-                    publishingKey(receiver, entry.getKey());
-                    publishing(receiver, entry.getValue());
-                }
-            } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
-                // nothing published past here
+        if (entries == null || !HappensBefore.publishesElements(receiver)) {
+            receiver.putAll(entries);
+            return;
+        }
+        List<Object[]> released = new ArrayList<>();
+        try {
+            for (Map.Entry<?, ?> entry : entries.entrySet()) {
+                Object key = entry.getKey();
+                Object value = entry.getValue();
+                HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+                publishingKey(receiver, key);
+                released.add(new Object[] {key, value, slot, HappensBefore.releaseWithdrawable(value)});
+            }
+        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
+            // nothing published past here
+        }
+        boolean completed = false;
+        try {
+            receiver.putAll(entries);
+            completed = true;
+        } finally {
+            if (!completed) {
+                withdrawWhatPutAllDidNotStore(receiver, released);
             }
         }
-        receiver.putAll(entries);
+    }
+
+    /** Withdraws the releases of the entries a {@code putAll} that threw left out of {@code receiver}. */
+    @SuppressWarnings("ReferenceEquality") // the very value released
+    private static void withdrawWhatPutAllDidNotStore(Map<Object, Object> receiver, List<Object[]> released) {
+        for (Object[] entry : released) {
+            try {
+                if (receiver.get(entry[0]) != entry[1]) { // NOPMD CompareObjectsWithEquals - the instance released
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[2]);
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[3]);
+                }
+            } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - recording never fails the caller
+                // a key the map refuses to look up was not stored either; its release stays
+            }
+        }
+    }
+
+    /** {@return whether {@code map} holds no null value, so a null back from it means absent} */
+    private static boolean nullFree(Map<?, ?> map) {
+        return map instanceof java.util.concurrent.ConcurrentMap || map instanceof java.util.Hashtable;
+    }
+
+    /**
+     * Hands a compare-and-swap that went through to the check-then-act detector, which drops this
+     * thread's pending check only when it is on the same map and key (#2095).
+     */
+    private static void checkSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentCheckSettled(receiver, key);
+        }
     }
 
     /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */

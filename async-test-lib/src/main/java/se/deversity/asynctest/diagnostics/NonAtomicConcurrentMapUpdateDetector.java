@@ -874,6 +874,24 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Drops the calling thread's pending check when it is on {@code map} and {@code key}: a woven
+     * {@code replace(k, old, new)} that went through (#2095). A compare-and-swap is the fix for a
+     * check-then-act, so the {@code get} of its retry loop must not pair with a later write of the
+     * key; a pending check on another map or key is left as it is.
+     *
+     * @param map the map the swap was made on, matched by identity
+     * @param key the key swapped, matched by equality
+     * @since 1.15.2
+     */
+    @SuppressWarnings("ReferenceEquality") // one map, by identity
+    public void agentCheckSettled(Map<?, ?> map, @Nullable Object key) {
+        PendingCheck pending = pendingChecks.get();
+        if (pending.map == map && Objects.equals(pending.key, key)) { // NOPMD CompareObjectsWithEquals - one map, by identity
+            pending.clear();
+        }
+    }
+
+    /**
      * Records a woven {@code addAll} to a collection, right before it stores (#2102), as one add of
      * its first element: a thread keeps one add, and the batch goes in together. The source is read
      * only when the collection is followed, so an {@code addAll} anywhere else iterates nothing

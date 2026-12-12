@@ -343,18 +343,51 @@ class AgentHappensBeforeFeedTest {
     @Test
     @DisplayName("Properties.setProperty publishes what a woven getProperty receives (#2095)")
     void wovenPropertiesPublish() throws InterruptedException {
-        // A String carries no recorded field, so the box goes in through put and comes out of a
-        // getProperty-gated get: what is asserted is that the Properties hooks do not lose the
-        // Hashtable's own publication, and that setProperty publishes the value it stores.
+        // The box goes in unwoven, so only the property orders it: a fresh String, so its release
+        // and acquire are its own and no other test's literal.
         java.util.Properties props = new java.util.Properties();
+        String ready = new String("yes"); // NOPMD StringInstantiation - its own instance, released and acquired
         assertFalse(containerHandOffReported(b -> {
-            AgentCollectionHooks.mapPut(props, "box", b);
-            AgentCollectionHooks.propertiesSetProperty(props, "ready", "yes");
+            props.put("box", b);
+            AgentCollectionHooks.propertiesSetProperty(props, "ready", ready);
         }, () -> {
-            assertEquals("yes", AgentCollectionHooks.propertiesGetProperty(props, "ready"));
-            assertEquals("yes", AgentCollectionHooks.propertiesGetProperty(props, "ready", "no"));
-            return AgentCollectionHooks.mapGet(props, "box");
-        }), "put, setProperty, then getProperty and get");
+            AgentCollectionHooks.propertiesGetProperty(props, "ready");
+            return props.get("box");
+        }), "setProperty then getProperty ordered the unwoven put before it");
+        java.util.Properties defaulted = new java.util.Properties();
+        String readyToo = new String("yes"); // NOPMD StringInstantiation - its own instance
+        assertFalse(containerHandOffReported(b -> {
+            defaulted.put("box", b);
+            AgentCollectionHooks.propertiesSetProperty(defaulted, "ready", readyToo);
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(defaulted, "ready", "no");
+            return defaulted.get("box");
+        }), "the two-argument getProperty receives too");
+        java.util.Properties unwoven = new java.util.Properties();
+        assertTrue(containerHandOffReported(b -> {
+            unwoven.put("box", b);
+            unwoven.setProperty("ready", new String("yes")); // NOPMD StringInstantiation - its own instance
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(unwoven, "ready");
+            return unwoven.get("box");
+        }), "the unwoven setProperty published nothing");
+    }
+
+    @Test
+    @DisplayName("a getProperty that returned its default receives nothing (#2095)")
+    void aReturnedDefaultIsNotReceived() throws InterruptedException {
+        // The producer releases the very default instance through another map: a getProperty that
+        // returns it as the default took nothing out of the properties and must order nothing.
+        String fallback = new String("no"); // NOPMD StringInstantiation - its own instance
+        ConcurrentHashMap<Object, Object> elsewhere = new ConcurrentHashMap<>();
+        java.util.Properties props = new java.util.Properties();
+        assertTrue(containerHandOffReported(b -> {
+            props.put("box", b);
+            AgentCollectionHooks.mapPut(elsewhere, "k", fallback);
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(props, "absent", fallback);
+            return props.get("box");
+        }), "nothing came out of the properties, so nothing is received");
     }
 
     /** The first key a for-each over {@code map.keySet()} sees, through the woven calls. */

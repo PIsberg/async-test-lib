@@ -35,10 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and one that went through consumes the thread's pending check. `putAll` is a write of the map and
   publishes every key and value it copies. `getProperty` and `setProperty` are observed as `get`
   and `put` on the `Hashtable` they are, so `if (props.getProperty(k) == null) props.setProperty(k, v)`
-  from two threads is reported. `AgentMapCheckThenActHooksTest` pins a get-then-replace and a
-  getProperty-then-setProperty that are reported, a compare-and-replace retry loop and a replace of
-  an absent key that stay silent; `AgentHappensBeforeFeedTest` the publication of each and an unwoven
-  and a refused twin that publish nothing; `PerturbationMapKeyTest` the get-then-replace window.
+  from two threads is reported (both pairs are named with the `get-then-put` shape). On a map that
+  may hold null values a `replace(k, v)` that returned `null` may have stored, so its release is
+  kept; a `putAll` that throws part way withdraws the release of every entry the map does not hold;
+  a `getProperty` that returned its default receives nothing. `AgentMapCheckThenActHooksTest` pins
+  a get-then-replace and a getProperty-then-setProperty that are reported, a compare-and-replace
+  retry loop, a replace of an absent key and racers setting one shared value that stay silent, and
+  that a swap consumes only its own key's check; `AgentHappensBeforeFeedTest` the publication of
+  `replace`, `putAll` and `setProperty` with unwoven and refused twins; `AgentHookExceptionPathsTest`
+  a `putAll` that throws part way; `PerturbationMapKeyTest` the get-then-replace window.
 - **A member added by `addAll`, `List.add(int, E)` or into a queue or deque held as a map's value
   is numbered (#2102).** The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered
   only a `Collection.add` on a collection that is not a queue, so a list-valued map, or members
