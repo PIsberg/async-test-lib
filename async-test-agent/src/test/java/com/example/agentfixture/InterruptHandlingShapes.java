@@ -847,6 +847,29 @@ public class InterruptHandlingShapes {
         Thread.currentThread().interrupt();
     }
 
+    /**
+     * A dispatcher that extends {@code Thread} and sets its own flag the way such a class writes it,
+     * {@code interrupt()} with no receiver, which javac compiles with this class as the owner (#2118).
+     */
+    public static class SelfInterruptingThread extends Thread {
+
+        /** Sets its own flag, then clears it the same way, {@code interrupted()} with no class named. */
+        @Override
+        public void run() {
+            interrupt();
+            interrupted();
+        }
+
+        /**
+         * Interrupts {@code other}, a thread that is not the caller, through this class (#2118).
+         *
+         * @param other the thread to interrupt
+         */
+        public static void interruptAnother(SelfInterruptingThread other) {
+            other.interrupt();
+        }
+    }
+
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */
     public static class Worker implements Runnable {
 

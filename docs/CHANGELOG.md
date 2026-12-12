@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without that check, or kept with `compute` and `computeIfPresent`, stays silent
   (`LostQueuedJobWeavingTest`). A `size() == 0` check, or an `isEmpty()` on a set or a list, is
   still not seen.
+- **A `Thread` subclass's own `interrupt()` and `interrupted()` are followed** (#2118). javac
+  compiles `interrupt()` written inside `class W extends Thread`, or `w.interrupt()` on one, as
+  a call owned by `W`, and the interrupt weaver matched only calls owned by `Thread`, so such a
+  dispatcher set its own flag unseen. A call named `interrupt`, `interrupted` or
+  `currentThread` whose owner resolves, through the type pool and once per owner, to a subclass
+  of `Thread` now takes the same hooks. A `self::interrupt` method reference and a restore through
+  a stored reference on the #2009 retry walk are still not seen.
 - **A task's interrupt cleared in unwoven code no longer makes a later stop look like the loop's own**
   (#2117). `INTERRUPT_MISHANDLING` follows where a thread's interrupt flag came from only through
   woven code, so when a task set the flag and a library outside `includes=` cleared it, the

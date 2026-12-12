@@ -503,7 +503,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
-            boolean thread = "java/lang/Thread".equals(owner);
+            // A Thread subclass names itself as the owner of interrupt(), interrupted() and
+            // currentThread() called inside it or on it (#2118): resolved once per owner.
+            boolean thread = "java/lang/Thread".equals(owner)
+                    || THREAD_METHODS.contains(name) && isAThread(owner);
+            String recorded = thread ? "java/lang/Thread" : owner;
             boolean interrupts = thread && opcode == Opcodes.INVOKEVIRTUAL
                     && "interrupt".equals(name) && "()V".equals(descriptor);
             boolean setsTheFlag = afterCurrentThread && interrupts;
@@ -530,7 +534,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_ON_HOOK, SET_ON_DESCRIPTOR, false);
                 });
             }
-            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
+            instruction(opcode, Insn.NONE, recorded, name, takesAnException(descriptor) ? 1 : -1);
             action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
             if (clearsTheFlag) {
                 // After a call that leaves a boolean: a copy of it, taken by a call returning nothing.
@@ -1311,6 +1315,29 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
             }
             return -1;
+        }
+
+        /** The {@code Thread} methods a subclass may call as its own, by name (#2118). */
+        private static final Set<String> THREAD_METHODS = Set.of("interrupt", "interrupted", "currentThread");
+
+        /** Owners already resolved by {@link #isAThread}, so each costs the type pool once per method. */
+        private final Map<String, Boolean> threadOwners = new HashMap<>();
+
+        /**
+         * {@return whether {@code owner} is a subclass of {@code Thread}}; no when it cannot be read,
+         * or names an array or nothing (#2118).
+         */
+        private boolean isAThread(String owner) {
+            if (owner.isEmpty() || owner.charAt(0) == '[' || owner.startsWith("java/")) {
+                return false;
+            }
+            return threadOwners.computeIfAbsent(owner, type -> {
+                try {
+                    return typePool.describe(type.replace('/', '.')).resolve().isAssignableTo(Thread.class);
+                } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
+                    return false;
+                }
+            });
         }
 
         /** {@return whether a catch of {@code caught}, empty for a finally, takes {@code thrown}; no when a type cannot be read} */

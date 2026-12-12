@@ -366,6 +366,27 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a Thread subclass's own interrupt() and interrupted() reach the hooks, though javac names the subclass (#2118)")
+    void aThreadSubclassesOwnInterruptIsNamed() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.SelfInterruptingThread.class);
+        String owner = InterruptHandlingShapes.SelfInterruptingThread.class.getName();
+
+        Thread self = (Thread) type.getConstructor().newInstance();
+        self.start();
+        self.join(10_000);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("self|" + owner + ".run:"),
+                "interrupt() inside the subclass is the thread setting its own flag: " + SET_ON);
+        assertEquals(1, CLEARED.get(), "and interrupted() inside it is the clear");
+
+        SET_ON.clear();
+        Thread other = (Thread) type.getConstructor().newInstance();
+        type.getMethod("interruptAnother", type).invoke(null, other);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("other|"), "an interrupt of another instance is handed that thread: " + SET_ON);
+    }
+
+    @Test
     @DisplayName("an interrupt() whose receiver meets at a join is handed it, not taken as this thread's (#2098 review)")
     void anInterruptAtAJoinIsHandedItsReceiver() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
