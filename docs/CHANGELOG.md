@@ -51,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `currentThread` whose owner resolves, through the type pool and once per owner, to a subclass
   of `Thread` now takes the same hooks. A `self::interrupt` method reference and a restore through
   a stored reference on the #2009 retry walk are still not seen.
+- **A class JaCoCo already rewrote with a wrapped type annotation range is woven** (#2120). #2024
+  dropped a local variable type annotation whose range ends inside an instruction as the agent
+  reads a class, but a class another ASM-based agent had already written that way (JaCoCo
+  0.8.16's `-javaagent` ahead of this one, on Calcite 1.42.0's `SqlFunctions`) carries the range
+  wrapped to end at 65536, and Byte Buddy's own first read failed with "Index 65536 out of bounds"
+  before any visitor ran, leaving the class unwoven. The agent's class readers now cut such an
+  annotation out of the bytes first. A class whose constant pool names no type annotation
+  attribute is handed on as it is, after one constant pool walk; the cost of that walk on a large
+  build was not measured.
 - **A task's interrupt cleared in unwoven code no longer makes a later stop look like the loop's own**
   (#2117). `INTERRUPT_MISHANDLING` follows where a thread's interrupt flag came from only through
   woven code, so when a task set the flag and a library outside `includes=` cleared it, the

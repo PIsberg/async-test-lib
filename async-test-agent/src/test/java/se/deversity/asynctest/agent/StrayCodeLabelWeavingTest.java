@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * A class whose local variable type annotation starts or ends inside an instruction is woven, and
@@ -57,6 +58,33 @@ class StrayCodeLabelWeavingTest {
         // Nothing here buffers, so the agent itself never failed; the class it wrote still carried
         // the wrapped ranges for the next ASM reader to fail on.
         assertWovenKeepingOnlyThePlacedRanges(weave(List.of(PoolHandOffWeaver.INSTANCE, MonitorFieldWeaver.INSTANCE)));
+    }
+
+    @Test
+    void aClassAnotherAgentAlreadyWroteWithAWrappedRangeIsWoven() throws ReflectiveOperationException {
+        // What JaCoCo 0.8.16's Instrumenter writes for Calcite's SqlFunctions: the end it never
+        // placed went out as offset 0, so the range ends at 65536, past the code, and Byte Buddy's
+        // own ClassReader failed on it before any visitor ran (#2120).
+        byte[] wrapped = strayRanges(new int[][] {{1, 2}, {3, 4}, {7, 65_536 - 7}});
+        assertWovenKeepingOnlyThePlacedRanges(weave(wrapped, List.of(AsyncTestAgent.fieldWeaving())));
+        assertWovenKeepingOnlyThePlacedRanges(weave(wrapped,
+                CollectionAccessWeaver.substitutions(AgentCollectionHooks.class)));
+    }
+
+    @Test
+    void aClassWithNoTypeAnnotationIsHandedOnAsItIs() {
+        byte[] plain = new ClassWriter(0) {
+            byte[] plain() {
+                visit(Opcodes.V17, Opcodes.ACC_PUBLIC, OWNER, null, "java/lang/Object", null);
+                visitEnd();
+                return toByteArray();
+            }
+        }.plain();
+        assertSame(plain, StrayCodeLabels.withoutStrayRanges(plain),
+                "a class with no type annotation is not copied, so the repair costs one constant pool walk");
+        byte[] wellFormed = strayRanges(new int[][] {{0, 2}, {2, 3}});
+        assertSame(wellFormed, StrayCodeLabels.withoutStrayRanges(wellFormed),
+                "ranges inside the code are left as they are");
     }
 
     private static void assertWovenKeepingOnlyThePlacedRanges(byte[] woven) throws ReflectiveOperationException {
@@ -96,7 +124,10 @@ class StrayCodeLabelWeavingTest {
     }
 
     private static byte[] weave(List<AsmVisitorWrapper> wrappers) {
-        byte[] original = strayRanges();
+        return weave(strayRanges(), wrappers);
+    }
+
+    private static byte[] weave(byte[] original, List<AsmVisitorWrapper> wrappers) {
         ClassFileLocator locator = new ClassFileLocator.Compound(
                 ClassFileLocator.Simple.of(OWNER.replace('/', '.'), original),
                 ClassFileLocator.ForClassLoader.ofSystemLoader());
@@ -116,6 +147,12 @@ class StrayCodeLabelWeavingTest {
      * start inside the second), and a placed twin with a variable and an annotation on placed labels}
      */
     private static byte[] strayRanges() {
+        return strayRanges(new int[][] {{1, 2}, {3, 4}, {7, 2}});
+    }
+
+    /** {@link #strayRanges()} with the stray method's annotation ranges given, start and length each. */
+    private static byte[] strayRanges(int[][] ranges) {
+        String[] descriptors = {STRAY_END, STRAY_BOTH, STRAY_START};
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, OWNER, null, "java/lang/Object", null);
 
@@ -128,8 +165,8 @@ class StrayCodeLabelWeavingTest {
         stray.visitIntInsn(Opcodes.SIPUSH, 1000);
         stray.visitInsn(Opcodes.POP);
         stray.visitInsn(Opcodes.RETURN);
-        stray.visitAttribute(new RawTypeAnnotations(new int[][] {{1, 2}, {3, 4}, {7, 2}},
-                new String[] {STRAY_END, STRAY_BOTH, STRAY_START}));
+        stray.visitAttribute(new RawTypeAnnotations(ranges,
+                java.util.Arrays.copyOf(descriptors, ranges.length)));
         stray.visitMaxs(1, 1);
         stray.visitEnd();
 
