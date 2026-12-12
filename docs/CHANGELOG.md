@@ -418,6 +418,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A pooled object borrowed with a wait is taken like one borrowed without (#2058).** The
+  commons-pool2 hand-off (#1983, #2057) recognised only the no-argument `borrowObject()`, so an
+  object lent by `borrowObject(Duration)` or `borrowObject(long)` and used unlocked by its
+  borrower was reported as written by several threads with no order. `PoolHandOffWeaver` and
+  `FieldAccessWeaver` now weave both, with the copy of the pool put under the wait argument by a
+  branch-free shuffle (three instructions for a `Duration`, five for the two-slot `long`).
+  `OwnershipTransferWeavingTest` (with `fields=true`) and `DefaultModePoolHandOffTest` (the default
+  mode) borrow through each form and failed before the change. Keyed pools, `SoftReferenceObjectPool`
+  and `ObjectPool` interface call sites are still not recognised (#2121).
+
 - The Ignite regression test for #2014 puts a class of its own in each round (#2082). Once a put had
   registered the one shared class, later puts no longer waited for the registration, so only the
   rounds before it could reach the failure handler: 3 of 5 rounds did locally in each of 3 runs, and

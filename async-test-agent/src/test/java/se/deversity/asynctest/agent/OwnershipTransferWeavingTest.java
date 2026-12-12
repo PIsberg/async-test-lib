@@ -170,6 +170,30 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a chunk borrowed with a Duration wait is taken like one borrowed without")
+    void aTimedBorrowTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughTimedBorrow);
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(Duration) lends the chunk as borrowObject() does; the woven call site "
+                        + "must report the take (#2058). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a chunk borrowed with a wait in milliseconds is taken like one borrowed without")
+    void aMillisecondBorrowTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughMillisBorrow);
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(long) lends the chunk as borrowObject() does, with a two-slot argument "
+                        + "over the pool; the woven call site must report the take (#2058). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a chunk written after it went back to the pool still fires")
     void usingAChunkAfterReturningItIsStillReported() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

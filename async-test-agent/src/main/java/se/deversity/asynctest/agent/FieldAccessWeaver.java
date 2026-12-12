@@ -1223,8 +1223,9 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
             }
             if (poolBorrow) {
-                // A copy of the pool waits under the call, as for a JCTools poll.
-                super.visitInsn(Opcodes.DUP);
+                // A copy of the pool waits under the call and its wait argument, as for a JCTools
+                // poll (#2058).
+                PoolHandOffWeaver.copyPoolUnderBorrowArguments(getDelegate(), descriptor);
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.

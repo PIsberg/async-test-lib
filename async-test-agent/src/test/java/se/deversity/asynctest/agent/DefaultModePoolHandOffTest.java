@@ -109,6 +109,24 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a connection borrowed with a Duration or a millisecond wait is taken in the default mode")
+    void aTimedBorrowTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughTimedBorrow();
+            await(step);
+            bean.useThroughMillisBorrow();
+        });
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(Duration) and borrowObject(long) lend the connection as borrowObject() "
+                        + "does; the default mode must report both takes (#2058). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a connection written after it went back to the pool still fires in the default mode")
     void usingAConnectionAfterReturningItIsStillReported() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

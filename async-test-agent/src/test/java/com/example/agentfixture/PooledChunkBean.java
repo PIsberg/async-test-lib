@@ -43,6 +43,28 @@ public final class PooledChunkBean {
         }
     }
 
+    /** Borrows the chunk with a {@code Duration} wait, uses it, returns it (#2058). */
+    public void useThroughTimedBorrow() {
+        Chunk chunk = pool.borrowObject(java.time.Duration.ofMillis(5));
+        if (chunk != null) {
+            chunk.allocated = chunk.allocated + 1;
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            pool.returnObject(chunk);
+        }
+    }
+
+    /** Borrows the chunk with a wait in milliseconds, a {@code long} under the pool, uses it, returns it (#2058). */
+    public void useThroughMillisBorrow() {
+        Chunk chunk = pool.borrowObject(5L);
+        if (chunk != null) {
+            chunk.allocated = chunk.allocated + 1;
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            pool.returnObject(chunk);
+        }
+    }
+
     /** @return the chunk, or {@code null} while another thread holds it */
     public Chunk borrow() {
         return pool.borrowObject();

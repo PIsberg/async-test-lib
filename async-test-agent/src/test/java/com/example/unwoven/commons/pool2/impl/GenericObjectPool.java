@@ -27,6 +27,22 @@ public class GenericObjectPool<T> {
         return idle.pollFirst();
     }
 
+    /**
+     * @param maxWait how long a real pool would wait for an idle object; this one does not wait
+     * @return an idle object, or {@code null} when every object is out on loan
+     */
+    public T borrowObject(java.time.Duration maxWait) {
+        return idle.pollFirst();
+    }
+
+    /**
+     * @param maxWaitMillis how long a real pool would wait, in milliseconds; this one does not wait
+     * @return an idle object, or {@code null} when every object is out on loan
+     */
+    public T borrowObject(long maxWaitMillis) {
+        return idle.pollFirst();
+    }
+
     /** @param object an object this pool lent, given back */
     public void returnObject(T object) {
         idle.offerFirst(object);

@@ -18,9 +18,10 @@ import net.bytebuddy.matcher.ElementMatchers;
  * {@code FieldAccessWeaver} does not run, so no call site is woven twice.
  *
  * <p>Before a {@code returnObject(Object)} it inserts {@code DUP2}, {@code SWAP} and a call of
- * {@code ownershipOffered(Object, Object)}; before a no-argument {@code borrowObject()} a
- * {@code DUP}, and after it {@code DUP_X1}, {@code SWAP} and a call of
- * {@code ownershipTaken(Object, Object)}: the sequences {@code FieldAccessWeaver} inserts. Each
+ * {@code ownershipOffered(Object, Object)}; before a {@code borrowObject} a copy of the pool under
+ * the call's argument ({@link #copyPoolUnderBorrowArguments}), and after it {@code DUP_X1},
+ * {@code SWAP} and a call of {@code ownershipTaken(Object, Object)}: the sequences
+ * {@code FieldAccessWeaver} inserts. Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
  * {@code maxStack} grows. A class with neither call is passed through unchanged. A type
  * initializer is not visited: a pool is not borrowed from while its class initializes.
@@ -41,9 +42,18 @@ final class PoolHandOffWeaver {
     private PoolHandOffWeaver() {
     }
 
+    /** The {@code borrowObject} forms that lend an object: no wait, a {@code Duration}, milliseconds (#2058). */
+    private static final String BORROW = "()Ljava/lang/Object;";
+    private static final String BORROW_DURATION = "(Ljava/time/Duration;)Ljava/lang/Object;";
+    private static final String BORROW_MILLIS = "(J)Ljava/lang/Object;";
+
     /**
-     * {@return whether this is a {@code returnObject} ({@code returning}) or a no-argument
+     * {@return whether this is a {@code returnObject} ({@code returning}) or a
      * {@code borrowObject} on a commons-pool2 {@code GenericObjectPool}}
+     *
+     * <p>A borrow is any of the three forms: no argument, a {@code Duration} wait, or a wait in
+     * milliseconds. The two timed ones lend an object exactly as the untimed one does (#2058). A
+     * keyed pool and an {@code ObjectPool} interface call are not recognised.
      *
      * <p>The pool keeps idle objects in a {@code LinkedBlockingDeque}, so a returned object
      * reaches the next borrower through a lock, and an object out on loan is in no one else's
@@ -61,7 +71,39 @@ final class PoolHandOffWeaver {
         }
         return returning
                 ? "returnObject".equals(name) && "(Ljava/lang/Object;)V".equals(descriptor)
-                : "borrowObject".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
+                : "borrowObject".equals(name) && (BORROW.equals(descriptor)
+                        || BORROW_DURATION.equals(descriptor) || BORROW_MILLIS.equals(descriptor));
+    }
+
+    /**
+     * Puts a copy of the pool under the arguments of a {@code borrowObject} that
+     * {@link #isPoolCall} recognised, for the take after the call to name it.
+     *
+     * <p>Stack-neutral but for that copy, and branch-free:
+     * <ul>
+     *   <li>{@code ()}: {@code [pool] -> DUP -> [pool, pool]};</li>
+     *   <li>{@code (Duration)}: {@code [pool, wait] -> SWAP, DUP_X1, SWAP -> [pool, pool, wait]};</li>
+     *   <li>{@code (long)}, two slots: {@code [pool, wait] -> DUP2_X1, POP2 -> [wait, pool] -> DUP,
+     *       DUP2_X2, POP2 -> [pool, pool, wait]}.</li>
+     * </ul>
+     *
+     * @param next       the visitor the instructions go to, the one the call goes to after them
+     * @param descriptor the borrow's descriptor
+     */
+    static void copyPoolUnderBorrowArguments(MethodVisitor next, String descriptor) {
+        if (BORROW_DURATION.equals(descriptor)) {
+            next.visitInsn(Opcodes.SWAP);
+            next.visitInsn(Opcodes.DUP_X1);
+            next.visitInsn(Opcodes.SWAP);
+        } else if (BORROW_MILLIS.equals(descriptor)) {
+            next.visitInsn(Opcodes.DUP2_X1);
+            next.visitInsn(Opcodes.POP2);
+            next.visitInsn(Opcodes.DUP);
+            next.visitInsn(Opcodes.DUP2_X2);
+            next.visitInsn(Opcodes.POP2);
+        } else {
+            next.visitInsn(Opcodes.DUP);
+        }
     }
 
     /** {@return {@code delegate} with the two pool calls woven} */
@@ -81,7 +123,7 @@ final class PoolHandOffWeaver {
                 }
                 if (borrowing) {
                     // A copy of the pool waits under the call for the take to name it.
-                    super.visitInsn(Opcodes.DUP);
+                    copyPoolUnderBorrowArguments(getDelegate(), desc);
                 }
                 super.visitMethodInsn(opcode, owner, name, desc, isInterface);
                 if (borrowing) {
