@@ -231,6 +231,22 @@ about 300 excluded classes still started a JVM, about 390 s of CI's Gradle core 
 the build: Maven's `suite-unknown` profile selects nothing and fails with "No tests were
 executed!", and Gradle names the four suites.
 
+**CI runs the suites side by side.** `tests.yml` runs one `Test Shard (JDK, suite)` job per JDK and
+suite on Ubuntu, `governance` on JDK 21 alone because it reads the repository rather than
+exercising the JDK: 13 jobs where there were four of 15 to 22 minutes. `Test Suite (JDK,
+ubuntu-latest)`, the check branch protection requires, downloads its JDK's shard results, fails
+unless every shard reported success, and gates the skipped tests over all of their reports. On
+JDK 21 it also puts the shards' `target/jacoco-SUITE.exec` files back in place and runs
+`mvn verify -DskipTests -P coverage-merge`, which merges them into each module's `jacoco.exec`
+before the report and the 70%/65% check read it, so coverage is still judged over the whole suite.
+The shards skip the static gates, which `Build Maven Project (JDK)` runs instead
+(`mvn clean install -DskipTests`); it no longer waits for the tests. `gradle-tests.yml` does the
+same with four `Gradle Test Shard` jobs and `Gradle Build Checks (21)` (the agent jar, PMD,
+SpotBugs and the fixtures), gathered by `Gradle Test Suite (21)`. The Windows and macOS legs,
+which run on `main` and never on a pull request, still run the whole suite in one job.
+`CiRunsEverySuiteTest` fails if a shard matrix drops a suite or an aggregator stops waiting for
+one, either of which would let a suite stop running in CI with every check green.
+
 #### Local test runtime
 
 `forkEvery`-style isolation is not free. `reuseForks=false` gives every test class its own JVM,
@@ -307,8 +323,8 @@ so the jar has to carry Byte Buddy: nothing on a consumer classpath provides it,
 Gradle does the same with the Shadow plugin, and both are held to one gate. `AgentJarPremainIT`
 attaches the packaged jar to a JVM with every Byte Buddy entry filtered off the classpath and
 requires it to reach `main`; Maven runs it under Failsafe, Gradle as
-`./gradlew :async-test-agent:agentJarIntegrationTest`, which `gradle-tests.yml` runs after the
-library tests (#2094; until then CI ran only `./gradlew test`, which excludes `*IT`, so the
+`./gradlew :async-test-agent:agentJarIntegrationTest`, which `gradle-tests.yml` runs in its
+`Gradle Build Checks (21)` job, beside the library's test shards (#2094; until then CI ran only `./gradlew test`, which excludes `*IT`, so the
 Gradle-built jar was never attached in CI). `GradleCiAttachesTheAgentJarTest` pins the step.
 
 Until [#719](https://github.com/PIsberg/async-test-lib/issues/719) only Maven shaded. The jar

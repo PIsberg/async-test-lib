@@ -29,18 +29,21 @@ class GradleCiAttachesTheAgentJarTest {
     @DisplayName("the Gradle job runs agentJarIntegrationTest, the only place *IT runs in that build")
     void theGradleJobAttachesItsAgentJar() {
         String workflow = read(repoRoot().resolve(WORKFLOW)).replace("\r\n", "\n");
-        int job = workflow.indexOf("\n  gradle-test:\n");
-        int nextJob = workflow.indexOf("\n  intellij-plugin:\n", job);
-        assertTrue(job >= 0 && nextJob > job, "no gradle-test job ahead of intellij-plugin in " + WORKFLOW);
+        int job = workflow.indexOf("\n  gradle-build-checks:\n");
+        int nextJob = workflow.indexOf("\n  gradle-test:\n", job);
+        assertTrue(job >= 0 && nextJob > job, "no gradle-build-checks job ahead of gradle-test in " + WORKFLOW);
         String steps = workflow.substring(job, nextJob);
         int step = steps.indexOf("\n      - name: Attach the Gradle-built agent jar (AgentJarPremainIT)\n"
                 + "        run: ./gradlew :async-test-agent:agentJarIntegrationTest\n");
         assertTrue(step >= 0,
-                "the gradle-test job must run :async-test-agent:agentJarIntegrationTest as a plain step, with no "
-                        + "if:, suffix or continue-on-error, or the agent jar the Gradle build packages is never "
-                        + "attached anywhere (#2094)");
-        assertTrue(step < steps.indexOf("skipped_tests_gate.py"),
-                "ahead of the skipped-tests gate, which must see its results");
+                "the gradle-build-checks job must run :async-test-agent:agentJarIntegrationTest as a plain step, "
+                        + "with no if:, suffix or continue-on-error, or the agent jar the Gradle build packages is "
+                        + "never attached anywhere (#2094)");
+        assertTrue(steps.contains("*/build/test-results/"),
+                "gradle-build-checks must upload its test results, which Gradle Test Suite gates for skips");
+        String gate = workflow.substring(nextJob, workflow.indexOf("\n  intellij-plugin:\n", nextJob));
+        assertTrue(gate.contains("gradle-build-checks") && gate.contains("skipped_tests_gate.py"),
+                "gradle-test must need gradle-build-checks and run the skipped-tests gate over its results");
         String root = read(repoRoot().resolve("build.gradle.kts"));
         assertTrue(root.contains("excludeTestsMatching(\"*IT\")"),
                 "test excludes *IT, so agentJarIntegrationTest is the only task that runs AgentJarPremainIT "
