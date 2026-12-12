@@ -418,6 +418,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A pooled object borrowed with a wait is taken like one borrowed without (#2058).** The
+  commons-pool2 hand-off (#1983, #2057) recognised only the no-argument `borrowObject()`, so an
+  object lent by `borrowObject(Duration)` or `borrowObject(long)` and used unlocked by its
+  borrower was reported as written by several threads with no order. `PoolHandOffWeaver` and
+  `FieldAccessWeaver` now weave both, with the copy of the pool put under the wait argument by a
+  branch-free shuffle (three instructions for a `Duration`, five for the two-slot `long`).
+  `OwnershipTransferWeavingTest` (with `fields=true`) and `DefaultModePoolHandOffTest` (the default
+  mode) borrow through each form and failed before the change, and a twin through the timed borrows
+  that writes after giving the object back still fires. Keyed pools, `SoftReferenceObjectPool`,
+  `ObjectPool` interface call sites and call sites typed by a subclass of the pool are still not
+  recognised (#2121).
+- **A class with a method that weaving grows past 32 KB is woven (#1992).** With `fields=true` the
+  agent printed `Failed to instrument
+  org.neo4j.cypher.internal.plandescription.LogicalPlan2PlanDescription: LimitExceededException: Too
+  many operations` and left the class unwoven, so every field access in it was invisible. A jump
+  that no longer fits in 16 bits makes ASM rewrite the method with wide jumps and recompute its
+  frames, and ASM 9.11 caps that at 100 million operations and 10 MB per method; the 29,500-byte
+  Scala method needed between 1 and 2 billion operations and between 64 and 256 MB. The agent's class
+  writer and the two weavers' buffers now allow 10 billion operations and 1 GiB per method, about
+  five times that. Weaving the class takes about 0.5 s longer than the failed attempt took, and the
+  woven class links and initializes. `LargeWovenMethodTest` builds a method with 200 int locals and
+  branching field reads under one jump, weaves it through the agent's writer and, after a
+  transformer padded it, through the field weaver's buffer and the collection tables' buffer, and
+  runs the woven class: each case failed with the same exception without its part of the change,
+  and a source scan keeps every `ClassWriter` of the agent on the raised limits. A method that
+  grows past 64 KB still stays unwoven.
+- **A class whose local variable type annotation ends inside an instruction is woven (#2024).** With
+  `fields=true` or `collections=true` the agent printed `Failed to instrument
+  org.apache.calcite.runtime.SqlFunctions: java.lang.ArrayIndexOutOfBoundsException: Index 65536`
+  and left Calcite's 153,415-byte class unwoven: javac attached two `@Nullable` local variable
+  annotations of a lambda to its `<clinit>`, ranges 8 to 63 and 54 to 63, where 54 and 63 are each
+  inside a `putstatic`. ASM never places a label there and writes it as offset 0, so the weavers
+  that buffer a class and read it back could not read their own buffer, and the default mode and
+  `arrays=true` handed the JVM a class that loads but no later ASM reader (JaCoCo second, another
+  agent) can read. The agent's Byte Buddy now reads every class through `StrayCodeLabels`, which
+  drops such an annotation; no reflection API returns one. `StrayCodeLabelWeavingTest` builds the
+  Calcite shape (a stray end, both ends stray, a stray start) and weaves it with the field weaver, the
+  collection tables and the default pair, then reads, defines and invokes the result: all three red
+  before. A class an earlier ASM agent already wrote that way still fails in Byte Buddy's first read
+  (#2120).
 - A controlled schedule no longer counts an escape when a worker blocks entering a `synchronized`
   method that a peer paused at a scheduling point holds (#2112). The method takes its monitor from
   its access flag, before the first woven call, so no point could hold the worker back, and the
@@ -622,6 +662,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one instance synchronized on at least 16 different objects` at VERDICT.
   `DefaultModeMonitorFieldTest` failed before the change; its twin, a lock per instance never
   replaced, stays silent.
+
+### Tests
+
+- **The Ignite regression test for #2014 puts a class of its own in each round (#2082).** Once a put
+  had registered the one shared class, later puts no longer waited for the registration, so only the
+  rounds before it could reach the failure handler: 3 of 5 rounds did locally in each of 3 runs, and
+  5 of 5 with a class per round. That narrows the test but is not shown to be why the leg failed on
+  CI three times (PR #2070, PR #2088, main on 2026-12-10): there the single node missed in round 0,
+  before anything was registered, and 405 local rounds under load never missed, so #2082 stays open
+  for a loop on CI. A run in which no round reaches the handler now names, for each round, what the
+  put did, its cause chain, and whether the interrupt was still set. The test node's discovery now
+  binds one port and lists only that address, so a second Ignite JVM on the same host can no longer
+  join it.
 
 ## [1.15.1] - 2026-12-07
 

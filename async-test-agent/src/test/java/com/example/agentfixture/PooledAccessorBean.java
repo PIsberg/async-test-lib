@@ -40,6 +40,24 @@ public final class PooledAccessorBean {
         }
     }
 
+    /** Borrows the connection with a {@code Duration} wait, uses it, returns it (#2058). */
+    public void useThroughTimedBorrow() {
+        Conn conn = pool.borrowObject(java.time.Duration.ofMillis(5));
+        if (conn != null) {
+            use(conn);
+            pool.returnObject(conn);
+        }
+    }
+
+    /** Borrows the connection with a wait in milliseconds, uses it, returns it (#2058). */
+    public void useThroughMillisBorrow() {
+        Conn conn = pool.borrowObject(5L);
+        if (conn != null) {
+            use(conn);
+            pool.returnObject(conn);
+        }
+    }
+
     /** @return the connection, or {@code null} while another thread holds it */
     public Conn borrow() {
         return pool.borrowObject();

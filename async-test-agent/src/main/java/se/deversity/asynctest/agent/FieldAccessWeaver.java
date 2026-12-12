@@ -495,8 +495,9 @@ final class FieldAccessWeaver {
                 return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
-            // the weaving visitor with the reader flags the rest of the chain expects (#1191).
-            ClassWriter buffer = new ClassWriter(0);
+            // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
+            // method grown past 32 KB is rewritten with the raised frame limits (#1992).
+            ClassWriter buffer = FrameComputeLimits.raised(new ClassWriter(0));
             return new ClassVisitor(Opcodes.ASM9, buffer) {
                 @Override
                 public void visitEnd() {
@@ -1222,8 +1223,9 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
             }
             if (poolBorrow) {
-                // A copy of the pool waits under the call, as for a JCTools poll.
-                super.visitInsn(Opcodes.DUP);
+                // A copy of the pool waits under the call and its wait argument, as for a JCTools
+                // poll (#2058).
+                PoolHandOffWeaver.copyPoolUnderBorrowArguments(getDelegate(), descriptor);
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.

@@ -10,6 +10,8 @@ import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.matcher.ElementMatchers;
+import net.bytebuddy.utility.AsmClassReader;
+import net.bytebuddy.utility.AsmClassWriter;
 import net.bytebuddy.utility.JavaModule;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -366,15 +368,7 @@ public final class AsyncTestAgent {
         // so "loaded but never consulted" is an empty set by construction.
         AttachCoverageReport.Discovery discovery =
                 retransform ? new AttachCoverageReport.Discovery() : null;
-        // Every weaver visits the class's own methods (the @AICore note lists them) and none
-        // overrides or implements one, so the inherited-method graph Byte Buddy compiles before a
-        // visitor runs is never read. Building it resolves every supertype's generic signature, and
-        // a shaded or minimized library may name a parameterized supertype that no longer matches its
-        // declaration: Armeria's shaded Guava failed with MalformedParameterizedTypeException and was
-        // left unwoven, with a line on stderr on every start, though the JVM never reads signatures
-        // (#1985). Declared methods only describe nothing beyond the class itself.
-        AgentBuilder builder = new AgentBuilder.Default(
-                        new ByteBuddy().with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE))
+        AgentBuilder builder = new AgentBuilder.Default(byteBuddy())
                 // No weaver registers a loaded-type initializer: each is an ASM visitor or inline
                 // advice, and the retransformation path below has always run with NoOp through
                 // disableClassFormatChanges(). Byte Buddy's default for a class woven as it loads,
@@ -844,6 +838,28 @@ public final class AsyncTestAgent {
      */
     static AsmVisitorWrapper fieldWeaving() {
         return FieldAccessWeaver.visitorAnalysingStores(true);
+    }
+
+    /**
+     * {@return the Byte Buddy every transformation of the agent is made with}
+     *
+     * <p>Every weaver visits the class's own methods (the @AICore note lists them) and none
+     * overrides or implements one, so the inherited-method graph Byte Buddy compiles before a
+     * visitor runs is never read. Building it resolves every supertype's generic signature, and a
+     * shaded or minimized library may name a parameterized supertype that no longer matches its
+     * declaration: Armeria's shaded Guava failed with MalformedParameterizedTypeException and was
+     * left unwoven, with a line on stderr on every start, though the JVM never reads signatures
+     * (#1985). Declared methods only describe nothing beyond the class itself.
+     *
+     * <p>Its class readers drop {@link StrayCodeLabels}, a type annotation range a writer could not
+     * write back (#2024), and its class writers take the raised {@link FrameComputeLimits}, so a
+     * method weaving grows past 32 KB is woven rather than leaving its class unwoven (#1992).
+     */
+    static ByteBuddy byteBuddy() {
+        return new ByteBuddy()
+                .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                .with(StrayCodeLabels.reading(AsmClassReader.Factory.Default.IMPLICIT))
+                .with(FrameComputeLimits.raising(AsmClassWriter.Factory.Default.IMPLICIT));
     }
 
     /**

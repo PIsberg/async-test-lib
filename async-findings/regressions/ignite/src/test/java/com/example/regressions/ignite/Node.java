@@ -31,15 +31,17 @@ final class Node {
     static Ignite start(String name) throws IOException {
         int port;
         try (ServerSocket free = new ServerSocket(0)) {
-            port = free.getLocalPort(); // a range of its own, so no other node on this host joins it
+            port = free.getLocalPort();
         }
+        // The one port and the one address: with a range, a second Ignite JVM on this host bound a
+        // port in it and the two joined into one cluster (#2082 review).
         TcpDiscoveryVmIpFinder finder = new TcpDiscoveryVmIpFinder();
-        finder.setAddresses(List.of("127.0.0.1:" + port + ".." + (port + 9)));
+        finder.setAddresses(List.of("127.0.0.1:" + port));
         TcpDiscoverySpi discovery = new TcpDiscoverySpi();
         discovery.setIpFinder(finder);
         discovery.setLocalAddress("127.0.0.1");
         discovery.setLocalPort(port);
-        discovery.setLocalPortRange(10);
+        discovery.setLocalPortRange(0);
         IgniteConfiguration config = new IgniteConfiguration()
                 .setIgniteInstanceName(name)
                 .setLocalHost("127.0.0.1")

@@ -109,6 +109,38 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a connection borrowed with a Duration wait is taken in the default mode")
+    void aDurationBorrowTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughTimedBorrow();
+        });
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(Duration) lends the connection as borrowObject() does; the default "
+                        + "mode must report the take (#2058). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection borrowed with a millisecond wait is taken in the default mode")
+    void aMillisecondBorrowTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughMillisBorrow();
+        });
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(long) lends the connection as borrowObject() does; the default mode "
+                        + "must report the take (#2058). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a connection written after it went back to the pool still fires in the default mode")
     void usingAConnectionAfterReturningItIsStillReported() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();
