@@ -193,6 +193,30 @@ class AgentInterruptHooksTest {
     }
 
     @Test
+    @DisplayName("a flag its own task set, cleared where nothing is woven, is not the one a later stop sets (#2117)")
+    void aFlagClearedInUnwovenCodeIsNotTheStopsOrigin() {
+        inARun(() -> {
+            set(TASK);                                   // the task sets the flag
+            Thread.interrupted();                        // code the agent does not weave clears it
+            AgentThreadHooks.interruptCallProtected();   // the next take() of the loop, probed
+            Thread.currentThread().interrupt();          // a stop from outside, unseen
+            caught(new InterruptedException(), LOOP);    // takes it and leaves the loop
+            assertEquals(List.of(), loopExits(), "the task's flag was gone before the stop arrived");
+        });
+    }
+
+    @Test
+    @DisplayName("a probe before the protected call keeps a flag its own task set while it is still set")
+    void aProbeKeepsAFlagStillSet() {
+        inARun(() -> {
+            set(TASK);
+            AgentThreadHooks.interruptCallProtected();   // the next take() of the loop, probed
+            caught(new InterruptedException(), LOOP);
+            assertEquals(1, loopExits().size(), "the flag the probe saw set was the task's");
+        });
+    }
+
+    @Test
     @DisplayName("a loop stopped by its task's interrupt() through a stored Thread is reported too (#2098)")
     void aSelfInterruptThroughAStoredThreadIsTheThreadsOwn() {
         inARun(() -> {

@@ -46,6 +46,9 @@ class InterruptHandlerWeaverTest {
     /** Where a {@code Thread.interrupt()} on any other receiver ran, and whether it was this thread (#2098). */
     static final ConcurrentLinkedQueue<String> SET_ON = new ConcurrentLinkedQueue<>();
 
+    /** How often the probe before a call a loop-leaving catch protects ran (#2117). */
+    static final java.util.concurrent.atomic.AtomicInteger PROBED = new java.util.concurrent.atomic.AtomicInteger();
+
     /** How often a {@code Thread.interrupted()} ran (#1964). */
     static final java.util.concurrent.atomic.AtomicInteger CLEARED = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -79,6 +82,10 @@ class InterruptHandlerWeaverTest {
         public static void interruptSetOnThread(Thread target, String location) {
             SET_ON.add((target == Thread.currentThread() ? "self|" : "other|") + location);
         }
+
+        public static void interruptCallProtected() {
+            PROBED.incrementAndGet();
+        }
     }
 
     @BeforeEach
@@ -91,6 +98,7 @@ class InterruptHandlerWeaverTest {
         SET.clear();
         SET_ON.clear();
         CLEARED.set(0);
+        PROBED.set(0);
     }
 
     private static Class<?> woven(Class<?> type) {
@@ -398,6 +406,20 @@ class InterruptHandlerWeaverTest {
         assertEquals(java.util.Collections.nCopies(6, "java.lang.InterruptedException|null"),
                 List.copyOf(CAUGHT), "one catch each for the first three, three for the retrying loop, none "
                         + "stopping a loop: the third has a loop inside its try, not around it");
+    }
+
+    @Test
+    @DisplayName("each call a loop-leaving catch protects is probed; a catch that stops no loop probes nothing (#2117)")
+    void onlyCallsALoopExitProtectsAreProbed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        invokeAndClearTheFlag(sample, "restoreAfterASleepOutsideALoop");
+        invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
+        assertEquals(0, PROBED.get(), "neither catch leaves a loop, so the calls they protect are not probed");
+
+        invokeAndClearTheFlag(sample, "dispatchUntilInterrupted");
+        assertTrue(PROBED.get() >= 3, "the take and the task's run in the loop are probed on every pass, and the "
+                + "loop made at least two: " + PROBED.get());
     }
 
     @Test

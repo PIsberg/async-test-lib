@@ -73,6 +73,18 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(0, Dispatchers.ownTaskInTryWithResources(), "the dispatcher ended before the second task");
     }
 
+    /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
+    private static void clearUnwoven() {
+        boolean wasSet = Thread.interrupted();
+        assertTrue(wasSet, "the task set the flag before handing it here");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTasksFlagIsClearedInUnwovenCode() throws InterruptedException {
+        assertEquals(2, Dispatchers.clearedElsewhere(LoopStoppedByItsOwnInterruptTest::clearUnwoven),
+                "the unwoven clear kept the dispatcher running until the shutdown");
+    }
+
     @AfterAll
     static void onlyTheLoopItsOwnTaskStoppedIsReported() {
         try {
@@ -91,6 +103,9 @@ class LoopStoppedByItsOwnInterruptTest {
             assertFalse(loopExitReportedOn("stopsWhenShutDown"),
                     "an interrupt from outside is the loop's stop signal; findings were: "
                             + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterAClearElsewhere"),
+                    "code the agent does not weave cleared the task's flag before the next take, so the "
+                            + "stop came from outside (#2117); findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("clearsAfterEachTask"),
                     "the loop cleared the task's flag, so the stop came from outside; findings were: "
                             + findings.violations());

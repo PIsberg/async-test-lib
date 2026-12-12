@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without that check, or kept with `compute` and `computeIfPresent`, stays silent
   (`LostQueuedJobWeavingTest`). A `size() == 0` check, or an `isEmpty()` on a set or a list, is
   still not seen.
+- **A task's interrupt cleared in unwoven code no longer makes a later stop look like the loop's own**
+  (#2117). `INTERRUPT_MISHANDLING` follows where a thread's interrupt flag came from only through
+  woven code, so when a task set the flag and a library outside `includes=` cleared it, the
+  record still said the flag was the thread's own, and a later stop from outside was reported as
+  the loop stopping itself. The agent now inserts a probe before each call inside a range that a
+  loop-leaving catch of `InterruptedException` protects. When the thread's own flag is no longer
+  set there, the probe drops the stale record. Until some thread sets its own flag the probe costs
+  one volatile read per protected call; the cost on a polling loop was not measured.
 - **Threads a test body starts are retired from the happens-before clocks once they end**
   (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
   started a new thread each time and passed a shared field or lock through it still made every

@@ -123,6 +123,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
     /** Takes the receiver and the location of every other {@code Thread.interrupt()} (#2098). */
     static final String SET_ON_HOOK = "interruptSetOnThread";
+    /** Runs right before each call inside a range a loop-leaving catch of InterruptedException protects (#2117). */
+    static final String PROBE_HOOK = "interruptCallProtected";
 
     private static final String SET_ON_DESCRIPTOR = "(Ljava/lang/Thread;Ljava/lang/String;)V";
 
@@ -642,6 +644,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     restoreAtAction.put(actionOf.get(restore.getKey()), restore.getValue());
                 }
                 Map<Integer, String> loopExits = loopExits();
+                Set<Integer> probeAtAction = new HashSet<>();
+                for (int call : protectedCalls(loopExits.keySet())) {
+                    probeAtAction.add(actionOf.get(call));
+                }
                 Map<Integer, Integer> catchAtAction = new HashMap<>();
                 for (int at = catchAt.nextSetBit(0); at >= 0; at = catchAt.nextSetBit(at + 1)) {
                     catchAtAction.put(actionOf.get(at), at);
@@ -660,6 +666,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                         target.visitLdcInsn(retryingLocations);
                         target.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, RETRYING_HOOK,
                                 HOOK_DESCRIPTOR, false);
+                    }
+                    if (probeAtAction.contains(i)) {
+                        // Takes nothing and leaves nothing, so the stack is as it was, arguments
+                        // already pushed for the call included (#2117).
+                        target.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, PROBE_HOOK, "()V", false);
                     }
                     actions.get(i).accept(target);
                     String restored = restoreAtAction.get(i);
@@ -831,6 +842,44 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
             }
             return found;
+        }
+
+        /**
+         * {@return the calls inside a range that one of {@code exits}, catches of InterruptedException
+         * that leave their loop, protects, by instruction index} (#2117) The probe before each sees
+         * whether a flag this thread set is still set when the call that may throw for it starts. A
+         * constructor call is left out: the object it initialises sits on the stack unready.
+         */
+        private List<Integer> protectedCalls(Set<Integer> exits) {
+            List<Integer> calls = new ArrayList<>();
+            if (exits.isEmpty()) {
+                return calls;
+            }
+            BitSet seen = new BitSet();
+            for (Block block : blocks) {
+                if (!INTERRUPTED_EXCEPTION.equals(block.type())) {
+                    continue;
+                }
+                Integer handler = labelAt.get(block.handler());
+                Integer start = labelAt.get(block.start());
+                Integer end = labelAt.get(block.end());
+                if (handler == null || start == null || end == null || !exits.contains(handler)) {
+                    continue;
+                }
+                for (int at = start; at < end && at < insns.size(); at++) {
+                    Insn insn = insns.get(at);
+                    int opcode = insn.opcode();
+                    // Not Thread.interrupt(): the set hook before it has just recorded a flag the
+                    // call is about to set, which a probe in between would take for a stale one.
+                    if (opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEDYNAMIC
+                            && !"<init>".equals(insn.name()) && !seen.get(at)
+                            && !("java/lang/Thread".equals(insn.owner()) && "interrupt".equals(insn.name()))) {
+                        seen.set(at);
+                        calls.add(at);
+                    }
+                }
+            }
+            return calls;
         }
 
         /**
