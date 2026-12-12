@@ -101,8 +101,12 @@ final class PoolHandOffWeaver {
             next.visitInsn(Opcodes.DUP);
             next.visitInsn(Opcodes.DUP2_X2);
             next.visitInsn(Opcodes.POP2);
-        } else {
+        } else if (BORROW.equals(descriptor)) {
             next.visitInsn(Opcodes.DUP);
+        } else {
+            // A form isPoolCall accepts with no shuffle here would leave a stack the verifier
+            // rejects, and a retransformed class that fails verification stays unwoven quietly.
+            throw new IllegalArgumentException("not a borrowObject form this weaver copies under: " + descriptor);
         }
     }
 

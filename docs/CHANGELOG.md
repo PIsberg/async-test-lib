@@ -425,8 +425,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FieldAccessWeaver` now weave both, with the copy of the pool put under the wait argument by a
   branch-free shuffle (three instructions for a `Duration`, five for the two-slot `long`).
   `OwnershipTransferWeavingTest` (with `fields=true`) and `DefaultModePoolHandOffTest` (the default
-  mode) borrow through each form and failed before the change. Keyed pools, `SoftReferenceObjectPool`
-  and `ObjectPool` interface call sites are still not recognised (#2121).
+  mode) borrow through each form and failed before the change, and a twin through the timed borrows
+  that writes after giving the object back still fires. Keyed pools, `SoftReferenceObjectPool`,
+  `ObjectPool` interface call sites and call sites typed by a subclass of the pool are still not
+  recognised (#2121).
 - **A class with a method that weaving grows past 32 KB is woven (#1992).** With `fields=true` the
   agent printed `Failed to instrument
   org.neo4j.cypher.internal.plandescription.LogicalPlan2PlanDescription: LimitExceededException: Too

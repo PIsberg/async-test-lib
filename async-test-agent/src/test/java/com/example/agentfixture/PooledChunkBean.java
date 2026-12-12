@@ -70,6 +70,16 @@ public final class PooledChunkBean {
         return pool.borrowObject();
     }
 
+    /** @return the chunk, borrowed with a {@code Duration} wait, or {@code null} while another thread holds it */
+    public Chunk borrowWaiting() {
+        return pool.borrowObject(java.time.Duration.ofMillis(5));
+    }
+
+    /** @return the chunk, borrowed with a wait in milliseconds, or {@code null} while another thread holds it */
+    public Chunk borrowWaitingMillis() {
+        return pool.borrowObject(5L);
+    }
+
     /** @param chunk the chunk {@link #borrow} lent, given back */
     public void giveBack(Chunk chunk) {
         pool.returnObject(chunk);

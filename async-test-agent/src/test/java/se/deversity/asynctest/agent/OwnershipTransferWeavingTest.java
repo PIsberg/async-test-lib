@@ -225,6 +225,37 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a chunk written after it went back to the pool still fires when the borrows waited")
+    void usingAChunkAfterReturningItIsStillReportedWithTimedBorrows() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // The twin above, through the timed borrows (#2058): worker 0 borrows with a Duration and
+        // gives back, worker 1 borrows with milliseconds, then both write. If weaving the timed
+        // borrows failed verification, the class would stay unwoven and nothing would be reported.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledChunkBean.Chunk chunk = stale ? bean.borrowWaiting() : null;
+            if (stale) {
+                bean.giveBack(chunk);
+            }
+            await(step);
+            if (!stale) {
+                chunk = bean.borrowWaitingMillis();
+            }
+            await(step);
+            PooledChunkBean.use(chunk);
+            if (!stale) {
+                bean.giveBack(chunk);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the write after returnObject races the next timed borrower's; the hand-off must "
+                        + "not have quietened it");
+    }
+
+    @Test
     @DisplayName("the same reads and writes on a chunk nothing takes still fire")
     void usingAChunkNobodyTookIsStillReported() throws Exception {
         HandOffChunkBean bean = new HandOffChunkBean();
