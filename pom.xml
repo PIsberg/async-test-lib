@@ -772,6 +772,9 @@
                 <suite.excludes>**/*$*, se/deversity/asynctest/diagnostics/**, se/deversity/asynctest/architecture/**</suite.excludes>
                 <suite.failIfNoTests>false</suite.failIfNoTests>
                 <jacoco.check.skip>true</jacoco.check.skip>
+                <!-- Failsafe's includes are not the suite's: AgentJarPremainIT belongs to the agent suite
+                     alone, or it runs once per suite and CI's shards upload one report path twice. -->
+                <skipITs>true</skipITs>
             </properties>
         </profile>
         <profile>
@@ -786,6 +789,9 @@
                 <suite.includes>se/deversity/asynctest/diagnostics/**/Test*.java, se/deversity/asynctest/diagnostics/**/*Test.java, se/deversity/asynctest/diagnostics/**/*Tests.java, se/deversity/asynctest/diagnostics/**/*TestCase.java</suite.includes>
                 <suite.failIfNoTests>false</suite.failIfNoTests>
                 <jacoco.check.skip>true</jacoco.check.skip>
+                <!-- Failsafe's includes are not the suite's: AgentJarPremainIT belongs to the agent suite
+                     alone, or it runs once per suite and CI's shards upload one report path twice. -->
+                <skipITs>true</skipITs>
             </properties>
         </profile>
         <profile>
@@ -800,6 +806,9 @@
                 <suite.includes>se/deversity/asynctest/architecture/**/Test*.java, se/deversity/asynctest/architecture/**/*Test.java, se/deversity/asynctest/architecture/**/*Tests.java, se/deversity/asynctest/architecture/**/*TestCase.java</suite.includes>
                 <suite.failIfNoTests>false</suite.failIfNoTests>
                 <jacoco.check.skip>true</jacoco.check.skip>
+                <!-- Failsafe's includes are not the suite's: AgentJarPremainIT belongs to the agent suite
+                     alone, or it runs once per suite and CI's shards upload one report path twice. -->
+                <skipITs>true</skipITs>
             </properties>
         </profile>
         <profile>

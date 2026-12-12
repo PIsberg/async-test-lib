@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly one: the four runs' class names equal the full run's with none repeated, and
   `TestSuitePartitionTest` fails if `core` stops being the complement of the others, if the
   Gradle twin drifts, or if a misspelt `-Dsuite` stops failing the build. Each suite skips the
-  JaCoCo check, which a partial run cannot meet. See docs/BUILDING.md#test-suites.
+  JaCoCo check, which a partial run cannot meet. Failsafe's `AgentJarPremainIT` runs in `agent`
+  alone (`skipITs` in the others); before that it ran in every suite that builds the agent, and
+  two CI shards uploading the same report path left a corrupt XML for the skipped-tests gate.
+  See docs/BUILDING.md#test-suites.
 
 ### Maintenance
 

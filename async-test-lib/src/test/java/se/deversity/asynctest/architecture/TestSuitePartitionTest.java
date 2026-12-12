@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -113,6 +114,24 @@ class TestSuitePartitionTest {
                     "suite-" + profile.getKey() + " runs part of the tests and must not hold them to the 70%/65% gate");
             assertTrue(pom.indexOf("<id>suite-" + profile.getKey() + "</id>") > e2e,
                     "suite-" + profile.getKey() + " is declared before e2e, whose jacoco.check.skip=false would win in CI");
+        }
+    }
+
+    @Test
+    @DisplayName("the agent jar's integration test runs in the agent suite and no other")
+    void onlyTheAgentSuiteRunsTheIntegrationTests() {
+        // Failsafe's includes are not the suite's: without skipITs, AgentJarPremainIT ran in every
+        // suite that builds async-test-agent, three times per JDK in CI, and the shards' identical
+        // failsafe-reports paths raced each other when Test Suite downloaded them into one tree,
+        // which left a corrupt TEST-*.xml for the skipped-tests gate (PR #2126, JDK 27).
+        for (Map.Entry<String, String> suite : suiteProfiles().entrySet()) {
+            if (suite.getKey().equals("agent")) {
+                assertFalse(suite.getValue().contains("<skipITs>"),
+                        "suite-agent must run the agent module's integration tests");
+            } else {
+                assertTrue(suite.getValue().contains("<skipITs>true</skipITs>"),
+                        "suite-" + suite.getKey() + " must set skipITs: only the agent suite runs AgentJarPremainIT");
+            }
         }
     }
 
