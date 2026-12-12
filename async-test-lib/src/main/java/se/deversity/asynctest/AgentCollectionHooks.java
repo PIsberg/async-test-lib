@@ -1804,7 +1804,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getProperty", false);
         String value = receiver.getProperty(key, defaultValue);
-        @SuppressWarnings("StringEquality") // the default instance itself, not an equal string
+        @SuppressWarnings("ReferenceEquality") // the default instance itself, not an equal string
         boolean absent = value == defaultValue; // NOPMD CompareObjectsWithEquals - the default instance came back
         if (absent) {
             checkHalf(receiver, key, true, true);
