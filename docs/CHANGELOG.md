@@ -436,17 +436,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1,500 branching field reads under one jump, and weaves it through the agent's Byte Buddy and
   through the field weaver's buffer after a transformer padded it: both failed before with the same
   exception. A method that grows past 64 KB still stays unwoven.
-- **A class whose local variable range ends inside an instruction is woven (#2024).** With
+- **A class whose local variable type annotation ends inside an instruction is woven (#2024).** With
   `fields=true` or `collections=true` the agent printed `Failed to instrument
   org.apache.calcite.runtime.SqlFunctions: java.lang.ArrayIndexOutOfBoundsException: Index 65536`
-  and left Calcite's largest runtime class unwoven: javac attached two `@Nullable` local variable
-  annotations of a lambda to its `<clinit>`, with ranges ending at offsets 54 and 63, each inside
-  an instruction. ASM never places a label there, writes it as offset 0, and the weavers that buffer
-  a class and read it back (the field weaver's store verdicts, a table's poll verdicts) could not
-  read their own buffer. Both now drop such a local variable entry or type annotation first; neither
-  is visible at run time. `StrayCodeLabelWeavingTest` builds a class with the same shape and weaves
-  it through both (red before with the same exception); the real class now loads woven under all
-  three option sets.
+  and left Calcite's 153,415-byte class unwoven: javac attached two `@Nullable` local variable
+  annotations of a lambda to its `<clinit>`, ranges 8 to 63 and 54 to 63, where 54 and 63 are each
+  inside a `putstatic`. ASM never places a label there and writes it as offset 0, so the weavers
+  that buffer a class and read it back could not read their own buffer, and the default mode and
+  `arrays=true` handed the JVM a class that loads but no later ASM reader (JaCoCo second, another
+  agent) can read. The agent's Byte Buddy now reads every class through `StrayCodeLabels`, which
+  drops such an annotation; no reflection API returns one. `StrayCodeLabelWeavingTest` builds the
+  Calcite shape (a stray end, both ends stray, a stray start) and weaves it with the field weaver, the
+  collection tables and the default pair, then reads, defines and invokes the result: all three red
+  before. A class an earlier ASM agent already wrote that way still fails in Byte Buddy's first read
+  (#2120).
 - A controlled schedule no longer counts an escape when a worker blocks entering a `synchronized`
   method that a peer paused at a scheduling point holds (#2112). The method takes its monitor from
   its access flag, before the first woven call, so no point could hold the worker back, and the

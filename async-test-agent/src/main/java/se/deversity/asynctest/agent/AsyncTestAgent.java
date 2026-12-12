@@ -10,6 +10,7 @@ import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.matcher.ElementMatchers;
+import net.bytebuddy.utility.AsmClassReader;
 import net.bytebuddy.utility.AsmClassWriter;
 import net.bytebuddy.utility.JavaModule;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
@@ -850,12 +851,14 @@ public final class AsyncTestAgent {
      * left unwoven, with a line on stderr on every start, though the JVM never reads signatures
      * (#1985). Declared methods only describe nothing beyond the class itself.
      *
-     * <p>Its class writers take the raised {@link FrameComputeLimits}, so a method weaving grows past
-     * 32 KB is woven rather than leaving its class unwoven (#1992).
+     * <p>Its class readers drop {@link StrayCodeLabels}, a type annotation range a writer could not
+     * write back (#2024), and its class writers take the raised {@link FrameComputeLimits}, so a
+     * method weaving grows past 32 KB is woven rather than leaving its class unwoven (#1992).
      */
     static ByteBuddy byteBuddy() {
         return new ByteBuddy()
                 .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                .with(StrayCodeLabels.reading(AsmClassReader.Factory.Default.IMPLICIT))
                 .with(FrameComputeLimits.raising(AsmClassWriter.Factory.Default.IMPLICIT));
     }
 

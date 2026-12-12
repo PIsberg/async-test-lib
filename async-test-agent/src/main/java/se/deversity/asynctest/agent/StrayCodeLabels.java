@@ -6,37 +6,41 @@ import net.bytebuddy.jar.asm.Label;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.TypePath;
+import net.bytebuddy.utility.AsmClassReader;
 import org.jspecify.annotations.Nullable;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * Drops a local variable entry or a local variable type annotation whose range starts or ends at a
- * label the method never placed, before a weaver buffers the class and reads it back (#2024).
+ * Drops a local variable type annotation whose range starts or ends at a label the method never
+ * placed, as Byte Buddy reads the class, before any weaver sees it (#2024).
  *
- * <p>A range may end inside an instruction: javac attached two {@code @Nullable} annotations of a
- * lambda to Calcite 1.42.0's {@code SqlFunctions.<clinit>}, ending at offsets 54 and 63, each inside
- * an instruction. ASM reads the range and makes a label for its end, but labels are placed only at
- * instruction boundaries, so that label never reaches the writer, which then writes its offset as 0.
- * The length {@code 0 - start} wraps to {@code 65536 - start}, and reading the buffer back fails
- * with "Index 65536 out of bounds", leaving the whole class unwoven. Neither entry is visible at run
- * time: no reflection API returns a local variable's type annotations, and the table only names
- * locals for a debugger, so dropping the malformed ones changes nothing the woven code does.
+ * <p>javac attached two {@code @Nullable} annotations of a lambda to Calcite 1.42.0's
+ * {@code SqlFunctions.<clinit>}, ranges 8 to 63 and 54 to 63, where 54 and 63 are each inside a
+ * {@code putstatic}. ASM reads such a range and makes a label for each end, but places labels only
+ * at instruction boundaries, so a writer gets a label it never saw placed and writes its offset as
+ * 0: the length {@code 0 - start} wraps to {@code 65536 - start}. A weaver that buffers the class
+ * failed to read its own buffer back ("Index 65536 out of bounds") and left the class unwoven, and
+ * every other mode handed on a class no ASM reader after it could read. No reflection API returns a
+ * local variable's type annotations, so dropping a malformed one changes nothing at run time. A
+ * LocalVariableTable entry in the same state needs no filter: HotSpot refuses the class.
  */
 final class StrayCodeLabels extends ClassVisitor {
 
-    /**
-     * {@return a visitor that hands {@code next} the class without its stray ranges}
-     *
-     * @param next where the class goes, a weaver's buffer
-     */
-    static ClassVisitor dropping(ClassVisitor next) {
-        return new StrayCodeLabels(next);
-    }
-
     private StrayCodeLabels(ClassVisitor next) {
         super(Opcodes.ASM9, next);
+    }
+
+    /**
+     * {@return a factory making the readers of {@code factory}, whose classes reach a visitor without
+     * their stray ranges}
+     *
+     * @param factory the factory Byte Buddy would use
+     */
+    static AsmClassReader.Factory reading(AsmClassReader.Factory factory) {
+        return new Reading(factory);
     }
 
     @Override
@@ -47,7 +51,7 @@ final class StrayCodeLabels extends ClassVisitor {
         return next == null ? null : new PlacedLabels(next);
     }
 
-    /** Remembers the labels the code placed; the ranges come after the code, so every one is known. */
+    /** Remembers the labels the code placed; the annotations come after the code, so every one is known. */
     private static final class PlacedLabels extends MethodVisitor {
         private final Set<Label> placed = new HashSet<>();
 
@@ -62,14 +66,6 @@ final class StrayCodeLabels extends ClassVisitor {
         }
 
         @Override
-        public void visitLocalVariable(String name, String descriptor, @Nullable String signature,
-                                       Label start, Label end, int index) {
-            if (placed.contains(start) && placed.contains(end)) {
-                super.visitLocalVariable(name, descriptor, signature, start, end, index);
-            }
-        }
-
-        @Override
         public @Nullable AnnotationVisitor visitLocalVariableAnnotation(int typeRef,
                                                                         @Nullable TypePath typePath,
                                                                         Label[] start, Label[] end,
@@ -81,6 +77,53 @@ final class StrayCodeLabels extends ClassVisitor {
                 }
             }
             return super.visitLocalVariableAnnotation(typeRef, typePath, start, end, index, descriptor, visible);
+        }
+    }
+
+    private record Reading(AsmClassReader.Factory factory) implements AsmClassReader.Factory {
+
+        @Override
+        public AsmClassReader make(byte[] binaryRepresentation) {
+            return new Dropping(factory.make(binaryRepresentation));
+        }
+
+        @Override
+        public AsmClassReader make(byte[] binaryRepresentation, boolean experimental) {
+            return new Dropping(factory.make(binaryRepresentation, experimental));
+        }
+    }
+
+    /** A reader handing each visitor the class through {@link StrayCodeLabels}. */
+    private record Dropping(AsmClassReader reader) implements AsmClassReader {
+
+        @Override
+        public <T> @Nullable T unwrap(Class<T> type) {
+            return reader.unwrap(type);
+        }
+
+        @Override
+        public int getModifiers() {
+            return reader.getModifiers();
+        }
+
+        @Override
+        public String getInternalName() {
+            return reader.getInternalName();
+        }
+
+        @Override
+        public @Nullable String getSuperClassInternalName() {
+            return reader.getSuperClassInternalName();
+        }
+
+        @Override
+        public List<String> getInterfaceInternalNames() {
+            return reader.getInterfaceInternalNames();
+        }
+
+        @Override
+        public void accept(ClassVisitor classVisitor, int flags) {
+            reader.accept(new StrayCodeLabels(classVisitor), flags);
         }
     }
 }

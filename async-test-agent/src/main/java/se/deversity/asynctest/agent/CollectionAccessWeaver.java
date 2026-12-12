@@ -2867,11 +2867,10 @@ final class CollectionAccessWeaver {
                 }
                 // A poll's verdict needs the whole method, so the class is buffered as handed to
                 // this wrapper, analysed, then replayed through the substitution (#1278), as
-                // FieldAccessWeaver does for its store verdicts (#1191). A range ending inside an
-                // instruction would not read back, so it is dropped (#2024), and a method grown past
-                // 32 KB is rewritten with the raised frame limits (#1992).
+                // FieldAccessWeaver does for its store verdicts (#1191). A method grown past 32 KB is
+                // rewritten with the raised frame limits (#1992).
                 ClassWriter buffer = FrameComputeLimits.raised(new ClassWriter(0));
-                return new ClassVisitor(Opcodes.ASM9, StrayCodeLabels.dropping(buffer)) {
+                return new ClassVisitor(Opcodes.ASM9, buffer) {
                     @Override
                     public void visitEnd() {
                         super.visitEnd();

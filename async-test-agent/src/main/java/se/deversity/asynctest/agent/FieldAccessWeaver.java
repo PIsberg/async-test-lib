@@ -496,10 +496,9 @@ final class FieldAccessWeaver {
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
-            // range ending inside an instruction would not read back, so it is dropped (#2024), and
-            // a method grown past 32 KB is rewritten with the raised frame limits (#1992).
+            // method grown past 32 KB is rewritten with the raised frame limits (#1992).
             ClassWriter buffer = FrameComputeLimits.raised(new ClassWriter(0));
-            return new ClassVisitor(Opcodes.ASM9, StrayCodeLabels.dropping(buffer)) {
+            return new ClassVisitor(Opcodes.ASM9, buffer) {
                 @Override
                 public void visitEnd() {
                     super.visitEnd();
