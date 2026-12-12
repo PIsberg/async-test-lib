@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threads in a swap held eight; a ninth swapped unlisted, so a read that returned its object
   before its release had nothing to wait for and took nothing. A full table now chains to
   another, up to 256 swappers per slot, made only when that many swap at once.
+- **A lock held by a stuck worker is no longer counted as a potential leak when a run times out**
+  (#1849). `LockLeakDetector` reported `acquired 1 times but released only 0 times (1 potential
+  leaks)` at FACT for a worker the runner stopped inside `lock(); try { ... } finally { unlock(); }`,
+  as `SemaphoreMisuseDetector` did for permits before #1841. The runner now tells it the round
+  timed out, and holds of threads still alive are named beside the count instead of in it. The
+  "currently held" line stays, and a thread that ended holding a lock still leaked it.
 
 ### Changed
 

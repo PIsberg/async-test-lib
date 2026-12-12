@@ -1554,6 +1554,9 @@ public final class AsyncTestContext {
         if (semaphoreMisuseDetector != null) {
             semaphoreMisuseDetector.markRoundTimedOut();
         }
+        if (lockLeakDetector != null) {
+            lockLeakDetector.markRoundTimedOut();
+        }
     }
 
     /**

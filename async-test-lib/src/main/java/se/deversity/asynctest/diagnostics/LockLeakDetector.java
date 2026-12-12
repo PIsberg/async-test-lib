@@ -342,8 +342,9 @@ public class LockLeakDetector {
         LockLeakReport report = new LockLeakReport();
         report.enabled = enabled;
         PlatformThreads platformThreads = new PlatformThreads();
+        boolean timedOut = roundTimedOut;
         for (Map.Entry<IdentityKey, LockState> entry : locks.entrySet()) {
-            analyzeLock(entry.getKey().referent(), entry.getValue(), platformThreads, report);
+            analyzeLock(entry.getKey().referent(), entry.getValue(), platformThreads, timedOut, report);
         }
         addStructuredViolations(report);
         return DetectorFailurePolicy.checkedReport(this, report);
@@ -366,10 +367,12 @@ public class LockLeakDetector {
 
     /** Adds what one lock's record shows to {@code report}: each check below is independent. */
     private static void analyzeLock(@Nullable Object lock, LockState state, PlatformThreads platformThreads,
-                                    LockLeakReport report) {
+                                    boolean timedOut, LockLeakReport report) {
         int acquires = state.acquireCount.get();
         int releases = state.releaseCount.get();
-        boolean leaked = acquires > releases;
+        int stuck = timedOut ? heldByRunningThreads(state) : 0;
+        int open = acquires - releases - stuck;
+        boolean leaked = open > 0;
         // The lock is asked only about a leak the counts already show, so a confirmation can
         // raise a finding's grade and never make one.
         String confirmed = (leaked || state.currentlyHeld) && lock instanceof ReentrantLock reentrant
@@ -378,9 +381,12 @@ public class LockLeakDetector {
 
         boolean foreign = confirmed == null && lock != null && !lock.getClass().getName().startsWith("java.");
         if (leaked) {
-            String leak = withConfirmation(report, String.format(
-                    "%s: acquired %d times but released only %d times (%d potential leaks)",
-                    state.name, acquires, releases, acquires - releases), confirmed);
+            String leak = withConfirmation(report, stuck == 0
+                    ? String.format("%s: acquired %d times but released only %d times (%d potential leaks)",
+                            state.name, acquires, releases, open)
+                    : String.format("%s: acquired %d times but released only %d times (%d potential leaks,"
+                                    + " %d more held by a thread still running when the round timed out)",
+                            state.name, acquires, releases, open, stuck), confirmed);
             report.lockLeaks.add(leak);
             if (foreign) {
                 report.foreign.add(leak);
@@ -442,6 +448,43 @@ public class LockLeakDetector {
                 return;
             }
         }
+    }
+
+    /** Set by the runner when a round timed out: holds a still-running thread has open are then not leaks. */
+    private volatile boolean roundTimedOut;
+
+    /**
+     * Tells the detector the runner timed the current round out. Called by the runner, not by test
+     * bodies.
+     *
+     * <p>A thread stopped inside {@code lock(); try { ... } finally { unlock(); }} never reached its
+     * {@code finally}, so the lock it holds is not a leak: the code was stopped, and nothing says it
+     * would not have released it. Until this, such a hold was reported as a potential leak, at FACT
+     * (#1849), as {@code SemaphoreMisuseDetector} reported such permits at VERDICT before #1841.
+     * After a timeout, {@link #analyze()} leaves the holds of threads still alive out of the leak
+     * count and names them beside it; a lock still held is still reported as held, which is useful
+     * context on a stuck run. A thread that ended holding a lock still leaked it.
+     *
+     * @since 1.15.3
+     */
+    public void markRoundTimedOut() {
+        roundTimedOut = true;
+    }
+
+    /**
+     * {@return how many of {@code state}'s recorded acquires are open in threads still alive} Read
+     * after the round was timed out: each hold's depth belongs to its own thread, which is stuck,
+     * so the value read is the one it left, or one step stale if it is still moving.
+     */
+    private static int heldByRunningThreads(LockState state) {
+        int held = 0;
+        for (Thread thread : state.threads) {
+            Hold hold = thread.isAlive() ? state.threadHolds.get(thread.threadId()) : null;
+            if (hold != null && hold.depth > 0) {
+                held += hold.depth;
+            }
+        }
+        return held;
     }
 
     /** One {@link Violation} per finding the gate reads: leaks, held locks, then long holds. */
