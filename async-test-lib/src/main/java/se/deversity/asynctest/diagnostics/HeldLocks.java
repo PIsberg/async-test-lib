@@ -2,6 +2,8 @@ package se.deversity.asynctest.diagnostics;
 
 import java.util.Arrays;
 
+import se.deversity.asynctest.AsyncTestContext;
+
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -73,8 +75,11 @@ public final class HeldLocks {
     /** Shared empty result: this thread holds nothing, or the intersection has collapsed. */
     static final int[] NONE = new int[0];
 
-    /** Depth cap. Beyond this the frame stops growing and the deepest locks go unrecorded. */
-    private static final int MAX_DEPTH = 64;
+    /**
+     * Depth cap. Beyond this the frame stops growing and the deepest locks go unrecorded; each one
+     * dropped is counted against the run, which says so at INFO (#2065).
+     */
+    public static final int MAX_DEPTH = 64;
 
     /** The {@link #countOnlyHeldSince(long)} setting under which every held lock counts. */
     static final long EVERY_ACQUISITION = Long.MAX_VALUE;
@@ -958,6 +963,8 @@ public final class HeldLocks {
                 dropRevoked();
             }
             if (depth == MAX_DEPTH) {
+                // Accesses under this lock will look unguarded; count it so the run says so (#2065).
+                AsyncTestContext.lockDroppedFromFullLockset();
                 return;
             }
             if (depth == locks.length) {

@@ -276,6 +276,13 @@ public final class AsyncTestContext {
             new java.util.concurrent.atomic.LongAdder();
 
     /**
+     * Locks a thread working for this run acquired while its lockset already held
+     * {@code HeldLocks.MAX_DEPTH} entries, and which were therefore not recorded (#2065).
+     */
+    private final java.util.concurrent.atomic.LongAdder locksetOverflows =
+            new java.util.concurrent.atomic.LongAdder();
+
+    /**
      * Third-party detectors contributed through the public {@link se.deversity.asynctest.spi.Detector}
      * SPI, discovered once per context via {@code ServiceLoader}.
      *
@@ -950,6 +957,33 @@ public final class AsyncTestContext {
     @API(status = Status.INTERNAL, since = "1.14.4")
     public long untrackedArrayAccesses() {
         return untrackedArrayAccesses.sum();
+    }
+
+    /**
+     * Internal: counts a lock the calling thread acquired that {@code HeldLocks} did not record,
+     * because the thread's lockset was full, against the run the thread works for, if any (#2065).
+     * Accesses made under that lock look unguarded. Called by {@code HeldLocks}; not part of the
+     * stable public API.
+     *
+     * @since 1.15.2
+     */
+    @API(status = Status.INTERNAL, since = "1.15.2")
+    public static void lockDroppedFromFullLockset() {
+        AsyncTestContext run = agentContext();
+        if (run != null) {
+            run.locksetOverflows.increment();
+        }
+    }
+
+    /**
+     * Internal: {@return how many locks this run's threads acquired that their full lockset did not
+     * record (#2065)} For the runner's report; not part of the stable public API.
+     *
+     * @since 1.15.2
+     */
+    @API(status = Status.INTERNAL, since = "1.15.2")
+    public long locksetOverflows() {
+        return locksetOverflows.sum();
     }
 
     /**

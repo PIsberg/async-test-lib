@@ -24,6 +24,7 @@ import se.deversity.asynctest.diagnostics.DeadlockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
@@ -625,6 +626,7 @@ public class ConcurrencyRunner {
                 detachTelemetry(telemetryBridge, testMethod.getName());
             }
             announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
+            announceLocksetOverflows(phase2Context.locksetOverflows(), testMethod.getName());
             if (pinningStream != null) {
                 closePinningStream(pinningStream, testMethod.getName());
             }
@@ -2221,6 +2223,23 @@ public class ConcurrencyRunner {
                     + "of each array only\"",
                 testName, untrackedArrayAccesses, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX,
                 TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX, TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX);
+        }
+    }
+
+    /**
+     * Says how many locks this run's threads took while their lockset was full (#2065). A thread's
+     * lockset records at most {@link HeldLocks#MAX_DEPTH} locks; one taken past that is dropped, so
+     * the accesses made under it look unguarded and a race reported among them may be a lost guard.
+     * Per test, like {@code runner.telemetry.arrays-untracked}, because it is about this body.
+     */
+    private static void announceLocksetOverflows(long dropped, String testName) {
+        if (dropped > 0) {
+            log.info("runner.telemetry.lockset-overflow test={} locks={} max={} "
+                    + "reason=\"a thread's lockset records {} nested locks, and these were taken past"
+                    + " that, so accesses under them look unguarded\" "
+                    + "hint=\"check a reported race inside deeply nested locking against the code"
+                    + " before trusting it\"",
+                testName, dropped, HeldLocks.MAX_DEPTH, HeldLocks.MAX_DEPTH);
         }
     }
 

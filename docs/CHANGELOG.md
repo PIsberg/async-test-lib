@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` records at most 64 nested
+  locks per thread (`HeldLocks.MAX_DEPTH`, now public) and used to drop one taken past that without a
+  trace, so the accesses under it looked unguarded and a race reported among them could be a lost
+  guard. Each dropped lock is now counted against the run, and the run logs
+  `runner.telemetry.lockset-overflow test=... locks=N max=64` at INFO when any was dropped, beside
+  `runner.telemetry.arrays-untracked`. `ConcurrencyRunnerLogContractTest` pins the line for two
+  workers nesting 65 locks each, and its absence for a run that stays within the bound.
 - **`runner.config` says whether interrupts are injected, and each round narrates its interrupt
   (#2079).** `runner.config` gains `interrupts=injected` or `interrupts=off`, and a run with
   `injectInterrupts = true` logs `runner.interrupt test=... round=... target=... delivered=... site="..."`
