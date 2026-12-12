@@ -46,8 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class InterruptedPutOfNewClassTest {
 
-    private static final int ROUNDS = 5;
-
     /**
      * A value whose class no put has registered with the node yet. Each round puts its own subclass:
      * once one put has registered a class, a later put of it no longer waits for the registration,
@@ -125,6 +123,9 @@ class InterruptedPutOfNewClassTest {
     /** One unregistered class per round. */
     private static final List<IntFunction<Object>> ORDERS =
             List.of(Order0::new, Order1::new, Order2::new, Order3::new, Order4::new);
+
+    /** One round per class: a round past the list would have no unregistered class to put. */
+    private static final int ROUNDS = ORDERS.size();
 
     /** The same shape as {@link Order}, unrelated to it, for the twin to register first. */
     public static class Invoice implements Externalizable {
@@ -213,8 +214,14 @@ class InterruptedPutOfNewClassTest {
                     outcome = "returned";
                 } catch (RuntimeException e) {
                     outcome = "threw " + e;
+                    outcomes.add("round " + index + " threw, interrupt still set: "
+                            + Thread.currentThread().isInterrupted() + ", cause chain: "
+                            + causeChain(e).strip().replace('\n', '|'));
                 }
-                outcomes.add("round " + index + " " + outcome);
+                if (outcome.equals("returned")) {
+                    outcomes.add("round " + index + " returned, interrupt still set: "
+                            + Thread.currentThread().isInterrupted());
+                }
                 Thread.interrupted(); // this worker goes on to the next round
                 rounds.remove(index);
                 List<String> calls = Node.FAILURES.subList(before, Node.FAILURES.size());
@@ -250,7 +257,8 @@ class InterruptedPutOfNewClassTest {
         String chain = causeChain(thrown);
         assertTrue(chain.contains("an interrupted put of a new Order")
                 && chain.contains("called the failure handler")
-                && chain.contains("CRITICAL_ERROR: class org.apache.ignite.internal.processors.cache.persistence.tree.CorruptedTreeException: B+Tree is corrupted"), chain);
+                && chain.contains("CRITICAL_ERROR: class org.apache.ignite.internal.processors.cache.persistence.tree.CorruptedTreeException: B+Tree is corrupted"),
+                () -> chain + "rounds: " + outcomes);
     }
 
     @Test

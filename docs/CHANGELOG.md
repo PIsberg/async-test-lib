@@ -427,12 +427,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OwnershipTransferWeavingTest` (with `fields=true`) and `DefaultModePoolHandOffTest` (the default
   mode) borrow through each form and failed before the change. Keyed pools, `SoftReferenceObjectPool`
   and `ObjectPool` interface call sites are still not recognised (#2121).
-
-- The Ignite regression test for #2014 puts a class of its own in each round (#2082). Once a put had
-  registered the one shared class, later puts no longer waited for the registration, so only the
-  rounds before it could reach the failure handler: 3 of 5 rounds did locally in each of 3 runs, and
-  on CI once none did, failing the leg. With a class per round 5 of 5 rounds reach it in each of 3
-  runs, and a run in which none does now names what each round's put did.
 - **A class with a method that weaving grows past 32 KB is woven (#1992).** With `fields=true` the
   agent printed `Failed to instrument
   org.neo4j.cypher.internal.plandescription.LogicalPlan2PlanDescription: LimitExceededException: Too
@@ -666,6 +660,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one instance synchronized on at least 16 different objects` at VERDICT.
   `DefaultModeMonitorFieldTest` failed before the change; its twin, a lock per instance never
   replaced, stays silent.
+
+### Tests
+
+- **The Ignite regression test for #2014 puts a class of its own in each round (#2082).** Once a put
+  had registered the one shared class, later puts no longer waited for the registration, so only the
+  rounds before it could reach the failure handler: 3 of 5 rounds did locally in each of 3 runs, and
+  5 of 5 with a class per round. That narrows the test but is not shown to be why the leg failed on
+  CI three times (PR #2070, PR #2088, main on 2026-12-10): there the single node missed in round 0,
+  before anything was registered, and 405 local rounds under load never missed, so #2082 stays open
+  for a loop on CI. A run in which no round reaches the handler now names, for each round, what the
+  put did, its cause chain, and whether the interrupt was still set. The test node's discovery now
+  binds one port and lists only that address, so a second Ignite JVM on the same host can no longer
+  join it.
 
 ## [1.15.1] - 2026-12-07
 
