@@ -30,6 +30,19 @@ class HeldLocksTest {
     }
 
     @Test
+    @DisplayName("a thread of no run past the depth cap keeps the first 64 holds and does not throw (#2065)")
+    void anOverflowOnAThreadOfNoRunIsDroppedQuietly() {
+        Object[] locks = new Object[HeldLocks.MAX_DEPTH + 1];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+            HeldLocks.acquired(locks[i]); // the last one overflows, with no run to count it against
+        }
+        assertTrue(HeldLocks.holds(locks[0]) && HeldLocks.holds(locks[HeldLocks.MAX_DEPTH - 1]),
+                "the first 64 stay held");
+        assertFalse(HeldLocks.holds(locks[HeldLocks.MAX_DEPTH]), "the 65th was dropped");
+    }
+
+    @Test
     @DisplayName("a lock added after the fact matches a thread that held it (#740)")
     void withLockEqualsTheFingerprintOfAThreadHoldingBoth() {
         Object monitor = new Object();

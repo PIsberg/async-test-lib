@@ -16,13 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `offerLast`, `addFirst`, `addLast` and `push`, and `addAll` (one mark, for its first
   element) are now numbered before they store. `AgentMapCheckThenActHooksTest` pins each path with
   the lost-join interleaving the `Set.add` cases use.
-- **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` records at most 64 nested
-  locks per thread (`HeldLocks.MAX_DEPTH`, now public) and used to drop one taken past that without a
-  trace, so the accesses under it looked unguarded and a race reported among them could be a lost
-  guard. Each dropped lock is now counted against the run, and the run logs
-  `runner.telemetry.lockset-overflow test=... locks=N max=64` at INFO when any was dropped, beside
-  `runner.telemetry.arrays-untracked`. `ConcurrencyRunnerLogContractTest` pins the line for two
-  workers nesting 65 locks each, and its absence for a run that stays within the bound.
+- **A run says when a thread's lockset overflowed (#2065).** `HeldLocks` keeps at most 64 holds per
+  thread (`HeldLocks.MAX_DEPTH`, now public): nested locks, re-entries and holds whose release was
+  never seen all count. It used to drop an acquisition past that without a trace, so the accesses
+  under it looked unguarded and a race reported among them could be a lost guard. Each dropped
+  acquisition is now counted against the run, which logs
+  `runner.telemetry.lockset-overflow test=... acquisitions=N max=64` at INFO when any was dropped,
+  beside `runner.telemetry.arrays-untracked`, and an atomicity report with findings ends with a
+  "Caveat" line giving the count. `ConcurrencyRunnerLogContractTest` pins the line for two workers
+  nesting 65 locks each and its absence within the bound, `AtomicityValidatorTest` the caveat, and
+  `HeldLocksTest` that a thread of no run overflows without throwing.
 - **`runner.config` says whether interrupts are injected, and each round narrates its interrupt
   (#2079).** `runner.config` gains `interrupts=injected` or `interrupts=off`, and a run with
   `injectInterrupts = true` logs `runner.interrupt test=... round=... target=... delivered=... site="..."`

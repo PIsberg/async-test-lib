@@ -918,7 +918,7 @@ class ConcurrencyRunnerLogContractTest {
         assertEquals(1, lines.size(), "one event per test: " + events());
         assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
         assertTrue(lines.get(0).getFormattedMessage().startsWith(
-                "runner.telemetry.lockset-overflow test=overflowing locks=2 max=64 "),
+                "runner.telemetry.lockset-overflow test=overflowing acquisitions=2 max=64 "),
             "two workers, 65 nested locks each: the 65th is the one each drops, so 64 fit: "
                 + lines.get(0).getFormattedMessage());
     }

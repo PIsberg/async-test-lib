@@ -64,6 +64,10 @@ import org.jspecify.annotations.Nullable;
  * unrelated detector is switched on - the same code and configuration producing a finding or not
  * depending on a flag somewhere else is worse than reporting consistently.
  *
+ * <p>A thread's set keeps at most {@link #MAX_DEPTH} holds. An acquisition past that is dropped, so
+ * the accesses made under it look unguarded and a race reported among them may be a lost guard;
+ * the run counts the drops and says so (#2065).
+ *
  * <p>Locks are identified by {@link System#identityHashCode}, as tracked instances are everywhere
  * else in this package. A collision would make one lock look like another and could only hide a
  * finding, never invent one.
@@ -76,8 +80,12 @@ public final class HeldLocks {
     static final int[] NONE = new int[0];
 
     /**
-     * Depth cap. Beyond this the frame stops growing and the deepest locks go unrecorded; each one
-     * dropped is counted against the run, which says so at INFO (#2065).
+     * Depth cap: the holds one thread's set keeps. Nested locks, re-entries of one lock and holds
+     * whose release was never seen all count. Past it a new acquisition is not recorded, so accesses
+     * under it look unguarded; each one dropped is counted against the run, which says so at INFO
+     * and in the atomicity report (#2065).
+     *
+     * @since 1.15.2
      */
     public static final int MAX_DEPTH = 64;
 

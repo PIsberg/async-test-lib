@@ -2228,17 +2228,18 @@ public class ConcurrencyRunner {
     }
 
     /**
-     * Says how many locks this run's threads took while their lockset was full (#2065). A thread's
-     * lockset records at most {@link HeldLocks#MAX_DEPTH} locks; one taken past that is dropped, so
-     * the accesses made under it look unguarded and a race reported among them may be a lost guard.
+     * Says how many lock acquisitions this run's threads made while their lockset was full (#2065).
+     * A thread's lockset keeps at most {@link HeldLocks#MAX_DEPTH} holds, nested, re-entered or never
+     * seen released; an acquisition past that is dropped, so the accesses made under it look
+     * unguarded and a race reported among them may be a lost guard.
      * Per test, like {@code runner.telemetry.arrays-untracked}, because it is about this body.
      */
     private static void announceLocksetOverflows(long dropped, String testName) {
         if (dropped > 0) {
-            log.info("runner.telemetry.lockset-overflow test={} locks={} max={} "
-                    + "reason=\"a thread's lockset records {} nested locks, and these were taken past"
-                    + " that, so accesses under them look unguarded\" "
-                    + "hint=\"check a reported race inside deeply nested locking against the code"
+            log.info("runner.telemetry.lockset-overflow test={} acquisitions={} max={} "
+                    + "reason=\"a thread's lockset keeps {} holds (nested, re-entered or never seen released),"
+                    + " and these acquisitions came past that, so accesses under them look unguarded\" "
+                    + "hint=\"check a reported race among accesses under these locks against the code"
                     + " before trusting it\"",
                 testName, dropped, HeldLocks.MAX_DEPTH, HeldLocks.MAX_DEPTH);
         }

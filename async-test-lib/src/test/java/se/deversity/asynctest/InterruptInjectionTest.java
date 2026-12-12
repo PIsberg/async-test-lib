@@ -137,7 +137,7 @@ class InterruptInjectionTest {
 
     /** A round whose interrupt found no wait says so, with no site (#2079 review). */
     @Test
-    void aRoundThatDeliveredNothingNarratesNoSite() {
+    void aRoundThatDeliveredNothingNarratesNoSite() throws Throwable {
         List<String> events = runnerEvents(() -> assertThrows(AssertionError.class,
                 () -> AsyncTestRunner.run(config(), () -> assertTrue(System.nanoTime() != 0))));
         List<String> rounds = events.stream().filter(m -> m.startsWith("runner.interrupt ")).toList();

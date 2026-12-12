@@ -1608,6 +1608,7 @@ public final class AsyncTestContext {
         if (atomicity != null) {
             atomicity.noteUntrackedArrayAccesses(untrackedArrayAccesses.sum(),
                     TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX);
+            atomicity.noteLocksetOverflows(locksetOverflows.sum());
         }
         Map<String, String> reports = registry.analyzeAllNamed();
         appendExternalFindings(reports);

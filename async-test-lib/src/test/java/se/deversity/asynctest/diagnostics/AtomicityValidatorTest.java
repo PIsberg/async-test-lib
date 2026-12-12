@@ -593,6 +593,19 @@ public class AtomicityValidatorTest {
     // ---- arrays=true drops elements past index 255; the report says how many (#1262) ----
 
     @Test
+    void aReportWithFindingsSaysHowManyLockAcquisitionsAFullLocksetDropped() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.detectCheckThenActViolation("flag", "A", "B", true);
+        validator.noteLocksetOverflows(3);
+
+        String text = validator.analyzeAtomicity().toString();
+
+        assertTrue(text.contains("Caveat: 3 lock acquisitions past the 64 holds a thread's lockset keeps"
+                        + " were not recorded"),
+                "a race the report names may be a lost guard when a lockset overflowed (#2065): " + text);
+    }
+
+    @Test
     void aReportWithFindingsSaysHowManyArrayAccessesWentUnchecked() {
         AtomicityValidator validator = new AtomicityValidator();
         validator.detectCheckThenActViolation("flag", "A", "B", true);

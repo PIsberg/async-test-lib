@@ -931,11 +931,13 @@ Three limits worth knowing before switching it on:
   its swaps declare nothing from then on, and the holds already declared drop at the next re-check
   (#2056). An `AtomicBoolean` or `AtomicInteger` lock is pooled under one key, so it is judged per
   thread instead: a thread holding more than 16 of them at once has its oldest hold taken for a
-  one-shot flag and dropped from its lockset (#2063). A thread's lockset holds at most 64 nested
-  locks; one taken past that is not recorded, so accesses under it look unguarded, and the run
-  logs `runner.telemetry.lockset-overflow` at INFO with how many were dropped (#2065). One narrow window survives for those forms: a release landing between
+  one-shot flag and dropped from its lockset (#2063). One narrow window survives for those forms: a release landing between
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
-  the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
+  the new holder records itself (#658; the forms are listed in `SpinLocks`). A thread's lockset keeps at most 64 holds (nested
+  locks, re-entries and holds whose release was never seen); an acquisition past that is not
+  recorded, so accesses under it look unguarded. The run then logs
+  `runner.telemetry.lockset-overflow` at INFO with how many acquisitions were dropped, and an
+  atomicity report with findings ends with a "Caveat" line giving the count (#2065). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, including a shaded copy or a subclass calling it, and its
