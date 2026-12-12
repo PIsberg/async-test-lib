@@ -10,13 +10,15 @@ import net.bytebuddy.utility.AsmClassWriter;
  * 32 KB needs (#1992).
  *
  * <p>A jump that no longer fits in 16 bits makes ASM rewrite the method with wide jumps and
- * recompute its frames, and ASM 9.9 stops that at 100 million operations and 10 MB allocated per
- * method, a guard against hostile class files. The classes woven here are the user's own, and the
- * defaults are too low for a large method: Neo4j 2026.10.2's {@code LogicalPlan2PlanDescription}
+ * recompute its frames, and ASM 9.11 (shaded by Byte Buddy) stops that at 100 million operations
+ * and 10 MB allocated per method, a guard against hostile class files. The classes woven here are
+ * ones the test JVM loads and runs anyway, and the defaults are too low for a large method: Neo4j 2026.10.2's {@code LogicalPlan2PlanDescription}
  * (29,500 bytes of Scala) needed between 1 and 2 billion operations and between 64 and 256 MB under
  * {@code fields=true}, and failed with "Too many operations", leaving the class unwoven. These
  * limits are about five times what it needed; weaving it takes about 0.5 s longer than the failure
- * did. A method past them, or one that grows past 64 KB, still fails and stays unwoven.
+ * did. The bytes are allocated and dropped as the computation goes, not held: a method of 5,000
+ * locals wove under a 64 MB heap. A method past them, or one that grows past 64 KB, still fails
+ * and stays unwoven.
  */
 final class FrameComputeLimits {
 
