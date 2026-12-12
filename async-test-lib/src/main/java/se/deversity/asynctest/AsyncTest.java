@@ -288,7 +288,9 @@ public @interface AsyncTest {
      * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
      * flag before the next round. A body that throws after the interrupt ends before any later
      * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
-     * because it checked nothing.
+     * because it checked nothing. At DEBUG, {@code runner.config} says {@code interrupts=injected}
+     * and each round logs {@code runner.interrupt} with the worker drawn, whether the interrupt was
+     * sent and the wait it reached (#2079).
      *
      * <p>On the async-findings probes, with no hand-built interrupter: Solr's commit lost the
      * interrupt in {@code FutureTask.get} from {@code DirectUpdateHandler2.commit} (#1996), and

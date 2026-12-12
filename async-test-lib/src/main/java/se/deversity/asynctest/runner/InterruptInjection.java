@@ -124,8 +124,8 @@ final class InterruptInjection {
                         String where = bodyWait(worker.getStackTrace());
                         if (where != null && state.compareAndSet(ARMED, FIRING)) {
                             site = where;
+                            landed = true; // before the interrupt, so a narrative read after it never misses one
                             worker.interrupt();
-                            landed = true;
                             delivered.incrementAndGet();
                             state.set(DELIVERED);
                             return;
@@ -179,12 +179,22 @@ final class InterruptInjection {
                     + " with Thread.currentThread().interrupt() (injectInterrupts = true, #2041)");
         }
 
+        /** {@return the worker slot the round's seed drew, for {@code runner.interrupt} (#2079)} */
+        int target() {
+            return target;
+        }
+
         /**
-         * {@return the round's {@code runner.interrupt} fields} Read after {@link #close}, when the
-         * injector has ended: the worker slot drawn, whether the interrupt landed, and the wait it reached.
+         * {@return whether the round's interrupt was sent, for {@code runner.interrupt} (#2079)} Read
+         * after {@link #close}, which waits up to 1 s for the injector to end.
          */
-        String narrative() {
-            return "target=" + target + " delivered=" + landed + " site=\"" + (landed ? site : "none") + "\"";
+        boolean landed() {
+            return landed;
+        }
+
+        /** {@return the wait the round's interrupt reached, or {@code none}, for {@code runner.interrupt} (#2079)} */
+        String siteOrNone() {
+            return landed ? site : "none";
         }
 
         /** Ends the round's injection, for a round that failed before its target left. */

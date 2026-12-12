@@ -522,8 +522,9 @@ public class ConcurrencyRunner {
                     if (interrupts != null) {
                         interrupts.close();
                         if (log.isDebugEnabled()) {
-                            log.debug("runner.interrupt test={} round={} {}",
-                                testMethod.getName(), i, interrupts.narrative());
+                            log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
+                                testMethod.getName(), i, interrupts.target(), interrupts.landed(),
+                                interrupts.siteOrNone());
                         }
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released

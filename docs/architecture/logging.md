@@ -56,7 +56,7 @@ reached, `escapes=` and `fallbacks=` (grants made while every ready worker waite
 because whether the seed replays the round's interleaving depends on that
 count, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
 `schedule=os`. It also says `interrupts=injected` under `injectInterrupts = true`, or
-`interrupts=off`, and such a run logs `runner.interrupt` once per round with `target=` (the worker slot
+`interrupts=off`, and such a run logs `runner.interrupt` once per round that opened an injection with `target=` (the worker slot
 the seed drew), `delivered=` and `site=` (the wait the interrupt reached, or `none`), so a run that
 passed shows which waits were checked (#2079).
 
