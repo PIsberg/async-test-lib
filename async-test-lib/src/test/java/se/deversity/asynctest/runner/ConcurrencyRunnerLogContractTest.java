@@ -613,6 +613,58 @@ class ConcurrencyRunnerLogContractTest {
                 + "permits they hold are not leaked: " + message);
     }
 
+    @Test
+    void aLockHeldByAStuckWorkerIsNotALeak() {
+        String previousGrace = System.getProperty("async-test.quiesce.grace.ms");
+        String previousMultiplier = System.getProperty("async-test.timeout.multiplier");
+        System.setProperty("async-test.quiesce.grace.ms", "100");
+        System.setProperty("async-test.timeout.multiplier", "1");
+        STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
+        STUCK_ENTERED.set(0);
+        List<Throwable> failures = new java.util.ArrayList<>();
+        try {
+            EngineTestKit.engine("junit-jupiter")
+                .selectors(selectClass(StuckHoldingALockDummy.class))
+                .execute()
+                .testEvents()
+                .failed()
+                .stream()
+                .forEach(event -> event.getPayload(org.junit.platform.engine.TestExecutionResult.class)
+                    .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable)
+                    .ifPresent(failures::add));
+        } finally {
+            STUCK_RELEASE.get().countDown();
+            restoreProperty("async-test.quiesce.grace.ms", previousGrace);
+            restoreProperty("async-test.timeout.multiplier", previousMultiplier);
+        }
+        assertEquals(1, failures.size(), "the run times out: " + failures);
+        assertTrue(STUCK_ENTERED.get() > 0, "a worker reached the stuck code while holding the lock");
+        String message = failures.get(0).getMessage();
+        assertTrue(!message.contains("potential leaks"),
+            "the worker was stopped inside try, before the finally that unlocks, so the lock it "
+                + "holds is not leaked (#1849): " + message);
+        assertTrue(message.contains("currently held"),
+            "that the lock is held is still context on a stuck run: " + message);
+    }
+
+    private static final java.util.concurrent.locks.ReentrantLock STUCK_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /** Holds a lock while stuck, and would unlock it in finally (#1849). */
+    static class StuckHoldingALockDummy {
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000, includes = DetectorType.LOCK_LEAKS)
+        void holdsALock() {
+            STUCK_LOCK.lock();
+            AsyncTestContext.lockLeakDetector().recordLockAcquired(STUCK_LOCK, "lock");
+            try {
+                ignoresInterruptsUntilReleased();
+            } finally {
+                STUCK_LOCK.unlock();
+                AsyncTestContext.lockLeakDetector().recordLockReleased(STUCK_LOCK, "lock");
+            }
+        }
+    }
+
     private static final java.util.concurrent.Semaphore PERMITS = new java.util.concurrent.Semaphore(2);
 
     /** Holds a permit while stuck, and would release it in finally: RDF4J's reader slots (#1841). */

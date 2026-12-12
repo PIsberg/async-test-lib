@@ -1038,4 +1038,48 @@ public class LockLeakDetectorTest {
             stuck.join();
         }
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a hold a live thread opened in an earlier, completed round is still a leak")
+    void aHoldLeakedInAnEarlierRoundIsStillALeakAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.Lock() {
+            // Counts only: a lock that never blocks, so the leaker can go on to a later round.
+            @Override public void lock() { }
+            @Override public void lockInterruptibly() { }
+            @Override public boolean tryLock() { return true; }
+            @Override public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            @Override public void unlock() { }
+            @Override public java.util.concurrent.locks.Condition newCondition() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        java.util.concurrent.CountDownLatch leaked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        detector.markInvocationStart(); // round 1
+        Thread worker = new Thread(() -> {
+            detector.recordLockAcquired(lock, "pool-lock"); // round 1 completes without its unlock
+            leaked.countDown();
+            try {
+                release.await(); // stuck in round 2, in code that has nothing to do with the lock
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        worker.start();
+        try {
+            leaked.await();
+            detector.markInvocationStart(); // round 2
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("(1 potential leaks)")),
+                    "the hold was opened in round 1, which ended without its release; that the "
+                            + "worker is stuck in round 2 does not excuse it: " + report);
+        } finally {
+            release.countDown();
+            worker.join();
+        }
+    }
 }

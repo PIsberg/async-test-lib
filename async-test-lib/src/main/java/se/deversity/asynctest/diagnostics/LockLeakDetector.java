@@ -43,18 +43,22 @@ import org.jspecify.annotations.Nullable;
  * }
  * }</pre>
  */
-public class LockLeakDetector {
+public class LockLeakDetector implements RoundScoped {
 
     /** Labels for objects the test gave no name, numbered per kind within this detector (#860). */
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
 
     /**
      * One thread's hold of one lock, kept at depth zero between holds so the record path allocates
-     * only on a thread's first acquire. Touched only by that thread, so it needs no synchronization.
+     * only on a thread's first acquire. Written only by that thread. Read by the analysing thread
+     * after a timeout too ({@link #markRoundTimedOut}), with no edge to the writer: the reader may
+     * see a value one step stale, which errs toward reporting (see {@link #analyze}).
      */
     private static final class Hold {
         long since;
         int depth;
+        /** The round the outermost acquire of the current hold was made in ({@link #markInvocationStart}). */
+        int round;
         /**
          * Releases a close of the lock's owner credited to this hold (#1986) that no
          * {@code unlock()} has matched yet, so a woven close that also unlocks counts once.
@@ -190,6 +194,7 @@ public class LockLeakDetector {
         }
         if (hold.depth == 0) {
             hold.since = now;
+            hold.round = round.get();
             hold.closeCredit = 0;
             if (state.owner != null) {
                 ownedHolds.computeIfAbsent(threadId, ignored -> ConcurrentHashMap.newKeySet()).add(state);
@@ -342,9 +347,9 @@ public class LockLeakDetector {
         LockLeakReport report = new LockLeakReport();
         report.enabled = enabled;
         PlatformThreads platformThreads = new PlatformThreads();
-        boolean timedOut = roundTimedOut;
+        int timedOutRound = roundTimedOut ? round.get() : -1;
         for (Map.Entry<IdentityKey, LockState> entry : locks.entrySet()) {
-            analyzeLock(entry.getKey().referent(), entry.getValue(), platformThreads, timedOut, report);
+            analyzeLock(entry.getKey().referent(), entry.getValue(), platformThreads, timedOutRound, report);
         }
         addStructuredViolations(report);
         return DetectorFailurePolicy.checkedReport(this, report);
@@ -367,10 +372,12 @@ public class LockLeakDetector {
 
     /** Adds what one lock's record shows to {@code report}: each check below is independent. */
     private static void analyzeLock(@Nullable Object lock, LockState state, PlatformThreads platformThreads,
-                                    boolean timedOut, LockLeakReport report) {
+                                    int timedOutRound, LockLeakReport report) {
+        // The stuck holds first: one read stale by a hold that opens after this counts it short,
+        // and the counts read after see the acquire, so a race can only report more.
+        int stuck = timedOutRound >= 0 ? heldByRunningThreads(state, timedOutRound) : 0;
         int acquires = state.acquireCount.get();
         int releases = state.releaseCount.get();
-        int stuck = timedOut ? heldByRunningThreads(state) : 0;
         int open = acquires - releases - stuck;
         boolean leaked = open > 0;
         // The lock is asked only about a leak the counts already show, so a confirmation can
@@ -409,6 +416,11 @@ public class LockLeakDetector {
             report.excessiveHoldTimes.add(String.format(
                     "%s: lock held for up to %dms (potential deadlock precursor)",
                     state.name, state.maxHoldTimeMs.get()));
+        }
+        if (stuck > 0) {
+            report.threadActivity.add(String.format(
+                    "%s: %d hold%s opened in the timed-out round by threads still running, not counted as leaked",
+                    state.name, stuck, stuck == 1 ? "" : "s"));
         }
         if (!state.acquiringThreads.isEmpty()) {
             report.threadActivity.add(String.format(
@@ -453,6 +465,18 @@ public class LockLeakDetector {
     /** Set by the runner when a round timed out: holds a still-running thread has open are then not leaks. */
     private volatile boolean roundTimedOut;
 
+    /** The round in progress, counted from 0 at each {@link #markInvocationStart}. */
+    private final AtomicInteger round = new AtomicInteger();
+
+    /**
+     * Opens the next round, so a hold can tell whether it was opened in the round a timeout stops
+     * (#1849). Called by the runner at each round's start.
+     */
+    @Override
+    public void markInvocationStart() {
+        round.incrementAndGet();
+    }
+
     /**
      * Tells the detector the runner timed the current round out. Called by the runner, not by test
      * bodies.
@@ -461,9 +485,11 @@ public class LockLeakDetector {
      * {@code finally}, so the lock it holds is not a leak: the code was stopped, and nothing says it
      * would not have released it. Until this, such a hold was reported as a potential leak, at FACT
      * (#1849), as {@code SemaphoreMisuseDetector} reported such permits at VERDICT before #1841.
-     * After a timeout, {@link #analyze()} leaves the holds of threads still alive out of the leak
-     * count and names them beside it; a lock still held is still reported as held, which is useful
-     * context on a stuck run. A thread that ended holding a lock still leaked it.
+     * After a timeout, {@link #analyze()} leaves out of the leak count the holds that threads still
+     * alive opened in the round that timed out, and names them on a line of thread activity; a lock
+     * still held is still reported as held, which is useful context on a stuck run. A thread that
+     * ended holding a lock still leaked it, and so did one still alive that opened its hold in an
+     * earlier round, which completed without releasing it.
      *
      * @since 1.15.3
      */
@@ -472,15 +498,16 @@ public class LockLeakDetector {
     }
 
     /**
-     * {@return how many of {@code state}'s recorded acquires are open in threads still alive} Read
-     * after the round was timed out: each hold's depth belongs to its own thread, which is stuck,
-     * so the value read is the one it left, or one step stale if it is still moving.
+     * {@return how many of {@code state}'s recorded acquires are open in threads still alive that
+     * opened their hold in round {@code timedOut}} Read after that round was timed out: each hold
+     * belongs to its own thread, which is stuck, so the value read is the one it left, or one step
+     * stale if it is still moving.
      */
-    private static int heldByRunningThreads(LockState state) {
+    private static int heldByRunningThreads(LockState state, int timedOut) {
         int held = 0;
         for (Thread thread : state.threads) {
             Hold hold = thread.isAlive() ? state.threadHolds.get(thread.threadId()) : null;
-            if (hold != null && hold.depth > 0) {
+            if (hold != null && hold.depth > 0 && hold.round == timedOut) {
                 held += hold.depth;
             }
         }
