@@ -154,6 +154,44 @@ class RepeatedReportLinesTest {
         assertEquals(3, banner.lines().count(), banner);
     }
 
+@Test
+    void linesThatListADifferentNumberOfThreadsAreAlike() {
+        assertEquals("""
+                RACES:
+                  - Cart.total: written by (Thread-1, Thread-2) without a lock
+                    ... and 2 more like it, different only in numbers
+                  - Cart.count: written by (Thread-1, Thread-2) without a lock
+                """, RunReporter.onConsole("""
+                RACES:
+                  - Cart.total: written by (Thread-1, Thread-2) without a lock
+                  - Cart.total: written by (Thread-1, Thread-2, Thread-3) without a lock
+                  - Cart.total: written by (Thread-4, Thread-5, Thread-6, Thread-7) without a lock
+                  - Cart.count: written by (Thread-1, Thread-2) without a lock
+                """), "a list of threads is one part, however long (#1794)");
+        String named = """
+                RACES:
+                  - Cart.total: written by (reader, writer)
+                  - Cart.total: written by (reader, writer, auditor)
+                """;
+        assertEquals(named, RunReporter.onConsole(named), "names that differ in more than numbers stay apart");
+    }
+
+    @Test
+    void numberedFindingsAreCountedLikeDashedOnes() {
+        assertEquals("""
+                UNBOUNDED QUEUES:
+                  [1] LinkedBlockingQueue@1a2b grew to 5000 elements
+                    ... and 2 more like it, different only in numbers
+                  [4] ArrayDeque@77 grew to 900 elements
+                """, RunReporter.onConsole("""
+                UNBOUNDED QUEUES:
+                  [1] LinkedBlockingQueue@1a2b grew to 5000 elements
+                  [2] LinkedBlockingQueue@3c4d grew to 6100 elements
+                  [3] LinkedBlockingQueue@5e6f grew to 7000 elements
+                  [4] ArrayDeque@77 grew to 900 elements
+                """), "UnboundedQueueDetector numbers its findings [1], [2] (#1794)");
+    }
+
     private static GradedFindings.Grade grade(TrustTier tier, String summary) {
         return new GradedFindings.Grade(IssueSeverity.HIGH, tier, summary, DetectorTrust.Evidence.CONTEXTUAL);
     }

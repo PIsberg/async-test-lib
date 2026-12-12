@@ -24,12 +24,21 @@ final class RepeatedLines {
     /** A place in the code, whose line number tells two findings apart. */
     private static final Pattern PLACE = Pattern.compile("\\([^()\\s]+:[0-9]+\\)");
 
+    /** A finding numbered the way {@code UnboundedQueueDetector} numbers them, {@code [1] ...} (#1794). */
+    private static final Pattern NUMBERED = Pattern.compile("\\[[0-9]+] .*");
+
+    /**
+     * A list of two or more parts that are the same once numbers are gone, such as
+     * {@code Thread-#, Thread-#, Thread-#}: one part, however many threads it names (#1794).
+     */
+    private static final Pattern SAME_PARTS = Pattern.compile("(?<![^\\s(\\[])([^\\s,()\\[\\]]+)(?:, \\1)+(?![^\\s,)\\]])");
+
     /** One line and the more indented lines below it. */
     private record Block(String line, int indent, List<Block> below) {
 
         boolean isItem() {
             String text = line.strip();
-            return text.startsWith("- ") || text.startsWith("* ");
+            return text.startsWith("- ") || text.startsWith("* ") || NUMBERED.matcher(text).matches();
         }
 
         /** {@return what two blocks have in common when they differ only in numbers} */
@@ -103,7 +112,8 @@ final class RepeatedLines {
         if (text.stripLeading().startsWith(SiteCapture.REPORT_LINE)) {
             return text;
         }
-        StringBuilder sb = new StringBuilder(Baseline.nameKeepingFingerprint(text));
+        StringBuilder sb = new StringBuilder(
+                SAME_PARTS.matcher(Baseline.nameKeepingFingerprint(text)).replaceAll("$1, ..."));
         Matcher places = PLACE.matcher(text);
         while (places.find()) {
             sb.append(' ').append(places.group());
