@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`runner.config` says whether interrupts are injected, and each round narrates its interrupt
+  (#2079).** `runner.config` gains `interrupts=injected` or `interrupts=off`, and a run with
+  `injectInterrupts = true` logs `runner.interrupt test=... round=... target=... delivered=... site="..."`
+  at DEBUG once per round, so the narrative of a passing run shows which wait each interrupt reached.
+  Both are pinned by `InterruptInjectionTest` and `ConcurrencyRunnerLogContractTest`.
 - The usefulness comparison measures whether the printed replay seed replays the failing round of
   each corpus-eval async-finding (#1943). `async-findings/replay-compare.sh`, which
   `usefulness-compare.sh` now ends with, runs each defect once under `controlledSchedule = true`

@@ -102,6 +102,9 @@ class ConcurrencyRunnerLogContractTest {
         assertTrue(config.contains("detectors=" + se.deversity.asynctest.DetectorType.values().length
                 + " selection=all"), "how many detectors ran, and which selection: " + config);
         assertTrue(config.contains("schedule=os"), "who decides the interleaving: " + config);
+        assertTrue(config.contains("interrupts=off"), "no interrupt is injected unless asked: " + config);
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.interrupt ")),
+            "a run that injects nothing narrates no injection: " + events());
 
         assertEquals(2, events().stream().filter(m -> m.startsWith("runner.round.start")).count(),
             "one start event per invocation: " + events());

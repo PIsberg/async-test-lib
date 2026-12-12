@@ -81,6 +81,8 @@ final class InterruptInjection {
         private volatile @Nullable Thread worker;
         private volatile long due;
         private volatile String site = "an unknown call";
+        /** Set by the injector right after the interrupt, for the round's narrative. */
+        private volatile boolean landed;
 
         RoundInjection(int target, long delayNanos, int round) {
             this.target = target;
@@ -123,6 +125,7 @@ final class InterruptInjection {
                         if (where != null && state.compareAndSet(ARMED, FIRING)) {
                             site = where;
                             worker.interrupt();
+                            landed = true;
                             delivered.incrementAndGet();
                             state.set(DELIVERED);
                             return;
@@ -174,6 +177,14 @@ final class InterruptInjection {
                     + " was lost in round " + round + ": the body returned normally with the interrupt flag cleared."
                     + " An interrupted caller must learn of it: rethrow InterruptedException, or restore the flag"
                     + " with Thread.currentThread().interrupt() (injectInterrupts = true, #2041)");
+        }
+
+        /**
+         * {@return the round's {@code runner.interrupt} fields} Read after {@link #close}, when the
+         * injector has ended: the worker slot drawn, whether the interrupt landed, and the wait it reached.
+         */
+        String narrative() {
+            return "target=" + target + " delivered=" + landed + " site=\"" + (landed ? site : "none") + "\"";
         }
 
         /** Ends the round's injection, for a round that failed before its target left. */

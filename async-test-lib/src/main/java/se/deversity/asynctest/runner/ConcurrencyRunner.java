@@ -520,6 +520,10 @@ public class ConcurrencyRunner {
                     }
                     if (interrupts != null) {
                         interrupts.close();
+                        if (log.isDebugEnabled()) {
+                            log.debug("runner.interrupt test={} round={} {}",
+                                testMethod.getName(), i, interrupts.narrative());
+                        }
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
@@ -873,11 +877,12 @@ public class ConcurrencyRunner {
         if (log.isDebugEnabled()) {
             log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
                     + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
-                    + "replaySeed={} schedule={} benchmarking={} detectors={} selection={}",
+                    + "replaySeed={} schedule={} interrupts={} benchmarking={} detectors={} selection={}",
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
                 config.virtualThreadStressMode, config.replaySeed,
                 config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
+                config.injectInterrupts ? "injected" : "off",
                 config.enableBenchmarking,
                 config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
         }

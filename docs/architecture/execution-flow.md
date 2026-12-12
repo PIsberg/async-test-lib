@@ -172,7 +172,9 @@ makes sure no interrupt lands after the body: the worker claims DONE before anyt
 cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
 closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
 A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
-run that delivered no interrupt fails (#2041).
+run that delivered no interrupt fails (#2041). After closing each round's injection the runner logs
+`runner.interrupt` at DEBUG with the target slot, whether the interrupt landed and the wait it
+reached, and `runner.config` says `interrupts=injected` (#2079).
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
