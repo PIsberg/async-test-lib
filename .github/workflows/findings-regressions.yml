@@ -204,21 +204,22 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # A cache of this workflow's own, as in corpus.yml (#890). The library itself is never cached:
-      # each run installs it from source, and a cached build of the same version must not stand in
-      # for it.
-      - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restores the entry the Test Suite saves on main, which holds the plugins the library install
+      # below needs; each build's own dependency set comes from Central, eight legs at a time
+      # (max-parallel above). The legs used to save one cache each, 200 to 590 MB apiece, and about
+      # 50 of those cannot fit the repository's 10 GB cache quota: they evicted main's entries, so
+      # the next pull request restored nothing anywhere and drew 429s from Central
+      # (WorkflowMavenCacheTest.onlyMainSavesACache). The library itself is never cached.
+      - name: Restore the Test Suite's Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
             !~/.m2/repository/se/deversity
-          # One cache per leg: with a shared key only the first leg to finish saved, and the rest
-          # downloaded their own dependency set on every run.
-          key: maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
-            maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-
-            maven-${{ runner.os }}-findings-regressions-
+            maven-${{ runner.os }}-tests-plain-
 
       - name: Check the usefulness-builds input
         # A misspelt name or a space would match no leg, and the dispatch would go green with no rows.
