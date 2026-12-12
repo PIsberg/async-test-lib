@@ -143,6 +143,84 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("get then replace of a derived value on a ConcurrentHashMap from two threads is reported (#2095)")
+    void readModifyReplaceIsReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            AgentCollectionHooks.mapReplace(counts, "hits", seen + 1);
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "replace(k, v) overwrites whatever is there, like put: both threads read 1000 and "
+                        + "wrote 1001: " + reportOf(context));
+        assertEquals(1_001, counts.get("hits"), "the lost update really happened");
+    }
+
+    @Test
+    @DisplayName("a get then replace(k, old, new) retry loop from two threads stays silent (#2095)")
+    void compareAndReplaceLoopIsSilent() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> counts = new ConcurrentHashMap<>();
+        counts.put("hits", 1_000);
+
+        together(context, meet -> {
+            Integer seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            meet.run();
+            while (!AgentCollectionHooks.mapReplace(counts, "hits", seen, seen + 1)) {
+                seen = (Integer) AgentCollectionHooks.mapGet(counts, "hits");
+            }
+        });
+
+        assertEquals(1_002, counts.get("hits"), "no increment lost: the compare refused the stale one");
+        assertFalse(reportOf(context).hasIssues(),
+                "replace(k, old, new) compares and swaps in one step, the fix for get-then-put: "
+                        + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("a replace that found no key stored nothing and is no act (#2095)")
+    void aReplaceOfAnAbsentKeyIsNoAct() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> sessions = new ConcurrentHashMap<>();
+
+        together(context, meet -> {
+            Object seen = AgentCollectionHooks.mapGet(sessions, "s-1");
+            meet.run();
+            if (seen == null) {
+                assertNull(AgentCollectionHooks.mapReplace(sessions, "s-1", new Object()));
+            }
+        });
+
+        assertTrue(sessions.isEmpty());
+        assertFalse(reportOf(context).hasIssues(),
+                "replace on an absent key writes nothing, so nothing was lost: " + reportOf(context));
+    }
+
+    @Test
+    @DisplayName("getProperty then setProperty on a shared Properties from two threads is reported (#2095)")
+    void getPropertyThenSetPropertyIsReported() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.Properties props = new java.util.Properties();
+
+        together(context, meet -> {
+            String owner = AgentCollectionHooks.propertiesGetProperty(props, "owner");
+            meet.run();
+            if (owner == null) {
+                AgentCollectionHooks.propertiesSetProperty(props, "owner", Thread.currentThread().getName());
+            }
+        });
+
+        assertTrue(reportOf(context).hasIssues(),
+                "both threads found no owner and each set itself; the second overwrote the first: "
+                        + reportOf(context));
+    }
+
+    @Test
     @DisplayName("get then put of one shared instance by every racer stays silent")
     void installingOneSharedInstanceAfterAGetIsExcused() throws InterruptedException {
         AsyncTestContext context = newContext();

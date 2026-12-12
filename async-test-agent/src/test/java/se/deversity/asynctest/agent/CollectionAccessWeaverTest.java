@@ -234,6 +234,32 @@ class CollectionAccessWeaverTest {
             return receiver.putIfAbsent(key, value);
         }
 
+        public static Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
+            return receiver.replace(key, value);
+        }
+
+        public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue,
+                                         Object newValue) {
+            return receiver.replace(key, oldValue, newValue);
+        }
+
+        public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
+            receiver.putAll(entries);
+        }
+
+        public static String propertiesGetProperty(java.util.Properties receiver, String key) {
+            return receiver.getProperty(key);
+        }
+
+        public static String propertiesGetProperty(java.util.Properties receiver, String key,
+                                                   String defaultValue) {
+            return receiver.getProperty(key, defaultValue);
+        }
+
+        public static Object propertiesSetProperty(java.util.Properties receiver, String key, String value) {
+            return receiver.setProperty(key, value);
+        }
+
         public static Object mapGetOrDefault(Map<Object, Object> receiver, Object key,
                                              Object defaultValue) {
             return receiver.getOrDefault(key, defaultValue);

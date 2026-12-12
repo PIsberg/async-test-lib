@@ -33,6 +33,9 @@ class PerturbationMapKeyTest {
 
     private static final int ROUNDS = 100;
 
+    /** What a map starts with under {@code "key"}: the value {@code getOrReplace} replaces. */
+    private static final Object PLACEHOLDER = new Object();
+
     /** How late the second worker starts its check, spent in unwoven code. */
     private static final long LAG_NANOS = 200_000L;
 
@@ -56,6 +59,11 @@ class PerturbationMapKeyTest {
 
     /** {@return the rounds in which both workers found the key absent and built a value} */
     private static int roundsThatBuiltTwo(boolean perturb) throws Throwable {
+        return roundsThatBuiltTwo(perturb, false);
+    }
+
+    /** As above; {@code replace} runs the check-then-act with {@code Map.replace} (#2095). */
+    private static int roundsThatBuiltTwo(boolean perturb, boolean replace) throws Throwable {
         Map<Integer, Map<String, Object>> maps = new ConcurrentHashMap<>();
         Map<Integer, Object> first = new ConcurrentHashMap<>();
         AtomicInteger bodies = new AtomicInteger();
@@ -63,14 +71,15 @@ class PerturbationMapKeyTest {
         AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(ROUNDS).useVirtualThreads(false)
                 .perturb(perturb).timeoutMs(120_000).licenseMockMode(true).build(), () -> {
             int body = bodies.getAndIncrement();
-            Map<String, Object> map = maps.computeIfAbsent(body / 2, r -> new ConcurrentHashMap<>());
+            Map<String, Object> map = maps.computeIfAbsent(body / 2, r -> new ConcurrentHashMap<>(Map.of("key", PLACEHOLDER)));
             if (body % 2 == 1) {
                 long until = System.nanoTime() + LAG_NANOS;
                 while (System.nanoTime() < until) {
                     Thread.onSpinWait();
                 }
             }
-            Object mine = MapCheckThenAct.getOrBuild(map, "key");
+            Object mine = replace ? MapCheckThenAct.getOrReplace(map, "key", PLACEHOLDER)
+                    : MapCheckThenAct.getOrBuild(map, "other");
             Object other = first.putIfAbsent(body / 2, mine);
             AsyncTestContext.rendezvous(); // both have checked
             if (other != null && other != mine) {
@@ -86,5 +95,13 @@ class PerturbationMapKeyTest {
         int perturbed = roundsThatBuiltTwo(true);
         assertTrue(perturbed >= ROUNDS / 2 && perturbed > plain, "perturbed runs built two values in " + perturbed
                 + " of " + ROUNDS + " rounds, plain runs in " + plain);
+    }
+
+    @Test
+    void aGetThenReplaceOfOneKeyIsAWindowPerturbationSplits() throws Throwable {
+        int plain = roundsThatBuiltTwo(false, true);
+        int perturbed = roundsThatBuiltTwo(true, true);
+        assertTrue(perturbed >= ROUNDS / 2 && perturbed > plain, "perturbed runs replaced two values in "
+                + perturbed + " of " + ROUNDS + " rounds, plain runs in " + plain);
     }
 }

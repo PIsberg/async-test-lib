@@ -318,6 +318,45 @@ class AgentHappensBeforeFeedTest {
                 () -> unwoven.elements().nextElement()), "the unwoven elements() received nothing");
     }
 
+    @Test
+    @DisplayName("replace, putAll and Properties.setProperty publish what a woven read receives (#2095)")
+    void wovenReplacePutAllAndSetPropertyPublish() throws InterruptedException {
+        ConcurrentHashMap<Object, Object> replaced = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapReplace(replaced, "k", b),
+                () -> AgentCollectionHooks.mapGet(replaced, "k")), "replace(k, v)");
+        ConcurrentHashMap<Object, Object> swapped = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapReplace(swapped, "k", "placeholder", b),
+                () -> AgentCollectionHooks.mapGet(swapped, "k")), "replace(k, old, new)");
+        ConcurrentHashMap<Object, Object> all = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPutAll(all, Map.of("k", b)),
+                () -> AgentCollectionHooks.mapGet(all, "k")), "putAll");
+        ConcurrentHashMap<Object, Object> unwoven = new ConcurrentHashMap<>();
+        assertTrue(containerHandOffReported(b -> unwoven.putAll(Map.of("k", b)),
+                () -> AgentCollectionHooks.mapGet(unwoven, "k")), "the unwoven putAll published nothing");
+        ConcurrentHashMap<Object, Object> refused = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertTrue(containerHandOffReported(b -> {
+            AgentCollectionHooks.mapReplace(refused, "k", "not what is there", b); // refused: stores nothing
+            refused.put("k", b);                                                  // the real store, unwoven
+        }, () -> AgentCollectionHooks.mapGet(refused, "k")), "a refused replace published nothing");
+    }
+
+    @Test
+    @DisplayName("Properties.setProperty publishes what a woven getProperty receives (#2095)")
+    void wovenPropertiesPublish() throws InterruptedException {
+        // A String carries no recorded field, so the box goes in through put and comes out of a
+        // getProperty-gated get: what is asserted is that the Properties hooks do not lose the
+        // Hashtable's own publication, and that setProperty publishes the value it stores.
+        java.util.Properties props = new java.util.Properties();
+        assertFalse(containerHandOffReported(b -> {
+            AgentCollectionHooks.mapPut(props, "box", b);
+            AgentCollectionHooks.propertiesSetProperty(props, "ready", "yes");
+        }, () -> {
+            assertEquals("yes", AgentCollectionHooks.propertiesGetProperty(props, "ready"));
+            assertEquals("yes", AgentCollectionHooks.propertiesGetProperty(props, "ready", "no"));
+            return AgentCollectionHooks.mapGet(props, "box");
+        }), "put, setProperty, then getProperty and get");
+    }
+
     /** The first key a for-each over {@code map.keySet()} sees, through the woven calls. */
     private static Object firstKey(Map<Object, Object> map) {
         return AgentCollectionHooks.iterableIterator(AgentCollectionHooks.mapKeySet(map)).next();

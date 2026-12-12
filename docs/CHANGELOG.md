@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Map.replace`, `putAll` and `Properties.getProperty`/`setProperty` are woven (#2095).** With
+  `collections=true` the agent had no hook for them, so a `get` then `replace(k, v)` was no
+  `perturb = true` window (#2072), was never reported as a check-then-act, and a value stored by any
+  of them published nothing to the thread that read it back. `replace(k, v)` is now a window like
+  `put` and, when it stored, the act half of a check-then-act; one that found no key stores and
+  acts on nothing. `replace(k, old, new)` is a window, as `putIfAbsent` is, since its expected
+  value was read before it, but never an act: it is the compare-and-swap that fixes a get-then-put,
+  and one that went through consumes the thread's pending check. `putAll` is a write of the map and
+  publishes every key and value it copies. `getProperty` and `setProperty` are observed as `get`
+  and `put` on the `Hashtable` they are, so `if (props.getProperty(k) == null) props.setProperty(k, v)`
+  from two threads is reported. `AgentMapCheckThenActHooksTest` pins a get-then-replace and a
+  getProperty-then-setProperty that are reported, a compare-and-replace retry loop and a replace of
+  an absent key that stay silent; `AgentHappensBeforeFeedTest` the publication of each and an unwoven
+  and a refused twin that publish nothing; `PerturbationMapKeyTest` the get-then-replace window.
 - **A member added by `addAll`, `List.add(int, E)` or into a queue or deque held as a map's value
   is numbered (#2102).** The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) numbered
   only a `Collection.add` on a collection that is not a queue, so a list-valued map, or members

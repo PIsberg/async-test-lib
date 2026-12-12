@@ -430,7 +430,9 @@ A map whose calls are each atomic, a `ConcurrentHashMap`, a `Hashtable` or a
 loses an update. The map hooks hand those pairs to `NonAtomicConcurrentMapUpdateDetector` with no
 recording call: a `containsKey` that found the key absent, or any `get`, is held as the calling
 thread's pending check, and a `put` or `remove` on the same map and key in the same round completes
-it. The pair is reported when two threads complete it in one round with no lock held across both
+it. A `replace(k, v)` that stored acts as a `put` does; `replace(k, old, new)` never completes a pair,
+being the compare-and-swap that fixes one, and `Properties.getProperty` and `setProperty` are a
+`get` and a `put` (#2095). The pair is reported when two threads complete it in one round with no lock held across both
 calls; under the map's own monitor it is atomic and stays silent
 (`CheckThenActWeavingEndToEndTest`). A round whose callers all put one shared object is excused;
 a boxed primitive such as `Integer.valueOf(1)` or an enum constant is not, since it is the same
@@ -771,7 +773,8 @@ the event, since the drain thread's own clock orders nothing. The edges are the 
 model names for the woven calls: an element offered to and taken from a `java.util.concurrent` queue
 (or any `BlockingQueue` or `ConcurrentMap`, and the synchronized wrappers), where an offer the queue
 refused publishes nothing, and a `BlockingQueue.drainTo` takes each element it moved, into a
-`List` (#1295) or any other collection (#1294), a value put into and read back from such a map,
+`List` (#1295) or any other collection (#1294), a value put into and read back from such a map
+(with `put`, `replace`, `putAll` or `Properties.setProperty`, #2095),
 an element added to such a collection with `add`, `addAll` or `List.set` and read back with
 `List.get`, `Queue.peek` or `element`, `Deque.peekFirst` or `peekLast`, or a for-each, `forEach`
 or `stream()` over it, a value stored with `putIfAbsent` and one read with `getOrDefault` or

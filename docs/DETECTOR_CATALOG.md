@@ -451,7 +451,9 @@ value goes along, so a round whose callers all put one instance is excused, as a
 absent check is: callers that install one shared object after a `get` are correct. A boxed
 primitive or an enum constant is not excused that way (#996): it is one instance because the JVM
 caches small boxes and an enum has one constant per value, so racers that read 0 and put 1, or saw
-`IDLE` and put `STARTED`, lost an increment or both believe they started the job.
+`IDLE` and put `STARTED`, lost an increment or both believe they started the job. A
+`replace(k, v)` that stored completes a pair as a `put` does, `replace(k, old, new)` never does (it is
+the fix), and `Properties.getProperty` and `setProperty` are a `get` and a `put` (#2095).
 
 A `get` or `containsKey` that found the key absent and then a refused `putIfAbsent` of that key on
 the same thread is counted too (#2008): the thread built its own value on the miss and another

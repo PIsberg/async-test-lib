@@ -1659,9 +1659,27 @@ public final class AgentCollectionHooks {
 
     /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
+        return put(receiver, key, value, false);
+    }
+
+    /**
+     * Weaves {@code Properties.setProperty}, a {@code put} of two strings on a {@code Hashtable},
+     * observed as one (#2095).
+     *
+     * @param receiver the properties
+     * @param key      the key
+     * @param value    the value
+     * @return the previous value
+     */
+    public static @Nullable Object propertiesSetProperty(java.util.Properties receiver, String key, String value) {
+        return put(receiver, key, value, true);
+    }
+
+    /** {@link #mapPut}, through {@code setProperty} when {@code setProperty} is set (#2095). */
+    private static @Nullable Object put(Map<Object, Object> receiver, Object key, Object value, boolean setProperty) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
-        record(receiver, "put", true);
+        record(receiver, setProperty ? "setProperty" : "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
         // release comes before the put, so every get that can return the value finds it. The key
@@ -1673,7 +1691,9 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
-            Object previous = receiver.put(key, value);
+            Object previous = setProperty
+                    ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
+                    : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
             return previous;
@@ -1744,9 +1764,153 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "get", false);
         Object value = receiver.get(key);
-        checkHalf(receiver, key, value == null, true);
+        return seen(receiver, key, value, value == null);
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String)}, observed as a {@code get} (#2095): the check
+     * half of a {@code getProperty} then {@code setProperty}.
+     *
+     * @param receiver the properties
+     * @param key      the key
+     * @return the value, or {@code null}
+     */
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key);
+        seen(receiver, key, value, value == null);
+        return value;
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String, String)}, as {@link #propertiesGetProperty(
+     * java.util.Properties, String)}; the very default handed back counts as the key found absent.
+     *
+     * @param receiver     the properties
+     * @param key          the key
+     * @param defaultValue what to return for an absent key
+     * @return the value, or {@code defaultValue}
+     */
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key,
+                                                         @Nullable String defaultValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key, defaultValue);
+        @SuppressWarnings("StringEquality") // the default instance itself, not an equal string
+        boolean absent = value == defaultValue; // NOPMD CompareObjectsWithEquals - the default instance came back
+        seen(receiver, key, value, absent);
+        return value;
+    }
+
+    /** The check half, the value seen and the value received, of a keyed read that returned {@code value}. */
+    private static @Nullable Object seen(Map<Object, Object> receiver, Object key, @Nullable Object value,
+                                         boolean absent) {
+        checkHalf(receiver, key, absent, true);
         valueSeen(receiver, key, value);
         return received(receiver, value);
+    }
+
+    /**
+     * Weaves {@code Map.replace(K, V)}, a {@code put} that stores only over a present key (#2095).
+     * It is a window like {@code put}, and when it stored, the act half of a check-then-act: a
+     * {@code get} then {@code replace} of a value built from it loses an update as a {@code put}
+     * would. A call that found no key stored nothing, so it acts on nothing and publishes nothing.
+     *
+     * @param receiver the map
+     * @param key      the key
+     * @param value    the value stored over a present key
+     * @return the value replaced, or {@code null} when the key was absent
+     */
+    public static @Nullable Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, value);
+        storingGuarded(receiver, value);
+        boolean stored = false;
+        try {
+            Object previous = receiver.replace(key, value);
+            stored = previous != null;
+            if (stored) {
+                storedFuture(receiver, key, value);
+                actHalf(receiver, key, value, false);
+            }
+            return previous;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(value);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.replace(K, V, V)}, a compare-and-swap of one key (#2095). It stays a window,
+     * as {@code putIfAbsent} does, since the value it compares against was read before it and may
+     * have gone stale; but it is never the act half of a check-then-act, being the fix for one. A
+     * swap that went through consumes the thread's pending check, so the {@code get} of a retry loop
+     * does not pair with a later write.
+     *
+     * @param receiver the map
+     * @param key      the key
+     * @param oldValue the value expected under the key
+     * @param newValue the value stored when it was there
+     * @return whether the value was replaced
+     */
+    public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue, Object newValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a read value goes stale between the get and the swap (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, newValue);
+        storingGuarded(receiver, newValue);
+        boolean stored = false;
+        try {
+            stored = receiver.replace(key, oldValue, newValue);
+            if (stored) {
+                storedFuture(receiver, key, newValue);
+                checkHalf(receiver, key, false, false); // a found key: clears the pending check
+            }
+            return stored;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(newValue);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.putAll} (#2095): a write of the map, and on a map that publishes its values,
+     * each key and value is released before the call, as {@link #mapPut} releases one. Reading the
+     * source is the recording path, so whatever it throws is dropped and the call reports it.
+     *
+     * @param receiver the map
+     * @param entries  the mappings to copy in
+     */
+    public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
+        ControlledSchedule.point();
+        record(receiver, "putAll", true);
+        if (entries != null && HappensBefore.publishesElements(receiver)) {
+            try {
+                for (Map.Entry<?, ?> entry : entries.entrySet()) {
+                    publishingSlot(receiver, entry.getKey());
+                    publishingKey(receiver, entry.getKey());
+                    publishing(receiver, entry.getValue());
+                }
+            } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
+                // nothing published past here
+            }
+        }
+        receiver.putAll(entries);
     }
 
     /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
