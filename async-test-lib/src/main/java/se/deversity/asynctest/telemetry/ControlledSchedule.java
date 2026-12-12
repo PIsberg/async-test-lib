@@ -3,9 +3,15 @@ package se.deversity.asynctest.telemetry;
 import org.jspecify.annotations.Nullable;
 import se.deversity.vibetags.annotations.AICore;
 
+import java.lang.management.LockInfo;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentHashMap;
@@ -71,7 +77,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 @AICore(
     sensitivity = "High",
-    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: statuses, priorities, the step count, and the lock holds and pending acquisitions grant() consults (#1022). grant() reads no clock and no thread state; only watch() may, and each decision watch() makes is counted as an escape, which tells the runner the seed no longer replays. grant() must keep handing the round out when every ready worker waits on a held lock, counted as a fallback, or correct wait/notify code stalls (ControlledScheduleLockTest). A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise. The full rules (stale holds, adopted threads and tasks, rendezvous, interrupts, closed rounds; #1021 to #1495) are in docs/architecture/controlled-schedule.md."
+    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: statuses, priorities, the step count, and the lock holds and pending acquisitions grant() consults (#1022). grant() reads no clock and no thread state; only watch() may, and each decision watch() makes is counted as an escape, which tells the runner the seed no longer replays, except the two whose outcome the holds and statuses alone decide (an ended child; a worker blocked entering a monitor a paused peer holds, #2112). grant() must keep handing the round out when every ready worker waits on a held lock, counted as a fallback, or correct wait/notify code stalls (ControlledScheduleLockTest). A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise. The full rules (stale holds, adopted threads and tasks, rendezvous, interrupts, closed rounds; #1021 to #1495) are in docs/architecture/controlled-schedule.md."
 )
 public final class ControlledSchedule {
 
@@ -181,6 +187,15 @@ public final class ControlledSchedule {
     private int[] joining;
     /** The thread of each adopted child, so a child that ends before its first point is seen. */
     private @Nullable Thread[] children;
+    /**
+     * The monitor each worker was found blocked entering while a paused peer held it, or
+     * {@code null} (#2112). Set by watch(); the worker is ready but cannot run until the holder's
+     * release hands the monitor over, which clears its pending entry, and stays set until the
+     * worker's woven entry call says it got the monitor.
+     */
+    private @Nullable Object[] monitorWait;
+    /** The stack each monitor waiter was found blocked with, to tell its own entry call apart. */
+    private @Nullable StackTraceElement[][] blockedFrames;
     /** Exclusive locks the round's workers hold: lock to {holding slot, hold count}. */
     private final Map<Object, int[]> owners = new IdentityHashMap<>();
     private final long[] changePoints;
@@ -225,6 +240,8 @@ public final class ControlledSchedule {
         this.joining = new int[workers];
         Arrays.fill(joining, -1);
         this.children = new Thread[workers];
+        this.monitorWait = new Object[workers];
+        this.blockedFrames = new StackTraceElement[workers][];
         SplittableRandom random = new SplittableRandom(seed ^ 0x5DEECE66DL);
         int[] order = new int[workers];
         for (int i = 0; i < workers; i++) {
@@ -659,6 +676,7 @@ public final class ControlledSchedule {
         worker.inside = true;
         lock.lock();
         try {
+            endUnseenMonitorWait(worker.slot);
             dropHoldsNotHeld(worker.slot);
             status[worker.slot] = Status.DONE;
             pending[worker.slot] = null;
@@ -711,6 +729,9 @@ public final class ControlledSchedule {
                 return;
             }
             int slot = worker.slot;
+            if (endUnseenMonitorWait(slot) && running == slot) {
+                running = -1;
+            }
             dropHoldsNotHeld(slot);
             pending[slot] = acquiring;
             joining[slot] = -1;
@@ -749,6 +770,7 @@ public final class ControlledSchedule {
                 return;
             }
             int slot = worker.slot;
+            endUnseenMonitorWait(slot);
             boolean wasRunning = running == slot;
             status[slot] = Status.OUTSIDE;
             pending[slot] = null;
@@ -838,6 +860,7 @@ public final class ControlledSchedule {
             }
             slots[slot] = worker;
             if (held != null) {
+                displaceWaiter(slot, held);
                 take(slot, held);
             }
             // Adopted as ready, the child may already hold the turn (granted before it arrived) or
@@ -1009,6 +1032,8 @@ public final class ControlledSchedule {
         joining = Arrays.copyOf(joining, capacity);
         Arrays.fill(joining, from, capacity, -1);
         children = Arrays.copyOf(children, capacity);
+        monitorWait = Arrays.copyOf(monitorWait, capacity);
+        blockedFrames = Arrays.copyOf(blockedFrames, capacity);
     }
 
     /**
@@ -1024,6 +1049,7 @@ public final class ControlledSchedule {
             Thread child = children[i];
             if (status[i] != Status.DONE && status[i] != Status.RUNNING && child != null
                     && child.getState() == Thread.State.TERMINATED) {
+                endUnseenMonitorWait(i);
                 status[i] = Status.DONE;
                 ADOPTED.remove(child);
                 ended = true;
@@ -1071,22 +1097,111 @@ public final class ControlledSchedule {
         }
     }
 
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
     private void hold(Worker worker, Object held) {
         worker.inside = true;
         lock.lock();
         try {
-            take(worker.slot, held);
+            int slot = worker.slot;
+            if (monitorWait[slot] == held) { // NOPMD CompareObjectsWithEquals - identity
+                endMonitorWait(worker, held);
+                return;
+            }
+            boolean unseen = escapeUnseenWaiter(slot);
+            displaceWaiter(slot, held);
+            take(slot, held);
+            if (unseen) {
+                grantIfIdle();                  // after the table says this worker holds it
+            }
         } finally {
             lock.unlock();
             worker.inside = false;
         }
     }
 
+    /**
+     * The entry call of a worker found blocked on {@code held}: the JVM has given it the monitor.
+     * Made from the method it was blocked entering, at the same depth, it is that wait's end, and
+     * the worker waits here for its turn, before any of the method's code runs. Anything else means
+     * code nobody wove took the monitor and ran, so it counts as an escape. Lock held.
+     */
+    private void endMonitorWait(Worker worker, Object held) {
+        int slot = worker.slot;
+        boolean sameEntry = sameEntry(blockedFrames[slot], Thread.currentThread().getStackTrace());
+        monitorWait[slot] = null;
+        blockedFrames[slot] = null;
+        int[] owner = owners.get(held);
+        boolean handed = owner != null && owner[0] == slot;
+        if (!sameEntry || !handed) {
+            // Not the entry it blocked at: a nested one, inside code nobody wove that took the
+            // monitor first, so this is a second hold. Or the entry arrived before the holder's
+            // release was seen, which only a release no woven call reported can do (an exception
+            // out of a synchronized method): the JVM decides who holds it.
+            displaceWaiter(slot, held);
+            take(slot, held);
+        }
+        pending[slot] = null;
+        if (!sameEntry || !handed) {
+            // Not its own entry, or not handed the monitor: its holder let it go unseen (an
+            // exception out of a synchronized method), and the JVM, not the table, chose this one.
+            escapes++;
+            status[slot] = Status.ESCAPED;
+            if (running == slot) {
+                running = -1;
+                grantIfIdle();
+            }
+            return;
+        }
+        if (running != slot) {
+            status[slot] = Status.READY;
+            grantIfIdle();
+        }
+        awaitTurn(worker);
+    }
+
+    /**
+     * Whether {@code now}, the calling thread's stack in its entry call, is the stack {@code blocked}
+     * it was found blocked with: the same frames below the schedule's and the hooks' own, line
+     * numbers aside in the top one, where the block and the call sit at different places.
+     */
+    static boolean sameEntry(StackTraceElement @Nullable [] blocked, StackTraceElement[] now) {
+        if (blocked == null) {
+            return false;
+        }
+        int from = 0;
+        while (from < now.length && isHookFrame(now[from].getClassName())) {
+            from++;
+        }
+        if (now.length - from != blocked.length || blocked.length == 0) {
+            return false;
+        }
+        for (int i = 0; i < blocked.length; i++) {
+            StackTraceElement was = blocked[i];
+            StackTraceElement is = now[from + i];
+            if (!was.getClassName().equals(is.getClassName())
+                    || !was.getMethodName().equals(is.getMethodName())
+                    || i > 0 && was.getLineNumber() != is.getLineNumber()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isHookFrame(String className) {
+        return "java.lang.Thread".equals(className)
+                || className.startsWith(ControlledSchedule.class.getName())
+                || "se.deversity.asynctest.telemetry.TelemetryRegistry".equals(className);
+    }
+
     private void release(Worker worker, Object held) {
         worker.inside = true;
         lock.lock();
         try {
+            boolean unseen = escapeUnseenWaiter(worker.slot);
             dropHold(worker.slot, held);
+            if (unseen) {
+                grantIfIdle();                  // after the table says it is free
+            }
         } finally {
             lock.unlock();
             worker.inside = false;
@@ -1124,6 +1239,7 @@ public final class ControlledSchedule {
                 return 0;
             }
             owners.remove(held);
+            handOver(held);
             return owner[1];
         } finally {
             lock.unlock();
@@ -1136,6 +1252,7 @@ public final class ControlledSchedule {
         lock.lock();
         try {
             // The wait returned, so the JVM gave this worker the monitor: any other record is stale.
+            displaceWaiter(worker.slot, held);
             owners.put(held, new int[] {worker.slot, holds});
         } finally {
             lock.unlock();
@@ -1151,12 +1268,23 @@ public final class ControlledSchedule {
      * exclusive kinds the table holds cannot be asked and is kept. Lock held.
      */
     private void dropHoldsNotHeld(int slot) {
+        List<Object> dropped = null;
         Iterator<Map.Entry<Object, int[]>> holds = owners.entrySet().iterator();
         while (holds.hasNext()) {
             Map.Entry<Object, int[]> hold = holds.next();
-            if (hold.getValue()[0] == slot && !heldByCallingThread(hold.getKey())) {
-                holds.remove();
+            Object held = hold.getKey();
+            if (hold.getValue()[0] == slot && !heldByCallingThread(held)) {
+                holds.remove();                 // an IdentityHashMap entry is invalid after this
+                if (dropped == null) {
+                    dropped = new ArrayList<>();
+                }
+                dropped.add(held);
             }
+        }
+        if (dropped != null) {
+            // Let go unseen, at the throw: the JVM handed it on then, to a recorded waiter or to the
+            // holder entering again, whichever came first, and the table cannot say which.
+            dropped.forEach(this::escapeWaitersOn);
         }
     }
 
@@ -1177,8 +1305,127 @@ public final class ControlledSchedule {
             owner[1]--;
             if (owner[1] <= 0) {
                 owners.remove(held);
+                handOver(held);
             }
         }
+    }
+
+    /**
+     * Ends the monitor wait of {@code slot}, if it has one, as an escape: the worker got its monitor
+     * in code nobody wove and reached this call (a point, an outside wait, its end) without the
+     * entry call that ends the wait in turn, so it ran unseen. Leaves its status to the caller.
+     * Lock held.
+     *
+     * @return whether it had one
+     */
+    private boolean endUnseenMonitorWait(int slot) {
+        if (monitorWait[slot] == null) {
+            return false;
+        }
+        monitorWait[slot] = null;
+        blockedFrames[slot] = null;
+        escapes++;
+        return true;
+    }
+
+    /**
+     * A monitor waiter's acquire or release of some other lock: it got its monitor in code nobody
+     * wove and is running on unseen, so it escapes here, before the table changes (#2112). The
+     * caller grants, once it has changed the table, when this returns true. Lock held.
+     *
+     * @return whether the worker escaped here
+     */
+    private boolean escapeUnseenWaiter(int slot) {
+        if (!endUnseenMonitorWait(slot)) {
+            return false;
+        }
+        pending[slot] = null;
+        status[slot] = Status.ESCAPED;
+        if (running == slot) {
+            running = -1;
+        }
+        return true;
+    }
+
+    /** Escapes every worker still recorded blocked on {@code held}. Lock held. */
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
+    private void escapeWaitersOn(Object held) {
+        for (int i = 0; i < count; i++) {
+            if (monitorWait[i] == held && pending[i] == held) { // NOPMD CompareObjectsWithEquals
+                monitorWait[i] = null;
+                blockedFrames[i] = null;
+                pending[i] = null;
+                status[i] = Status.ESCAPED;
+                escapes++;
+            }
+        }
+    }
+
+    /**
+     * {@code slot} took {@code held}, which the table had handed to a waiter that has not woken
+     * with it yet: the JVM let {@code slot} in first, as it may, so which of the two runs first was
+     * its choice and not the seed's. The waiter escapes, and takes the monitor, when it gets it, as
+     * an escaped worker would (#2112). Lock held.
+     */
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
+    private void displaceWaiter(int slot, Object held) {
+        int[] owner = owners.get(held);
+        if (owner == null || owner[0] == slot) {
+            return;
+        }
+        int waiter = owner[0];
+        if (monitorWait[waiter] != held || pending[waiter] != null) { // NOPMD - identity
+            return;
+        }
+        monitorWait[waiter] = null;
+        blockedFrames[waiter] = null;
+        status[waiter] = Status.ESCAPED;
+        escapes++;
+        if (running == waiter) {
+            running = -1;
+            grantIfIdle();
+        }
+    }
+
+    /**
+     * Hands {@code held}, just let go, to the worker found blocked entering it (#2112): the JVM
+     * gives it to that worker, so the table does too, at the release and not whenever the worker
+     * wakes. With two or more blocked on it the JVM picks which, so each counts as an escape and
+     * runs on uncontrolled until its next point. Lock held.
+     */
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
+    private void handOver(Object held) {
+        int waiter = -1;
+        int waiters = 0;
+        for (int i = 0; i < count; i++) {
+            if (monitorWait[i] == held && pending[i] == held) { // NOPMD CompareObjectsWithEquals
+                waiter = i;
+                waiters++;
+            }
+        }
+        if (waiters == 1) {
+            owners.put(held, new int[] {waiter, 1});
+            pending[waiter] = null;
+        } else if (waiters > 1) {
+            for (int i = 0; i < count; i++) {
+                if (monitorWait[i] == held && pending[i] == held) { // NOPMD CompareObjectsWithEquals
+                    monitorWait[i] = null;
+                    blockedFrames[i] = null;
+                    pending[i] = null;
+                    status[i] = Status.ESCAPED;
+                    escapes++;
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether {@code slot} is a monitor waiter whose monitor is not yet handed over: blocked in the
+     * JVM, so a turn given to it would go unused. Lock held.
+     */
+    @SuppressWarnings("ReferenceEquality") // a monitor is one object, not an equal one
+    private boolean blockedOnMonitor(int slot) {
+        return monitorWait[slot] != null && pending[slot] == monitorWait[slot]; // NOPMD - identity
     }
 
     /** Records one more hold of {@code held} by {@code slot}. Lock held. */
@@ -1231,7 +1478,7 @@ public final class ControlledSchedule {
         int best = -1;
         int anyReady = -1;
         for (int i = 0; i < count; i++) {
-            if (status[i] != Status.READY) {
+            if (status[i] != Status.READY || blockedOnMonitor(i)) {
                 continue;
             }
             // A worker joining a child that is not done waits for it, fallback or not: the child is
@@ -1273,6 +1520,90 @@ public final class ControlledSchedule {
         }
         lastProgress = System.nanoTime();
         turn.signalAll();
+    }
+
+    /**
+     * Watches a monitor waiter granted the round after the hand-over that has not come back with
+     * its monitor yet (#2112). Gone back to waiting in code nobody wove that took the monitor first,
+     * ended there, or still not back after the stall bound because another thread took it, it ran
+     * or waits unseen: an escape, and its hand-over hold, which it may never have had, is dropped.
+     * Lock held.
+     */
+    private void watchGrantedWaiter(Worker current, long now) {
+        Thread.State state = current.thread.getState();
+        if (lock.hasQueuedThread(current.thread)) {
+            return;                             // arriving at its entry call, as on the main path (#1065)
+        }
+        boolean ended = state == Thread.State.TERMINATED;
+        if (!ended && state != Thread.State.WAITING && state != Thread.State.TIMED_WAITING
+                && now - lastProgress <= STALL_NANOS) {
+            return;
+        }
+        int slot = running;
+        Object held = monitorWait[slot];
+        monitorWait[slot] = null;
+        blockedFrames[slot] = null;
+        if (held != null) {
+            int[] owner = owners.get(held);
+            if (owner != null && owner[0] == slot) {
+                owners.remove(held);
+                handOver(held);
+            }
+        }
+        status[slot] = ended ? Status.DONE : Status.ESCAPED;
+        escapes++;
+        running = -1;
+        grant();
+    }
+
+    /**
+     * Whether the running worker, blocked, waits to enter a monitor a peer paused at a point holds
+     * (#2112), and if so records the wait and hands the round on. Not an escape: the peer holds it
+     * until a release the schedule orders, so the wait follows from the holds alone, whenever this
+     * watcher happens to see it. A {@code synchronized} method takes its monitor before its first
+     * woven call, so no point can keep the worker from blocking there. Lock held.
+     */
+    private boolean waitsForPausedHolder(Worker current) {
+        if (current.thread.isVirtual()) {
+            return false;                       // ThreadMXBean does not report virtual threads
+        }
+        ThreadInfo info = Monitors.THREADS.getThreadInfo(current.thread.threadId());
+        LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED
+                ? null : info.getLockInfo();
+        if (wanted == null) {
+            return false;
+        }
+        int slot = running;
+        Object monitor = null;
+        for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
+            Object held = hold.getKey();
+            int holder = hold.getValue()[0];
+            if (!(held instanceof Lock) && System.identityHashCode(held) == wanted.getIdentityHashCode()
+                    && held.getClass().getName().equals(wanted.getClassName())
+                    && holder != slot && status[holder] == Status.READY && !blockedOnMonitor(holder)) {
+                monitor = held;
+                break;
+            }
+        }
+        if (monitor == null) {
+            return false;
+        }
+        StackTraceElement[] frames = current.thread.getStackTrace();
+        if (frames.length == 0) {
+            return false;
+        }
+        monitorWait[slot] = monitor;
+        blockedFrames[slot] = frames;
+        pending[slot] = monitor;
+        status[slot] = Status.READY;
+        running = -1;
+        grant();
+        return true;
+    }
+
+    /** Loaded on the first monitor wait, so a round that has none never touches java.management. */
+    private static final class Monitors {
+        static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
     }
 
     /** Waits, lock held, until the round is this worker's; watches the running worker meanwhile. */
@@ -1331,7 +1662,13 @@ public final class ControlledSchedule {
                 watchArriving(now);
                 return;
             }
-            if (!acknowledged || current == null || current.inside) {
+            if (current == null || current.inside) {
+                return;
+            }
+            if (!acknowledged) {
+                if (monitorWait[running] != null) {
+                    watchGrantedWaiter(current, now);
+                }
                 return;
             }
             Thread.State state = current.thread.getState();
@@ -1347,6 +1684,9 @@ public final class ControlledSchedule {
                 status[running] = Status.DONE;
                 running = -1;
                 grant();
+                return;
+            }
+            if (state == Thread.State.BLOCKED && waitsForPausedHolder(current)) {
                 return;
             }
             boolean blocked = state == Thread.State.BLOCKED || state == Thread.State.WAITING

@@ -54,6 +54,85 @@ class HeldLocksTest {
     }
 
     @Test
+    @DisplayName("a lock its owner's close() releases leaves the set (#2097)")
+    void closingTheOwnerReleasesItsLock() {
+        ClosingOwner owner = new ClosingOwner();
+        HeldLocks.acquired(owner.lock);
+        assertTrue(HeldLocks.holds(owner.lock), "the lock was taken");
+
+        HeldLocks.ownerClosed(owner);
+
+        assertFalse(HeldLocks.holds(owner.lock),
+                "the owner's close released the lock without unlock(); a hold kept after it makes "
+                        + "every later access on this thread look guarded by a lock nobody holds");
+        assertEquals(0L, HeldLocks.lockFingerprint(), "and nothing else is held");
+    }
+
+    @Test
+    @DisplayName("a subclass of the owner closing releases the lock too (#2097)")
+    void closingASubclassOfTheOwnerReleasesItsLock() {
+        ClosingOwner owner = new ClosingOwner.Subclass();
+        HeldLocks.acquired(owner.lock);
+
+        HeldLocks.ownerClosed(owner);
+
+        assertFalse(HeldLocks.holds(owner.lock), "the inherited close() is the owner's close()");
+    }
+
+    @Test
+    @DisplayName("a close leaves monitors, JDK locks and other owners' locks held (#2097)")
+    void closingKeepsWhatItCannotRelease() {
+        ClosingOwner owner = new ClosingOwner();
+        ClosingOwner.Unrelated other = new ClosingOwner.Unrelated();
+        Object monitor = new Object();
+        ReentrantLock jdk = new ReentrantLock();
+        HeldLocks.acquired(monitor);
+        HeldLocks.acquired(jdk);
+        HeldLocks.acquired(other.lock);
+        HeldLocks.acquired(owner.lock);
+
+        HeldLocks.ownerClosed(owner);
+        HeldLocks.ownerClosed(new Object());
+        HeldLocks.ownerClosed(null);
+
+        assertFalse(HeldLocks.holds(owner.lock), "only the owner's own lock goes");
+        assertTrue(HeldLocks.holds(other.lock), "a lock declared in another class is not the owner's");
+        assertTrue(HeldLocks.holds(jdk), "a JDK lock is released by unlock(), which is seen");
+        assertTrue(HeldLocks.holds(monitor), "a monitor is released by its own block's exit");
+    }
+
+    @Test
+    @DisplayName("a close leaves a monitor of the owner's nested class and a JDK read-write subclass held (#2097)")
+    void closingKeepsANestedMonitorAndAJdkReadWriteLock() {
+        ClosingOwner owner = new ClosingOwner();
+        ClosingOwner.Token token = owner.new Token();
+        ClosingOwner.OwnedReadWrite readWrite = new ClosingOwner.OwnedReadWrite();
+        HeldLocks.acquired(token);
+        HeldLocks.acquired(readWrite, true);
+
+        HeldLocks.ownerClosed(owner);
+
+        assertTrue(HeldLocks.holds(token), "a monitor is no lock a close releases, whatever class declares it");
+        assertTrue(HeldLocks.holds(readWrite), "a ReentrantReadWriteLock's unlock() is seen, so a close is not its release");
+    }
+
+    @Test
+    @DisplayName("a lock, or the read-write lock behind a view, released by closing itself leaves the set (#2097)")
+    void closingTheLockItselfReleasesIt() {
+        ClosingOwner.SelfClosingLock self = new ClosingOwner.SelfClosingLock();
+        ClosingOwner.ClosingReadWrite readWrite = new ClosingOwner.ClosingReadWrite();
+        HeldLocks.acquired(self);
+        HeldLocks.acquired(readWrite, false);
+
+        HeldLocks.ownerClosed(self);
+        HeldLocks.ownerClosed(new ClosingOwner.ClosingReadWrite());
+
+        assertFalse(HeldLocks.holds(self), "the lock closed itself");
+        assertFalse(HeldLocks.holds(readWrite),
+                "the views' owner is a closeable of the class closed, as LockLeakDetector matches the views");
+    }
+
+    @Test
     @DisplayName("a declared lock is held until the guard closes")
     void holdingTracksTheLockForTheScope() {
         Object lock = new Object();

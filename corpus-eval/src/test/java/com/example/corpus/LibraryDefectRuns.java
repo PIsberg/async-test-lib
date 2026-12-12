@@ -261,12 +261,24 @@ final class LibraryDefectRuns {
     /**
      * Platform workers, every detector on (the builder alone starts from deadlock
      * detection only), findings reported and
-     * never fatal, so a test can assert either the body's failure or a detector's finding.
+     * never fatal, so a test can assert either the body's failure or a detector's finding. The
+     * timeout is {@link #timeoutMs()}: a run that timed out tells the usefulness page nothing about
+     * whether the defect was caught (Liquibase under the schedule: 103 s against 28 s, #2107).
      */
     static AsyncTestConfig.Builder config(int threads, int invocations) {
         return builder().threads(threads).invocations(invocations)
-                .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true)
+                .useVirtualThreads(false).timeoutMs(timeoutMs()).licenseMockMode(true)
                 .failOn(FailOn.NONE).detectAll(true);
+    }
+
+    /**
+     * {@return a defect test's run timeout}: 120 s, or 480 s under a controlled schedule, where a body
+     * in heavily woven code runs several times slower one worker at a time (#2107). Every defect test
+     * that sets its own config takes it from here, so the {@code controlled} and {@code replay} modes
+     * give all of them the longer one.
+     */
+    static long timeoutMs() {
+        return "controlled".equals(mode) || "replay".equals(mode) ? 480_000 : 120_000;
     }
 
     /**

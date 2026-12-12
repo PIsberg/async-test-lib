@@ -20,7 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#2108); for Quartz #1882 (9 of 10 in round 1 against 0) and Dropwizard #1883 most other seeds catch
   it in some round too, so the runs cannot tell. 16 printed none: 9 are caught by a detector's report,
   with no failing round, and 7 by a check made after the run returns (#2106). Liquibase #1892 timed out
-  under the schedule (#2107). The corpus bodies that chose at random drew from `ThreadLocalRandom`,
+  under the schedule (#2107): two thread dumps 10 s apart show a slow round, every worker moving
+  through scheduling points at H2's and Liquibase's field accesses (103 s for 20 rounds against 28 s
+  free-running), not a stuck one, so the comparison now gives every defect test under the schedule
+  a 480 s timeout instead of 120 s. Both runs that finished still missed it (#2112). Dropwizard
+  #1883 needs its `putIfAbsent` loser switched out twice, a few points apart, in code with no
+  lock, started thread or rendezvous, where the schedule's own switches (two priority drops and
+  one every 1,000 steps a worker keeps the round) do not land; the 6 catches whose escapes were
+  read all came in rounds with escapes (#2111).
+  `docs/ASYNC_ASSERT.md` lists both costs. The corpus bodies that chose at random drew from `ThreadLocalRandom`,
   which no seed controls; they now draw from `LibraryDefectRuns.random()`, which the round's seed
   decides, and `AsyncFindingsUsefulnessTableTest` fails a defect test that draws otherwise or builds
   its config without `LibraryDefectRuns`. All five runners were remeasured on the new bodies: the
@@ -61,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs lost nothing and reported nothing. A removal compared with the live collection itself
   discards its members on purpose and stays silent. The removal makes one extra `get` of the entry
   first. Graded PROMPT at HIGH severity.
+
+- `CONCURRENT_MAP_CHECK_THEN_ACT` also reports such a member when its adder never read the key
+  again (#2101): `map.computeIfAbsent(k, ...).add(v)` with no recheck, against
+  `remove(k, emptySet())`, loses the member the same way and no thread ever looks. Such a member is
+  judged at analysis: it is reported unless its thread later added under the same key again, as a
+  join that finds its collection gone and retries does. A thread that only reads the key again, as
+  a leave does, is still reported. Graded PROMPT at MEDIUM severity, below the confirmed loss, as
+  "member(s) lost unless rechecked". A map that orders its keys with a comparator is not judged
+  this way. On the netty-socketio probe, whose join rechecks, the full
+  probe run reported none of these (`RoomsSilentTest`, 4 threads, 200 rounds, 800 worker
+  threads), while the confirmed losses were reported as before; `LostRoomMemberWeavingTest`
+  reports all 10 joiners of its new no-recheck rounds and nothing on its retrying and
+  `compute`/`computeIfPresent` twins.
 
 - `ATOMIC_NON_ATOMIC_UPDATE` reports a state published by `compareAndSet` before the field its
   readers depend on (#1961): with `fields=true`, a thread that swaps an `AtomicReference` and then
@@ -313,6 +334,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A controlled schedule no longer counts an escape when a worker blocks entering a `synchronized`
+  method that a peer paused at a scheduling point holds (#2112). The method takes its monitor from
+  its access flag, before the first woven call, so no point could hold the worker back, and the
+  round's printed seed stopped promising a replay: 2 of 20 seeds in a two-worker library test and
+  5 of 20 in a three-worker woven one escaped this way. The schedule now records the worker as
+  waiting on that monitor, hands it the monitor at the holder's release, and lets it run only at
+  its turn. What the JVM decides is still counted as an escape: several workers blocked on one
+  monitor, a worker entering it again before the waiter wakes, a monitor its holder let go by an
+  exception, a waiter that got the monitor in code nobody wove. A virtual thread the body starts escapes as before. Liquibase #1892 still does not replay: its six workers enter the root `Scope`'s
+  `getSingleton` back to back, so about 200 escapes a round remain, now counted at the hand-over
+  (about 55% re-entries, 45% several waiters) instead of at the block. Run alone it was caught in 2
+  of 10 runs under the schedule before and 4 of 10 with the change, against 10 of 10 free-running;
+  the replay harness, which timed out on it before, now catches it in round 7 with 228 escapes.
+
 - **A lock released by closing its owner is no longer reported as leaked (#1986).** Chronicle Map's
   query context hands out a write lock and releases it in its own `close()`; nothing calls
   `unlock()`, so `LockLeakDetector` reported 3,000 leaks per worker, and every lock "currently
@@ -323,8 +358,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same release. A lock whose context is never closed is still reported, and a JDK lock or a
   `ReentrantLock` is never released this way (`LockOwnerCloseWeavingTest`,
   `LockOwnerCloseWeaverTest`, `LockLeakDetectorTest`). The weaver is the innermost one, so a
-  polled job that is then closed is still judged an unchecked poll. The lockset and
-  `LockOrderValidator` still see such a lock as held after the close (#2097).
+  polled job that is then closed is still judged an unchecked poll. The same close ends the hold
+  in `HeldLocks` and `LockOrderValidator` too (#2097), and so does closing the lock itself: kept,
+  a lock shared across threads made a write after the close look guarded, which hid the race, and
+  nested the next lock taken, which invented an inversion (`LockOwnerCloseLocksetWeavingTest`,
+  red on both before the fix; `HeldLocksTest`, `LockOrderValidatorTest`). A close the agent does
+  not see still keeps the hold there, and the access inside `close()` itself now reads as
+  unguarded; both are in `docs/agent/attaching.md`.
 - **The agent loads `ThreadLocalRandom` before its transformer can run (#2093).** A first load of
   `ThreadLocalRandom` runs the transformer on the loading thread, and Byte Buddy's circularity lock is
   a `ConcurrentHashMap` whose counter, under contention, resolves `ThreadLocalRandom`, the class still

@@ -272,6 +272,44 @@ class LockOrderValidatorTest {
     }
 
     /**
+     * A lock its owner's {@code close()} released nests nothing taken after the close (#2097):
+     * the stale hold would invent the edge that, with the other thread's real nesting, reads as
+     * an inversion of two locks never held together.
+     */
+    @Test
+    void aLockItsOwnersCloseReleasedNestsNothingAfterIt() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ClosingOwner owner = new ClosingOwner();
+        Object other = new Object();
+        onNewThread(() -> {
+            validator.recordLockAcquisition(owner.lock);
+            validator.recordOwnerClosed(owner);
+            nest(validator, other);
+        });
+        onNewThread(() -> nest(validator, other, owner.lock));
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.hasIssues(), "the owner's close released its lock before the other was taken: " + report);
+    }
+
+    /** The twin: without the close, or with an unrelated object's close, the nesting is real. */
+    @Test
+    void aLockStillHeldAfterAnUnrelatedCloseStillNests() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ClosingOwner owner = new ClosingOwner();
+        Object other = new Object();
+        onNewThread(() -> {
+            validator.recordLockAcquisition(owner.lock);
+            validator.recordOwnerClosed(new ClosingOwner.Unrelated());
+            nest(validator, other);
+        });
+        onNewThread(() -> nest(validator, other, owner.lock));
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.inconsistentOrderings.isEmpty(), "the lock was still held: " + report);
+    }
+
+    /**
      * Both orders taken under one outer gate cannot deadlock: whoever holds the gate holds the
      * pair, so the two nestings are never in progress at once (#1242).
      */

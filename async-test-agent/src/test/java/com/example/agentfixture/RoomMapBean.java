@@ -45,6 +45,20 @@ public final class RoomMapBean {
     }
 
     /**
+     * Joins without reading the room back (#2101): get or putIfAbsent a set, add, and return. An add
+     * that lands after a leave compared the set with an empty one is lost, and nothing ever looks.
+     */
+    public void joinWithoutRecheck(String room, String member) {
+        Set<String> members = rooms.get(room);
+        if (members == null) {
+            Set<String> fresh = ConcurrentHashMap.newKeySet();
+            Set<String> present = rooms.putIfAbsent(room, fresh);
+            members = present != null ? present : fresh;
+        }
+        members.add(member);
+    }
+
+    /**
      * Leaves as netty-socketio does. {@code insideTheRemoval} runs where the real race lands: inside
      * {@code remove(room, empty)}, after the map compared the live set with the empty one and before
      * it unlinks the entry. The comparison value stands in for {@code Collections.emptySet()}, equal

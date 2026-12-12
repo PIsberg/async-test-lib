@@ -252,7 +252,14 @@ the same way with no field access between them
 `ReentrantLock` or a write lock are points that name the lock, and the schedule knows which worker
 holds it, so a worker paused inside a critical section is never handed a peer that would only
 block on it: a `synchronized` or locked increment replays with no escape
-([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). Read locks, other `Lock`
+([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). A `synchronized` method takes its
+monitor before its first woven call, so a peer can still block entering one; the schedule sees it
+blocked on a monitor a paused worker holds, hands the monitor over at that worker's release and
+lets the peer go on only at its turn, so two workers contending a `synchronized` method replay
+too
+([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
+monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
+escapes, since the JVM decides who gets it. Read locks, other `Lock`
 implementations and `StampedLock` are plain points, since they may be shared. A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
@@ -453,9 +460,18 @@ comparison fail, so an older mark, or a collection swapped in under the key betw
 removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
 not followed, since their `get` may reorder or refresh an entry. Not followed either: a
 collection read under a second map or key, a `Queue` or `Deque` value, `addAll`,
-`List.add(int, E)`, a `remove(key)` without a value, and a join that never reads the collection
-back, which is a multimap race of its own. Up to 4,096 collections, held weakly, and 256 threads per
-collection are followed per run; a finding names how many collections went unfollowed past that.
+`List.add(int, E)`, and a `remove(key)` without a value. A join that never reads the collection
+back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
+its thread never added under the same key again after the add. A join that finds its collection
+gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
+the new collection, and stays silent; a thread that only reads the key again, as a leave does, is
+still reported. So is a retry that adds to a collection the hooks do not follow, such as one built
+and added to inside `compute`, and a later add of any member under the key counts as a retry. A map
+that orders its keys with a comparator is not judged this way, since `equals` does not say which
+keys it holds as one. Up to 4,096 collections, held weakly, 256 threads per collection, 4,096 keys,
+4,096 live adders per key and 4,096 unread members are followed per run. A finding names how many
+collections went unfollowed past that, and an unread-member finding how many members; adders and
+keys past their cap are dropped without a count.
 
 A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
 `AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
@@ -535,7 +551,20 @@ The limits, each a leak missed and never one invented:
   close, a method reference) is not seen.
 - A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
   top-level, local or anonymous lock class are never released this way.
-- `HeldLocks` and `LockOrderValidator` still see the lock as held after the close (#2097).
+
+The same close ends the hold in `HeldLocks`, the lockset every race verdict reads, and in
+`LockOrderValidator` (#2097), by the same class match, and also when the lock, or the
+`ReadWriteLock` behind a view, is the object closed (`LockOwnerCloseLocksetWeavingTest`). A
+`ReentrantReadWriteLock` is exempt like a `ReentrantLock`, and a monitor is never dropped. For
+these two the limits cut both ways:
+- A close that ends a hold too early, one that did not release the lock, the outer of two
+  same-class contexts, or the body of `close()` itself, which still holds the lock when the hook
+  runs before it, makes an access under the lock read as unguarded: a race can be reported on
+  guarded code, and a hand-off published under the lock is not credited. In `LockOrderValidator`
+  a hold dropped early is a missed inversion, never an invented one.
+- A close the agent does not see, the limits listed above, keeps the hold: on this thread every
+  later access looks guarded by a lock nobody holds, which hides a race, the direction this
+  library otherwise never takes.
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by

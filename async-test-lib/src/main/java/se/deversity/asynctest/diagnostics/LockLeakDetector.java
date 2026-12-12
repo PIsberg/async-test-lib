@@ -106,22 +106,11 @@ public class LockLeakDetector {
         }
 
         /**
-         * {@return the class {@code lock}'s class is declared in, or {@code null} for a JDK lock, a
-         * {@code ReentrantLock}, which analysis asks directly (#837), or a top-level, local or
-         * anonymous class}
+         * {@return the class whose {@code close()} may release {@code lock}, or {@code null}}, the
+         * class match {@link HeldLocks} and {@code LockOrderValidator} apply too (#2097).
          */
         static @Nullable Class<?> ownerOf(Object lock) {
-            Class<?> type = lock.getClass();
-            if (type.getName().startsWith("java.") || lock instanceof ReentrantLock) {
-                return null;
-            }
-            try {
-                return type.getDeclaringClass();
-            } catch (LinkageError unresolvable) {
-                // A shaded or stripped jar can leave the InnerClasses entry naming a class that is
-                // gone; this runs inside a woven lock() that already succeeded, so it must not throw.
-                return null;
-            }
+            return HeldLocks.closingOwnerOf(lock);
         }
     }
 
@@ -303,7 +292,7 @@ public class LockLeakDetector {
         for (java.util.Iterator<LockState> it = owned.iterator(); it.hasNext(); ) {
             LockState state = it.next();
             Class<?> owner = state.owner;
-            if (owner == null || !declaredIn(closed.getClass(), owner)) {
+            if (owner == null || !HeldLocks.declaredIn(closed.getClass(), owner)) {
                 continue;
             }
             it.remove();
@@ -319,16 +308,6 @@ public class LockLeakDetector {
             int holdTimeMs = (int) (System.currentTimeMillis() - hold.since);
             state.maxHoldTimeMs.updateAndGet(max -> Math.max(max, holdTimeMs));
         }
-    }
-
-    /** {@return whether {@code type} is {@code owner} or extends it} */
-    private static boolean declaredIn(Class<?> type, Class<?> owner) {
-        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-            if (c == owner) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

@@ -715,6 +715,36 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertNull(failure.get(), () -> name + " failed: " + failure.get());
     }
 
+    /**
+     * One thread kept across steps, as a real worker's add and its recheck are one thread's
+     * (#2101): reads are followed per thread, and {@link #on} starts a new thread each time.
+     */
+    private static final class Worker implements AutoCloseable {
+        private final java.util.concurrent.ExecutorService thread;
+
+        Worker(String name) {
+            thread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, name));
+        }
+
+        void run(Runnable body) throws InterruptedException {
+            try {
+                thread.submit(body).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                throw new AssertionError("the worker's step failed", e.getCause() != null ? e.getCause() : e);
+            }
+        }
+
+        @Override
+        public void close() {
+            thread.shutdownNow();
+        }
+    }
+
+    /** {@return whether {@code report} names a member whose adder read it back, a confirmed loss (#1955)} */
+    private static boolean confirmedLoss(String report) {
+        return report.contains("member(s) lost (");
+    }
+
     private static ConcurrentHashMap<String, java.util.Set<String>> roomsWith(java.util.Set<String> set) {
         var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
         rooms.put("lobby", set);
@@ -766,7 +796,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var report = d.analyze();
         assertTrue(report.hasIssues(), "j was added after the comparison, confirmed, then its set left the map");
         String text = report.toString();
-        assertTrue(text.contains("key 'lobby': 1 member(s) lost") && text.contains("'j' added by thread 'joiner'")
+        assertTrue(text.contains("key 'lobby': 1 member(s) lost (") && text.contains("'j' added by thread 'joiner'")
                 && text.contains("unlinked by thread 'leaver'"), text);
         assertEquals(List.of(TrustTier.PROMPT),
                 report.grades().stream().map(GradedFindings.Grade::tier).toList());
@@ -777,12 +807,185 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         java.util.Set<String> set = ConcurrentHashMap.newKeySet();
         var rooms = roomsWith(set);
-        on("joiner", () -> read(d, rooms, "lobby"));
+        try (Worker joiner = new Worker("joiner")) {
+            joiner.run(() -> read(d, rooms, "lobby"));
+            long started = d.agentRemovalStarts();
+            joiner.run(() -> add(d, set, "j"));
+            on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+            joiner.run(() -> {
+                assertNull(read(d, rooms, "lobby"), "the read-back finds the room gone");
+                java.util.Set<String> again = ConcurrentHashMap.newKeySet();
+                rooms.put("lobby", again);
+                assertSame(again, read(d, rooms, "lobby"));
+                add(d, again, "j"); // and retries
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the add was never confirmed, and its thread retried the join (#2101)");
+    }
+
+    /** One join with no read-back (#2101): read, the removal starts, add, unlink. */
+    private static void loseOneUncheckedJoin(NonAtomicConcurrentMapUpdateDetector d,
+                                             Map<String, java.util.Set<String>> rooms, Worker joiner)
+            throws InterruptedException {
+        java.util.Set<String> set = rooms.get("lobby");
+        joiner.run(() -> read(d, rooms, "lobby"));
         long started = d.agentRemovalStarts();
-        on("joiner", () -> add(d, set, "j"));
+        joiner.run(() -> add(d, set, "j"));
         on("leaver", () -> unlink(d, rooms, "lobby", set, started));
-        on("joiner", () -> assertNull(read(d, rooms, "lobby"), "the read-back finds the room gone and retries"));
-        assertFalse(d.analyze().hasIssues(), "the add was never confirmed");
+    }
+
+    @Test
+    void aMemberAddedAfterTheComparisonAndNeverReadBackIsReportedLower() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+        }
+        var report = d.analyze();
+        assertTrue(report.hasIssues(), "j was added after the comparison and its set left the map with it; "
+                + "nothing read the room again, so the add was never rechecked (#2101)");
+        String text = report.toString();
+        assertTrue(text.contains("key 'lobby': 1 member(s) lost unless rechecked") && text.contains("'j' added by thread 'joiner'")
+                && text.contains("unlinked by thread 'leaver'"), text);
+        assertEquals(List.of(IssueSeverity.MEDIUM),
+                report.grades().stream().map(GradedFindings.Grade::severity).toList(),
+                "the adder never said it took the member as mapped, so the finding ranks below a confirmed loss");
+        assertEquals(List.of(TrustTier.PROMPT),
+                report.grades().stream().map(GradedFindings.Grade::tier).toList());
+    }
+
+    @Test
+    void anUncheckedAddWhoseAdderJoinsTheKeyAgainIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        java.util.Set<String> fresh = ConcurrentHashMap.newKeySet();
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+            rooms.put("lobby", fresh);
+            joiner.run(() -> {
+                assertSame(fresh, read(d, rooms, "lobby"), "the recheck finds another set");
+                add(d, fresh, "j"); // and retries
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the adder joined the key again after the unlink, as a retrying join does");
+    }
+
+    @Test
+    void aReadOfTheKeyWithNoRejoinDoesNotExcuseTheAdder() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+            // A leave starts with the same get: the thread reads the key, finds it gone, and moves on.
+            joiner.run(() -> assertNull(read(d, rooms, "lobby")));
+        }
+        assertTrue(d.analyze().toString().contains("key 'lobby': 1 member(s) lost unless rechecked ('j'"),
+                "a read that is not followed by a rejoin says nothing about whether the join was retried");
+    }
+
+    @Test
+    void anUnreadEqualAddDoesNotHideAConfirmedLoss() throws InterruptedException {
+        // The marks are kept per thread in a hash map, so which of the two is judged first follows
+        // the threads' hashes: 20 fresh pairs make either order come up.
+        for (int trial = 0; trial < 20; trial++) {
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+            var rooms = roomsWith(set);
+            try (Worker unread = new Worker("unread-" + trial); Worker confirmed = new Worker("confirmed-" + trial)) {
+                unread.run(() -> read(d, rooms, "lobby"));
+                confirmed.run(() -> read(d, rooms, "lobby"));
+                long started = d.agentRemovalStarts();
+                unread.run(() -> add(d, set, "m"));
+                confirmed.run(() -> {
+                    add(d, set, "m");
+                    assertSame(set, read(d, rooms, "lobby"), "still mapped");
+                });
+                on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+            }
+            String text = d.analyze().toString();
+            assertTrue(text.contains("key 'lobby': 1 member(s) lost ('m' added by thread 'confirmed-" + trial),
+                    "the confirmed add of m is a confirmed loss whichever mark is judged first: " + text);
+            assertFalse(text.contains("unless rechecked"), "m is counted once, as the confirmed loss: " + text);
+        }
+    }
+
+    @Test
+    void aRejoinUnderAKeyASortedMapHoldsEqualIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new java.util.concurrent.ConcurrentSkipListMap<String, java.util.Set<String>>(String.CASE_INSENSITIVE_ORDER);
+        rooms.put("lobby", ConcurrentHashMap.newKeySet());
+        java.util.Set<String> fresh = ConcurrentHashMap.newKeySet();
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+            rooms.put("LOBBY", fresh); // the same room to this map
+            joiner.run(() -> {
+                assertSame(fresh, read(d, rooms, "LOBBY"));
+                add(d, fresh, "j");
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), () -> "the map compares keys with its comparator, which the detector "
+                + "cannot follow, so it does not judge unread adds there: " + d.analyze());
+    }
+
+    @Test
+    void rejoinsStayFollowedPastManyShortLivedThreads() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        // Workers live one round each, as @AsyncTest's do: far more threads join the key over a run
+        // than any one collection's marks keep, and every rejoin must still be seen.
+        for (int round = 0; round < NonAtomicConcurrentMapUpdateDetector.MAX_MARKS + 50; round++) {
+            java.util.Set<String> set = ConcurrentHashMap.newKeySet();
+            rooms.put("lobby", set);
+            String member = "j" + round;
+            try (Worker joiner = new Worker("joiner-" + round)) {
+                joiner.run(() -> read(d, rooms, "lobby"));
+                long started = d.agentRemovalStarts();
+                joiner.run(() -> add(d, set, member));
+                on("leaver", () -> unlink(d, rooms, "lobby", set, started));
+                joiner.run(() -> {
+                    assertNull(read(d, rooms, "lobby"), "the recheck finds the room gone");
+                    java.util.Set<String> again = ConcurrentHashMap.newKeySet();
+                    rooms.put("lobby", again);
+                    assertSame(again, read(d, rooms, "lobby"));
+                    add(d, again, member); // and rejoins
+                });
+                rooms.remove("lobby");
+            }
+        }
+        assertFalse(d.analyze().hasIssues(), () -> "every adder rejoined after its unlink: " + d.analyze());
+    }
+
+    @Test
+    void uncheckedAddsStayCountedPastManyShortLivedThreads() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
+        int rounds = NonAtomicConcurrentMapUpdateDetector.MAX_MARKS + 50;
+        for (int round = 0; round < rounds; round++) {
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            try (Worker joiner = new Worker("joiner-" + round)) {
+                loseOneUncheckedJoin(d, rooms, joiner);
+            }
+        }
+        String text = d.analyze().toString();
+        assertTrue(text.contains("key 'lobby': " + rounds + " member(s) lost unless rechecked"),
+                () -> "each of the " + rounds + " short-lived adders lost its member unread: " + text);
+    }
+
+    @Test
+    void anotherThreadsJoinDoesNotExcuseTheAdder() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+        }
+        java.util.Set<String> fresh = ConcurrentHashMap.newKeySet();
+        rooms.put("lobby", fresh);
+        on("bystander", () -> {
+            assertSame(fresh, read(d, rooms, "lobby"));
+            add(d, fresh, "b");
+        });
+        assertTrue(d.analyze().toString().contains("1 member(s) lost unless rechecked"),
+                "only the adder's own rejoin says it retried");
     }
 
     @Test
@@ -859,7 +1062,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
-    void aStaleMarkSatisfiedByAnotherThreadsEqualMemberIsSilent() throws InterruptedException {
+    void aStaleMarkSatisfiedByAnotherThreadsEqualMemberIsNoConfirmedLoss() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         java.util.Set<String> set = ConcurrentHashMap.newKeySet();
         set.add("n");
@@ -875,12 +1078,14 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         long started = d.agentRemovalStarts();
         on("second", () -> add(d, set, "m")); // after the comparison, never read back
         on("leaver", () -> unlink(d, rooms, "lobby", set, started));
-        assertFalse(d.analyze().hasIssues(),
-                "second's m was never confirmed, and first's mark is older than the removal");
+        String text = d.analyze().toString();
+        assertFalse(confirmedLoss(text), "second's m was never confirmed, and first's mark is older than the removal: " + text);
+        assertTrue(text.contains("1 member(s) lost unless rechecked ('m' added by thread 'second'"),
+                "second added m after the comparison and never read the room again (#2101): " + text);
     }
 
     @Test
-    void aReAddThatLandsWhileTheUnlinkIsJudgedIsSilent() throws InterruptedException {
+    void aReAddThatLandsWhileTheUnlinkIsJudgedIsNoConfirmedLoss() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         var judging = new java.util.concurrent.CountDownLatch(1);
         var reAdded = new java.util.concurrent.CountDownLatch(1);
@@ -939,7 +1144,9 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertNull(failure.get(), () -> "joiner failed: " + failure.get());
         assertTrue(set.contains("j"), "the re-add went into the unlinked set");
         var report = d.analyze();
-        assertFalse(report.hasIssues(), () -> "the re-add came after the joiner's last read of the set: " + report);
+        assertFalse(confirmedLoss(report.toString()), () -> "the re-add came after the joiner's last read of the set: " + report);
+        assertTrue(report.toString().contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
+                () -> "the re-add went into the unlinked set and the joiner never read the room again (#2101): " + report);
     }
 
     private static void awaitLatch(java.util.concurrent.CountDownLatch latch) {
@@ -1001,7 +1208,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertEquals(roomCount, report.violations.size(), report::toString);
         for (int i = 0; i < roomCount; i++) {
             String room = "room-" + i;
-            assertTrue(report.violations.stream().anyMatch(v -> v.contains("key '" + room + "': 1 member(s) lost")),
+            assertTrue(report.violations.stream().anyMatch(v -> v.contains("key '" + room + "': 1 member(s) lost (")),
                     report::toString);
         }
     }
@@ -1018,7 +1225,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var report = d.analyze();
         assertEquals(1, report.violations.size(), report::toString);
         String text = report.violations.get(0);
-        assertTrue(text.contains("key 'lobby': " + lost + " member(s) lost") && text.contains(" and others"), text);
+        assertTrue(text.contains("key 'lobby': " + lost + " member(s) lost (") && text.contains(" and others"), text);
     }
 
     @Test
@@ -1038,7 +1245,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
             read(d, rooms, "lobby");
         });
         on("leaver", () -> unlink(d, rooms, "lobby", set, started));
-        assertTrue(d.analyze().toString().contains("1 member(s) lost"), d.analyze()::toString);
+        assertTrue(d.analyze().toString().contains("1 member(s) lost ("), d.analyze()::toString);
     }
 
     @Test
@@ -1095,7 +1302,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
-    void aCollectionNeverReadThroughAConcurrentMapIsSilent() throws InterruptedException {
+    void aCollectionTheAdderNeverReadIsNoConfirmedLoss() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         java.util.Set<String> set = ConcurrentHashMap.newKeySet();
         var rooms = roomsWith(set);
@@ -1103,6 +1310,9 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         long started = d.agentRemovalStarts();
         on("joiner", () -> add(d, set, "j"));
         on("leaver", () -> unlink(d, rooms, "lobby", set, started));
-        assertFalse(d.analyze().hasIssues(), "no thread confirmed the set was mapped after adding");
+        String text = d.analyze().toString();
+        assertFalse(confirmedLoss(text), "no thread confirmed the set was mapped after adding: " + text);
+        assertTrue(text.contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
+                "the joiner's add landed after the comparison and was unlinked unread (#2101): " + text);
     }
 }

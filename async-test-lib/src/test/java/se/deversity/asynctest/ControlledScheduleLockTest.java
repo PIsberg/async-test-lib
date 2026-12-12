@@ -326,6 +326,397 @@ class ControlledScheduleLockTest {
         assertNoRoundFellBack(20);
     }
 
+    /**
+     * A counter whose increment is a {@code synchronized} method, with the calls the agent weaves at
+     * its entry and before its return made by hand. The JVM takes the monitor from the access flag
+     * before the first of them runs, so a peer entering while a paused worker holds it blocks where
+     * no point can hold it back (#2112).
+     */
+    static final class MethodCounter {
+        private int count;
+
+        synchronized void increment() {
+            TelemetryRegistry.methodMonitorEntered(this);
+            int seen = count;
+            AsyncTestContext.schedulePoint();   // paused here, holding the method's monitor
+            count = seen + 1;
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+
+        synchronized int count() {
+            return count;
+        }
+    }
+
+    @Test
+    void aWorkerBlockedEnteringASynchronizedMethodCostsNoEscape() throws Throwable {
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                AsyncTestContext.schedulePoint();
+                counter.increment();
+                AsyncTestContext.schedulePoint();
+            });
+            assertEquals(2, counter.count(), "seed " + seed + ": the method's monitor guards the count");
+        }
+        assertNoRoundEscaped(20);
+    }
+
+    @Test
+    void anUnwovenBlockOnAMonitorAPausedPeerHoldsStillCostsAnEscape() throws Throwable {
+        // One worker holds the monitor through the woven method and pauses inside it; the other
+        // enters the same monitor through a block nobody wove, so it runs its body unseen once the
+        // monitor is free. However the schedule learns of the wait, that run must count.
+        long escapes = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            AtomicInteger slot = new AtomicInteger();
+            int[] unwoven = new int[1];
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                boolean woven = slot.getAndIncrement() == 0;
+                AsyncTestContext.schedulePoint();
+                if (woven) {
+                    counter.increment();
+                } else {
+                    synchronized (counter) {
+                        unwoven[0]++;
+                    }
+                }
+                AsyncTestContext.schedulePoint();
+            });
+            escapes += escapesOfLastRound();
+        }
+        assertTrue(escapes > 0, "a worker ran an unwoven critical section unseen and no round said so: "
+                + rounds());
+    }
+
+    @Test
+    void aWovenMethodEnteredFromAnUnwovenBlockStillCostsAnEscape() throws Throwable {
+        // The waiter blocked in an unwoven block, not at the method's entry: the woven entry call it
+        // makes later is a nested one, after unseen code ran, and must not pass for the wait's end.
+        long escapes = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            AtomicInteger slot = new AtomicInteger();
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                boolean woven = slot.getAndIncrement() == 0;
+                AsyncTestContext.schedulePoint();
+                if (woven) {
+                    counter.increment();
+                } else {
+                    synchronized (counter) {
+                        counter.increment();
+                    }
+                }
+            });
+            escapes += escapesOfLastRound();
+            assertEquals(2, counter.count(), "seed " + seed);
+        }
+        assertTrue(escapes > 0, "a worker ran an unwoven critical section unseen and no round said so: "
+                + rounds());
+    }
+
+    /** A woven synchronized method with no point inside: only its entry and exit calls. */
+    static final class Touch {
+        private int count;
+
+        synchronized void touch() {
+            TelemetryRegistry.methodMonitorEntered(this);
+            count++;
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+    }
+
+    @Test
+    void anotherMonitorTakenInsideAnUnwovenCriticalSectionStillCostsAnEscape() throws Throwable {
+        // The waiter got the monitor in a block nobody wove; the first the schedule hears of it is
+        // the woven entry and exit of another monitor inside that block. That code ran unseen, so the
+        // round must count it there, not take the entry for the end of the recorded wait.
+        long escapes = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            Touch other = new Touch();
+            AtomicInteger slot = new AtomicInteger();
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                boolean woven = slot.getAndIncrement() == 0;
+                AsyncTestContext.schedulePoint();
+                if (woven) {
+                    counter.increment();
+                } else {
+                    synchronized (counter) {
+                        other.touch();
+                    }
+                }
+                AsyncTestContext.schedulePoint();
+            });
+            escapes += escapesOfLastRound();
+            assertEquals(1, counter.count(), "seed " + seed);
+        }
+        assertTrue(escapes > 0, "a worker ran an unwoven critical section unseen and no round said so: "
+                + rounds());
+    }
+
+    /** Records the order workers run their critical sections in, inside a woven synchronized method. */
+    static final class TracingCounter {
+        private final List<Integer> order = new java.util.ArrayList<>();
+
+        synchronized void enter(int worker) {
+            TelemetryRegistry.methodMonitorEntered(this);
+            order.add(worker);
+            AsyncTestContext.schedulePoint();
+            order.add(worker);
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+
+        synchronized List<Integer> order() {
+            return List.copyOf(order);
+        }
+    }
+
+    @Test
+    void aRoundWithNoEscapeReplaysTheSameOrderOfCriticalSections() throws Throwable {
+        // Two entries per body, an unwoven spin between them: the worker that let the monitor
+        // go may enter again before the waiter it was handed to wakes. Which comes first is the
+        // JVM's choice, not the seed's, so a round where that race decided must count an escape.
+        int compared = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            List<Integer> first = null;
+            for (int run = 0; run < 3; run++) {
+                TracingCounter counter = new TracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                // No pause in the first run, so the releasing worker tends to enter again first; a
+                // pause in the others, so the waiter tends to wake first.
+                long pauseNanos = run == 0 ? 0 : 2_000_000;
+                AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    AsyncTestContext.schedulePoint();
+                    counter.enter(me);
+                    long until = System.nanoTime() + pauseNanos;
+                    while (System.nanoTime() < until) {
+                        Thread.onSpinWait();
+                    }
+                    counter.enter(me);
+                });
+                if (escapesOfLastRound() > 0) {
+                    continue;
+                }
+                List<Integer> order = counter.order();
+                if (first == null) {
+                    first = order;
+                } else {
+                    compared++;
+                    assertEquals(first, order, "seed " + seed + " replayed with no escape, in another order");
+                }
+            }
+        }
+        assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
+    }
+
+    @Test
+    void aRoundOfThreeWithNoEscapeReplaysTheSameOrderOfCriticalSections() throws Throwable {
+        // With three workers two can be blocked on the monitor when its holder lets it go, and the
+        // JVM, not the hand-over, picks which one gets it: such a round must count an escape, and
+        // every round that counts none must replay.
+        int compared = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            List<Integer> first = null;
+            for (int run = 0; run < 3; run++) {
+                TracingCounter counter = new TracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                AsyncTestRunner.run(controlled(3, seed).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    AsyncTestContext.schedulePoint();
+                    counter.enter(me);
+                });
+                if (escapesOfLastRound() > 0) {
+                    continue;
+                }
+                List<Integer> order = counter.order();
+                if (first == null) {
+                    first = order;
+                } else {
+                    compared++;
+                    assertEquals(first, order, "seed " + seed + " replayed with no escape, in another order");
+                }
+            }
+        }
+        assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
+    }
+
+    /** Entries per body in the test below: each is another chance to enter ahead of the waiter. */
+    private static final int ENTRIES = 6;
+
+    @Test
+    void aWaiterTheReleasingWorkerEntersAheadOfIsNotLeftHoldingTheRound() throws Throwable {
+        // The releasing worker enters the same method again at once, usually before the waiter the
+        // monitor was handed to wakes: the JVM lets it. The waiter, granted the round while still
+        // blocked, used to hold it for the whole stall bound before it was counted escaped, 500 ms
+        // per contended round; the entry ahead of it must be counted when it happens.
+        AsyncTestRunner.run(controlled(2, 0).build(), () -> new TracingCounter().enter(0)); // warm-up
+        int slowRounds = 0;
+        StringBuilder slow = new StringBuilder();
+        for (long seed = 1; seed <= 40; seed++) {
+            TracingCounter counter = new TracingCounter();
+            AtomicInteger slot = new AtomicInteger();
+            long started = System.nanoTime();
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                int me = slot.getAndIncrement();
+                AsyncTestContext.schedulePoint();
+                for (int entry = 0; entry < ENTRIES; entry++) {
+                    counter.enter(me);
+                }
+            });
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            if (millis >= 400) {
+                slowRounds++;
+                slow.append(" seed ").append(seed).append(": ").append(millis).append(" ms");
+            }
+        }
+        // Without the fix 11 of these 40 rounds took 510 ms or more on 16 cores; three slow rounds
+        // are left to a busy runner.
+        assertTrue(slowRounds <= 3, "rounds held up by a waiter granted while still blocked:" + slow);
+    }
+
+    /** Records its entry like {@link TracingCounter}, then leaves by an exception: no woven exit. */
+    static final class ThrowingTracingCounter {
+        private final List<Integer> order = new java.util.ArrayList<>();
+
+        synchronized void enterThenThrow(int worker) {
+            TelemetryRegistry.methodMonitorEntered(this);
+            order.add(worker);
+            AsyncTestContext.schedulePoint();   // paused here, holding the monitor
+            order.add(worker);
+            throw new IllegalStateException("leaves the monitor by an exception");
+        }
+
+        synchronized void enter(int worker) {
+            TelemetryRegistry.methodMonitorEntered(this);
+            order.add(worker);
+            TelemetryRegistry.methodMonitorExited(this);
+        }
+
+        synchronized List<Integer> order() {
+            return List.copyOf(order);
+        }
+    }
+
+    @Test
+    void aMonitorLeftByAnExceptionToARecordedWaiterIsCountedWhoeverGetsItNext() throws Throwable {
+        // The throw frees the monitor at once, with no woven exit, while a peer is recorded waiting
+        // on it. The thrower enters again after its catch, with no point between: which of the two
+        // gets the monitor first is the JVM's choice, so it must count as an escape either way.
+        int compared = 0;
+        for (long seed = 1; seed <= 40; seed++) {
+            List<Integer> first = null;
+            for (int run = 0; run < 3; run++) {
+                ThrowingTracingCounter counter = new ThrowingTracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                long pauseNanos = run == 0 ? 0 : 2_000_000;
+                AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    AsyncTestContext.schedulePoint();
+                    try {
+                        counter.enterThenThrow(me);
+                    } catch (IllegalStateException expected) { // NOPMD - the throw is the scenario
+                        // the monitor is free, unseen by the table
+                    }
+                    long until = System.nanoTime() + pauseNanos;
+                    while (System.nanoTime() < until) {
+                        Thread.onSpinWait();
+                    }
+                    counter.enter(me);
+                });
+                List<Integer> order = counter.order();
+                // The thrower enters again with no point in between, so a peer entering in that gap
+                // was already blocked on the monitor and won the JVM's race for it.
+                if (!order.get(2).equals(order.get(0))) {
+                    assertTrue(escapesOfLastRound() > 0, "seed " + seed + ": the waiter got the monitor the"
+                            + " throw let go, ahead of the thrower, and no escape was counted: " + order);
+                }
+                if (escapesOfLastRound() > 0) {
+                    continue;
+                }
+                if (first == null) {
+                    first = order;
+                } else {
+                    compared++;
+                    assertEquals(first, order, "seed " + seed + " replayed with no escape, in another order");
+                }
+            }
+        }
+        assertTrue(compared > 0, "no seed replayed twice with no escape, so nothing was compared: " + rounds());
+    }
+
+    @Test
+    void aWaiterThatWaitsInUnwovenCodeDoesNotStallTheRound() {
+        // The waiter gets the monitor in a block nobody wove and waits in it for a notify only its
+        // peer, which needs a turn first, will send. Granted while it waits, it must not keep the turn.
+        assertTimeoutPreemptively(Duration.ofSeconds(120), () -> {
+            for (long seed = 1; seed <= 20; seed++) {
+                MethodCounter counter = new MethodCounter();
+                AtomicInteger slot = new AtomicInteger();
+                boolean[] ready = new boolean[1];
+                AsyncTestRunner.run(controlled(2, seed).timeoutMs(10_000).build(), () -> {
+                    boolean woven = slot.getAndIncrement() == 0;
+                    AsyncTestContext.schedulePoint();
+                    if (woven) {
+                        counter.increment();
+                        AsyncTestContext.schedulePoint();
+                        synchronized (counter) {
+                            ready[0] = true;
+                            counter.notifyAll();
+                        }
+                    } else {
+                        synchronized (counter) {
+                            while (!ready[0]) {
+                                try {
+                                    counter.wait();
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    @Test
+    void anUnwovenBlockThatEndsTheBodyStillCostsAnEscape() throws Throwable {
+        // As above, with no point after the block: the worker's leave() is the first the schedule
+        // hears of it again, and it ran its critical section unseen.
+        long escapes = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            MethodCounter counter = new MethodCounter();
+            AtomicInteger slot = new AtomicInteger();
+            int[] unwoven = new int[1];
+            AsyncTestRunner.run(controlled(2, seed).build(), () -> {
+                boolean woven = slot.getAndIncrement() == 0;
+                AsyncTestContext.schedulePoint();
+                if (woven) {
+                    counter.increment();
+                } else {
+                    synchronized (counter) {
+                        unwoven[0]++;
+                    }
+                }
+            });
+            escapes += escapesOfLastRound();
+        }
+        assertTrue(escapes > 0, "a worker ran an unwoven critical section unseen and no round said so: "
+                + rounds());
+    }
+
+    private long escapesOfLastRound() {
+        List<String> rounds = rounds();
+        String last = rounds.get(rounds.size() - 1);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("escapes=(\\d+)").matcher(last);
+        assertTrue(m.find(), last);
+        return Long.parseLong(m.group(1));
+    }
+
     /** A synchronized method that throws: no return instruction, so no woven monitor exit. */
     static final class Throwing {
         synchronized void boom() {

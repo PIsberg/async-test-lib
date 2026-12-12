@@ -59,12 +59,20 @@ class ReplaySeedTapTest {
         }
     }
 
+    /**
+     * Rounds the failing run gets. A round loses the update only when a priority drop lands between
+     * a worker's read and its write; with the agent attached at its defaults, as an earlier test in
+     * the same JVM can leave it, that came up in about 7% of rounds, and 50 rounds missed in 1 of 30
+     * runs locally and once on CI (JDK 27). At 200 a miss is near one in a million.
+     */
+    private static final int ROUNDS = 200;
+
     @Test
     void aFailingControlledRunPrintsASeedTheTapReadsAndThatSeedReplaysTheFailingRound() {
-        UsefulnessComparison.SeedLine line = tapped(controlled().invocations(50).build());
+        UsefulnessComparison.SeedLine line = tapped(controlled().invocations(ROUNDS).build());
         assertNotNull(line, "no seed line was read from the failing run");
         for (int retry = 0; retry < 3 && line.escapes() > 0; retry++) {
-            line = tapped(controlled().invocations(50).build()); // a stalled worker escaped: that seed need not replay
+            line = tapped(controlled().invocations(ROUNDS).build()); // a stalled worker escaped: that seed need not replay
             assertNotNull(line, "no seed line was read from the failing run");
         }
         assertEquals(0, line.escapes(), "three failing runs in a row escaped the schedule; their seeds need not replay");
