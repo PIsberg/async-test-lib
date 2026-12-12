@@ -62,10 +62,13 @@ import java.util.concurrent.atomic.AtomicReference;
  *       one. The recorded path below is unaffected either way: it is pure recording and has
  *       always worked on any thread.
  *
- *       <p>Instances baseline the JVM at construction, exactly as {@link DeadlockDetector}
- *       does: a thread already parked inside an initializer when the detector is created is an
- *       earlier run's wedge — it can never be unwedged — and is excluded from the sample, so
- *       only initializer deadlocks created after construction are reported.</li>
+ *       <p>Instances baseline the JVM at construction, as {@link DeadlockDetector} does: a thread
+ *       already parked inside an initializer when the detector is created is an earlier run's
+ *       wedge, which can never be unwedged, and is excluded from the sample, so only initializer
+ *       deadlocks created after construction are reported. Platform threads are walked then;
+ *       virtual threads, which only a thread dump shows, are told apart by thread id instead, so
+ *       construction takes no dump (#1830), and one analysis pass shares one dump with
+ *       {@link DeadlockDetector} ({@link ThreadDumpSweep}).</li>
  * </ul>
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.STATIC_INIT_DEADLOCK)}:
@@ -122,7 +125,8 @@ public final class StaticInitDeadlockDetector {
     private record Holder(long threadId, String threadName) { }
 
     /** A thread observed sitting inside a class initializer, from the live sample. */
-    private record Parked(long threadId, String threadName, Thread.State state, String initializingClass) { }
+    private record Parked(long threadId, String threadName, Thread.State state, String initializingClass,
+                          boolean virtual) { }
 
     /** Class name to the thread currently running its {@code <clinit>}. */
     private final Map<String, Holder> holders = new ConcurrentHashMap<>();
@@ -178,18 +182,27 @@ public final class StaticInitDeadlockDetector {
      * takes at construction, for the same reason: an initializer deadlock cannot be unwedged, so
      * one leaked by an earlier test would otherwise be re-reported by every detector constructed
      * after it, and {@code ConcurrencyRunner} constructs detectors before the test body runs.
-     * Costs one live-thread walk at construction, plus a thread dump on JDKs whose dump carries
-     * thread state; {@link DeadlockDetector} stopped paying one per run in #1682.
+     * Costs one walk of the platform threads at construction and no thread dump (#1830): virtual
+     * threads, which only the dump shows, are told apart by {@link #firstNewThreadId} instead.
      */
     private final Set<String> preexistingParked;
+
+    /**
+     * The lowest id a thread created after this detector can have (#1830), the mark
+     * {@link DeadlockDetector} takes since #1682. A virtual thread with a lower id predates the run;
+     * one found inside an initializer is left out, whether it was stuck there at construction or got
+     * stuck later. Virtual threads are not pooled, so the run's own are always newer.
+     */
+    private final long firstNewThreadId;
 
     /** Captures the construction-time baseline of threads already parked in an initializer. */
     public StaticInitDeadlockDetector() {
         Set<String> baseline = new HashSet<>();
-        for (Parked p : parkedInInitializer()) {
+        for (Parked p : platformParkedInInitializer()) {
             baseline.add(key(p));
         }
         preexistingParked = Set.copyOf(baseline);
+        firstNewThreadId = Thread.ofVirtual().unstarted(() -> { }).threadId();
     }
 
     /**
@@ -311,10 +324,10 @@ public final class StaticInitDeadlockDetector {
 
         List<Parked> confirmed = List.of();
         try {
-            List<Parked> first = withoutPreexisting(parkedInInitializer());
+            List<Parked> first = withoutPreexisting(parkedInInitializer(false));
             if (spansTwoInitializers(first)) {
                 Thread.sleep(secondSampleDelayMs);
-                confirmed = stillThere(first, parkedInInitializer());
+                confirmed = stillThere(first, parkedInInitializer(true)); // a dump of its own, later
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -337,12 +350,15 @@ public final class StaticInitDeadlockDetector {
         return classes.size() >= 2;
     }
 
-    /** {@return the entries of parked not already inside the same initializer at construction} */
+    /**
+     * {@return the entries of parked not already inside the same initializer at construction, and
+     * no virtual thread older than this detector}
+     */
     private List<Parked> withoutPreexisting(List<Parked> parked) {
-        if (preexistingParked.isEmpty()) return parked;
         List<Parked> fresh = new ArrayList<>();
         for (Parked p : parked) {
-            if (!preexistingParked.contains(key(p))) {
+            boolean olderVirtual = p.virtual() && p.threadId() >= 0 && p.threadId() < firstNewThreadId;
+            if (!olderVirtual && !preexistingParked.contains(key(p))) {
                 fresh.add(p);
             }
         }
@@ -375,26 +391,33 @@ public final class StaticInitDeadlockDetector {
      * dump through {@link VirtualThreadLockGraph}. On a JDK whose dump omits thread state that
      * source yields nothing and only platform threads are sampled.
      *
+     * @param fresh whether the dump must be taken now rather than shared within the sweep (#1830)
      * @return every live thread currently inside a class initializer
      */
-    private static List<Parked> parkedInInitializer() {
+    private static List<Parked> parkedInInitializer(boolean fresh) {
+        List<Parked> found = platformParkedInInitializer();
+        for (VirtualThreadLockGraph.DumpedThread thread : (fresh ? VirtualThreadLockGraph.threadsWithStateNow()
+                : VirtualThreadLockGraph.threadsWithState()).orElse(List.of())) {
+            if (!thread.virtual()) continue;
+            for (String frame : thread.stack()) {
+                if (frame.contains(CLINIT)) {
+                    found.add(new Parked(tidOf(thread), thread.name(), stateOf(thread), classNameOf(frame), true));
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** {@return every live platform thread currently inside a class initializer, from one stack walk} */
+    private static List<Parked> platformParkedInInitializer() {
         List<Parked> found = new ArrayList<>();
         for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
             Thread t = e.getKey();
             if (t.threadId() == Thread.currentThread().threadId()) continue;
             for (StackTraceElement f : e.getValue()) {
                 if (CLINIT.equals(f.getMethodName())) {
-                    found.add(new Parked(t.threadId(), t.getName(), t.getState(), f.getClassName()));
-                    break;
-                }
-            }
-        }
-        for (VirtualThreadLockGraph.DumpedThread thread :
-                VirtualThreadLockGraph.threadsWithState().orElse(List.of())) {
-            if (!thread.virtual()) continue;
-            for (String frame : thread.stack()) {
-                if (frame.contains(CLINIT)) {
-                    found.add(new Parked(tidOf(thread), thread.name(), stateOf(thread), classNameOf(frame)));
+                    found.add(new Parked(t.threadId(), t.getName(), t.getState(), f.getClassName(), false));
                     break;
                 }
             }

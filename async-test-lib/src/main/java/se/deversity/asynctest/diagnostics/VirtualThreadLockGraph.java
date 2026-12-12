@@ -559,6 +559,9 @@ final class VirtualThreadLockGraph {
     /**
      * {@return the JVM's thread dump as JSON, or null when it cannot be taken}
      *
+     * <p>Inside a sweep ({@link ThreadDumpSweep}) the first read takes it and the rest of the
+     * sweep's reads on the same thread share it (#1830).
+     *
      * <p>{@code dumpThreads} writes to a file and refuses to overwrite one, so the temp file is
      * created for the name and deleted before the call. Every failure is swallowed into null:
      * a JVM without {@code jdk.management}, a read-only temp directory or a security manager all
@@ -566,6 +569,57 @@ final class VirtualThreadLockGraph {
      * is a reason to fail somebody's test.
      */
     private static @Nullable String dumpJson() {
+        SweepDump sweep = SWEEP.get();
+        if (sweep != null && sweep.taken) {
+            return sweep.json;
+        }
+        String json = freshDumpJson();
+        if (sweep != null) {
+            sweep.taken = true;
+            sweep.json = json;
+        }
+        return json;
+    }
+
+    /** The dump every read on one thread shares while its analysis sweep is open (#1830). */
+    private static final class SweepDump {
+        boolean taken;
+        @Nullable String json;
+    }
+
+    /** The open sweep of the calling thread, if any (#1830). */
+    private static final ThreadLocal<@Nullable SweepDump> SWEEP = new ThreadLocal<>();
+
+    /** {@return whether this call opened a sweep on the calling thread; false when one was open} */
+    static boolean openSweep() {
+        if (SWEEP.get() != null) {
+            return false;
+        }
+        SWEEP.set(new SweepDump());
+        return true;
+    }
+
+    /** Closes the calling thread's sweep: the next read takes a dump of its own. */
+    static void closeSweep() {
+        SWEEP.remove();
+    }
+
+    /**
+     * {@link #threadsWithState()} from a dump taken now, which later reads of an open sweep share:
+     * for a second sample, whose whole point is to be later than the first (#1830).
+     *
+     * @return the threads, or {@link Optional#empty()} when the dump carries no thread state
+     */
+    static Optional<List<DumpedThread>> threadsWithStateNow() {
+        SweepDump sweep = SWEEP.get();
+        if (sweep != null) {
+            sweep.taken = false;
+        }
+        return threadsWithState();
+    }
+
+    /** {@return a thread dump taken now, as {@link #dumpJson()} describes} */
+    private static @Nullable String freshDumpJson() {
         DUMPS.incrementAndGet();
         Path file = null;
         try {

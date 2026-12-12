@@ -389,6 +389,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **One thread dump per analysis pass, none at construction (#1830).** `StaticInitDeadlockDetector`
+  took a JSON thread dump (3 to 6 ms) when built, to baseline virtual threads already stuck in an
+  initializer, and the end-of-run sweep took two, one for it and one for `DeadlockDetector`. It now
+  notes the next thread id at construction, as `DeadlockDetector` does since #1682, and leaves out any
+  virtual thread older than that; platform threads keep the stack-walk baseline. `DetectorRegistry`
+  opens a `ThreadDumpSweep` around its analysis, so both detectors read one dump; the static-init
+  detector's second sample, which must be later than the first, still takes its own. A virtual thread
+  older than the run that gets stuck during it is no longer reported. `DeadlockDetectorTest` pins
+  zero dumps at construction and one per sweep, `AnalysisSweepThreadDumpTest` the whole pass.
 - **`common-license-lib` 0.6.0 to 0.7.0 (#2071).** A release-pipeline release: its changelog
   says the jar is built from the same sources. Checked: 24 of its 26 classes are byte-identical,
   and in `KeygenValidator` and `LemonSqueezyValidator` the only difference `javap -c -v` shows
