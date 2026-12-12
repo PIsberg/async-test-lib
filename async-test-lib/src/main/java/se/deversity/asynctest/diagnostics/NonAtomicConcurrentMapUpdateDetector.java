@@ -651,6 +651,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         volatile long addOrder;
         volatile @Nullable Object added;
         volatile long readOrder;
+        /**
+         * When this thread last found the collection empty through a woven {@code isEmpty} (#2115),
+         * or 0 once it found it holding something since.
+         */
+        volatile long emptyOrder;
         /** This thread's last add under the key the collection was read under (#2101), once it added. */
         volatile java.util.concurrent.atomic.@Nullable AtomicLong keyAdds;
 
@@ -892,6 +897,26 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Records what a woven {@code isEmpty} on a collection answered (#2115); only one held as a
+     * concurrent map's value is followed. A thread that finds its queue empty and then drops it with
+     * {@code remove(key, queue)} meant to drop an empty queue, as {@code remove(key, emptySet())}
+     * does for a set: the queue compares by identity, so the removal cannot say so itself.
+     *
+     * @param collection the collection asked
+     * @param empty      what it answered
+     * @since 1.15.3
+     */
+    public void agentEmptinessSeen(java.util.Collection<?> collection, boolean empty) {
+        if (!valuesWatched || collection == null) return;
+        Held held = heldValues.get(IdentityKey.lookup(collection));
+        if (held == null) return;
+        Mark mark = held.markOf(Thread.currentThread());
+        if (mark != null) {
+            mark.emptyOrder = empty ? valueOrder.incrementAndGet() : 0;
+        }
+    }
+
+    /**
      * Records a woven {@code addAll} to a collection, right before it stores (#2102), as one add of
      * its first element: a thread keeps one add, and the batch goes in together. The source is read
      * only when the collection is followed, so an {@code addAll} anywhere else iterates nothing
@@ -941,7 +966,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      *
      * <p>Only a member {@code expected}, the value the removal compared against, does not hold is
      * counted: {@code remove(key, liveSet)} discards its members on purpose, while
-     * {@code remove(key, Collections.emptySet())} meant to drop an empty collection. And only one
+     * {@code remove(key, Collections.emptySet())} meant to drop an empty collection. The exception is
+     * a thread that found the live collection empty through {@link #agentEmptinessSeen} after its
+     * last read of the entry (#2115): its {@code remove(key, liveQueue)} meant to drop an empty
+     * queue, so each member added after that check is counted as if it compared with an empty one. And only one
      * added after the removal started: an earlier add was in the collection when the map compared
      * it, so the removal would have refused, unless the add's mark is stale or another collection
      * was swapped in under the key between the hook's read of the entry and the removal. A member
@@ -958,16 +986,29 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     @SuppressWarnings("ReferenceEquality") // the live collection itself, by identity
     public void agentValueUnlinked(Map<?, ?> map, @Nullable Object key, @Nullable Object removed,
                                    @Nullable Object expected, long startedAt) {
-        if (!valuesWatched || startedAt < 0 || removed == expected // NOPMD CompareObjectsWithEquals - the live collection itself is a deliberate discard
+        if (!valuesWatched || startedAt < 0
                 || !(removed instanceof java.util.Collection<?> collection)
                 || !(expected instanceof java.util.Collection<?> compared)) return;
         // Judged while still followed, and dropped after: an add landing during the judgement must
         // still find its collection to be numbered.
         Held held = heldValues.get(IdentityKey.lookup(removed));
-        if (held == null || !held.judged.compareAndSet(false, true)) return;
+        if (held == null) return;
+        long since = startedAt;
+        java.util.Collection<?> against = compared;
+        if (removed == expected) { // NOPMD CompareObjectsWithEquals - the live collection itself
+            // A discard on purpose, unless this thread found it empty after its last read of the
+            // entry: then it meant to drop an empty collection, and members added since are lost (#2115).
+            Mark mine = held.marks.get(Thread.currentThread());
+            if (mine == null) return;
+            long empty = mine.emptyOrder;
+            if (empty == 0 || empty < mine.readOrder) return;
+            since = empty;
+            against = java.util.Collections.emptySet();
+        }
+        if (!held.judged.compareAndSet(false, true)) return;
         try {
             if (!held.aliased && held.at(map, key)) {
-                judgeUnlinked(held, collection, compared, startedAt);
+                judgeUnlinked(held, collection, against, since);
             }
         } finally {
             heldValues.remove(new IdentityKey(removed), held);

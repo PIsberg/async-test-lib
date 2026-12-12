@@ -479,7 +479,10 @@ value that equals it by content, #2115), and number a conditional `remove(key, v
 entry. When the removal succeeds, a member still in the unlinked collection is counted when its
 adder added it after the removal began and read the collection back afterwards under the same map
 and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`
-discards on purpose and stays silent. On the async-findings probe (`RoomsSilentTest` with a
+discards on purpose and stays silent, unless the removing thread found that collection empty
+through a woven `Queue.isEmpty()` after its last read of the entry (#2115): a queue compares by
+identity, so `if (q.isEmpty()) map.remove(key, q)` is how an empty queue is dropped, and an offer
+landing after the check is counted as lost. `LostQueuedJobWeavingTest` pins both directions. On the async-findings probe (`RoomsSilentTest` with a
 membership check before each leave, 4 threads, 200 rounds) three runs reported the same counts of
 lost members the probe measured itself; with `join` in `compute` and `leave` in
 `computeIfPresent`, runs lost nothing and reported nothing. What is not followed is listed in

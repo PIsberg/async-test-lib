@@ -34,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had the same gap since #1841, excusing a pool worker's permit leaked in a completed round once
   the worker was stuck in a later one, and now excuses only permits taken in the round that
   timed out.
+- **An offer lost by `if (q.isEmpty()) map.remove(key, q)` is reported** (#2115). The lost-member
+  rule (#1955) excused every `remove(key, liveCollection)` as a discard on purpose, but a JDK
+  queue other than `LinkedList` compares by identity, so that same-instance removal is the only
+  way to drop an empty queue, and an offer landing between the check and the removal left the
+  map with the queue. With the agent, a woven `Queue.isEmpty()` that answered true, made by the
+  removing thread after its last read of the entry, now marks the removal as one that meant to
+  drop an empty queue, and each member added after the check is counted as lost. A queue dropped
+  without that check, or kept with `compute` and `computeIfPresent`, stays silent
+  (`LostQueuedJobWeavingTest`). A `size() == 0` check, or an `isEmpty()` on a set or a list, is
+  still not seen.
 - **Threads a test body starts are retired from the happens-before clocks once they end**
   (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
   started a new thread each time and passed a shared field or lock through it still made every

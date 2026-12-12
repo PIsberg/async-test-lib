@@ -1022,6 +1022,114 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertFalse(d.analyze().hasIssues(), "remove(key, liveSet) discards its members on purpose");
     }
 
+    // ---- #2115: an emptiness check, then remove(key, sameQueue) ----
+
+    /** A queue held as a concurrent map's value under "jobs", and the map. */
+    private static ConcurrentHashMap<String, java.util.Queue<String>> jobsWith(java.util.Queue<String> queue) {
+        var jobs = new ConcurrentHashMap<String, java.util.Queue<String>>();
+        jobs.put("jobs", queue);
+        return jobs;
+    }
+
+    /** A woven get of the queue. */
+    private static java.util.Queue<String> readQueue(NonAtomicConcurrentMapUpdateDetector d,
+                                                    Map<String, java.util.Queue<String>> jobs) {
+        java.util.Queue<String> queue = jobs.get("jobs");
+        d.agentValueSeen(jobs, "jobs", queue);
+        return queue;
+    }
+
+    /** A woven {@code isEmpty}: asked, then recorded with its answer. */
+    private static boolean isEmpty(NonAtomicConcurrentMapUpdateDetector d, java.util.Queue<String> queue) {
+        boolean empty = queue.isEmpty();
+        d.agentEmptinessSeen(queue, empty);
+        return empty;
+    }
+
+    /** A producer's offer to the mapped queue, read back while still mapped. */
+    private static void offerAndReadBack(NonAtomicConcurrentMapUpdateDetector d,
+                                         Map<String, java.util.Queue<String>> jobs, String job)
+            throws InterruptedException {
+        on("producer", () -> {
+            java.util.Queue<String> queue = readQueue(d, jobs);
+            d.agentElementAdding(queue, job);
+            queue.offer(job);
+            assertSame(queue, readQueue(d, jobs), "still mapped");
+        });
+    }
+
+    /** The drainer's {@code remove("jobs", queue)}, comparing the queue with itself. */
+    private static void removeSame(NonAtomicConcurrentMapUpdateDetector d,
+                                   Map<String, java.util.Queue<String>> jobs, java.util.Queue<String> queue) {
+        long started = d.agentRemovalStarts();
+        assertTrue(jobs.remove("jobs", queue));
+        d.agentValueUnlinked(jobs, "jobs", queue, queue, started);
+    }
+
+    @Test
+    void anOfferBetweenAnEmptinessCheckAndARemovalOfTheSameQueueIsLost() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs)), "the drainer sees the queue empty"));
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> removeSame(d, jobs, queue));
+        }
+        String text = d.analyze().toString();
+        assertTrue(text.contains("key 'jobs': 1 member(s) lost (") && text.contains("'job-1' added by thread 'producer'")
+                && text.contains("unlinked by thread 'drainer'"), "the drainer decided on an empty queue, and the "
+                + "removal it made on that decision took job-1 with it (#2115): " + text);
+    }
+
+    @Test
+    void aRemovalOfTheSameQueueAfterItWasSeenHoldingJobsIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>(List.of("job-0"));
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertFalse(isEmpty(d, readQueue(d, jobs))));
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> removeSame(d, jobs, queue));
+        }
+        assertFalse(d.analyze().hasIssues(), "the drainer saw jobs in the queue and dropped it anyway: a discard "
+                + "on purpose, like remove(key, liveSet)");
+    }
+
+    @Test
+    void anEmptinessCheckBeforeALaterReadDecidesNothing() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs))));
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> {
+                readQueue(d, jobs); // read again: the removal below is decided on this read, not the check
+                removeSame(d, jobs, queue);
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the emptiness check came before the drainer's last read of the "
+                + "entry, so the removal is not the one it decided");
+    }
+
+    @Test
+    void anOfferBeforeTheEmptinessCheckIsNotCounted() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> {
+                readQueue(d, jobs);
+                queue.poll(); // drained, so the check below finds it empty
+                assertTrue(isEmpty(d, queue));
+            });
+            drainer.run(() -> removeSame(d, jobs, queue));
+        }
+        assertFalse(d.analyze().hasIssues(), "the only offer came before the check and was taken");
+    }
+
     @Test
     void aMemberTheComparedValueHoldsIsSilent() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();

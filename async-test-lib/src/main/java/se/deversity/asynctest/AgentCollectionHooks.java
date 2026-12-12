@@ -351,6 +351,18 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * Tells the check-then-act detector what an {@code isEmpty} on a collection answered (#2115), so a
+     * {@code remove(key, sameQueue)} the answer decided can be told from a discard on purpose.
+     */
+    private static void emptinessSeen(Collection<Object> receiver, boolean empty) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentEmptinessSeen(receiver, empty);
+        }
+    }
+
+    /**
      * Tells the check-then-act detector about an {@code addAll}, right before it stores (#2102). One
      * mark, for the first element: the detector keeps one add per thread, and every element of the
      * batch goes in together. The detector reads the source only when it follows the receiver.
@@ -2868,6 +2880,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "isEmpty", false);
         boolean empty = receiver.isEmpty();
+        emptinessSeen(receiver, empty); // a queue held as a map's value, about to be dropped (#2115)
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which

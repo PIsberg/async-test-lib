@@ -468,9 +468,12 @@ not followed, since their `get` may reorder or refresh an entry. Not followed ei
 collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
 value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
 member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
-removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is never
-counted: a queue value reaches this rule only when the compared value equals it by content. The
-`isEmpty()`-then-`remove(key, sameQueue)` idiom that loses a racing offer is not reported (#2115). A join that never reads the collection
+removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is not
+counted, unless the removing thread found that queue empty through a woven `Queue.isEmpty()`
+after its last read of the entry (#2115): the `isEmpty()`-then-`remove(key, sameQueue)` idiom
+meant to drop an empty queue, so each member added after the check is counted as if the removal
+had compared with an empty one. A `size() == 0` check, or an `isEmpty()` on a set or a list, is
+not seen, so those idioms still count nothing. A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
