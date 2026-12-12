@@ -86,7 +86,8 @@ spin path is never taken.
   after its store and a busy slot completes several between a read and the lookup that follows
   it: a slot written 16 times or more measured 1,289 to 1,743 bytes with one to eight writers,
   where the same writes to a slot nobody swaps measured 426 to 576. Its first swap also
-  allocates an eight-entry table that lists the threads swapping it. Past sixteen, a swapped
+  allocates an eight-entry table that lists the threads swapping it, and the first time more
+  than eight threads swap it at once another, up to 32 tables (#1330). Past sixteen, a swapped
   slot also keeps each release that leaves the window under the object it stored, as a guarded
   hand-off does (#1331): one small record per object still alive, held weakly, at most 4,096
   per slot, so a stack whose popped nodes are collected keeps few.

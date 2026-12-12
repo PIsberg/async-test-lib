@@ -151,12 +151,13 @@ import org.jspecify.annotations.Nullable;
  *       swap of that object to end, for at most a millisecond, and looks again. The hook notes
  *       what the slot had released before its read ({@link #releasedSoFar}) and the value is
  *       looked for there too. And a slot that has been swapped keeps sixteen releases, not
- *       four. What is left: a swapping thread that loses its processor for more than that
- *       millisecond between its store and its release, and a ninth thread swapping one slot at
- *       once, which is not announced. Each leaves the read with nothing, which can only add a
- *       finding. A release that more than sixteen completed swaps pushed out of the window
- *       before the read looked is kept under the object it stored, as a guarded hand-off's is,
- *       and found there (#1331).
+ *       four. A swapping thread that loses its processor for more than that millisecond between
+ *       its store and its release is still announced, and the read takes that thread's clock
+ *       (#1334). Every thread swapping a slot at once is announced, up to 256 (#1330). A release
+ *       that more than sixteen completed swaps pushed out of the window before the read looked
+ *       is kept under the object it stored, as a guarded hand-off's is, and found there (#1331).
+ *       What is left, a 257th thread swapping one slot at once, leaves the read with nothing,
+ *       which can only add a finding.
  *   <li>A withdrawn release was visible for the length of the refused call, and one another
  *       thread folded into its own release in that time stays. An {@code addAll} into a queue
  *       that inherits {@code AbstractQueue}'s is offered element by element and withdraws the
@@ -777,9 +778,10 @@ public final class HappensBefore {
      * from a {@code finally}: a swap that throws stored nothing, and an announcement it left
      * behind would order a later read of the object after the thrower (#1356). A
      * thread announces one swap at a time: a new announcement ends the last. Allocates an eight
-     * entry table the first time a slot is swapped, and nothing after. A slot more than eight
-     * threads are swapping at once is not announced by the ninth, whose reader keeps the answer
-     * it had before.
+     * entry table the first time a slot is swapped, another the first time more than eight
+     * threads swap it at once, and so on to 256 (#1330), and nothing after. A thread past the
+     * 256th swapping a slot at once is not announced, and its reader keeps the answer it had
+     * before.
      *
      * @param owner the object the slot belongs to; {@code null} is ignored
      * @param field the slot's name within it; {@code null} is ignored
@@ -798,12 +800,15 @@ public final class HappensBefore {
         // The value first: a reader that finds this thread in the table must find what it swaps.
         me.swapping = value;
         int start = (int) (me.thread & (Swappers.SIZE - 1));
-        for (int i = 0; i < Swappers.SIZE; i++) {
-            int at = (start + i) & (Swappers.SIZE - 1);
-            if (swappers.compareAndSet(at, null, me)) {
-                me.swappingInto = swappers;
-                me.swapperSlot = at;
-                return;
+        // A full table hands on to the next, made the first time more threads swap at once (#1330).
+        for (Swappers table = swappers; table != null; table = table.next()) {
+            for (int i = 0; i < Swappers.SIZE; i++) {
+                int at = (start + i) & (Swappers.SIZE - 1);
+                if (table.compareAndSet(at, null, me)) {
+                    me.swappingInto = table;
+                    me.swapperSlot = at;
+                    return;
+                }
             }
         }
         me.swapping = null;
@@ -1716,23 +1721,25 @@ public final class HappensBefore {
                 return null;
             }
             long deadline = 0L;
-            for (int i = 0; i < Swappers.SIZE; i++) {
-                ThreadClock swapper = table.get(i);
-                int spins = 0;
-                while (swapper != null && swapper.swapping == value && table.get(i) == swapper) { // NOPMD CompareObjectsWithEquals - identity is the point
-                    spins++;
-                    if (spins < Swappers.SPINS) {
-                        Thread.onSpinWait();
-                        continue;
+            for (Swappers link = table; link != null; link = link.overflow) {
+                for (int i = 0; i < Swappers.SIZE; i++) {
+                    ThreadClock swapper = link.get(i);
+                    int spins = 0;
+                    while (swapper != null && swapper.swapping == value && link.get(i) == swapper) { // NOPMD CompareObjectsWithEquals - identity is the point
+                        spins++;
+                        if (spins < Swappers.SPINS) {
+                            Thread.onSpinWait();
+                            continue;
+                        }
+                        if (deadline == 0L) {
+                            deadline = System.nanoTime() + Swappers.WAIT_NANOS;
+                        } else if (System.nanoTime() - deadline > 0L) {
+                            Stamp announced = swapper.current;
+                            return swapper.swapping == value && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
+                                    ? announced : null;
+                        }
+                        Thread.yield();
                     }
-                    if (deadline == 0L) {
-                        deadline = System.nanoTime() + Swappers.WAIT_NANOS;
-                    } else if (System.nanoTime() - deadline > 0L) {
-                        Stamp announced = swapper.current;
-                        return swapper.swapping == value && table.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
-                                ? announced : null;
-                    }
-                    Thread.yield();
                 }
             }
             return null;
@@ -1879,14 +1886,29 @@ public final class HappensBefore {
     /**
      * The threads trying to swap a value into one reference slot right now, each listed from
      * {@link HappensBefore#swapping} to {@link HappensBefore#swapEnded} (#1328). A fixed table, so
-     * announcing allocates nothing; a thread that finds it full is not listed.
+     * announcing allocates nothing; a thread that finds it full goes on to the next table, made
+     * the first time more threads than one table holds swap the slot at once and kept after
+     * (#1330). Past {@value #LINKS} tables a thread is not listed, and its reader keeps the answer
+     * it had before.
      */
     private static final class Swappers extends AtomicReferenceArray<ThreadClock> {
 
         private static final long serialVersionUID = 1L;
 
-        /** Entries, a power of two: more threads than this swapping one slot at once is rare. */
+        /** Entries per table, a power of two: more threads swapping one slot at once is rare. */
         static final int SIZE = 8;
+
+        /** The most tables one slot chains, {@value #SIZE} threads each. */
+        static final int LINKS = 32;
+
+        private static final AtomicReferenceFieldUpdater<Swappers, Swappers> OVERFLOW =
+                AtomicReferenceFieldUpdater.newUpdater(Swappers.class, Swappers.class, "overflow");
+
+        /** The table after this one; {@code null} until a thread finds this one full. */
+        private transient volatile @Nullable Swappers overflow;
+
+        /** This table's place in its slot's chain, the first being 1. */
+        private final int link;
 
         /** Spins before a waiting reader starts yielding. */
         static final int SPINS = 64;
@@ -1895,7 +1917,26 @@ public final class HappensBefore {
         static final long WAIT_NANOS = 1_000_000L;
 
         Swappers() {
+            this(1);
+        }
+
+        private Swappers(int link) {
             super(SIZE);
+            this.link = link;
+        }
+
+        /**
+         * {@return the table after this one, made when there is none yet; {@code null} past
+         * {@value #LINKS}} A thread calls it only after finding this table full.
+         */
+        @Nullable Swappers next() {
+            Swappers after = overflow;
+            if (after != null || link >= LINKS) {
+                return after;
+            }
+            Swappers created = new Swappers(link + 1);
+            // Lost the race to make it: one chain per slot, the winner's.
+            return OVERFLOW.compareAndSet(this, null, created) ? created : overflow;
         }
     }
 

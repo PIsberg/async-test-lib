@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stack's `Node.next`, once, in the corpus idiom lane on a four-core runner. A release that
   leaves a swapped slot's window is now kept under the object it stored, as a guarded hand-off's
   is (#1753), and the read finds it there.
+- **A ninth thread swapping one reference slot at once went unannounced** (#1330). The table of
+  threads in a swap held eight; a ninth swapped unlisted, so a read that returned its object
+  before its release had nothing to wait for and took nothing. A full table now chains to
+  another, up to 256 swappers per slot, made only when that many swap at once.
 
 ## [1.15.2] - 2026-12-12
 

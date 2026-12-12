@@ -2,6 +2,8 @@ package se.deversity.asynctest;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -619,6 +621,75 @@ class SwapPublicationWindowTest {
                 "The box went in through an unwoven compareAndSet, so no release stored it: "
                         + "whatever left the slot's window was the release of another object, and "
                         + "the reader's use races the writer's write.");
+    }
+
+    @Test
+    @DisplayName("a get waits for a ninth thread's stalled swap as for the first eight's (#1330)")
+    void aNinthConcurrentSwapperIsAnnouncedToo() throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        AtomicReference<Object> slot = new AtomicReference<>();
+        // Eight threads that announce swaps of other objects and stay announced: the first table.
+        CountDownLatch announced = new CountDownLatch(8);
+        CountDownLatch done = new CountDownLatch(1);
+        List<Thread> others = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            Thread other = new Thread(() -> {
+                HappensBefore.swapping(slot, "value", new Object());
+                announced.countDown();
+                try {
+                    done.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                HappensBefore.swapEnded();
+            });
+            other.start();
+            others.add(other);
+        }
+        announced.await();
+        CountDownLatch stored = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            box.value = 1;
+            detector.recordFieldWrite(box, "value");
+            // The ninth swapper, stalled between its store and its release.
+            HappensBefore.swapping(slot, "value", box);
+            slot.set(box);
+            stored.countDown();
+            try {
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            HappensBefore.swapEnded();
+        });
+        Thread reader = new Thread(() -> {
+            try {
+                stored.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            Box got = (Box) TelemetryRegistry.getAtomicReference(slot);
+            detector.recordFieldRead(got, "value");
+            got.value++;
+            detector.recordFieldWrite(got, "value");
+        });
+        writer.start();
+        reader.start();
+        reader.join();
+        done.countDown();
+        writer.join();
+        for (Thread other : others) {
+            other.join();
+        }
+        assertFalse(detector.analyzeRaceConditions().hasIssues(),
+                "Eight other threads were swapping the slot when the writer announced its swap of "
+                        + "the box, stored it, and stalled before its release. The reader's get "
+                        + "returned the box, so that swap put it there: the writer's write is "
+                        + "ordered before the read, whichever entry of the swappers' table the "
+                        + "writer found. With an eight-entry table the ninth went unannounced and "
+                        + "the read took nothing.");
     }
 
     /** A field a {@link VarHandle} swaps; typed, so a swap expecting another type throws. */
