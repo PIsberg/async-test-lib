@@ -418,6 +418,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Ignite regression test for #2014 puts a class of its own in each round (#2082). Once a put had
+  registered the one shared class, later puts no longer waited for the registration, so only the
+  rounds before it could reach the failure handler: 3 of 5 rounds did locally in each of 3 runs, and
+  on CI once none did, failing the leg. With a class per round 5 of 5 rounds reach it in each of 3
+  runs, and a run in which none does now names what each round's put did.
 - **A class with a method that weaving grows past 32 KB is woven (#1992).** With `fields=true` the
   agent printed `Failed to instrument
   org.neo4j.cypher.internal.plandescription.LogicalPlan2PlanDescription: LimitExceededException: Too
