@@ -216,6 +216,31 @@ subprojects {
             // attached by anything, and it shipped unusable as an agent (#719).
             excludeTestsMatching("*IT")
         }
+
+        // -Psuite=core|detectors|agent|governance runs one test suite; no -Psuite runs all four.
+        // Mirrors pom.xml's suite-* profiles, and TestSuitePartitionTest fails if the two differ:
+        // detectors and governance are packages of async-test-lib, agent is the async-test-agent
+        // module, and core is everything else, so each class is in exactly one suite.
+        when (val suite = providers.gradleProperty("suite").orNull) {
+            null -> {}
+            "core" -> {
+                if (project.name == "async-test-agent") enabled = false
+                // The task's class-file pattern, not filter.excludeTestsMatching: a filter is applied
+                // inside the test worker, so under forkEvery = 1 each excluded class still cost a JVM.
+                exclude("se/deversity/asynctest/diagnostics/**", "se/deversity/asynctest/architecture/**")
+            }
+            "detectors", "governance" -> {
+                if (project.name != "async-test-lib") enabled = false
+                filter {
+                    includeTestsMatching(
+                        if (suite == "detectors") "se.deversity.asynctest.diagnostics.*"
+                        else "se.deversity.asynctest.architecture.*")
+                }
+            }
+            "agent" -> if (project.name != "async-test-agent") enabled = false
+            else -> throw GradleException(
+                "Unknown -Psuite=$suite: use core, detectors, agent or governance (docs/BUILDING.md#test-suites)")
+        }
     }
 
     tasks.named<JacocoReport>("jacocoTestReport") {

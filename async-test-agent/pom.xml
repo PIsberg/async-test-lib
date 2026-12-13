@@ -224,4 +224,19 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- The agent is a suite of its own (-Dsuite=agent), so core leaves it out; see the suite-* profiles in the parent. -->
+        <profile>
+            <id>suite-core-skips-this-module</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>core</value>
+                </property>
+            </activation>
+            <properties>
+                <skipTests>true</skipTests>
+            </properties>
+        </profile>
+    </profiles>
 </project>
