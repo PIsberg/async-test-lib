@@ -818,6 +818,105 @@ class LockOrderValidatorTest {
         blocked.join();
     }
 
+    /** What the thread registered as about to enter the held monitor does next. */
+    private enum Then { ENTER_IT, ENTER_ANOTHER, PARK }
+
+    /**
+     * Holds a monitor on this thread through a recorded wait while a thread named "blocked",
+     * made by {@code builder}, registers as about to enter it and then does {@code then}; ends
+     * the wait once that thread got there (#2099).
+     */
+    private static void blockBehindAMonitorWait(LockOrderValidator validator, Thread.Builder builder, Then then)
+            throws InterruptedException {
+        Object outer = new Object();
+        Object another = new Object();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger entered = new java.util.concurrent.atomic.AtomicInteger();
+        Thread blocked;
+        synchronized (outer) {
+            synchronized (another) {
+                HeldLocks.acquired(outer);
+                try {
+                    LockOrderValidator.HeldThroughWait wait = waitOnAMonitor(validator);
+                    assertNotNull(wait, "this thread holds outer besides the monitor it waits on");
+                    blocked = builder.name("blocked").start(() -> {
+                        LockOrderValidator.blockingOn(outer);
+                        switch (then) {
+                            case ENTER_IT -> {
+                                synchronized (outer) {
+                                    entered.incrementAndGet();
+                                }
+                            }
+                            case ENTER_ANOTHER -> {
+                                synchronized (another) {
+                                    entered.incrementAndGet();
+                                }
+                            }
+                            case PARK -> {
+                                try {
+                                    release.await();
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                            }
+                        }
+                    });
+                    Thread.State there = then == Then.PARK ? Thread.State.WAITING : Thread.State.BLOCKED;
+                    long deadline = System.nanoTime() + 5_000_000_000L;
+                    while (blocked.getState() != there) {
+                        assertTrue(System.nanoTime() < deadline, "the blocked thread never got where it was going");
+                        Thread.onSpinWait();
+                    }
+                    LockOrderValidator.recordWaitEnded(wait);
+                } finally {
+                    HeldLocks.released(outer);
+                    release.countDown();
+                }
+            }
+        }
+        blocked.join();
+    }
+
+    @Test
+    void aPlatformThreadBlockedEnteringAMonitorHeldThroughAWaitIsReported() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAMonitorWait(validator, Thread.ofPlatform(), Then.ENTER_IT);
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(1, report.locksHeldThroughWaits.size(), report.toString());
+        assertTrue(report.locksHeldThroughWaits.iterator().next().contains("thread 'blocked' blocked on it for "),
+                report.toString());
+    }
+
+    @Test
+    void aVirtualThreadBlockedEnteringAMonitorHeldThroughAWaitIsReported() throws InterruptedException {
+        // ThreadMXBean reports no virtual thread: the runner's default worker is confirmed by its
+        // state, after a registration made right before entering the monitor the waiter holds.
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAMonitorWait(validator, Thread.ofVirtual(), Then.ENTER_IT);
+
+        assertEquals(1, validator.validateLockOrder().locksHeldThroughWaits.size(),
+                validator.validateLockOrder().toString());
+    }
+
+    @Test
+    void aPlatformThreadBlockedOnAnotherMonitorIsSilent() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        blockBehindAMonitorWait(validator, Thread.ofPlatform(), Then.ENTER_ANOTHER);
+
+        assertFalse(validator.validateLockOrder().hasIssues(), "its ThreadInfo names the other monitor");
+    }
+
+    @Test
+    void aThreadThatRegisteredButIsNotBlockedIsSilent() throws InterruptedException {
+        for (Thread.Builder builder : java.util.List.<Thread.Builder>of(Thread.ofPlatform(), Thread.ofVirtual())) {
+            LockOrderValidator validator = new LockOrderValidator();
+            blockBehindAMonitorWait(validator, builder, Then.PARK);
+
+            assertFalse(validator.validateLockOrder().hasIssues(), builder.toString());
+        }
+    }
+
     @Test
     void aThreadQueuedOnALockHeldThroughAWaitWhenItEndsIsAPrompt() throws InterruptedException {
         LockOrderValidator validator = new LockOrderValidator();
@@ -865,7 +964,7 @@ class LockOrderValidatorTest {
         ReentrantLock notHeld = new ReentrantLock();
         Object plain = new Object();
         HeldLocks.acquired(notHeld); // a record the lock itself contradicts
-        HeldLocks.acquired(plain);   // a lock that cannot be asked
+        HeldLocks.acquired(plain);   // a monitor Thread.holdsLock says this thread does not hold
         try {
             assertNull(waitOnAMonitor(validator));
         } finally {

@@ -177,8 +177,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (other than the one its `Object.wait` lets go), the hook the agent weaves before every
   `MONITORENTER` registers a thread about to enter one, and at the end of the wait the finding
   stands only when that thread is `BLOCKED` and its `ThreadInfo` names the monitor, by class and
-  identity hash. Entering a `synchronized` method is still not seen. `WaitHoldingMonitorTest` pins
-  the report, red before the change, and a twin that leaves the monitor before waiting.
+  identity hash. A virtual thread, the runner's default worker, has no `ThreadInfo`; its `BLOCKED`
+  state confirms it, since it registered right before entering the monitor the waiter still holds.
+  Entering a `synchronized` method is still not seen. `WaitHoldingMonitorTest` pins the report,
+  red before the change, and a twin that leaves the monitor before waiting; `LockOrderValidatorTest`
+  pins a virtual blocked thread (red before the review fix), and that a thread blocked on another
+  monitor or parked after registering is silent.
 
 - **A cache filled with new instances on a miss is a prompt, not a verdict** (#1693).
   `NonAtomicConcurrentMapUpdateDetector` graded a round of fills after a miss `VERDICT` whenever

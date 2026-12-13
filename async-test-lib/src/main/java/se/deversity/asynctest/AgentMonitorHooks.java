@@ -535,12 +535,15 @@ public final class AgentMonitorHooks {
      * @since 1.14.3
      */
     public static void lockOrderMonitorEntered(@Nullable Object monitor) {
-        if (monitor != null) {
-            LockOrderValidator.blockingOn(monitor);
+        if (monitor == null) {
+            return;
         }
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
-        if (order != null && monitor != null) {
+        if (order != null) {
+            order.recordBlockingOn(monitor); // the run's reused key: nothing allocated (#812)
             order.recordLockAcquisition(monitor);
+        } else {
+            LockOrderValidator.blockingOn(monitor);
         }
     }
 

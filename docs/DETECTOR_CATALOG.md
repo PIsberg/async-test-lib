@@ -617,9 +617,11 @@ the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms, and th
 `Thread.holdsLock` confirms other than the one an `Object.wait` lets go; the blocked side is
 `Lock.lock` and `lockInterruptibly`, and with `fields=true` also a `synchronized` block entered
 behind a waiter that holds its monitor (#2099), confirmed when the wait ends by the thread's state
-and the lock its `ThreadInfo` names. Entering a `synchronized` method has no hook before it and is
-not seen, nor is a custom `Lock`, and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
-not in the lock's queue, so two workers are not judged there (#2099).
+and the lock its `ThreadInfo` names. A virtual thread has no `ThreadInfo`, so its `BLOCKED` state
+confirms it: it registered right before entering the monitor the waiter still holds. Entering a
+`synchronized` method has no hook before it and is not seen, nor is a custom `Lock`, and under a
+controlled schedule a worker waiting for its turn on a held lock parks in the schedule, not in the
+lock's queue, so two workers are not judged there (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

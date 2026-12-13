@@ -902,21 +902,54 @@ public class LockOrderValidator {
     /**
      * {@return whether {@code thread} is blocked entering {@code monitor} now} A monitor has no
      * {@code hasQueuedThread}; the thread's state and the lock its {@code ThreadInfo} names, by
-     * class and identity hash, stand in for it. Asked only when a wait that held the monitor ends,
-     * of a thread seen about to enter it, so the cost is one {@code ThreadInfo} per such thread.
+     * class and identity hash, stand in for it. Asked of a thread seen about to enter the monitor,
+     * when the wait that holds it ends, at analysis while it still waits, and when the list of
+     * such threads is full, so the cost is one {@code ThreadInfo} per such thread each time.
+     *
+     * <p>{@code ThreadMXBean} reports no virtual thread, the runner's default worker. One is taken
+     * as blocked here when its state is {@code BLOCKED}: it registered right before its
+     * {@code MONITORENTER} on this monitor, which the waiter held then and holds while it is
+     * judged, so it has not got in, and a monitor it blocks on first, inside the hook, still
+     * leaves it to block on this one next.
      */
     private static boolean blockedEntering(Object monitor, Thread thread) {
         if (thread.getState() != Thread.State.BLOCKED) {
             return false;
         }
+        if (thread.isVirtual()) {
+            return true;
+        }
         try {
-            java.lang.management.ThreadInfo info =
-                    java.lang.management.ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+            java.lang.management.ThreadInfo info = Monitors.THREADS.getThreadInfo(thread.threadId());
             java.lang.management.LockInfo blocker = info == null ? null : info.getLockInfo();
             return blocker != null && blocker.getIdentityHashCode() == System.identityHashCode(monitor)
                     && blocker.getClassName().equals(monitor.getClass().getName());
         } catch (RuntimeException unavailable) { // NOPMD - no thread info (a SecurityException): not judged
             return false;
+        }
+    }
+
+    /** Loaded on the first monitor judged, so a run with none never touches java.management. */
+    private static final class Monitors {
+        static final java.lang.management.ThreadMXBean THREADS =
+                java.lang.management.ManagementFactory.getThreadMXBean();
+    }
+
+    /**
+     * {@link #blockingOn} for a thread of this validator's run, which probes with its reused
+     * {@link IdentityKey#lookup} key, forgotten as it leaves the run, so a woven
+     * {@code synchronized} entry allocates nothing while some wait holds a lock it does not enter.
+     *
+     * @param lock the lock about to be acquired
+     * @since 1.15.3
+     */
+    public void recordBlockingOn(Object lock) {
+        if (HELD_THROUGH_WAITS.isEmpty() || lock == null) {
+            return;
+        }
+        HeldThroughWait wait = HELD_THROUGH_WAITS.get(IdentityKey.lookup(lock));
+        if (wait != null && !wait.ended) {
+            wait.blocking(new Blocking(Thread.currentThread(), new IdentityKey(lock), System.nanoTime()));
         }
     }
 
