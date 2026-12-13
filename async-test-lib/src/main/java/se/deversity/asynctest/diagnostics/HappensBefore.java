@@ -266,13 +266,21 @@ public final class HappensBefore {
      * later round opened (#1861), by id, whose entries no stamp built since needs (#1857). A lookup
      * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
      * past its allocation budget on JDK 21 and 25. A retirement allocates only when the set
-     * doubles: a sorted copy of every id per round cost 8 bytes per id the run had retired, which
-     * passed invariant 15's budget near round 2,500 of a virtual-thread run (#2136).
+     * doubles: a sorted copy of every id per round cost 8 bytes per id the run had retired, 16
+     * when the new ids arrive out of order, as the runner's do, which passed invariant 15's budget
+     * near round 2,500 of a virtual-thread run with a helper per body (#2136).
      * A detector pairs only accesses of the same round, and stamps never change once built, so a
      * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
      * and without this a clock passed through one shared field gained an entry per body ever run.
      */
     private static volatile RetiredIds retired = RetiredIds.holding(0);
+
+    /**
+     * How many ids {@link #retired} holds, published after each change, so the check that
+     * {@code covers} and {@code join} make on every call is one load. A stale value is harmless: 0
+     * skips a lookup, which keeps an entry, and a count above the set's only costs a probe.
+     */
+    private static volatile int retiredCount;
 
     /** Guards changes to {@link #retired}; readers take the set as it is, without it. */
     private static final Object RETIRING = new Object();
@@ -291,8 +299,8 @@ public final class HappensBefore {
 
         private final java.util.concurrent.atomic.AtomicLongArray slots;
         private final int mask;
-        private final java.util.concurrent.atomic.AtomicInteger count =
-                new java.util.concurrent.atomic.AtomicInteger();
+        /** Ids held; read and written only under {@link #RETIRING}. */
+        private int count;
 
         private RetiredIds(int capacity) {
             slots = new java.util.concurrent.atomic.AtomicLongArray(capacity);
@@ -309,15 +317,18 @@ public final class HappensBefore {
         }
 
         int size() {
-            return count.get();
+            return count;
         }
 
         /** {@return whether {@code more} ids can be added without passing half full} */
         boolean fits(int more) {
-            return 2L * (count.get() + more) <= slots.length();
+            return 2L * (count + more) <= slots.length();
         }
 
         boolean contains(long id) {
+            if (id == 0) {
+                return false; // the empty slot's mark, which add never stores
+            }
             int at = slotOf(id);
             while (true) {
                 long held = slots.getOpaque(at);
@@ -332,6 +343,8 @@ public final class HappensBefore {
         }
 
         /** Adds {@code id}, ignoring 0; the caller holds {@link #RETIRING} and has made room. */
+        @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE",
+                justification = "count is read and written only under RETIRING")
         void add(long id) {
             if (id == 0) {
                 return;
@@ -344,7 +357,7 @@ public final class HappensBefore {
                 }
                 if (held == 0) {
                     slots.set(at, id);
-                    count.incrementAndGet();
+                    count++;
                     return;
                 }
                 at = (at + 1) & mask;
@@ -353,7 +366,15 @@ public final class HappensBefore {
 
         /** {@return a new set of these ids but those in {@code gone}, ascending, with room for {@code more}} */
         RetiredIds rebuilt(long[] gone, int more) {
-            RetiredIds next = holding(count.get() + more);
+            int kept = 0;
+            for (int i = 0; i < slots.length(); i++) {
+                long id = slots.get(i);
+                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
+                    kept++;
+                }
+            }
+            // Sized for what stays, so the last run's unretire does not leave its largest set behind.
+            RetiredIds next = holding(kept + more);
             for (int i = 0; i < slots.length(); i++) {
                 long id = slots.get(i);
                 if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
@@ -1253,11 +1274,12 @@ public final class HappensBefore {
                 ids.add(thread);
             }
             retired = ids;
+            retiredCount = ids.size();
         }
     }
 
     /**
-     * Forgets retirements once their run has ended, so the array holds the running runs' threads.
+     * Forgets retirements once their run has ended, so the set holds the running runs' threads.
      *
      * @param threads the ids passed to {@link #retire}
      */
@@ -1266,14 +1288,15 @@ public final class HappensBefore {
         synchronized (RETIRING) {
             long[] gone = threads.clone();
             Arrays.sort(gone);
-            retired = retired.rebuilt(gone, 0);
+            RetiredIds kept = retired.rebuilt(gone, 0);
+            retired = kept;
+            retiredCount = kept.size();
         }
     }
 
     /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
     private static boolean retired(long thread, long keep) {
-        RetiredIds ids = retired;
-        return thread != keep && ids.size() > 0 && ids.contains(thread);
+        return thread != keep && retiredCount > 0 && retired.contains(thread);
     }
 
     /**
@@ -2482,7 +2505,7 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            boolean anyRetired = retired.size() > 0;
+            boolean anyRetired = retiredCount > 0;
             if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
@@ -2526,7 +2549,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
-            boolean anyRetired = retired.size() > 0;
+            boolean anyRetired = retiredCount > 0;
             int size = 0;
             int left = 0;
             int right = 0;

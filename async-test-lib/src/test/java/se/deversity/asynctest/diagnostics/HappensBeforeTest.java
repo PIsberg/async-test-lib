@@ -984,7 +984,7 @@ class HappensBeforeTest {
     }
 
     @Test
-    @DisplayName("retiring a round's threads costs the same however many the run retired before (#2136)")
+    @DisplayName("between doublings, retiring a round's threads allocates nothing, however many came before (#2136)")
     void retiringCostsTheSameLateInALongRun() {
         se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
         long base = 1L << 50; // far above any real thread id, so no stamp in this JVM holds one
@@ -1021,6 +1021,37 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("retiring a long run's threads round by round costs a bounded amount per id overall (#2136)")
+    void retiringALongRunCostsABoundedAmountPerId() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 52;
+        long[][] rounds = new long[6_250][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        long start = threads.getCurrentThreadAllocatedBytes();
+        try {
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perId = (threads.getCurrentThreadAllocatedBytes() - start) / (4L * rounds.length);
+            // Doubling costs every set it ever built, about 2 x 8 bytes per slot of the last one: 42
+            // per id here. A copy per round cost about 25,000 per id at this length.
+            assertTrue(perId < 128, "25,000 ids retired 4 at a time allocated " + perId + " bytes per id");
+        } finally {
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("unretire forgets the threads it names and keeps every other retirement (#2136)")
     void unretireForgetsOnlyWhatItNames() throws InterruptedException {
         Object hub = new Object();
@@ -1035,8 +1066,9 @@ class HappensBeforeTest {
             others[i] = (1L << 51) + i;
         }
         java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
-        HappensBefore.retire(others);
+        // The real id first, so the 5,000 after it make the set double several times around it.
         HappensBefore.retire(retired);
+        HappensBefore.retire(others);
         try {
             HappensBefore.unretire(others);
             onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
