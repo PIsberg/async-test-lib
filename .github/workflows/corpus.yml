@@ -111,7 +111,7 @@ jobs:
 
       # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so the corpus libraries came from Central on every run
-      # (#890). The library itself is never cached: each run installs it from source, and a cached
+      # (#890). The restored build of this version of the library is deleted right after the restore (#2151): each run installs it from source, and a cached
       # build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
         id: maven-cache
@@ -123,9 +123,9 @@ jobs:
           key: maven-${{ runner.os }}-corpus-eval-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-corpus-eval-
-      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+      - name: "Drop this library's restored build of this version (#890, #2151)"
         shell: bash
-        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install

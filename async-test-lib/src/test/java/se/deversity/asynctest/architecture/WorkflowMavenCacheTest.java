@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,7 +148,9 @@ class WorkflowMavenCacheTest {
      * (reproduced with the toolkit's own {@code resolvePaths}, #2151). They stay only because the
      * paths are part of every entry's cache version, and changing them would make every job miss
      * at once and fetch from Central, which answers with 429 (#2124). So the step right after each
-     * restore deletes the library's group directory instead.
+     * restore runs a script that deletes the library's artifacts of the version the checkout builds,
+     * in bash on every OS, unconditionally; older versions, japicmp's baseline among them, stay
+     * cached (#2151 review).
      */
     @Test
     @DisplayName("#890, #2151: the step after every cache restore deletes this library's restored artifacts")
@@ -176,10 +179,32 @@ class WorkflowMavenCacheTest {
                         + "means the scan stopped matching.");
     }
 
-    private static final String DROP_THE_LIBRARY = "rm -rf ~/.m2/repository/se/deversity/async-test-lib";
+    private static final String DROP_THE_LIBRARY = "bash .github/scripts/drop-restored-library.sh";
 
-    /** {@return whether the step after the one holding line {@code at} runs {@link #DROP_THE_LIBRARY}} */
+    /**
+     * {@return whether the step after the one holding line {@code at} runs {@link #DROP_THE_LIBRARY}
+     * in bash, with no condition that could skip it and no {@code continue-on-error}}
+     */
     private static boolean nextStepDeletesTheLibrary(List<String> lines, int at) {
+        List<String> next = nextStep(lines, at);
+        boolean runs = false;
+        boolean bash = false;
+        for (String line : next) {
+            String stripped = line.strip();
+            if (stripped.startsWith("- ")) {
+                stripped = stripped.substring(2).strip();
+            }
+            if (stripped.startsWith("if:") || stripped.startsWith("continue-on-error:")) {
+                return false;
+            }
+            runs |= stripped.equals("run: " + DROP_THE_LIBRARY);
+            bash |= stripped.equals("shell: bash");
+        }
+        return runs && bash;
+    }
+
+    /** {@return the lines of the step after the one holding line {@code at}, empty when there is none} */
+    private static List<String> nextStep(List<String> lines, int at) {
         int stepIndent = -1;
         for (int i = at; i >= 0; i--) {
             String stripped = lines.get(i).stripLeading();
@@ -188,7 +213,7 @@ class WorkflowMavenCacheTest {
                 break;
             }
         }
-        boolean inNext = false;
+        List<String> step = new ArrayList<>();
         for (int i = at + 1; i < lines.size(); i++) {
             String line = lines.get(i);
             String stripped = line.stripLeading();
@@ -196,20 +221,45 @@ class WorkflowMavenCacheTest {
             if (stripped.isEmpty() || stripped.startsWith("#")) {
                 continue;
             }
-            if (indent < stepIndent || indent == stepIndent && !stripped.startsWith("- ")) {
-                return false;
+            boolean startsAStep = indent == stepIndent && stripped.startsWith("- ");
+            if (indent < stepIndent || (indent == stepIndent && !startsAStep) || (startsAStep && !step.isEmpty())) {
+                break;
             }
-            if (indent == stepIndent && stripped.startsWith("- ")) {
-                if (inNext) {
-                    return false;
-                }
-                inNext = true;
-            }
-            if (inNext && stripped.matches("(- )?run: " + java.util.regex.Pattern.quote(DROP_THE_LIBRARY))) {
-                return true;
+            if (startsAStep || !step.isEmpty()) {
+                step.add(line);
             }
         }
-        return false;
+        return step;
+    }
+
+    /**
+     * The script's version is the root pom's first {@code <version>}, which must be the reactor's:
+     * a {@code <parent>} block or a property before it would make the script delete another
+     * version and leave this one restored.
+     */
+    @Test
+    @DisplayName("#2151: the root pom's first <version> is the reactor's, which the cache script reads")
+    void theRootPomsFirstVersionIsTheReactors() {
+        List<String> pom = readLines(repoRoot().resolve("pom.xml"));
+        String first = null;
+        String reactor = null;
+        for (int i = 0; i < pom.size(); i++) {
+            java.util.regex.Matcher version = Pattern.compile("<version>([^<]+)</version>").matcher(pom.get(i));
+            if (first == null && version.find()) {
+                first = version.group(1);
+            }
+            if (pom.get(i).contains("<artifactId>async-test-parent</artifactId>") && i + 1 < pom.size()) {
+                java.util.regex.Matcher next = Pattern.compile("<version>([^<]+)</version>").matcher(pom.get(i + 1));
+                if (next.find()) {
+                    reactor = next.group(1);
+                }
+            }
+        }
+        assertTrue(reactor != null, "found no <version> right after <artifactId>async-test-parent</artifactId> in pom.xml");
+        assertEquals(reactor, first, "drop-restored-library.sh reads the root pom's first <version>");
+        String script = String.join("\n", readLines(repoRoot().resolve(".github/scripts/drop-restored-library.sh")));
+        assertTrue(script.contains("/<version>/") && script.contains("async-test-lib/*/\"$version\""),
+                "the script reads the first <version> and deletes that version of every artifact in the group:\n" + script);
     }
 
     /**

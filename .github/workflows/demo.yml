@@ -72,9 +72,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
-      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+      - name: "Drop this library's restored build of this version (#890, #2151)"
         shell: bash
-        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install asciinema
         run: pip install --require-hashes -r tools/demo/requirements.txt

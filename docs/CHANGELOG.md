@@ -387,17 +387,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   36-character string) depending on compile timing. That was the unexplained 80 bytes that stopped
   the first attempt at this change.
 
-- **A restored Maven cache no longer carries this library's own artifacts** (#2151). Every cache
-  path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from standing
-  in for the one built from the commit (#890), and the test pinned that line, but it excluded
-  nothing: actions/cache globs with `implicitDescendants: false`, so `~/.m2/repository` is one match
-  archived whole, and a negation removes only matches the glob itself yielded (reproduced with
-  `@actions/cache` 6.3.0's own `resolvePaths`). The step after each of the 25 restores now runs
-  `rm -rf ~/.m2/repository/se/deversity/async-test-lib`. The paths stay as they are, since they are
-  part of every entry's cache version and a change would make every job miss at once and fetch
-  from Central. `WorkflowMavenCacheTest.aRestoredCacheLosesTheLibrary` replaces the check on the
-  inert line and was red on the workflows before the change. `docs/DISTRIBUTION.md`'s cache-clearing
-  command named a directory that does not exist (`se/deversity/asynctest`); it now names the group's.
+- **A restored Maven cache no longer carries this library's build of the version being built**
+  (#2151). Every cache path listed `!~/.m2/repository/se/deversity` to keep a cached build of the
+  library from standing in for the one built from the commit (#890), and the test pinned that line,
+  but it excluded nothing: actions/cache globs with `implicitDescendants: false`, so
+  `~/.m2/repository` is one match archived whole, and a negation removes only matches the glob
+  itself yielded (reproduced with `@actions/cache`'s own `resolvePaths`; the 6.1.0 the workflows pin
+  carries the same code as the 6.3.0 probed). The step after each of the 25 restores now runs
+  `.github/scripts/drop-restored-library.sh` in bash, which deletes every artifact of the group at
+  the root pom's version. Older versions stay cached, japicmp's baseline among them, so no leg
+  fetches it from Central. The paths stay as they are, since they are part of every entry's cache
+  version and a change would make every job miss at once. `WorkflowMavenCacheTest` replaces the
+  check on the inert line: `aRestoredCacheLosesTheLibrary` (red on the workflows before the change,
+  and red on a step with an `if:` or without `shell: bash`) and
+  `theRootPomsFirstVersionIsTheReactors`. `docs/DISTRIBUTION.md`'s cache-clearing command named a
+  directory that does not exist (`se/deversity/asynctest`); it now names the group's.
 
 - **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
   drawn delay lands in the body's last moments can end before the injector finds the worker
