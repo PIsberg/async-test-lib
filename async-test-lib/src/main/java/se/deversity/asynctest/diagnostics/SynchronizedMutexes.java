@@ -101,7 +101,8 @@ final class SynchronizedMutexes {
             usable = field(MAP_WRAPPER_CLASS, BACKING_MAP_FIELD);
             backingMap = usable;
         }
-        return read(usable, map) instanceof Map<?, ?> backing ? backing : null;
+        // NOPMD below: null says "not a wrapper, or unreadable"; an empty map would say "a wrapper over one".
+        return read(usable, map) instanceof Map<?, ?> backing ? backing : null; // NOPMD ReturnEmptyCollectionRatherThanNull
     }
 
     private static @Nullable Object read(@Nullable Field usable, Object owner) {

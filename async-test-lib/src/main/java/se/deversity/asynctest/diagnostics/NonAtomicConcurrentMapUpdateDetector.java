@@ -296,7 +296,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                     }
                     noteSized(value, size);
                 }
-                case IDENTITY -> { }
+                default -> { } // IDENTITY: the instance alone, judged at analysis
             }
         }
 
@@ -477,9 +477,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             Iterable<?> elements = value instanceof Map<?, ?> map ? map.entrySet() : (java.util.Collection<?>) value;
             int read = 0;
             for (Object element : elements) {
-                if (read++ == ELEMENTS_SAMPLED) {
+                if (read == ELEMENTS_SAMPLED) {
                     return false;
                 }
+                read++;
                 if (element instanceof Map.Entry<?, ?> entry
                         ? isValue(entry.getKey()) || isValue(entry.getValue()) : isValue(element)) {
                     return true;
@@ -1126,7 +1127,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         Class<?> type = backing.getClass();
         return type == java.util.HashMap.class || type == java.util.EnumMap.class
                 || type == java.util.Hashtable.class
-                || (type == java.util.TreeMap.class && ((java.util.TreeMap<?, ?>) backing).comparator() == null);
+                || (type == java.util.TreeMap.class && backing instanceof java.util.SortedMap<?, ?> sorted
+                        && sorted.comparator() == null);
     }
 
     /**
