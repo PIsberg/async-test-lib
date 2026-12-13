@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -177,6 +178,42 @@ class MissedSignalDrainTest {
                     new Drain(counter, 1, new CountDownLatch(0))));
         } finally {
             queuesNothing.shutdownNow();
+        }
+    }
+
+    /**
+     * A refused submit and a schedule that throws withdraw the gate they opened ahead of the call
+     * (#2105), as a refused {@code execute} does: no gate is left behind.
+     */
+    @Test
+    void aRefusedSubmitOrAThrowingScheduleWithdrawsItsGate() {
+        run();
+        ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
+        shutDown.shutdownNow();
+        ScheduledThreadPoolExecutor throwing = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+                throw new IllegalStateException("refused");
+            }
+        };
+        try {
+            int before = MissedSignalDetector.drainGates();
+            AtomicInteger submitted = new AtomicInteger();
+            add(submitted, 1, null);
+            assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                    () -> AgentConcurrencyUtilHooks.submit(shutDown, new Drain(submitted, 1, new CountDownLatch(0))));
+            AtomicInteger resulted = new AtomicInteger();
+            add(resulted, 1, null);
+            assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                    () -> AgentConcurrencyUtilHooks.submit(shutDown, new Drain(resulted, 1, new CountDownLatch(0)), "r"));
+            AtomicInteger scheduled = new AtomicInteger();
+            add(scheduled, 1, null);
+            assertThrows(IllegalStateException.class,
+                    () -> AgentConcurrencyUtilHooks.schedule(throwing, new Drain(scheduled, 1, new CountDownLatch(0)),
+                            0, TimeUnit.MILLISECONDS));
+            assertEquals(before, MissedSignalDetector.drainGates(), "a gate outlived the call that opened it");
+        } finally {
+            throwing.shutdownNow();
         }
     }
 

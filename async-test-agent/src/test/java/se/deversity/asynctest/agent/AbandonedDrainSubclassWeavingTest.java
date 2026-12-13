@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.example.agentfixture.CountingPublisher;
+import com.example.agentfixture.LookalikeCounter;
 import com.example.agentfixture.OverridingCounter;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -90,6 +91,14 @@ class AbandonedDrainSubclassWeavingTest {
         scaled.set(3);
         assertEquals(6, scaled.read(), "a call named by a superclass of the override");
         assertEquals(6, scaled.readHere(), "a call named by the class declaring the override");
+    }
+
+    /** A class with an {@code AtomicInteger} method's name and shape that is not one is left alone. */
+    @Test
+    void aLookalikeCounterOutsideTheHierarchyIsLeftAlone() {
+        LookalikeCounter counter = new LookalikeCounter();
+        assertEquals(0, counter.bump());
+        assertEquals(10, counter.bump(), "its own getAndIncrement counts by ten");
     }
 
     /** {@return the abandoned-drain findings that name {@code CountingPublisher}} */
