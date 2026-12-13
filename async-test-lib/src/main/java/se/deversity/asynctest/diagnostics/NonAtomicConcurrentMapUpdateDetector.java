@@ -1076,8 +1076,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * <p>The check reads the entry once before the removal, so only a map whose {@code get} has no
      * effect qualifies: a JDK {@code ConcurrentMap}, the JDK's own {@code Hashtable}, and a
      * {@code Collections.synchronizedMap} wrapper over a {@code HashMap}, a {@code TreeMap} in
-     * natural order, an {@code EnumMap} or a {@code Hashtable}, each of the exact class. A
-     * {@code LinkedHashMap} may be access-ordered, where a {@code get} reorders; a cache refreshes
+     * natural order, an {@code EnumMap}, a {@code Hashtable} or a {@code LinkedHashMap} read to be in
+     * insertion order (#2103), each of the exact class. An access-ordered {@code LinkedHashMap}, or
+     * one whose order cannot be read, is left out, since there a {@code get} reorders; a cache refreshes
      * its entry; a subclass's {@code get} may do anything. A wrapper is recognised only once the
      * agent has opened {@code java.util} to this library. Called by the agent's map hooks.
      *
@@ -1127,6 +1128,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         Class<?> type = backing.getClass();
         return type == java.util.HashMap.class || type == java.util.EnumMap.class
                 || type == java.util.Hashtable.class
+                || (type == java.util.LinkedHashMap.class
+                        && SelfGuard.LinkedHashMapOrder.of(backing) == SelfGuard.LinkedHashMapOrder.INSERTION)
                 || (type == java.util.TreeMap.class && backing instanceof java.util.SortedMap<?, ?> sorted
                         && sorted.comparator() == null);
     }

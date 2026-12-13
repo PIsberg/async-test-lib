@@ -456,11 +456,12 @@ act depended on the check. Under the map's own monitor it stays silent.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`
-wrapper over a `HashMap`, a `TreeMap` in natural order, an `EnumMap` or a `Hashtable`, each of the
-exact class (#2103; the wrapper's backing map is a private field the agent opens). On the last two
-the read before a removal is taken under the map's own monitor, with the removal. A map class of
-your own, a `LinkedHashMap` (an access-ordered one reorders on `get`) and a cache's `asMap()`
-view are not followed. On those maps, a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
+wrapper over a `HashMap`, a `TreeMap` in natural order, an `EnumMap`, a `Hashtable` or a
+`LinkedHashMap` in insertion order, each of the exact class (#2103; the wrapper's backing map and a
+`LinkedHashMap`'s order are private fields the agent opens). On the last two the read before a
+removal is taken under the map's own monitor, with the removal. A map class of your own, an
+access-ordered `LinkedHashMap` (it reorders on `get`) and a cache's `asMap()` view are not
+followed. On those maps, a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
 notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
 `List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
 `addFirst`, `addLast`, `putFirst`, `putLast` and `push`, a `Stack`'s `push`, and `addAll`,

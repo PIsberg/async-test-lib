@@ -212,7 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional
   `remove(key, value)`, and a `get` on other maps can reorder or refresh. It now also follows the
   JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, a `TreeMap`
-  in natural order, an `EnumMap` or a `Hashtable` of the exact class, whose `get` only reads and
+  in natural order, an `EnumMap`, a `Hashtable` or a `LinkedHashMap` read to be in insertion order
+  (an access-ordered one reorders on `get` and stays unfollowed) of the exact class, whose `get` only reads and
   whose keys `equals` tells apart, and takes that read under the map's monitor together with the
   removal. Against a removal that compares with an empty collection, a joiner's read-back there
   waits for the removal, so only a join that never rechecks loses its member (#2101); a removal

@@ -165,6 +165,15 @@ class SynchronizedRoomMapHooksTest {
         assertTrue(report.toString().contains(LOST), report::toString);
     }
 
+    @Test
+    @DisplayName("a join lost through a synchronizedMap over an insertion-ordered LinkedHashMap is reported (#2103)")
+    void aJoinLostThroughASynchronizedInsertionOrderedMapIsReported() throws InterruptedException {
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(Collections.synchronizedMap(new LinkedHashMap<>())),
+                "a get on an insertion-ordered LinkedHashMap only reads");
+        var report = lostJoin(Collections.synchronizedMap(new LinkedHashMap<>()));
+        assertTrue(report.toString().contains(LOST), report::toString);
+    }
+
     /** A key whose hashCode notes whether a {@code mapRemove} frame holds {@code monitor} when a map hashes it. */
     private static final class ProbingKey {
         private final Object monitor;
