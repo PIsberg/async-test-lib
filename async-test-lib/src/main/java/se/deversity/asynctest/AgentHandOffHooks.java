@@ -617,7 +617,7 @@ final class AgentHandOffHooks {
      *
      * <p>A future the JDK returns cannot carry the task's clock, and a map keyed by every future
      * would cost an entry per submission. What a get needs is almost always a future its own
-     * thread submitted, so each thread keeps its last {@link #KEPT} and a get forgets the one it
+     * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
      * found. A get on another thread, or of a future pushed out by later submissions, finds
      * nothing and orders nothing, which is the answer the model had before.
      */

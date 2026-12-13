@@ -2670,7 +2670,7 @@ final class CollectionAccessWeaver {
                 };
             }
 
-            /** Marks a method of this class that a handle names, and anything a dynamic constant names. */
+            /* Marks a method of this class that a handle names, and anything a dynamic constant names. */
             private void handOut(Object constant) {
                 if (constant instanceof Handle handle) {
                     if (self.equals(handle.getOwner())) {
@@ -2982,7 +2982,7 @@ final class CollectionAccessWeaver {
                     super.visitEnd();
                 }
 
-                /**
+                /*
                  * {@return whether {@code bm} calls, under this class's own name, a method this
                  * class does not declare and a woven supertype does that waits} The call compiles
                  * to the subclass's name, as commons-pool2's {@code GenericObjectPool.create} calls

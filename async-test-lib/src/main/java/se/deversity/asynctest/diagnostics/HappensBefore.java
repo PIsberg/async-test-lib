@@ -1521,7 +1521,7 @@ public final class HappensBefore {
 
         /**
          * A hashed copy of {@link #fields} from {@code head} down, built once a lookup has walked
-         * {@link #FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
+         * {@link FieldIndex#FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
          * library's work collects every field stored under it: ClassGraph's scan put 43 on one,
          * and with {@code fields=true} every plain reference load under the lock looked its field
          * up there, 4.7 billion lookups in 250 s at 11 fields walked each. Built only for a long

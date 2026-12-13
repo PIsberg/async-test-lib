@@ -934,9 +934,9 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
     }
 
     /**
-     * Delivers a closed speculation's reads (#740). When its {@code validate} held, no write lock
+     * Delivers a closed speculation's reads (#740). When its {@code StampedLock.validate} held, no write lock
      * was taken while they ran, so they saw what a reader holding the lock in shared mode sees,
-     * and they are recorded with that lock added; a failed {@code validate} reaches here only when
+     * and they are recorded with that lock added; a failed {@code StampedLock.validate} reaches here only when
      * the caller discarded its answer (#823), since otherwise the caller discards what it read.
      * Otherwise they were used as read and are recorded exactly as they were made.
      */

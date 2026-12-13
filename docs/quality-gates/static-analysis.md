@@ -12,7 +12,7 @@ thresholds and japicmp — all of which fail the build.
   `UnusedPrivateField`.
 - **SpotBugs** runs at Max effort / Low threshold and flags repeated `path.getParent()` null paths.
 - **find-sec-bugs** adds 121 security detectors inside the SpotBugs run (see below).
-- **Error Prone** covers main sources only; ten checks are promoted from advisory warning to
+- **Error Prone** covers main sources only; nineteen checks are promoted from advisory warning to
   build-failing `ERROR` (see below) — everything else Error Prone finds still prints as a warning
   but does not fail the build.
 - **NullAway** gates nullness on main sources, as an Error Prone check (see below).
@@ -84,7 +84,7 @@ NullAway runs as an Error Prone check on main sources, configured in the parent 
 <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=se.deversity.asynctest ...</arg>
 ```
 
-The same `<arg>` carries the other nine promoted checks (below) — trimmed here since NullAway is the one
+The same `<arg>` carries the other eighteen promoted checks (below) — trimmed here since NullAway is the one
 with a migration story worth telling; the full line is in the parent POM.
 
 `build.gradle.kts` sets the same two options through `options.errorprone`. `@Nullable` comes from
@@ -124,7 +124,7 @@ one. Two shapes recur here, and both are cheap to state explicitly rather than s
 Neither `@SuppressWarnings("NullAway")` nor a widened `AnnotatedPackages` exclusion appears in the
 tree, and adding one should be argued for rather than assumed.
 
-### The other nine promoted checks
+### The other eighteen promoted checks
 
 The README's Error Prone badge used to describe a single check (NullAway), while the other ~500
 checks Error Prone ships with ran at their default severity — mostly `WARNING`, which javac prints
@@ -164,6 +164,27 @@ too; a ninth followed in 2026-12:
   `JavadocDescribesRatherThanRestatesTest.blockTagsStartTheirLine` refuses any block tag mid-line in
   main sources. The Gradle build promotes only NullAway, so Maven is the gate for these checks.
 
-Everything Error Prone finds outside these ten checks (NullAway plus the nine above) still prints
+- **Nine checks from the #2142 triage** (2026-12): 34 sites, each fixed or suppressed with its
+  reason, then promoted.
+  - `InvalidLink` (4): three links named a member that had been renamed (`#KEPT` for
+    `MAX_KEPT`, `#UNSET` for `NO_CONSTANT_YET`) or lives in a sibling class
+    (`ConditionState#leftBehind`, `FieldIndex#FROM`), so the rendered javadoc linked nothing.
+  - `InvalidParam` (6): every one was prose naming an API (`withThreadFactory`, `validate`)
+    next to a parameter with a similar name; qualified (`StampedLock.validate`) rather than
+    suppressed.
+  - `UnusedMethod` (5): delegating overloads in `HeldLocks` and `AtomicityValidator` nothing
+    called; deleted.
+  - `URLEqualsHashCode` (1): `JfrPinningStream` compared code-source URLs with `URL.equals`,
+    which resolves the host of a non-file URL; it compares their text now.
+  - `NotJavadoc` (5), `MissingSummary` (4), `RedundantControlFlow` (1): comments on members of
+    anonymous classes, the `ABAProblemDetector` slot interfaces' summaries, a `continue` at the
+    end of a loop.
+  - `ModifyCollectionInEnhancedForLoop` (1) and `UndefinedEquals` (1): suppressed with their
+    reason. `LoopbackLink` removes from a `ConcurrentHashMap` key set while iterating it, which
+    that set allows, and `remove()` returning true decides which caller closes the connection.
+    `FutureIgnoredDetector` looks a scheduled future up in a set, and such a future compares by
+    identity.
+
+Everything Error Prone finds outside these nineteen checks (NullAway plus the eighteen above) still prints
 as a warning during `mvn compile` and does not fail the build — the badge measures the promoted set,
-not the tool's full catalog. The warnings left on main code are triaged in #2142.
+not the tool's full catalog. The warnings left on main code, eleven checks, are triaged in #2142.

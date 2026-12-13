@@ -384,7 +384,9 @@ public final class JfrPinningStream implements AutoCloseable {
                 java.security.CodeSource ours = JfrPinningStream.class.getProtectionDomain().getCodeSource();
                 java.security.CodeSource theirs = found.getProtectionDomain().getCodeSource();
                 return ours != null && theirs != null
-                        && java.util.Objects.equals(ours.getLocation(), theirs.getLocation());
+                        && ours.getLocation() != null && theirs.getLocation() != null
+                        // the text, not URL.equals, which resolves the host of a non-file URL
+                        && ours.getLocation().toExternalForm().equals(theirs.getLocation().toExternalForm());
             } catch (ClassNotFoundException | LinkageError | RuntimeException e) { // NOPMD - unknown is the user's
                 return false;
             }

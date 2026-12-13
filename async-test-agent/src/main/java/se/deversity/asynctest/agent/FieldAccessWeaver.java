@@ -586,7 +586,7 @@ final class FieldAccessWeaver {
             boolean classHasLock = weaveFieldInstructions && declaresALock(instrumentedType);
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
-                /** The class being woven, and whether its version supports {@code ldc} of a class. */
+                /* The class being woven, and whether its version supports {@code ldc} of a class. */
                 private String internalName = instrumentedType.getInternalName();
                 private boolean classConstantsUsable = true;
 

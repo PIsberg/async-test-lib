@@ -608,8 +608,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                     window.judgedHolds = true;
                     return true;
                 }
-            } catch (IllegalAccessException | RuntimeException e) {
-                continue; // unreadable: not known to hold the slot
+            } catch (IllegalAccessException | RuntimeException e) { // NOPMD - unreadable: not known to hold the slot
+                // unreadable: not known to hold the slot, so the next field is tried
             }
         }
         return false;

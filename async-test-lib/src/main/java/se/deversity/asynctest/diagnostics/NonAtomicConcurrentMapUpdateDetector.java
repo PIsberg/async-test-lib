@@ -1288,7 +1288,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 + remover + "'";
     }
 
-    /** Counts one lost member on {@code site}, made in {@code sites} on first use. */
+    /** Counts one lost member at {@code at}, its entry made in {@code sites} on first use. */
     private LostSite countLost(Map<Site, LostSite> sites, Site at, String mapLabel, String line) {
         LostSite site = sites.computeIfAbsent(at, s -> new LostSite(mapLabel, unnamedLabels.textOf(s.key())));
         site.count.incrementAndGet();

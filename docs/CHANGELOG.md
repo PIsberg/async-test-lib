@@ -132,6 +132,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Nine more Error Prone checks fail the build** (#2142, first part). `InvalidLink`,
+  `InvalidParam`, `UnusedMethod`, `URLEqualsHashCode`, `NotJavadoc`, `MissingSummary`,
+  `RedundantControlFlow`, `ModifyCollectionInEnhancedForLoop` and `UndefinedEquals` printed 34
+  warnings on main code that no gate failed on. Four javadoc links pointed at nothing (three at a
+  renamed or moved member), five package-private overloads were dead, and `JfrPinningStream`
+  compared code-source URLs with `URL.equals`, which can resolve a host name; each site was fixed,
+  or suppressed with its reason, and the checks were promoted. With the promotion alone, the
+  library failed to compile on 29 of the sites. Eleven checks, 64 sites, remain on #2142.
+
 - **Hook javadocs carry real `@param` and `@return` tags** (#2131). 121 javadocs in
   `AgentCollectionHooks`, `AgentLockHooks`, `AgentMonitorHooks` and `TelemetryRegistry`, 115 of
   them one-line, put the tags mid-line, where javadoc renders them as text. They are multi-line

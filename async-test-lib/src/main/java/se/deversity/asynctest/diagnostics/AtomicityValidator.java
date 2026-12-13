@@ -206,7 +206,7 @@ public class AtomicityValidator implements RoundScoped {
         private volatile boolean volatileWrite;
 
         /**
-         * The one constant every write stored, {@link #UNSET} before the first write, and
+         * The one constant every write stored, {@link #NO_CONSTANT_YET} before the first write, and
          * {@code Integer.MIN_VALUE} once a write stored something else.
          */
         private final java.util.concurrent.atomic.AtomicInteger writeConstant =
@@ -273,10 +273,6 @@ public class AtomicityValidator implements RoundScoped {
             return volatileWrite;
         }
 
-        void noteWriteFingerprint(long observed) {
-            writes.note(observed, 0, 0);
-        }
-
         /**
          * Records what one agent-fed access held: the fingerprinted set plus the monitors that
          * travel outside it. A write also narrows the write-only intersection.
@@ -317,10 +313,6 @@ public class AtomicityValidator implements RoundScoped {
         /** {@return whether the field is declared {@code volatile}} */
         boolean isVolatileField() {
             return volatileField;
-        }
-
-        void noteFingerprint(long observed) {
-            allAccesses.note(observed, 0, 0);
         }
 
         void noteUnmodelled() {

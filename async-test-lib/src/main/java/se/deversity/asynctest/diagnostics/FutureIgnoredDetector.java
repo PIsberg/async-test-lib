@@ -189,6 +189,17 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     }
 
     /**
+     * {@return whether a periodic task's {@code future} was read}
+     *
+     * <p>By {@code equals}, which a scheduled future does not override, so by identity: the
+     * one the executor returned is the one the caller read.
+     */
+    @SuppressWarnings("UndefinedEquals")
+    private boolean wasRead(Future<?> future) {
+        return periodicRead.contains(future);
+    }
+
+    /**
      * {@return report of Futures that were submitted but never inspected}
      */
     public FutureIgnoredReport analyze() {
@@ -222,7 +233,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
         }
         for (Periodic p : periodic) {
             Throwable failure = failureOf(p.future());
-            if (failure == null || periodicRead.contains(p.future())) {
+            if (failure == null || wasRead(p.future())) {
                 continue;
             }
             String finding = String.format(

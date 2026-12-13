@@ -290,7 +290,7 @@
                         <arg>-Xmaxerrs</arg>
                         <arg>20000</arg>
                         <arg>--should-stop=ifError=FLOW</arg>
-                        <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=se.deversity.asynctest -Xep:ReferenceEquality:ERROR -Xep:StringConcatToTextBlock:ERROR -Xep:ExposedPrivateType:ERROR -Xep:UnusedVariable:ERROR -Xep:StatementSwitchToExpressionSwitch:ERROR -Xep:InlineMeSuggester:ERROR -Xep:PatternMatchingInstanceof:ERROR -Xep:StringSplitter:ERROR -Xep:InvalidInlineTag:ERROR</arg>
+                        <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=se.deversity.asynctest -Xep:ReferenceEquality:ERROR -Xep:StringConcatToTextBlock:ERROR -Xep:ExposedPrivateType:ERROR -Xep:UnusedVariable:ERROR -Xep:StatementSwitchToExpressionSwitch:ERROR -Xep:InlineMeSuggester:ERROR -Xep:PatternMatchingInstanceof:ERROR -Xep:StringSplitter:ERROR -Xep:InvalidInlineTag:ERROR -Xep:InvalidLink:ERROR -Xep:InvalidParam:ERROR -Xep:UnusedMethod:ERROR -Xep:ModifyCollectionInEnhancedForLoop:ERROR -Xep:UndefinedEquals:ERROR -Xep:URLEqualsHashCode:ERROR -Xep:RedundantControlFlow:ERROR -Xep:NotJavadoc:ERROR -Xep:MissingSummary:ERROR</arg>
                         <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
                     </compilerArgs>
                     <annotationProcessorPaths>
