@@ -506,18 +506,88 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
-    void aWovenMissFillOfUnequalValuesStaysAVerdict() throws Exception {
-        // Each caller found the key absent and put its own new object: each keeps a different
-        // instance for one key, two sessions for one user, which is the lost update itself.
+    void aWovenMissFillOfFreshInstancesIsAPrompt() throws Exception {
+        // #1693: Avro's RecordReader, Ebean's CQueryPlan, CXF's URITemplate. Each caller found the
+        // key absent and put its own new object, one whose class has no equals of its own, so
+        // "unequal" says nothing about the values: a cache built one twice and kept the last.
+        // A caller that keeps using the instance it put holds one the map dropped, which the
+        // agent cannot see, so the race is a prompt, not a verdict.
         var d = new NonAtomicConcurrentMapUpdateDetector();
-        ConcurrentMap<String, Object> sessions = new ConcurrentHashMap<>();
+        ConcurrentMap<String, Object> plans = new ConcurrentHashMap<>();
         byTwoThreads(() -> {
-            d.agentCheck(sessions, "user-1", true, true);
-            d.agentAct(sessions, "user-1", new Object(), false);
+            d.agentCheck(plans, "select-1", true, true);
+            d.agentAct(plans, "select-1", new Object(), false);
         });
         var report = d.analyze();
-        assertEquals(TrustTier.VERDICT, tierOf(report));
+        assertEquals(TrustTier.PROMPT, tierOf(report), report.toString());
+        assertTrue(report.violations.get(0).contains("each putting its own new instance"),
+                report.violations.get(0));
+    }
+
+    @Test
+    void aWovenMissFillOfUnequalValuesStaysAVerdict() throws Exception {
+        // Values with an equality of their own that differ: two callers computed different
+        // values for one key (two session tokens for one user), and one of them is lost.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> sessions = new ConcurrentHashMap<>();
+        int[] next = {0};
+        byTwoThreads(() -> {
+            String token = "token-" + next[0]++;
+            d.agentCheck(sessions, "user-1", true, true);
+            d.agentAct(sessions, "user-1", token, false);
+        });
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
         assertTrue(report.violations.get(0).contains("lose updates"), report.violations.get(0));
+    }
+
+    @Test
+    void aWovenMissFillOfAFreshCounterStaysAVerdict() throws Exception {
+        // get, on a miss put(new AtomicInteger()), then increment: the loser counts into a counter
+        // the map no longer holds. An atomic exists to be changed, so its fill is the lost update.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.concurrent.atomic.AtomicInteger> counts = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            var counter = new java.util.concurrent.atomic.AtomicInteger();
+            d.agentCheck(counts, "k", true, true);
+            d.agentAct(counts, "k", counter, false);
+            counter.incrementAndGet();
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aWovenMissFillOfAListAddedToAfterThePutStaysAVerdict() throws Exception {
+        // The multimap bug: each caller puts an empty list, equal to every other, then adds to it.
+        // The loser's element went into a list the map dropped.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.List<String>> members = new ConcurrentHashMap<>();
+        java.util.List<java.util.List<String>> lists = new java.util.concurrent.CopyOnWriteArrayList<>();
+        byTwoThreads(() -> {
+            java.util.List<String> list = new java.util.ArrayList<>();
+            d.agentCheck(members, "group", true, true);
+            d.agentAct(members, "group", list, false);
+            lists.add(list);
+        });
+        // Both puts land before either add, as they do when the race is real, so the two fills
+        // compare equal; only the adds afterwards show the lists were meant to be changed.
+        lists.forEach(list -> list.add("member"));
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
+    }
+
+    @Test
+    void aWovenMissFillOfAListNobodyChangesIsAPrompt() throws Exception {
+        // EclipseLink's cached update calls: a list built complete before the put, of elements
+        // with identity equality, so two fills compare unequal, and nobody changes it afterwards.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.List<Object>> calls = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            java.util.List<Object> built = new java.util.ArrayList<>(java.util.List.of(new Object()));
+            d.agentCheck(calls, "update", true, true);
+            d.agentAct(calls, "update", built, false);
+        });
+        assertEquals(TrustTier.PROMPT, tierOf(d.analyze()));
     }
 
     @Test

@@ -66,6 +66,16 @@ import org.jspecify.annotations.Nullable;
  * equal immutable values built per caller, such as {@code "v" + i} or a {@code Long} outside the
  * boxing cache, are still reported; a caller that means one value passes one canonical instance.
  *
+ * <p>A keyed pair the agent saw is graded by what its round's callers put after finding the key
+ * absent (#1604, #1693). Equal values are a memoizing cache's race, a {@code PROMPT}. So are new
+ * instances of a class with no {@code equals} of its own, such as Avro's {@code RecordReader} or a
+ * statement cache's list of calls, as long as nothing changed them after the put: a cache built
+ * one twice. Values that differ by their own {@code equals} (two session tokens for one user), a
+ * {@code java.util.concurrent.atomic} value, and a collection or map whose size changed after the
+ * put (the multimap whose loser added to a list the map dropped) lost an update: a
+ * {@code VERDICT}. The price is a user class such as {@code Counter { int n; }}, whose later
+ * changes the detector cannot read: its fill is a {@code PROMPT}.
+ *
  * <p>With the agent attached, a check that names no key is paired too: {@code if (map.size() <
  * LIMIT) map.put(k, v)} overfills a bounded map, {@code if (map.isEmpty()) map.put(k, v)} seeds it
  * twice, and {@code if (map.size() > MAX) map.remove(oldest)} evicts twice, when two threads pass
@@ -224,15 +234,84 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         private final AtomicReference<@Nullable Object> fillValue = new AtomicReference<>();
 
         /**
+         * Set by a miss fill that grades the round a verdict whatever the others put (#1693): a
+         * {@code null}, which says nothing; a value of a {@code java.util.concurrent.atomic}
+         * class, which exists to be changed after the put, so a loser's later updates go into a
+         * value the map dropped; or a collection or map whose size could not be read.
+         */
+        private volatile boolean changingFill;
+
+        /**
+         * Set by a miss fill whose value's class has an equality of its own, so two unequal fills
+         * are two different values for one key rather than two instances of one (#1693).
+         */
+        private volatile boolean valueEqualFill;
+
+        /**
+         * The collections and maps put on a miss, newest first, each with its size at the put, so
+         * analysis can tell a multimap's list that its putter went on to fill from a cached list
+         * nobody changed (#1693). At most {@link #MAX_SIZED_FILLS}.
+         */
+        private volatile @Nullable SizedFill sizedFills;
+
+        private static final java.util.concurrent.atomic.AtomicReferenceFieldUpdater<RoundState, @Nullable SizedFill> SIZED_FILLS =
+                java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(RoundState.class, SizedFill.class, "sizedFills");
+
+        /**
          * Notes one pair: whether it was a woven fill after a check that found the key absent, and
          * what it put, which a memoizing cache computes equal on every caller (#1604).
          */
-        @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
         void noteFill(boolean missFill, @Nullable Object value) {
             if (!missFill) {
                 notOnlyMissFills = true;
                 return;
             }
+            classifyFill(value);
+            foldFill(value);
+        }
+
+        /** Records what kind of value a miss fill put, for {@link #fillGrade()} (#1693). */
+        private void classifyFill(@Nullable Object value) {
+            if (value == null || isAtomic(value.getClass())) {
+                changingFill = true;
+            } else if (value instanceof java.util.Collection<?> || value instanceof Map<?, ?>) {
+                int size = sizeOf(value);
+                if (size < 0) {
+                    changingFill = true;
+                } else {
+                    noteSized(value, size);
+                }
+            } else if (OWN_EQUALS.get(value.getClass())) {
+                valueEqualFill = true;
+            }
+        }
+
+        private void noteSized(Object value, int size) {
+            while (true) {
+                SizedFill head = sizedFills;
+                int depth = head == null ? 0 : head.depth();
+                if (depth >= MAX_SIZED_FILLS) {
+                    return;
+                }
+                if (SIZED_FILLS.compareAndSet(this, head, new SizedFill(value, size, head, depth + 1))) {
+                    return;
+                }
+            }
+        }
+
+        /** {@return whether a collection or map put on a miss has changed size since its put} */
+        private boolean sizedFillChanged() {
+            for (SizedFill f = sizedFills; f != null; f = f.next()) {
+                if (sizeOf(f.value()) != f.size()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Folds one miss fill into {@link #fillValue}, by equality. */
+        @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
+        private void foldFill(@Nullable Object value) {
             Object seen = fillValue.get();
             while (seen != UNEQUAL) { // NOPMD CompareObjectsWithEquals - sentinel
                 Object next = value == null || (seen != null && !sameFill(seen, value)) ? UNEQUAL
@@ -254,14 +333,23 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
 
         /**
-         * {@return whether every pair of this round was a woven fill on a miss, and every one put
-         * an equal value}: a memoizing cache's race, which costs a second computation, or work the
-         * check decided done twice, which the agent cannot see (#1604)
+         * {@return how this round's race reads}: a verdict unless every pair was a woven fill on a
+         * miss. Fills that all put an equal value are a memoizing cache's race, which costs a
+         * second computation, or work the check decided done twice, which the agent cannot see
+         * (#1604). Fills of new instances whose class has no equality of its own, nothing changed
+         * afterwards, read the same way, as a cache of built objects (#1693). A fill that was
+         * changed afterwards, or of values that differ by their own equality, is the verdict.
          */
         @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
-        boolean onlyEqualMissFills() {
+        FillGrade fillGrade() {
             Object fill = fillValue.get();
-            return !notOnlyMissFills && fill != null && fill != UNEQUAL; // NOPMD CompareObjectsWithEquals - sentinel
+            if (notOnlyMissFills || fill == null || changingFill || sizedFillChanged()) {
+                return FillGrade.VERDICT;
+            }
+            if (fill != UNEQUAL) { // NOPMD CompareObjectsWithEquals - sentinel
+                return FillGrade.EQUAL_VALUES;
+            }
+            return valueEqualFill ? FillGrade.VERDICT : FillGrade.OWN_INSTANCES;
         }
 
         /** {@return whether every caller of this round said it put one and the same instance} */
@@ -269,6 +357,53 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         boolean oneInstancePut() {
             Object seen = putValue.get();
             return seen != null && seen != MIXED; // NOPMD CompareObjectsWithEquals - sentinel
+        }
+    }
+
+    /** How a reported round's race is graded (#1604, #1693). */
+    enum FillGrade {
+        /** A lost update, or a check that decided other work: two callers kept different values. */
+        VERDICT,
+        /** Every caller found the key absent and put an equal value. */
+        EQUAL_VALUES,
+        /** Every caller found the key absent and put a new instance of a class with no equality of its own, unchanged since. */
+        OWN_INSTANCES
+    }
+
+    /** How many collections and maps put on a miss one round keeps, to see whether one changed. */
+    static final int MAX_SIZED_FILLS = 16;
+
+    /** A collection or map put on a miss, and its size at the put (#1693). */
+    private record SizedFill(Object value, int size, @Nullable SizedFill next, int depth) { }
+
+    /** Whether a class declares or inherits an {@code equals} other than {@link Object#equals}. */
+    private static final ClassValue<Boolean> OWN_EQUALS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("equals", Object.class).getDeclaringClass() != Object.class;
+            } catch (NoSuchMethodException | SecurityException unreadable) {
+                return Boolean.TRUE;
+            }
+        }
+    };
+
+    /** {@return whether {@code type} or a superclass is in {@code java.util.concurrent.atomic}} */
+    private static boolean isAtomic(Class<?> type) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            if ("java.util.concurrent.atomic".equals(c.getPackageName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@return the size of a collection or map, or -1 when it cannot be read} */
+    private static int sizeOf(Object value) {
+        try {
+            return value instanceof java.util.Collection<?> c ? c.size() : ((Map<?, ?>) value).size();
+        } catch (RuntimeException unreadable) {
+            return -1;
         }
     }
 
@@ -1168,8 +1303,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             RoundState round = s.finding.get();
             if (round == null) continue;
             String checkedAt = checkSites.getOrDefault(entry.getKey().map(), "");
-            boolean missOnly = round.onlyEqualMissFills();
-            String msg = String.format(missOnly
+            FillGrade grade = round.fillGrade();
+            boolean missOnly = grade != FillGrade.VERDICT;
+            String msg = String.format(grade == FillGrade.EQUAL_VALUES
                     ? "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s), each after "
                             + "it found the key absent and each putting an equal value — check-then-act "
                             + "on a ConcurrentMap is not atomic, so every caller filled the entry and "
@@ -1177,6 +1313,14 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             + "that also decides other work, such as starting or registering something "
                             + "once, does that twice. Use computeIfAbsent, which builds the value once"
                             + SelfGuard.REPORT_NOTE + "."
+                    : grade == FillGrade.OWN_INSTANCES
+                    ? "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s), each after "
+                            + "it found the key absent and each putting its own new instance, which nothing "
+                            + "changed afterwards — check-then-act on a ConcurrentMap is not atomic, so every "
+                            + "caller filled the entry and the last put won. A cache of objects built from the "
+                            + "key only builds one twice; a caller that goes on using the instance it put, such "
+                            + "as a session or a registration, holds one the map dropped. Use computeIfAbsent, "
+                            + "which builds the value once" + SelfGuard.REPORT_NOTE + "."
                     : "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s) — "
                             + "check-then-act on a ConcurrentMap is not atomic; concurrent callers "
                             + "lose updates. Use putIfAbsent/computeIfAbsent/compute/merge"
@@ -1202,7 +1346,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             // Two threads were seen racing on one key, under no lock they shared: the lost update.
             // When every pair was a woven fill on a miss putting an equal value, whether anything
             // was lost depends on what the check decided, which the agent cannot see: a prompt
-            // (#1604). Unequal values are callers each keeping their own instance: the verdict.
+            // (#1604). So are new instances with no equality of their own that nothing changed
+            // afterwards, a cache of built objects (#1693). Values that differ by their own
+            // equality, an atomic, or a collection changed after its put lost an update: the verdict.
             r.grades.add(missOnly
                     ? new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
                             DetectorTrust.Evidence.HEURISTIC)
@@ -1415,7 +1561,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         /**
          * {@return one grade per finding: a keyed pair is a {@code VERDICT}, unless every pair of
          * its round was a fill the agent saw after a check that found the key absent and every one
-         * put an equal value, which is a {@code PROMPT} (#1604); a size or emptiness check then a
+         * put an equal value, which is a {@code PROMPT} (#1604), or a new instance of a class with
+         * no {@code equals} of its own that nothing changed afterwards, a {@code PROMPT} too
+         * (#1693); a size or emptiness check then a
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
          * unlinked is a {@code HIGH} {@code PROMPT} (#1955), and one whose adder never read the key

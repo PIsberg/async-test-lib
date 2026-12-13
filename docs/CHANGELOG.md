@@ -157,6 +157,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A cache filled with new instances on a miss is a prompt, not a verdict** (#1693).
+  `NonAtomicConcurrentMapUpdateDetector` graded a round of fills after a miss `VERDICT` whenever
+  the values were unequal, and a class with no `equals` of its own is always unequal: Avro's
+  `RecordReader`, Ebean's `CQueryPlan`, CXF's `URITemplate`, MyBatis's OGNL parse and
+  EclipseLink's cached update calls drew `VERDICT, HIGH` for building a cached object twice, 13 of
+  the 54 determined `VERDICT` reports in the async-findings precision table. Such a round is now
+  `PROMPT` when nothing changed the values after the put. It stays `VERDICT` when the values differ
+  by their own `equals`, when one is a `java.util.concurrent.atomic` value, and when a collection or
+  map changed size after its put; the last is new, so the multimap whose callers put equal empty
+  lists and then add to them is now a `VERDICT` rather than a `PROMPT`. The price: a user class
+  such as `Counter { int n; }` whose later changes the detector cannot read is graded `PROMPT`.
+  `NonAtomicConcurrentMapUpdateDetectorTest` pins the five shapes; the two `PROMPT` ones were red
+  before the change.
+
 - **Twenty more Error Prone checks fail the build, and main code compiles with no warning** (#2142).
   Error Prone printed 98 warnings over 20 checks on main code that no gate failed on, so the next
   one of each kind would have arrived unnoticed. Four javadoc links pointed at nothing (three at a

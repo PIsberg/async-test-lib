@@ -32,7 +32,7 @@ So on real libraries a `VERDICT` was right 30% of the time when 1.15.0 shipped a
 `FACT` 73% then and 96% now. The remaining `VERDICT` noise is two shapes. Thirteen reports are a
 miss-only fill of a cache with fresh, equivalent values, still graded `VERDICT`
 ([#1693](https://github.com/PIsberg/async-test-lib/issues/1693), raised to P2 on this
-measurement). Five are threads a class-scoped fixture stops in `@AfterAll`
+measurement; graded `PROMPT` since the fix on the 1.15.3 working build, not yet rerun here). Five are threads a class-scoped fixture stops in `@AfterAll`
 ([#2080](https://github.com/PIsberg/async-test-lib/issues/2080), filed from this measurement; after the
 fix, rerun with `precision-rerun.sh` on the 1.15.2 working build, the jeromq, UnboundID, Ratis
 and Zipkin probes report `ThreadLeakDetector` as `PROMPT`, and the Kafka Streams probe timed out
