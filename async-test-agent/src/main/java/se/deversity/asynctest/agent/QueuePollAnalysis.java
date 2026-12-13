@@ -90,7 +90,7 @@ final class QueuePollAnalysis {
     }
 
     private static List<Boolean> verdicts(ClassNode cn, MethodNode m, List<MethodInsnNode> polls) {
-        Map<AbstractInsnNode, Integer> ordinals = new IdentityHashMap<>();
+        IdentityHashMap<AbstractInsnNode, Integer> ordinals = new IdentityHashMap<>();
         for (int i = 0; i < polls.size() && i < MAX_POLLS; i++) {
             ordinals.put(polls.get(i), i);
         }
@@ -148,13 +148,13 @@ final class QueuePollAnalysis {
     private static final class PollInterpreter extends Interpreter<Polled> {
 
         private final BasicInterpreter basic = new BasicInterpreter();
-        private final Map<AbstractInsnNode, Integer> ordinals;
+        private final IdentityHashMap<AbstractInsnNode, Integer> ordinals;
         /** Polls whose value some instruction dereferenced. */
         long dereferenced;
         /** Polls whose value reached something that could test it. */
         long checked;
 
-        PollInterpreter(Map<AbstractInsnNode, Integer> ordinals) {
+        PollInterpreter(IdentityHashMap<AbstractInsnNode, Integer> ordinals) {
             super(Opcodes.ASM9);
             this.ordinals = ordinals;
         }

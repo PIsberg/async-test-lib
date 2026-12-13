@@ -207,6 +207,8 @@ public final class FileChannelPositionRaceDetector extends AbstractInstanceDetec
      * thread's first seek and reused after that, each slot replaced by a later seek on its channel
      * or, when every slot is taken, on another, and every channel cleared at the next round start.
      */
+    // Per detector on purpose: each run gets a fresh one, so a run never sees another's seeks.
+    @SuppressWarnings("ThreadLocalUsage")
     private final ThreadLocal<Seeks> seeks = new ThreadLocal<>();
 
     /**

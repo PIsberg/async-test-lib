@@ -767,9 +767,9 @@ public class ReentrantLockDetector {
          */
         final AtomicReference<@Nullable Thread> holder = new AtomicReference<>();
         /** Per queued thread, who acquired ahead of it during its current wait. Guarded by this. */
-        private final Map<Thread, Set<Thread>> passedOverBy = new IdentityHashMap<>();
+        private final IdentityHashMap<Thread, Set<Thread>> passedOverBy = new IdentityHashMap<>();
         /** Per thread, how many times a thread that had already acquired ahead of it did so again. Guarded by this. */
-        private final Map<Thread, Integer> bargedPast = new IdentityHashMap<>();
+        private final IdentityHashMap<Thread, Integer> bargedPast = new IdentityHashMap<>();
 
         void touch() {
             threads.add(Thread.currentThread());

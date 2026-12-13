@@ -292,7 +292,7 @@ public class ExecutorShutdownDetector {
          * Where each finding's executor was created, by the finding's text object (#1727). By
          * identity, so two executors with the same name and counts keep their own places.
          */
-        private final Map<String, SiteCapture.Site> createdAt = new IdentityHashMap<>();
+        private final IdentityHashMap<String, SiteCapture.Site> createdAt = new IdentityHashMap<>();
 
         /** Adds {@code finding} to {@code kind}, and remembers where its executor was created. */
         void add(List<String> kind, String finding, SiteCapture.@Nullable Site created) {

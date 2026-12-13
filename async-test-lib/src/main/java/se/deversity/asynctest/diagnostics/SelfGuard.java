@@ -652,7 +652,7 @@ public final class SelfGuard {
             if (latest == null) {
                 return new Segment(stamp, locks, wrote, null, 1);
             }
-            if (latest.depth >= MAX_KEPT || latest.wrote == wrote && Arrays.equals(latest.locks, locks)) {
+            if (latest.depth >= MAX_KEPT || (latest.wrote == wrote && Arrays.equals(latest.locks, locks))) {
                 return new Segment(stamp, retain(latest.locks, locks), latest.wrote || wrote,
                         latest.previous, latest.depth);
             }
@@ -983,8 +983,8 @@ public final class SelfGuard {
          * @param instance the instance being read
          */
         static boolean readWrites(@Nullable Object instance) {
-            return instance instanceof java.util.LinkedHashMap
-                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION
+            return (instance instanceof java.util.LinkedHashMap
+                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION)
                     || instance instanceof java.util.Calendar;
         }
 

@@ -1256,7 +1256,7 @@ public class ABAProblemDetector implements RoundScoped {
             // An enum constant with a body is an instance of an anonymous subclass, for which
             // isEnum() is false (#1600); it is still one object for the life of its class.
             if (Enum.class.isAssignableFrom(type) || type == String.class || type == Boolean.class || type == Character.class
-                    || Number.class.isAssignableFrom(type) && type.getName().startsWith("java.")) {
+                    || (Number.class.isAssignableFrom(type) && type.getName().startsWith("java."))) {
                 return Shape.VALUE;
             }
             try {
@@ -1276,6 +1276,8 @@ public class ABAProblemDetector implements RoundScoped {
     };
 
     /** A class's reference fields opened for reading; {@code readable} is false when one could not be. */
+    // A cache value, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     private record References(Field[] fields, boolean readable) {
         static final References UNREADABLE = new References(new Field[0], false);
     }

@@ -1475,7 +1475,7 @@ public final class HappensBefore {
                 return false;
             }
             char first = field.charAt(0);
-            return first >= '0' && first <= '9' || first == '-';
+            return (first >= '0' && first <= '9') || first == '-';
         }
 
         @SuppressWarnings("unchecked")
@@ -1739,7 +1739,9 @@ public final class HappensBefore {
          * is read before the announcement is checked once more, so it is one the thread had while
          * it was announced: no later than the release it has yet to make (#1334).
          */
-        @SuppressWarnings("ReferenceEquality") // the object read, and the thread that announced it
+        // ReferenceEquality: the object read, and the thread that announced it. ThreadPriorityCheck:
+        // the yield is a bounded spin's back-off, and nothing relies on the scheduler honouring it.
+        @SuppressWarnings({"ReferenceEquality", "ThreadPriorityCheck"})
         @Nullable Stamp awaitSwapOf(Object value) {
             Swappers table = swappers;
             if (table == null) {
@@ -2165,7 +2167,7 @@ public final class HappensBefore {
         /** {@return whether this release stored what the read returned; one without a value matches all} */
         private boolean matches(long read, @Nullable Object readObject, boolean byReference) {
             return !known
-                    || value == read && (!reference || !byReference || refersTo(readObject));
+                    || (value == read && (!reference || !byReference || refersTo(readObject)));
         }
     }
 
@@ -2445,7 +2447,7 @@ public final class HappensBefore {
                 long next;
                 int count;
                 if (right >= other.threads.length
-                        || left < threads.length && threads[left] < other.threads[right]) {
+                        || (left < threads.length && threads[left] < other.threads[right])) {
                     next = threads[left];
                     count = countAt(left);
                     left++;

@@ -225,6 +225,8 @@ final class CollectionAccessWeaver {
      * stack and a call site compiled against the interface expects a {@code Lock}, so each needs
      * a hook returning exactly what the instruction it replaces produced.
      */
+    // A table row, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     private record Entry(Class<?> declaredBy, String method, String hook,
                          @org.jspecify.annotations.Nullable Class<?> returning,
                          boolean isStatic,
@@ -2795,8 +2797,8 @@ final class CollectionAccessWeaver {
                     // initializer reaches runs inside it the same way, so it is spared too
                     // (FreeMarker's putBI, #1616); any other method it calls is substituted.
                     if (delegate == null
-                            || sparesTypeInitializer && ("<clinit>".equals(name)
-                                    || initializerHelpers.contains(name + descriptor))) {
+                            || (sparesTypeInitializer && ("<clinit>".equals(name)
+                                    || initializerHelpers.contains(name + descriptor)))) {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
@@ -3444,7 +3446,7 @@ final class CollectionAccessWeaver {
             Target discarded = justSubstituted;
             justSubstituted = null;
             nextInstruction();
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+            if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) || opcode == Opcodes.ATHROW) {
                 exitsAt.add(position);
                 justLeft = true;
             } else if (opcode == Opcodes.MONITORENTER) {
@@ -4011,7 +4013,7 @@ final class CollectionAccessWeaver {
                                                 || closesRotatedLoop(visitedAt)
                                                 || guardsItsEntry(visitedAt, opcode)
                                                 || readsItsPredicateAroundTheWait(visitedAt)));
-                Boolean settled = enclosedOut == null && visitedAt != null ? settledDecisions.get(label) : null;
+                Boolean settled = (enclosedOut == null && visitedAt != null) ? settledDecisions.get(label) : null;
                 boolean marks = settled != null ? settled : judged;
                 if (visitedAt != null && visitedAt < loopTrackedAt) {
                     loopDecisions.put(label, judged); // the last back-edge of the head has the final word

@@ -84,6 +84,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     }
 
     /** A woven read: the locks held at it, and how many woven writes the atomic had seen. */
+    // A carrier, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     record WovenRead(int[] locks, int writesSeen) { }
 
     // ---- #1961: a state published by compareAndSet before the field its readers need ----

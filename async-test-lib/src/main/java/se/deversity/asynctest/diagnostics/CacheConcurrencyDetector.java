@@ -82,8 +82,8 @@ public class CacheConcurrencyDetector extends AbstractInstanceDetector<CacheConc
         }
 
         void noteWrite(Object key) {
-            if (key == null || writerThreadsByKey.size() >= MAX_TRACKED_KEYS
-                    && !writerThreadsByKey.containsKey(key)) {
+            if (key == null || (writerThreadsByKey.size() >= MAX_TRACKED_KEYS
+                    && !writerThreadsByKey.containsKey(key))) {
                 return;
             }
             SelfGuard.RoundThreads writers = writerThreadsByKey.get(key);

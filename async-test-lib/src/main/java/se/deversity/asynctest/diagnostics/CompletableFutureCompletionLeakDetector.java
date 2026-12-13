@@ -259,7 +259,7 @@ public class CompletableFutureCompletionLeakDetector {
         }
         StoredAt storedAt = state.storedAt;
         return state.wanted || state.returned || future.getNumberOfDependents() > 0
-                || storedAt != null && storedAt.stillHolds(future);
+                || (storedAt != null && storedAt.stillHolds(future));
     }
 
     /**

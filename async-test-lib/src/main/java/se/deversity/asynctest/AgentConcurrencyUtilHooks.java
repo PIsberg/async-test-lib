@@ -944,7 +944,7 @@ public final class AgentConcurrencyUtilHooks {
         // the phase did complete, so its arrivals still order. Only a termination forced in the
         // middle of the phase leaves the phase unchanged, and orders nothing (#1499).
         int unmasked = next & Integer.MAX_VALUE;
-        if (phase < 0 || next < 0 && unmasked == phase) {
+        if (phase < 0 || (next < 0 && unmasked == phase)) {
             HappensBefore.retract(token);
             return next;
         }

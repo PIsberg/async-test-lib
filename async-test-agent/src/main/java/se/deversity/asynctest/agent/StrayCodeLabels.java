@@ -149,11 +149,11 @@ final class StrayCodeLabels extends ClassVisitor {
         }
 
         private int u2(int at) {
-            return (in[at] & 0xFF) << 8 | in[at + 1] & 0xFF;
+            return (in[at] & 0xFF) << 8 | (in[at + 1] & 0xFF);
         }
 
         private int u4(int at) {
-            return (in[at] & 0xFF) << 24 | (in[at + 1] & 0xFF) << 16 | (in[at + 2] & 0xFF) << 8 | in[at + 3] & 0xFF;
+            return (in[at] & 0xFF) << 24 | (in[at + 1] & 0xFF) << 16 | (in[at + 2] & 0xFF) << 8 | (in[at + 3] & 0xFF);
         }
 
         /** {@return the length of the attribute at {@code at}}, checked to end inside {@code limit} */

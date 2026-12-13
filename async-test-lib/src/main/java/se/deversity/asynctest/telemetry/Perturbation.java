@@ -417,7 +417,7 @@ public final class Perturbation {
      */
     private void pause(long nanos, int others, boolean adopted) {
         // A spent budget is refused before the flag, so a refused adoptee never makes a worker skip.
-        if (adopted && adoptedPauses.get() >= budget() || !pausing.compareAndSet(false, true)) {
+        if ((adopted && adoptedPauses.get() >= budget()) || !pausing.compareAndSet(false, true)) {
             return;
         }
         try {
@@ -469,7 +469,7 @@ public final class Perturbation {
 
         /** A read or write of one field of one object, or of one key of one map, as two hashes. */
         void access(int identity, int name, boolean write) {
-            long key = (long) identity << 32 | name & 0xFFFF_FFFFL;
+            long key = (long) identity << 32 | (name & 0xFFFF_FFFFL);
             if (key == 0L) {
                 key = 1L; // 0 marks a free slot; any other value keeps keys h and h ^ 1 apart
             }

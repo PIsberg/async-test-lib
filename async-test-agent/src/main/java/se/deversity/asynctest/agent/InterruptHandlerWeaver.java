@@ -301,6 +301,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * variable instruction or an {@code IINC}, the value of a {@code BIPUSH}/{@code SIPUSH},
          * 1 for a call that takes an exception (#1821), and -1 otherwise.
          */
+        // A carrier, never compared or hashed.
+        @SuppressWarnings("ArrayRecordComponent")
         private record Insn(int opcode, Label[] targets, String owner, String name, int operand) {
             static final Label[] NONE = new Label[0];
         }
@@ -818,7 +820,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN
+                if (opcode == Opcodes.ATHROW || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)
                         || throwsItsArgument(insn) || readsTheFlag(insn)) {
                     continue;
                 }
@@ -946,12 +948,12 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 if (at < 0 || at >= insns.size() || !seen.add(visit)) {
                     continue;
                 }
-                if (at >= start && at < end || readsTheFlag(insns.get(at))) {
+                if ((at >= start && at < end) || readsTheFlag(insns.get(at))) {
                     return false;
                 }
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN
+                if (opcode == Opcodes.ATHROW || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)
                         || throwsItsArgument(insn)) {
                     continue;
                 }
@@ -1258,9 +1260,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             }
             String name = insn.name();
             return "interrupt".equals(name)
-                    || name.contains("nterrupt") // interrupt or Interrupt, with no case mapping
+                    || (name.contains("nterrupt") // interrupt or Interrupt, with no case mapping
                     && !name.contains("nterruptibl")
-                    && !"interrupted".equals(name) && !"isInterrupted".equals(name);
+                    && !"interrupted".equals(name) && !"isInterrupted".equals(name));
         }
 
         /**
@@ -1313,7 +1315,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 if (opcode == Opcodes.ATHROW || restoresTheFlag(insn) || throwsItsArgument(insn)) {
                     return true;
                 }
-                if (insn.targets().length > 0 || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+                if (insn.targets().length > 0 || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)) {
                     return false;
                 }
             }
@@ -1361,8 +1363,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             boolean isStatic;
             if (opcode == Opcodes.INVOKEVIRTUAL && "interrupt".equals(name) && "()V".equals(descriptor)) {
                 isStatic = false;
-            } else if (opcode == Opcodes.INVOKESTATIC && ("interrupted".equals(name) && "()Z".equals(descriptor)
-                    || "currentThread".equals(name) && "()Ljava/lang/Thread;".equals(descriptor))) {
+            } else if (opcode == Opcodes.INVOKESTATIC && (("interrupted".equals(name) && "()Z".equals(descriptor))
+                    || ("currentThread".equals(name) && "()Ljava/lang/Thread;".equals(descriptor)))) {
                 isStatic = true;
             } else {
                 return false;

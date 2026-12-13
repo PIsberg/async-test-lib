@@ -136,7 +136,7 @@ final class RepeatedReads {
         boolean mineAlready = touched >>> Integer.SIZE == thread >>> Integer.SIZE;
         if (isWrite || !mineAlready) {
             tokens++;
-            touched = thread | tokens & 0xFFFFFFFFL;
+            touched = thread | (tokens & 0xFFFFFFFFL);
             TOUCHED.set(slot, touched);
         }
         token = touched;

@@ -111,7 +111,7 @@ final class PoolHandOffWeaver {
      */
     static boolean isPoolCall(int opcode, String owner, String name, String descriptor,
                               boolean returning, @Nullable TypePool typePool) {
-        if (opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
+        if ((opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL)
                 || !(returning ? "returnObject" : "borrowObject").equals(name)) {
             return false;
         }

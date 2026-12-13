@@ -787,7 +787,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * key that cannot be followed} Called once per collection the detector starts following.
      */
     private @Nullable KeyAdds addsOf(Map<?, ?> map, @Nullable Object key) {
-        if (key == null || map instanceof java.util.SortedMap<?, ?> sorted && sorted.comparator() != null) return null;
+        if (key == null || (map instanceof java.util.SortedMap<?, ?> sorted && sorted.comparator() != null)) return null;
         try {
             Map<Object, KeyAdds> byKey = keyAdds.get(IdentityKey.lookup(map));
             if (byKey == null) {
@@ -953,7 +953,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * @since 1.15.3
      */
     public void agentEmptinessSeen(java.util.Collection<?> collection, boolean empty, long checkedAt) {
-        if (!valuesWatched || collection == null || empty && checkedAt < 0) return;
+        if (!valuesWatched || collection == null || (empty && checkedAt < 0)) return;
         Held held = heldValues.get(IdentityKey.lookup(collection));
         if (held == null) return;
         Thread me = Thread.currentThread();

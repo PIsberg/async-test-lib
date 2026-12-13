@@ -1078,6 +1078,8 @@ public final class AgentCollectionHooks {
      * @param receiver the map
      * @return its values, one at a time
      */
+    // Substitutes ConcurrentHashMap.elements(), so it must make that call and return its Enumeration.
+    @SuppressWarnings("JdkObsolete")
     public static java.util.Enumeration<Object> concurrentMapElements(
             java.util.concurrent.ConcurrentHashMap<Object, Object> receiver) { // NOPMD LooseCoupling - elements() is declared by ConcurrentHashMap
         ControlledSchedule.point();
@@ -1104,6 +1106,8 @@ public final class AgentCollectionHooks {
      * @param receiver the map
      * @return its keys, one at a time
      */
+    // Substitutes ConcurrentHashMap.keys(), so it must make that call and return its Enumeration.
+    @SuppressWarnings("JdkObsolete")
     public static java.util.Enumeration<Object> concurrentMapKeys(
             java.util.concurrent.ConcurrentHashMap<Object, Object> receiver) { // NOPMD LooseCoupling - keys() is declared by ConcurrentHashMap
         ControlledSchedule.point();
@@ -1123,6 +1127,8 @@ public final class AgentCollectionHooks {
         return receivingEnumeration(receiver, receiver.keys());
     }
 
+    // Wraps the Enumeration the substituted call returned, so it must be one.
+    @SuppressWarnings("JdkObsolete")
     private static java.util.Enumeration<Object> receivingEnumeration(Object receiver,
             java.util.Enumeration<Object> elements) {
         if (elements == null || !HappensBefore.publishesElements(receiver)) {

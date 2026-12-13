@@ -45,7 +45,7 @@ final class UnwrappingTaskQueue extends AbstractQueue<Runnable> implements Block
     /** {@return whether {@code element} is, or wraps, {@code task}} */
     private static boolean matches(Runnable element, @Nullable Object task) {
         return Objects.equals(task, element)
-                || element instanceof HandedTask handed && Objects.equals(task, handed.task);
+                || (element instanceof HandedTask handed && Objects.equals(task, handed.task));
     }
 
     @Override

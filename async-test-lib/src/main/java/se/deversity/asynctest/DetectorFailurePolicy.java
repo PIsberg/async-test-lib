@@ -172,6 +172,8 @@ public final class DetectorFailurePolicy {
     }
 
     /** {@return what {@code report}'s public {@code hasIssues()} answers} */
+    // An AssertionError fails the test, which is the point: strict mode cannot judge this report.
+    @SuppressWarnings("RethrowReflectiveOperationExceptionAsLinkageError")
     private static boolean hasIssues(Object report) {
         try {
             Method answer = report.getClass().getMethod("hasIssues");

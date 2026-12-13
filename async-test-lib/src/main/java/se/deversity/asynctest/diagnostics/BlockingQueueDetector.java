@@ -108,6 +108,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
      * state in the slot until the next offer replaces it; nothing reads the slot except the
      * discarded call, which clears it.
      */
+    // Per detector on purpose: each run gets a fresh one, so a run never sees another's entries.
+    @SuppressWarnings("ThreadLocalUsage")
     private final ThreadLocal<QueueState> lastOffer = new ThreadLocal<>();
 
     /**

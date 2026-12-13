@@ -83,6 +83,8 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
     }
 
     /** What a thread saw when {@code contains} said an element was absent. */
+    // A carrier, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     record AbsentCheck(ElementKey element, int[] locks) {
     }
 

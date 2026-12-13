@@ -873,7 +873,7 @@ public final class TelemetryRegistry {
         if (won) {
             handleStoring(handle, receiver, update);
         }
-        if (won && receiver != null && (expected == 0 && update == 1 || expected == 1 && update == 0)) {
+        if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(handle);
             if (field == null) {
                 // Neither the binding nor the handle names the field, so a plain write releasing

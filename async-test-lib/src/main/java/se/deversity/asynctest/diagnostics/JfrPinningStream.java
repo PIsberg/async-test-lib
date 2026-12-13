@@ -363,7 +363,7 @@ public final class JfrPinningStream implements AutoCloseable {
                 if (isJdk(type)) {
                     continue;
                 }
-                return type.startsWith(AGENT_PACKAGE) || !isWovenHook(type) && isLibraryCode(type);
+                return type.startsWith(AGENT_PACKAGE) || (!isWovenHook(type) && isLibraryCode(type));
             }
             return false;
         }
@@ -558,6 +558,8 @@ public final class JfrPinningStream implements AutoCloseable {
     }
 
     /** One observed pin on a worker, before its site's rounds are known. */
+    // A carrier, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     record Pin(long threadId, String threadName, String site, String reason,
                VirtualThreadPinningDetector.PinningCause cause, long durationMillis,
                StackTraceElement[] frames) {

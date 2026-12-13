@@ -1060,7 +1060,7 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;)V", false);
             }
             super.visitInsn(opcode);
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+            if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) || opcode == Opcodes.ATHROW) {
                 fallsThrough = false;
             }
         }

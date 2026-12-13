@@ -197,7 +197,7 @@ public final class ControlledSchedule {
     /** The stack each monitor waiter was found blocked with, to tell its own entry call apart. */
     private @Nullable StackTraceElement[][] blockedFrames;
     /** Exclusive locks the round's workers hold: lock to {holding slot, hold count}. */
-    private final Map<Object, int[]> owners = new IdentityHashMap<>();
+    private final IdentityHashMap<Object, int[]> owners = new IdentityHashMap<>();
     private final long[] changePoints;
     private int nextChange;
     private int lowest;
@@ -1180,7 +1180,7 @@ public final class ControlledSchedule {
             StackTraceElement is = now[from + i];
             if (!was.getClassName().equals(is.getClassName())
                     || !was.getMethodName().equals(is.getMethodName())
-                    || i > 0 && was.getLineNumber() != is.getLineNumber()) {
+                    || (i > 0 && was.getLineNumber() != is.getLineNumber())) {
                 return false;
             }
         }
