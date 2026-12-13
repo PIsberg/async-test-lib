@@ -108,6 +108,21 @@ class LoopStoppedByItsOwnInterruptTest {
         assertTrue(Dispatchers.shutDownThroughASuperCall(), "the interrupt from outside stopped the dispatcher");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughASuperCall() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughASuperCall(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughAnOverridingReference() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughAnOverridingReference(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughAnOverride() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAnOverride(), "the override closed and stopped the dispatcher");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -145,6 +160,15 @@ class LoopStoppedByItsOwnInterruptTest {
             assertFalse(loopExitReportedOn("stopsWhenShutDownByAnUnboundReference"),
                     "Thread::interrupt applied to the dispatcher on another thread is the stop signal (#2146); "
                             + "findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnASuperCall"),
+                    "the dispatcher ended on a flag its task set through super.interrupt() (#2146 review); "
+                            + "findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnAnOverridingReference"),
+                    "the dispatcher ended on a flag its task set through a reference to its interrupt() override "
+                            + "(#2146 review); findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownThroughAnOverride"),
+                    "an override's super.interrupt() inside a shutdown from another thread is the stop signal, "
+                            + "not a second set (#2146 review); findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDownBySuper"),
                     "super.interrupt() called on another thread is the stop signal (#2146); findings were: "
                             + findings.violations());

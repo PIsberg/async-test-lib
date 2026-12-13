@@ -449,6 +449,13 @@ class InterruptHandlerWeaverTest {
         assertTrue(REFERENCED.peek().startsWith("self|" + owner + ".interruptThroughAnUnboundReference:"),
                 "applied to this thread, and names where the reference was made: " + REFERENCED);
 
+        REFERENCED.clear();
+        sample.getClass().getMethod("interruptAnotherThroughAnUnboundReference").invoke(sample);
+        assertFalse(Thread.currentThread().isInterrupted(), "the other thread was interrupted, not this one");
+        assertEquals(1, REFERENCED.size(), "a reference typed for a subclass links and reaches the hook: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("other|" + owner + ".interruptAnotherThroughAnUnboundReference:"),
+                REFERENCED.toString());
+
         SET_ON.clear();
         Thread viaSuper = (Thread) woven(InterruptHandlingShapes.SuperInterruptingThread.class).getConstructor().newInstance();
         viaSuper.start();

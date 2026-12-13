@@ -257,7 +257,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     return delegate;
                 }
                 return new HandlerReadingVisitor(delegate, hookOwner,
-                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor), typePool,
+                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor),
+                        "interrupt".equals(name) && "()V".equals(descriptor), typePool,
                         threadOwners, (Type.getArgumentsAndReturnSizes(descriptor) >> 2)
                                 - ((access & Opcodes.ACC_STATIC) != 0 ? 1 : 0));
             }
@@ -277,6 +278,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final String hookOwner;
         private final String methodName;
         private final boolean threadRun;
+        /**
+         * Whether this method is an {@code interrupt()} override: its {@code super.interrupt()} is
+         * left alone, since the call that reached the override was already followed (#2146 review).
+         */
+        private final boolean interruptOverride;
         private final TypePool typePool;
 
         /** Replays of every visit since visitCode, while buffering. */
@@ -320,14 +326,15 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final Map<Integer, Boolean> selfLocals = new HashMap<>();
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
-                              boolean threadRun, TypePool typePool, Map<String, Boolean> threadOwners,
-                              int parameterSlots) {
+                              boolean threadRun, boolean interruptOverride, TypePool typePool,
+                              Map<String, Boolean> threadOwners, int parameterSlots) {
             super(Opcodes.ASM9);
             this.parameterSlots = parameterSlots;
             this.target = target;
             this.hookOwner = hookOwner;
             this.methodName = methodName;
             this.threadRun = threadRun;
+            this.interruptOverride = interruptOverride;
             this.typePool = typePool;
             this.threadOwners = threadOwners;
         }
@@ -570,8 +577,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             boolean thread = "java/lang/Thread".equals(owner) || isThreadsOwn(opcode, owner, name, descriptor);
             String recorded = thread ? "java/lang/Thread" : owner;
             // INVOKESPECIAL too: super.interrupt() in a Thread subclass, and the synthetic method
-            // javac compiles super::interrupt to (#2146).
-            boolean interrupts = thread && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
+            // javac compiles super::interrupt to (#2146); but not inside an interrupt() override,
+            // whose caller was followed already: a second hook would see the flag still clear and
+            // take a shutdown from outside for the thread's own set (#2146 review).
+            boolean interrupts = thread
+                    && (opcode == Opcodes.INVOKEVIRTUAL || (opcode == Opcodes.INVOKESPECIAL && !interruptOverride))
                     && "interrupt".equals(name) && "()V".equals(descriptor);
             boolean setsTheFlag = afterCurrentThread && interrupts;
             boolean mayBeThisThread = interrupts && !afterCurrentThread;
@@ -1458,8 +1468,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * {@return whether an {@code invokedynamic} links a method reference to {@code interrupt()}
          * bound to one thread}, {@code self::interrupt} (#2118): {@code LambdaMetafactory.metafactory}
          * with a virtual {@code Thread.interrupt()V} target and the receiver, a {@code Thread} of any
-         * subclass, as the one captured value: javac names {@code Thread} as the target's owner even
-         * for {@code w::interrupt} on a subclass. Left alone: any {@code altMetafactory} link (a
+         * subclass, as the one captured value. javac names {@code Thread} as the target's owner for
+         * {@code w::interrupt} on a subclass that does not override {@code interrupt()}, and the
+         * subclass for one that does, which counts as for a call (#2146 review). Left alone: any {@code altMetafactory} link (a
          * serializable reference, whose target a deserializer checks, or one with a marker
          * interface). An unbound {@code Thread::interrupt} is {@link #unboundInterruptReference}, and
          * {@code super::interrupt} compiles to a synthetic method's {@code invokespecial}, which the
@@ -1473,8 +1484,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 return false;
             }
             Type[] captured = Type.getArgumentTypes(descriptor);
-            return "java/lang/Thread".equals(target.getOwner())
+            return interruptsAThread(target.getOwner())
                     && captured.length == 1 && captured[0].getSort() == Type.OBJECT;
+        }
+
+        /** {@return whether a reference's {@code interrupt()V} target, owned by {@code owner}, is {@code Thread}'s} */
+        private boolean interruptsAThread(String owner) {
+            return "java/lang/Thread".equals(owner) || isThreadsOwn(Opcodes.INVOKEVIRTUAL, owner, "interrupt", "()V");
         }
 
         /**
@@ -1489,9 +1505,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
                     || !"metafactory".equals(bootstrap.getName()) || arguments.length != 3
                     || !(arguments[1] instanceof Handle target) || target.getTag() != Opcodes.H_INVOKEVIRTUAL
-                    || !"java/lang/Thread".equals(target.getOwner())
                     || !"interrupt".equals(target.getName()) || !"()V".equals(target.getDesc())
-                    || !(arguments[2] instanceof Type instantiated)) {
+                    || !interruptsAThread(target.getOwner()) || !(arguments[2] instanceof Type instantiated)) {
                 return false;
             }
             Type[] taken = instantiated.getArgumentTypes();

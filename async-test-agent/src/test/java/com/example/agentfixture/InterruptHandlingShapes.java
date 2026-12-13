@@ -1008,6 +1008,12 @@ public class InterruptHandlingShapes {
         restore.accept(Thread.currentThread());
     }
 
+    /** Applies an unbound {@code Thread::interrupt}, typed for a subclass, to a thread that is not this one (#2146 review). */
+    public void interruptAnotherThroughAnUnboundReference() {
+        java.util.function.Consumer<Waker> stop = Thread::interrupt;
+        stop.accept(new Waker()); // not started: sets nothing that outlives it
+    }
+
     /** Interrupts a thread that is not this one (#2098). */
     public void interruptAnotherThread() {
         Thread other = new Thread(() -> { });

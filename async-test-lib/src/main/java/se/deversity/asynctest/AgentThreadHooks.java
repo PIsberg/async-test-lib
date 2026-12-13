@@ -719,9 +719,10 @@ public final class AgentThreadHooks {
     /**
      * Where the woven method that called a hook sits in {@link #frames()}, called from a helper the
      * hook called: frames, the helper, the hook, the woven method. {@link #interruptSetOnThread}
-     * adds one frame above that, and {@link #interruptThroughAMethodReference} two, its own and the
-     * lambda's, with the woven method perhaps not on the stack at all (#2118); the check reads the
-     * frame's height from the bottom, so it holds.
+     * adds one frame above that, and {@link #interruptThroughAMethodReference} and
+     * {@link #interruptThroughAnUnboundReference} two, their own and the lambda's, with the woven
+     * method perhaps not on the stack at all (#2118, #2146); the check reads the frame's height from
+     * the bottom, so it holds.
      */
     private static final int WOVEN = 3;
 
@@ -860,7 +861,9 @@ public final class AgentThreadHooks {
      * Inserted by {@code InterruptHandlerWeaver} as the target of an unbound
      * {@code Thread::interrupt}, in place of {@code Thread.interrupt()} (#2146), as
      * {@link #interruptThroughAMethodReference} for a bound one: the thread comes when the reference
-     * is applied, the location was captured where it was made.
+     * is applied, the location was captured where it was made. Capturing it makes the reference a
+     * capturing lambda: each evaluation of the site allocates one, where the JDK's non-capturing
+     * {@code Thread::interrupt} is one cached instance.
      *
      * @param location where the reference was made, {@code method:line}
      * @param target   the thread the reference is applied to; {@code null} throws as the call would

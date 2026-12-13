@@ -505,6 +505,134 @@ public final class Dispatchers {
         return !dispatcher.isAlive();
     }
 
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughASuperReference},
+     * with a task that calls a method of the dispatcher doing {@code super.interrupt()} directly
+     * (#2146 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughASuperCall() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        SuperDispatcher dispatcher = new SuperDispatcher(tasks, SuperDispatcher.CALLS_SUPER);
+        tasks.add(() -> ran[0]++);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} A dispatcher thread that overrides
+     * {@code interrupt()} to close something first, and whose own task is a reference to that
+     * override, which javac names the subclass as the owner of (#2146 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughAnOverridingReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        OverridingDispatcher dispatcher = new OverridingDispatcher(tasks, true);
+        tasks.add(() -> ran[0]++);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    /**
+     * {@return whether the dispatcher stopped} As {@link #restoredTwice}, with a dispatcher whose
+     * {@code interrupt()} override ends in {@code super.interrupt()}: the shutdown from this thread
+     * goes through the override, and the flag is the shutdown's (#2146 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughAnOverride() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        AtomicInteger started = new AtomicInteger();
+        tasks.add(() -> {
+            started.incrementAndGet();
+            try {
+                sleepOrWrap();
+            } catch (IllegalStateException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        OverridingDispatcher dispatcher = new OverridingDispatcher(tasks, false);
+        dispatcher.start();
+        awaitWaiting(dispatcher, () -> started.get() == 1);
+        dispatcher.interrupt();
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive() && dispatcher.closed;
+    }
+
+    private static void stopsOnAnOverridingReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsWhenShutDownThroughAnOverride(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsOnASuperCall(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** A dispatcher thread whose {@code interrupt()} closes something before it interrupts (#2146 review). */
+    static final class OverridingDispatcher extends Thread {
+        private final BlockingQueue<Runnable> tasks;
+        private final boolean stopsItself;
+        volatile boolean closed;
+
+        OverridingDispatcher(BlockingQueue<Runnable> tasks, boolean stopsItself) {
+            super(stopsItself ? "dispatcher-overriding-reference" : "dispatcher-shut-down-through-override");
+            setDaemon(true);
+            this.tasks = tasks;
+            this.stopsItself = stopsItself;
+            if (stopsItself) {
+                tasks.add(this::interrupt);
+            }
+        }
+
+        @Override
+        public void interrupt() {
+            try {
+                closed = true;
+            } finally {
+                super.interrupt();
+            }
+        }
+
+        @Override
+        public void run() {
+            if (stopsItself) {
+                stopsOnAnOverridingReference(tasks);
+            } else {
+                stopsWhenShutDownThroughAnOverride(tasks);
+            }
+        }
+    }
+
     private static void stopsOnASuperReference(BlockingQueue<Runnable> tasks) {
         while (true) {
             try {
@@ -529,16 +657,26 @@ public final class Dispatchers {
 
     /** A dispatcher thread that stops through its superclass's {@code interrupt()} (#2146). */
     static final class SuperDispatcher extends Thread {
+        /** Its own task is a direct call of a method doing {@code super.interrupt()}. */
+        static final int CALLS_SUPER = 2;
+
         private final BlockingQueue<Runnable> tasks;
-        private final boolean stopsItself;
+        private final int mode;
 
         SuperDispatcher(BlockingQueue<Runnable> tasks, boolean stopsItself) {
-            super(stopsItself ? "dispatcher-super-reference" : "dispatcher-shut-down-by-super");
+            this(tasks, stopsItself ? 1 : 0);
+        }
+
+        SuperDispatcher(BlockingQueue<Runnable> tasks, int mode) {
+            super(mode == 1 ? "dispatcher-super-reference"
+                    : mode == CALLS_SUPER ? "dispatcher-super-call" : "dispatcher-shut-down-by-super");
             setDaemon(true);
             this.tasks = tasks;
-            this.stopsItself = stopsItself;
-            if (stopsItself) {
+            this.mode = mode;
+            if (mode == 1) {
                 tasks.add(super::interrupt);
+            } else if (mode == CALLS_SUPER) {
+                tasks.add(this::shutdown);
             }
         }
 
@@ -548,8 +686,10 @@ public final class Dispatchers {
 
         @Override
         public void run() {
-            if (stopsItself) {
+            if (mode == 1) {
                 stopsOnASuperReference(tasks);
+            } else if (mode == CALLS_SUPER) {
+                stopsOnASuperCall(tasks);
             } else {
                 stopsWhenShutDownBySuper(tasks);
             }

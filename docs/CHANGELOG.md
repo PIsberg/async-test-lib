@@ -14,11 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose
   task was `super::interrupt` (or whose code called `super.interrupt()` on itself), still drew no
   loop-stop finding. An unbound reference now links to a hook that captures where it was made and
-  takes the thread it is applied to; `super.interrupt()`, the `invokespecial` javac compiles
-  `super::interrupt` to, takes the receiver path a `self.interrupt()` takes. Both directions are
-  pinned in `LoopStoppedByItsOwnInterruptTest`: the own flag is reported, the same reference or
-  call from another thread is not. An `altMetafactory` link (a serializable or marker-interface
-  reference) is still left alone.
+  takes the thread it is applied to; such a reference now captures a value, so each evaluation
+  allocates one. `super.interrupt()`, and the `invokespecial` javac compiles `super::interrupt`
+  to, take the receiver path a `self.interrupt()` takes, except inside an `interrupt()` override,
+  whose caller was followed already: hooking it again took a shutdown from outside, routed through
+  an override ending in `super.interrupt()`, for the thread's own set. A reference to such an
+  override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
+  `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
+  `super::interrupt`, a direct `super.interrupt()` and a reference to an override, and stays
+  silent for an unbound reference, `super.interrupt()` and an override run from another thread.
+  An `altMetafactory` link (a serializable or marker-interface reference) is still left alone.
 
 - **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE
   worker whose CPU time grew by under 2 ms in the 50 ms sampling window was excused as a thread
