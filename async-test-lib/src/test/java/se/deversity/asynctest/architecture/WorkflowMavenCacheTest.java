@@ -163,6 +163,76 @@ class WorkflowMavenCacheTest {
                         + "set of their own are at least four. Fewer means the scan stopped matching.");
     }
 
+    /**
+     * A cache saved by a pull request is visible to that pull request alone, yet it counts against
+     * the repository's 10 GB quota, and GitHub evicts the least recently used entries once the quota
+     * is full. On 2026-12-12 the quota stood at 10.9 GB: PR #2123 had saved 21 entries (6.5 GB) that
+     * nothing else could read, and the per-leg entries of the findings regression matrix held most of
+     * the rest. That evicted the entries main had saved, the next pull request restored nothing, and
+     * every job fetched its full dependency set from Central at once, which is what Central answers
+     * with 429. So {@code actions/cache} (which saves from every branch) is not used; a job restores
+     * with {@code actions/cache/restore} and saves with {@code actions/cache/save} on main only,
+     * where every branch can restore it.
+     */
+    @Test
+    @DisplayName("only main saves a Maven cache; a pull request restores what main saved")
+    void onlyMainSavesACache() {
+        List<String> offending = new ArrayList<>();
+        int saves = 0;
+        for (Path file : yamlFiles(repoRoot().resolve(".github/workflows"))) {
+            String relative = repoRoot().relativize(file).toString().replace('\\', '/');
+            for (List<String> job : jobsOf(readLines(file))) {
+                for (String step : stepsOf(job)) {
+                    if (step.contains("uses: actions/cache@")) {
+                        offending.add(relative + ": " + job.get(0).strip()
+                                + " uses actions/cache, which saves from every branch");
+                    }
+                    if (step.contains("uses: actions/cache/save@")) {
+                        saves++;
+                        if (!step.contains("github.ref == 'refs/heads/main'")) {
+                            offending.add(relative + ": " + job.get(0).strip()
+                                    + " saves a cache without the github.ref == 'refs/heads/main' condition");
+                        }
+                        if (step.contains("matrix.build")) {
+                            offending.add(relative + ": " + job.get(0).strip()
+                                    + " saves one cache per matrix leg; 50 legs of 200 to 590 MB do not fit the quota");
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(offending.isEmpty(),
+                "A cache saved off main is readable by that branch alone and evicts main's entries "
+                        + "from the 10 GB quota, so the next run fetches everything from Central and "
+                        + "draws 429s. Restore with actions/cache/restore and save with "
+                        + "actions/cache/save under if: github.ref == 'refs/heads/main':\n  "
+                        + String.join("\n  ", offending));
+        assertTrue(saves >= 8,
+                "Matched " + saves + " actions/cache/save steps; the workflows have more than that. "
+                        + "Fewer means the scan stopped matching, which is not a pass.");
+    }
+
+    /** The steps of a job as text, each starting at its {@code - } line. */
+    private static List<String> stepsOf(List<String> job) {
+        List<String> steps = new ArrayList<>();
+        StringBuilder current = null;
+        for (String line : job) {
+            if (line.startsWith("      - ")) {
+                if (current != null) {
+                    steps.add(current.toString());
+                }
+                current = new StringBuilder();
+            }
+            if (current != null) {
+                current.append(line).append('\n');
+            }
+        }
+        if (current != null) {
+            steps.add(current.toString());
+        }
+        return steps;
+    }
+
     /** The lines of each job under {@code jobs:}, its key line first. */
     private static List<List<String>> jobsOf(List<String> lines) {
         List<List<String>> jobs = new ArrayList<>();

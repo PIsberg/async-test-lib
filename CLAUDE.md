@@ -41,6 +41,7 @@ link. Every rule names the gate that enforces it.
 
 ```bash
 mvn test -P fast                           # local tier, ~3x faster (no jacoco); skips the static gates
+mvn test -P fast -Dsuite=detectors         # one suite: core, detectors, agent or governance (docs/BUILDING.md#test-suites)
 mvn test -P e2e                            # full suite: what CI runs (auto via env.CI)
 mvn -pl async-test-lib -am test -Dtest=X -Dsurefire.failIfNoSpecifiedTests=false   # one class
 mvn install -DskipTests -Djacoco.skip=true # the static gate chain CI runs first (~3 min)

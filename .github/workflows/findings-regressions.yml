@@ -63,8 +63,10 @@ jobs:
     strategy:
       fail-fast: false
       # 19 to 25 legs resolving their dependency sets at once drew 429 Too Many Requests from Maven
-      # Central on two runs in a row (#1999, #2028); eight at a time keeps the run under that.
-      max-parallel: 8
+      # Central on two runs in a row (#1999, #2028), so they ran eight at a time. With no cache of
+      # their own (see the restore step below), eight still drew 429s on three legs of PR #2124, so
+      # four, and the resolve step below retries what Central refused.
+      max-parallel: 4
       matrix:
         include:
           - build: tinkerpop
@@ -204,21 +206,22 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # A cache of this workflow's own, as in corpus.yml (#890). The library itself is never cached:
-      # each run installs it from source, and a cached build of the same version must not stand in
-      # for it.
-      - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restores the entry the Test Suite saves on main, which holds the plugins the library install
+      # below needs; each build's own dependency set comes from Central, eight legs at a time
+      # (max-parallel above). The legs used to save one cache each, 200 to 590 MB apiece, and about
+      # 50 of those cannot fit the repository's 10 GB cache quota: they evicted main's entries, so
+      # the next pull request restored nothing anywhere and drew 429s from Central
+      # (WorkflowMavenCacheTest.onlyMainSavesACache). The library itself is never cached.
+      - name: Restore the Test Suite's Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
             !~/.m2/repository/se/deversity
-          # One cache per leg: with a shared key only the first leg to finish saved, and the rest
-          # downloaded their own dependency set on every run.
-          key: maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
-            maven-${{ runner.os }}-findings-regressions-${{ matrix.build }}-
-            maven-${{ runner.os }}-findings-regressions-
+            maven-${{ runner.os }}-tests-plain-
 
       - name: Check the usefulness-builds input
         # A misspelt name or a space would match no leg, and the dispatch would go green with no rows.
@@ -236,6 +239,26 @@ jobs:
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
+
+      - name: Resolve the regression build's dependencies
+        # Apart from the test run, so a 429 from Central is retried here and a red test below is
+        # always a test. A failed attempt keeps what it fetched, and -U makes the next one ask again
+        # for what Central refused instead of trusting the failure cached in the local repository.
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          update=""
+          for attempt in 1 2 3; do
+            if mvn -B $update -f "async-findings/regressions/$BUILD/pom.xml" test-compile; then
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || break
+            echo "::warning::resolving $BUILD failed on attempt $attempt; retrying in $((attempt * 90)) s"
+            sleep $((attempt * 90))
+            update="-U"
+          done
+          exit 1
 
       - name: Run the regression build
         if: ${{ !(inputs.usefulness-runs > 0) }}

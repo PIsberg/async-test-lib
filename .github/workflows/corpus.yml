@@ -114,7 +114,8 @@ jobs:
       # (#890). The library itself is never cached: each run installs it from source, and a cached
       # build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -154,6 +155,16 @@ jobs:
             corpus-eval/target/surefire-reports-agent-pairs-library-excluded/
             corpus-eval/target/surefire-reports-idioms/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   corpus-summary:
     name: Corpus Eval

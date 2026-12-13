@@ -37,7 +37,7 @@ class SkippedTestsGateWiringTest {
 
     /** Workflow file to the job ids that must run the gate after their tests. */
     private static final Map<String, List<String>> GATED = Map.of(
-            "tests.yml", List.of("test", "os-sensitive"),
+            "tests.yml", List.of("test", "test-other-os", "os-sensitive"),
             "corpus.yml", List.of("corpus-eval"),
             "e2e-tests.yml", List.of("consumer-fixture", "junit-compatibility"),
             "license-e2e.yml", List.of("license-e2e"),
@@ -48,6 +48,10 @@ class SkippedTestsGateWiringTest {
     private static final String DEMOS = "its skips are the @Disabled example demonstrations, which"
             + " ExampleDisabledDemoTest and example-demos.yml already gate";
 
+    private static final String SHARD = "a part of a split run: its reports are gated together with the"
+            + " other parts' in Test Suite or Gradle Test Suite, because a gate that saw one suite's reports"
+            + " would read another suite's baselined skip as stale";
+
     /** {@code workflow:job} to why it runs tests without the gate. */
     private static final Map<String, String> EXEMPT = Map.of(
             "e2e-tests.yml:examples-changed", DEMOS,
@@ -57,7 +61,10 @@ class SkippedTestsGateWiringTest {
             "gradle-tests.yml:gradle-examples-full", DEMOS,
             "example-demos.yml:enabled-demos", "runs the @Disabled demonstrations on purpose; a demo"
                     + " that passes is its finding, and it has its own baseline",
-            "publish.yml:publish", "builds a release tag whose commit Tests & Build already gated");
+            "publish.yml:publish", "builds a release tag whose commit Tests & Build already gated",
+            "tests.yml:test-shard", SHARD,
+            "gradle-tests.yml:gradle-test-shard", SHARD,
+            "gradle-tests.yml:gradle-build-checks", SHARD);
 
     /** A build command that runs tests: a Maven phase at or past test, or a Gradle test task. */
     private static final Pattern RUNS_TESTS = Pattern.compile(
