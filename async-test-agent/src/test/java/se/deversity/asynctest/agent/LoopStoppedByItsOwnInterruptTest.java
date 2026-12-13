@@ -73,6 +73,23 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(0, Dispatchers.ownTaskInTryWithResources(), "the dispatcher ended before the second task");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagUnderALockReleasedInAFinally() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskUnderALock(), "the dispatcher ended before the second task");
+    }
+
+    /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
+    private static void clearUnwoven() {
+        boolean wasSet = Thread.interrupted();
+        assertTrue(wasSet, "the task set the flag before handing it here");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTasksFlagIsClearedInUnwovenCode() throws InterruptedException {
+        assertEquals(2, Dispatchers.clearedElsewhere(LoopStoppedByItsOwnInterruptTest::clearUnwoven),
+                "the unwoven clear kept the dispatcher running until the shutdown");
+    }
+
     @AfterAll
     static void onlyTheLoopItsOwnTaskStoppedIsReported() {
         try {
@@ -82,6 +99,10 @@ class LoopStoppedByItsOwnInterruptTest {
             assertTrue(loopExitReportedOn("stopsInATryWithResources"),
                     "the resource's catch rethrew the same interrupt to the loop's; findings were: "
                             + findings.violations());
+            assertTrue(loopExitReportedOn("stopsUnderALock"),
+                    "the interrupt passed through the finally's unlock() to the loop's catch; the "
+                            + "probe before unlock() must not drop the task's flag (#2117 review); "
+                            + "findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsAfterARestoredShutdown"),
                     "the flag the task restored twice was the shutdown's; findings were: "
                             + findings.violations());
@@ -91,6 +112,9 @@ class LoopStoppedByItsOwnInterruptTest {
             assertFalse(loopExitReportedOn("stopsWhenShutDown"),
                     "an interrupt from outside is the loop's stop signal; findings were: "
                             + findings.violations());
+            assertFalse(loopExitReportedOn("stopsAfterAClearElsewhere"),
+                    "code the agent does not weave cleared the task's flag before the next take, so the "
+                            + "stop came from outside (#2117); findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("clearsAfterEachTask"),
                     "the loop cleared the task's flag, so the stop came from outside; findings were: "
                             + findings.violations());

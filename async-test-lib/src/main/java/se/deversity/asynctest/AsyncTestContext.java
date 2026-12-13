@@ -269,6 +269,27 @@ public final class AsyncTestContext {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /**
+     * The started threads not yet retired from the happens-before clocks, each with its id, so
+     * one that ended and was collected is still retired (#1861). The workers add; the runner takes
+     * at each round's start.
+     */
+    private final java.util.Queue<SpawnedThread> unretiredSpawned =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** What {@link #takeEndedSpawnedThreads} returns when nothing ended: most rounds. */
+    private static final long[] NO_IDS = new long[0];
+
+    /** A started thread, held weakly, and its id, which outlives it. */
+    private static final class SpawnedThread extends WeakReference<Thread> {
+        final long id;
+
+        SpawnedThread(Thread thread) {
+            super(thread);
+            this.id = thread.threadId();
+        }
+    }
+
+    /**
      * Array element accesses a thread working for this run made past the first 256 elements, which
      * {@code arrays=true} does not record (#1262).
      */
@@ -890,9 +911,44 @@ public final class AsyncTestContext {
             });
         }
         SPAWNED.put(child.threadId(), new WeakReference<>(context));
-        context.spawnedThreadIds.add(child.threadId());
+        boolean first = context.spawnedThreadIds.add(child.threadId());
         context.spawnedThreads.add(new WeakReference<>(child));
+        if (first) {
+            context.unretiredSpawned.add(new SpawnedThread(child));
+        }
         SelfGuard.Scope.spawned(child, context.sharingScope);
+    }
+
+    /**
+     * Internal: takes the ids of the threads this run's threads started through a woven
+     * {@code Thread.start} that have ended since the last call, for the runner to retire from the
+     * happens-before clocks at a round's start, as it retires its own workers (#1861, #1857). A
+     * body that starts a new thread each time and passes a shared field or lock through it made
+     * every stamp gain an entry per body ever run. A thread that has not started yet, or still
+     * runs, stays: it may still need its entry in this round. Empty without the agent.
+     *
+     * <p>Runner-only: public because {@code ConcurrencyRunner} is in another package, not part of
+     * the test-author API. Called from a test body it throws {@link IllegalStateException}.
+     *
+     * @return the ids, empty for none
+     * @since 1.15.3
+     */
+    public long[] takeEndedSpawnedThreads() {
+        requireRunnerThread("takeEndedSpawnedThreads");
+        java.util.stream.LongStream.Builder ended = null;
+        for (java.util.Iterator<SpawnedThread> it = unretiredSpawned.iterator(); it.hasNext(); ) {
+            SpawnedThread spawned = it.next();
+            Thread thread = spawned.get();
+            // Collected means ended: a thread that runs is reachable. A NEW one is about to start.
+            if (thread == null || thread.getState() == Thread.State.TERMINATED) {
+                if (ended == null) {
+                    ended = java.util.stream.LongStream.builder();
+                }
+                ended.add(spawned.id);
+                it.remove();
+            }
+        }
+        return ended == null ? NO_IDS : ended.build().toArray();
     }
 
     /**
@@ -1104,6 +1160,7 @@ public final class AsyncTestContext {
         WorkerSlot.clear();
         SelfGuard.Scope.unbind();
         BodyThreadFailures.exit();
+        AgentThreadHooks.interruptOriginDropped(); // names this run, so none is of use to the next (#2139)
         CURRENT.remove();
     }
 
@@ -1553,6 +1610,9 @@ public final class AsyncTestContext {
         }
         if (semaphoreMisuseDetector != null) {
             semaphoreMisuseDetector.markRoundTimedOut();
+        }
+        if (lockLeakDetector != null) {
+            lockLeakDetector.markRoundTimedOut();
         }
     }
 

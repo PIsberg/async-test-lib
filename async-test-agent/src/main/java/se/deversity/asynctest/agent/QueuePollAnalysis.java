@@ -90,7 +90,9 @@ final class QueuePollAnalysis {
     }
 
     private static List<Boolean> verdicts(ClassNode cn, MethodNode m, List<MethodInsnNode> polls) {
-        Map<AbstractInsnNode, Integer> ordinals = new IdentityHashMap<>();
+        // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+        @SuppressWarnings("PMD.LooseCoupling")
+        IdentityHashMap<AbstractInsnNode, Integer> ordinals = new IdentityHashMap<>();
         for (int i = 0; i < polls.size() && i < MAX_POLLS; i++) {
             ordinals.put(polls.get(i), i);
         }
@@ -148,13 +150,15 @@ final class QueuePollAnalysis {
     private static final class PollInterpreter extends Interpreter<Polled> {
 
         private final BasicInterpreter basic = new BasicInterpreter();
-        private final Map<AbstractInsnNode, Integer> ordinals;
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, as in verdicts
+        private final IdentityHashMap<AbstractInsnNode, Integer> ordinals;
         /** Polls whose value some instruction dereferenced. */
         long dereferenced;
         /** Polls whose value reached something that could test it. */
         long checked;
 
-        PollInterpreter(Map<AbstractInsnNode, Integer> ordinals) {
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, as in verdicts
+        PollInterpreter(IdentityHashMap<AbstractInsnNode, Integer> ordinals) {
             super(Opcodes.ASM9);
             this.ordinals = ordinals;
         }

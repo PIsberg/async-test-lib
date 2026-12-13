@@ -873,7 +873,7 @@ public final class TelemetryRegistry {
         if (won) {
             handleStoring(handle, receiver, update);
         }
-        if (won && receiver != null && (expected == 0 && update == 1 || expected == 1 && update == 0)) {
+        if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(handle);
             if (field == null) {
                 // Neither the binding nor the handle names the field, so a plain write releasing
@@ -889,7 +889,13 @@ public final class TelemetryRegistry {
         return won;
     }
 
-    /** Weaves {@code VarHandle.set} on an {@code int} field. @param handle the handle @param receiver the owner @param value the value */
+    /**
+     * Weaves {@code VarHandle.set} on an {@code int} field.
+     *
+     * @param handle the handle; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code handle}
+     */
     public static void setInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
@@ -897,7 +903,13 @@ public final class TelemetryRegistry {
         handle.withInvokeBehavior().set(receiver, value);
     }
 
-    /** Weaves {@code VarHandle.setVolatile} on an {@code int} field. @param handle the handle @param receiver the owner @param value the value */
+    /**
+     * Weaves {@code VarHandle.setVolatile} on an {@code int} field.
+     *
+     * @param handle the handle; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code handle}
+     */
     public static void setVolatileInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
@@ -906,7 +918,13 @@ public final class TelemetryRegistry {
         handle.withInvokeBehavior().setVolatile(receiver, value);
     }
 
-    /** Weaves {@code VarHandle.setRelease} on an {@code int} field. @param handle the handle @param receiver the owner @param value the value */
+    /**
+     * Weaves {@code VarHandle.setRelease} on an {@code int} field.
+     *
+     * @param handle the handle; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code handle}
+     */
     public static void setReleaseInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
@@ -915,7 +933,13 @@ public final class TelemetryRegistry {
         handle.withInvokeBehavior().setRelease(receiver, value);
     }
 
-    /** Weaves {@code VarHandle.setOpaque} on an {@code int} field. @param handle the handle @param receiver the owner @param value the value */
+    /**
+     * Weaves {@code VarHandle.setOpaque} on an {@code int} field.
+     *
+     * @param handle the handle; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code handle}
+     */
     public static void setOpaqueInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
@@ -983,7 +1007,14 @@ public final class TelemetryRegistry {
         return won;
     }
 
-    /** Weaves {@code AtomicIntegerFieldUpdater.set}, a release when the holder stores its flag. @param updater the updater @param receiver the owner @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.set}, a release when the holder stores its flag.
+     *
+     * @param updater the updater; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code updater}
+     * @since 1.12.1
+     */
     public static void setIntUpdater(AtomicIntegerFieldUpdater<?> updater, Object receiver,
                                      int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(updater));
@@ -993,7 +1024,14 @@ public final class TelemetryRegistry {
         erased(updater).set(receiver, value);
     }
 
-    /** Weaves {@code AtomicIntegerFieldUpdater.lazySet}, a release when the holder stores its flag. @param updater the updater @param receiver the owner @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicIntegerFieldUpdater.lazySet}, a release when the holder stores its flag.
+     *
+     * @param updater the updater; the field it addresses is the one recorded as written
+     * @param receiver the owner
+     * @param value the int stored through {@code updater}
+     * @since 1.12.1
+     */
     public static void lazySetIntUpdater(AtomicIntegerFieldUpdater<?> updater, Object receiver,
                                          int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(updater));
@@ -2820,9 +2858,13 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicBoolean.getAndSet(value)}: {@code !busy.getAndSet(true)} is a won acquire,
-     * and storing {@code false} is a release. @param flag the atomic @param value the value to
-     * store @return the previous value @since 1.12.1
+     * Weaves {@code AtomicBoolean.getAndSet(value)}: {@code !busy.getAndSet(true)} is a won
+     * acquire, and storing {@code false} is a release.
+     *
+     * @param flag the atomic
+     * @param value the value to store
+     * @return the previous value
+     * @since 1.12.1
      */
     public static boolean getAndSetAtomicBoolean(AtomicBoolean flag, boolean value) {
         ControlledSchedule.point();
@@ -3015,7 +3057,13 @@ public final class TelemetryRegistry {
         }
     }
 
-    /** Weaves {@code AtomicBoolean.set}; storing {@code false} releases. @param flag the atomic @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicBoolean.set}; storing {@code false} releases.
+     *
+     * @param flag the atomic
+     * @param value the value stored; {@code false} releases a spin lock held on {@code flag}
+     * @since 1.12.1
+     */
     public static void setAtomicBoolean(AtomicBoolean flag, boolean value) {
         ControlledSchedule.point();
         if (!value) {
@@ -3025,7 +3073,13 @@ public final class TelemetryRegistry {
         flag.set(value);
     }
 
-    /** Weaves {@code AtomicBoolean.lazySet}; storing {@code false} releases. @param flag the atomic @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicBoolean.lazySet}; storing {@code false} releases.
+     *
+     * @param flag the atomic
+     * @param value the value stored; {@code false} releases a spin lock held on {@code flag}
+     * @since 1.12.1
+     */
     public static void lazySetAtomicBoolean(AtomicBoolean flag, boolean value) {
         ControlledSchedule.point();
         if (!value) {
@@ -3036,11 +3090,16 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicInteger.compareAndSet(expected, update)}: a won swap from 0 to 1 takes the
-     * atomic as a lock and one from 1 to 0 releases it (#558). A counter that happens to pass
-     * through 0 and 1 reads as held only while it stays at 1 with this thread its last winner, which
-     * is mutual exclusion in fact. @param count the atomic @param expected the value it must hold
-     * @param update the value to store @return whether the swap happened @since 1.12.1
+     * Weaves {@code AtomicInteger.compareAndSet(expected, update)}: a won swap from 0 to 1 takes
+     * the atomic as a lock and one from 1 to 0 releases it (#558). A counter that happens to pass
+     * through 0 and 1 reads as held only while it stays at 1 with this thread its last winner,
+     * which is mutual exclusion in fact.
+     *
+     * @param count the atomic
+     * @param expected the value it must hold
+     * @param update the value to store
+     * @return whether the swap happened
+     * @since 1.12.1
      */
     public static boolean compareAndSetAtomicInteger(AtomicInteger count, int expected, int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
@@ -3226,8 +3285,11 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicLong.get}, as {@link #getAtomicInteger}. @param count the atomic
-     * @return what the atomic held @since 1.14.1
+     * Weaves {@code AtomicLong.get}, as {@link #getAtomicInteger}.
+     *
+     * @param count the atomic
+     * @return what the atomic held
+     * @since 1.14.1
      */
     public static long getAtomicLong(AtomicLong count) {
         ControlledSchedule.point();
@@ -3275,7 +3337,13 @@ public final class TelemetryRegistry {
         return (int) getAtomicLong(count);
     }
 
-    /** Weaves {@code AtomicLong.set}. @param count the atomic @param value the value @since 1.14.1 */
+    /**
+     * Weaves {@code AtomicLong.set}.
+     *
+     * @param count the atomic
+     * @param value the value stored in {@code count}
+     * @since 1.14.1
+     */
     public static void setAtomicLong(AtomicLong count, long value) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
@@ -3355,7 +3423,13 @@ public final class TelemetryRegistry {
         count.setRelease(value);
     }
 
-    /** Weaves {@code AtomicLong.lazySet}. @param count the atomic @param value the value @since 1.14.1 */
+    /**
+     * Weaves {@code AtomicLong.lazySet}.
+     *
+     * @param count the atomic
+     * @param value the value stored in {@code count}
+     * @since 1.14.1
+     */
     public static void lazySetAtomicLong(AtomicLong count, long value) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
@@ -3363,7 +3437,13 @@ public final class TelemetryRegistry {
         count.lazySet(value);
     }
 
-    /** Weaves {@code AtomicLong.setRelease}. @param count the atomic @param value the value @since 1.14.1 */
+    /**
+     * Weaves {@code AtomicLong.setRelease}.
+     *
+     * @param count the atomic
+     * @param value the value stored in {@code count}
+     * @since 1.14.1
+     */
     public static void setReleaseAtomicLong(AtomicLong count, long value) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
@@ -3562,8 +3642,13 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicLong.compareAndSet}. @param count the atomic @param expected the expected
-     * value @param update the new value @return whether it swapped @since 1.14.1
+     * Weaves {@code AtomicLong.compareAndSet}.
+     *
+     * @param count the atomic
+     * @param expected the expected value
+     * @param update the new value
+     * @return whether it swapped
+     * @since 1.14.1
      */
     public static boolean compareAndSetAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
@@ -3576,8 +3661,13 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicLong.weakCompareAndSetPlain}. @param count the atomic @param expected the
-     * expected value @param update the new value @return whether it swapped @since 1.14.1
+     * Weaves {@code AtomicLong.weakCompareAndSetPlain}.
+     *
+     * @param count the atomic
+     * @param expected the expected value
+     * @param update the new value
+     * @return whether it swapped
+     * @since 1.14.1
      */
     public static boolean weakCompareAndSetPlainAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
@@ -3586,8 +3676,13 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves {@code AtomicLong.weakCompareAndSetVolatile}. @param count the atomic @param expected
-     * the expected value @param update the new value @return whether it swapped @since 1.14.1
+     * Weaves {@code AtomicLong.weakCompareAndSetVolatile}.
+     *
+     * @param count the atomic
+     * @param expected the expected value
+     * @param update the new value
+     * @return whether it swapped
+     * @since 1.14.1
      */
     public static boolean weakCompareAndSetVolatileAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
@@ -3599,7 +3694,13 @@ public final class TelemetryRegistry {
         return won;
     }
 
-    /** Weaves {@code AtomicInteger.set}; storing 0 releases. @param count the atomic @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicInteger.set}; storing 0 releases.
+     *
+     * @param count the atomic
+     * @param value the value stored in {@code count}
+     * @since 1.12.1
+     */
     public static void setAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicStored(count);
         ControlledSchedule.point();
@@ -4087,7 +4188,13 @@ public final class TelemetryRegistry {
         return getAndAddReleaseLong(handle, receiver, delta);
     }
 
-    /** Weaves {@code AtomicInteger.lazySet}; storing 0 releases. @param count the atomic @param value the value @since 1.12.1 */
+    /**
+     * Weaves {@code AtomicInteger.lazySet}; storing 0 releases.
+     *
+     * @param count the atomic
+     * @param value the value stored in {@code count}
+     * @since 1.12.1
+     */
     public static void lazySetAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicStored(count);
         ControlledSchedule.point();
@@ -5663,6 +5770,38 @@ public final class TelemetryRegistry {
      */
     public static void ownershipOffered(@Nullable Object offered, @Nullable Object container) {
         ownershipOffered(offered, container, null);
+    }
+
+    /**
+     * {@link #ownershipOffered(Object, Object)} for a {@code returnObject} typed by commons-pool2's
+     * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}
+     * (#2121). Such a call may reach any implementation, so the offer is recorded only when
+     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is.
+     *
+     * @param offered the object given back, or {@code null}
+     * @param pool    the object {@code returnObject} was called on
+     * @since 1.15.3
+     */
+    public static void ownershipOfferedToPool(@Nullable Object offered, @Nullable Object pool) {
+        if (HappensBefore.lendsAsAPool(pool)) {
+            ownershipOffered(offered, pool);
+        }
+    }
+
+    /**
+     * {@link #ownershipTaken(Object, Object)} for a {@code borrowObject} typed as
+     * {@link #ownershipOfferedToPool} describes (#2121): the take starts a new owner's generation,
+     * so it is recorded only when the pool's class is confirmed, and an implementation that lends
+     * without a lock is left to report its races.
+     *
+     * @param taken the object lent, or {@code null}
+     * @param pool  the object {@code borrowObject} was called on
+     * @since 1.15.3
+     */
+    public static void ownershipTakenFromPool(@Nullable Object taken, @Nullable Object pool) {
+        if (HappensBefore.lendsAsAPool(pool)) {
+            ownershipTaken(taken, pool);
+        }
     }
 
     /**

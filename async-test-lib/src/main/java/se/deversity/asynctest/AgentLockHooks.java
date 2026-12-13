@@ -112,14 +112,24 @@ public final class AgentLockHooks {
     private AgentLockHooks() {
     }
 
-    /** Weaves {@code ReadWriteLock.readLock()}. @param receiver the lock @return its read view */
+    /**
+     * Weaves {@code ReadWriteLock.readLock()}.
+     *
+     * @param receiver the lock
+     * @return its read view
+     */
     public static Lock readLock(ReadWriteLock receiver) {
         Lock view = receiver.readLock();
         remember(view, receiver, true);
         return view;
     }
 
-    /** Weaves {@code ReadWriteLock.writeLock()}. @param receiver the lock @return its write view */
+    /**
+     * Weaves {@code ReadWriteLock.writeLock()}.
+     *
+     * @param receiver the lock
+     * @return its write view
+     */
     public static Lock writeLock(ReadWriteLock receiver) {
         Lock view = receiver.writeLock();
         remember(view, receiver, false);
@@ -446,7 +456,11 @@ public final class AgentLockHooks {
         }
     }
 
-    /** Weaves {@code Lock.lock()}. @param receiver the lock */
+    /**
+     * Weaves {@code Lock.lock()}.
+     *
+     * @param receiver the lock
+     */
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
@@ -468,7 +482,12 @@ public final class AgentLockHooks {
         return owner == null ? lock : owner;
     }
 
-    /** Weaves {@code Lock.lockInterruptibly()}. @param receiver the lock @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code Lock.lockInterruptibly()}.
+     *
+     * @param receiver the lock
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
@@ -488,7 +507,12 @@ public final class AgentLockHooks {
         noteAcquired(receiver);
     }
 
-    /** Weaves {@code Lock.tryLock()}. @param receiver the lock @return whether the lock was acquired */
+    /**
+     * Weaves {@code Lock.tryLock()}.
+     *
+     * @param receiver the lock
+     * @return whether the lock was acquired
+     */
     public static boolean tryLock(Lock receiver) {
         noteWriteAttempt(receiver, true);
         ControlledSchedule.point();
@@ -547,7 +571,11 @@ public final class AgentLockHooks {
         return false;
     }
 
-    /** Weaves {@code Lock.unlock()}. @param receiver the lock */
+    /**
+     * Weaves {@code Lock.unlock()}.
+     *
+     * @param receiver the lock
+     */
     public static void unlock(Lock receiver) {
         // Released only what this thread holds; the unlock of a lock it does not hold still reaches
         // the try-lock detector, whose finding it is (#1418).
@@ -571,27 +599,58 @@ public final class AgentLockHooks {
     // is missing. Each makes the moved call, so that agent gets the same recording.
     // ------------------------------------------------------------------------------------------
 
-    /** Kept for an older agent: {@link AgentMonitorHooks#conditionAwait(Condition)}. @param receiver the condition @throws InterruptedException if interrupted while waiting */
+    /**
+     * Kept for an older agent: {@link AgentMonitorHooks#conditionAwait(Condition)}.
+     *
+     * @param receiver the condition
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void conditionAwait(Condition receiver) throws InterruptedException {
         AgentMonitorHooks.conditionAwait(receiver);
     }
 
-    /** Kept for an older agent: {@link AgentMonitorHooks#conditionAwait(Condition, long, TimeUnit)}. @param receiver the condition @param time the maximum time to wait @param unit its unit @return false if the time elapsed first @throws InterruptedException if interrupted while waiting */
+    /**
+     * Kept for an older agent: {@link AgentMonitorHooks#conditionAwait(Condition, long, TimeUnit)}.
+     *
+     * @param receiver the condition
+     * @param time the maximum time to wait
+     * @param unit its unit
+     * @return false if the time elapsed first
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean conditionAwait(Condition receiver, long time, TimeUnit unit) throws InterruptedException {
         return AgentMonitorHooks.conditionAwait(receiver, time, unit);
     }
 
-    /** Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitNanos(Condition, long)}. @param receiver the condition @param nanosTimeout the maximum time to wait @return the time left, as the condition reports it @throws InterruptedException if interrupted while waiting */
+    /**
+     * Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitNanos(Condition, long)}.
+     *
+     * @param receiver the condition
+     * @param nanosTimeout the maximum time to wait
+     * @return the time left, as the condition reports it
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static long conditionAwaitNanos(Condition receiver, long nanosTimeout) throws InterruptedException {
         return AgentMonitorHooks.conditionAwaitNanos(receiver, nanosTimeout);
     }
 
-    /** Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitUninterruptibly(Condition)}. @param receiver the condition */
+    /**
+     * Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitUninterruptibly(Condition)}.
+     *
+     * @param receiver the condition
+     */
     public static void conditionAwaitUninterruptibly(Condition receiver) {
         AgentMonitorHooks.conditionAwaitUninterruptibly(receiver);
     }
 
-    /** Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitUntil(Condition, Date)}. @param receiver the condition @param deadline the absolute time to wait until @return false if the deadline passed first @throws InterruptedException if interrupted while waiting */
+    /**
+     * Kept for an older agent: {@link AgentMonitorHooks#conditionAwaitUntil(Condition, Date)}.
+     *
+     * @param receiver the condition
+     * @param deadline the absolute time to wait until
+     * @return false if the deadline passed first
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean conditionAwaitUntil(Condition receiver, Date deadline) throws InterruptedException {
         return AgentMonitorHooks.conditionAwaitUntil(receiver, deadline);
     }
@@ -608,35 +667,62 @@ public final class AgentLockHooks {
     // one being released or converted.
     // ------------------------------------------------------------------------------------------
 
-    /** Weaves {@code StampedLock.writeLock()}. @param receiver the lock @return the stamp */
+    /**
+     * Weaves {@code StampedLock.writeLock()}.
+     *
+     * @param receiver the lock
+     * @return the stamp
+     */
     public static long writeLock(StampedLock receiver) {
         long stamp = receiver.writeLock();
         HeldLocks.acquired(receiver, false);
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.readLock()}. @param receiver the lock @return the stamp */
+    /**
+     * Weaves {@code StampedLock.readLock()}.
+     *
+     * @param receiver the lock
+     * @return the stamp
+     */
     public static long readLock(StampedLock receiver) {
         long stamp = receiver.readLock();
         HeldLocks.acquired(receiver, true);
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.writeLockInterruptibly()}. @param receiver the lock @return the stamp @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code StampedLock.writeLockInterruptibly()}.
+     *
+     * @param receiver the lock
+     * @return the stamp
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static long writeLockInterruptibly(StampedLock receiver) throws InterruptedException {
         long stamp = receiver.writeLockInterruptibly();
         HeldLocks.acquired(receiver, false);
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.readLockInterruptibly()}. @param receiver the lock @return the stamp @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code StampedLock.readLockInterruptibly()}.
+     *
+     * @param receiver the lock
+     * @return the stamp
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static long readLockInterruptibly(StampedLock receiver) throws InterruptedException {
         long stamp = receiver.readLockInterruptibly();
         HeldLocks.acquired(receiver, true);
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.tryWriteLock()}. @param receiver the lock @return the stamp, 0 for none */
+    /**
+     * Weaves {@code StampedLock.tryWriteLock()}.
+     *
+     * @param receiver the lock
+     * @return the stamp, 0 for none
+     */
     public static long tryWriteLock(StampedLock receiver) {
         long stamp = receiver.tryWriteLock();
         if (stamp != 0L) {
@@ -645,7 +731,12 @@ public final class AgentLockHooks {
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.tryReadLock()}. @param receiver the lock @return the stamp, 0 for none */
+    /**
+     * Weaves {@code StampedLock.tryReadLock()}.
+     *
+     * @param receiver the lock
+     * @return the stamp, 0 for none
+     */
     public static long tryReadLock(StampedLock receiver) {
         long stamp = receiver.tryReadLock();
         if (stamp != 0L) {
@@ -690,7 +781,12 @@ public final class AgentLockHooks {
         return stamp;
     }
 
-    /** Weaves {@code StampedLock.unlockWrite(long)}. @param receiver the lock @param stamp the write stamp being released, as the acquire returned it */
+    /**
+     * Weaves {@code StampedLock.unlockWrite(long)}.
+     *
+     * @param receiver the lock
+     * @param stamp the write stamp being released, as the acquire returned it
+     */
     public static void unlockWrite(StampedLock receiver, long stamp) {
         // A stamp of another mode, or one no longer valid, makes the call throw (#1418).
         if (StampedLock.isWriteLockStamp(stamp) && receiver.validate(stamp)) {
@@ -699,7 +795,12 @@ public final class AgentLockHooks {
         receiver.unlockWrite(stamp);
     }
 
-    /** Weaves {@code StampedLock.unlockRead(long)}. @param receiver the lock @param stamp the read stamp being released, as the acquire returned it */
+    /**
+     * Weaves {@code StampedLock.unlockRead(long)}.
+     *
+     * @param receiver the lock
+     * @param stamp the read stamp being released, as the acquire returned it
+     */
     public static void unlockRead(StampedLock receiver, long stamp) {
         if (StampedLock.isReadLockStamp(stamp) && receiver.validate(stamp)) { // as unlockWrite (#1418)
             HeldLocks.released(receiver, true);
@@ -861,14 +962,24 @@ public final class AgentLockHooks {
         return view;
     }
 
-    /** Weaves {@code StampedLock.asReadLock()}. @param receiver the lock @return its read view */
+    /**
+     * Weaves {@code StampedLock.asReadLock()}.
+     *
+     * @param receiver the lock
+     * @return its read view
+     */
     public static Lock asReadLock(StampedLock receiver) {
         Lock view = receiver.asReadLock();
         remember(view, receiver, true);
         return view;
     }
 
-    /** Weaves {@code StampedLock.asWriteLock()}. @param receiver the lock @return its write view */
+    /**
+     * Weaves {@code StampedLock.asWriteLock()}.
+     *
+     * @param receiver the lock
+     * @return its write view
+     */
     public static Lock asWriteLock(StampedLock receiver) {
         Lock view = receiver.asWriteLock();
         remember(view, receiver, false);

@@ -912,4 +912,174 @@ public class LockLeakDetectorTest {
             ctx.lock.unlock();
         }
     }
+
+    /** Starts a thread that takes {@code lock}, records it, and holds it until {@code release}. */
+    private static Thread holdLock(LockLeakDetector detector, ReentrantLock lock,
+                                   java.util.concurrent.CountDownLatch taken,
+                                   java.util.concurrent.CountDownLatch release) {
+        Thread holder = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "stuck-lock");
+            try {
+                taken.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                lock.unlock();
+                detector.recordLockReleased(lock, "stuck-lock");
+            }
+        });
+        holder.start();
+        return holder;
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a lock a still-running worker holds is not a leak, and is still shown as held (#1849)")
+    void aLockHeldByAStuckWorkerIsNotALeakAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = holdLock(detector, lock, taken, release);
+        try {
+            taken.await();
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.isEmpty(), "the worker is still inside its try, holding a lock it "
+                    + "would release in finally; the round was stopped, so nothing has leaked: " + report);
+            assertFalse(report.heldLocks.isEmpty(), "that the lock is held is still context on a stuck run: "
+                    + report);
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("without a timeout, a lock a running thread holds is a potential leak as before")
+    void withoutATimeoutAHeldLockIsAPotentialLeak() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = holdLock(detector, lock, taken, release);
+        try {
+            taken.await();
+
+            assertFalse(detector.analyze().lockLeaks.isEmpty(), "a run that did not time out is judged as before");
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a thread that ended holding a lock still leaked it")
+    void aThreadThatEndedHoldingALockStillLeaksAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread leaker = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "leaked-lock");
+        });
+        leaker.start();
+        leaker.join();
+        detector.markRoundTimedOut();
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+
+        assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("acquired 1 times but released only 0 times")),
+                "the thread ended without its unlock, timeout or not: " + report);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, only the stuck worker's hold is excused, not another thread's leak")
+    void aStuckWorkerExcusesOnlyItsOwnHold() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.Lock() {
+            // Counts only: a lock two threads can each hold, so both holds are recorded.
+            @Override public void lock() { }
+            @Override public void lockInterruptibly() { }
+            @Override public boolean tryLock() { return true; }
+            @Override public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            @Override public void unlock() { }
+            @Override public java.util.concurrent.locks.Condition newCondition() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        Thread leaker = new Thread(() -> detector.recordLockAcquired(lock, "shared"));
+        leaker.start();
+        leaker.join();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread stuck = new Thread(() -> {
+            detector.recordLockAcquired(lock, "shared");
+            taken.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        stuck.start();
+        try {
+            taken.await();
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("(1 potential leaks")),
+                    "two acquires, no release: the ended thread's is a leak, the stuck one's is not: " + report);
+        } finally {
+            release.countDown();
+            stuck.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a hold a live thread opened in an earlier, completed round is still a leak")
+    void aHoldLeakedInAnEarlierRoundIsStillALeakAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.Lock() {
+            // Counts only: a lock that never blocks, so the leaker can go on to a later round.
+            @Override public void lock() { }
+            @Override public void lockInterruptibly() { }
+            @Override public boolean tryLock() { return true; }
+            @Override public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            @Override public void unlock() { }
+            @Override public java.util.concurrent.locks.Condition newCondition() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        java.util.concurrent.CountDownLatch leaked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        detector.markInvocationStart(); // round 1
+        Thread worker = new Thread(() -> {
+            detector.recordLockAcquired(lock, "pool-lock"); // round 1 completes without its unlock
+            leaked.countDown();
+            try {
+                release.await(); // stuck in round 2, in code that has nothing to do with the lock
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        worker.start();
+        try {
+            leaked.await();
+            detector.markInvocationStart(); // round 2
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("(1 potential leaks)")),
+                    "the hold was opened in round 1, which ended without its release; that the "
+                            + "worker is stuck in round 2 does not excuse it: " + report);
+        } finally {
+            release.countDown();
+            worker.join();
+        }
+    }
 }

@@ -847,6 +847,137 @@ public class InterruptHandlingShapes {
         Thread.currentThread().interrupt();
     }
 
+    /**
+     * A dispatcher that extends {@code Thread} and sets its own flag the way such a class writes it,
+     * {@code interrupt()} with no receiver, which javac compiles with this class as the owner (#2118).
+     */
+    public static class SelfInterruptingThread extends Thread {
+
+        /** Sets its own flag, then clears it the same way, {@code interrupted()} with no class named. */
+        @Override
+        public void run() {
+            interrupt();
+            interrupted();
+        }
+
+        /**
+         * Interrupts {@code other}, a thread that is not the caller, through this class (#2118).
+         *
+         * @param other the thread to interrupt
+         */
+        public static void interruptAnother(SelfInterruptingThread other) {
+            other.interrupt();
+        }
+
+        /**
+         * Drains {@code work}, calling its own {@code interrupt()} inside the range a loop-leaving
+         * catch protects (#2118 review): the call is the flag's set, not a call to probe.
+         *
+         * @param work the queue to drain
+         */
+        public void interruptInsideALoop(BlockingQueue<String> work) {
+            while (!work.isEmpty()) {
+                try {
+                    interrupt();
+                    work.take();
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+
+        /** Sets the calling thread's flag through {@code currentThread()} named on this class (#2118 review). */
+        @SuppressWarnings("static-access")
+        public static void interruptThroughTheSubclassesCurrentThread() {
+            SelfInterruptingThread.currentThread().interrupt();
+        }
+    }
+
+    /** A thread whose statics hide {@code Thread}'s: neither touches the calling thread (#2118 review). */
+    public static class HidingThread extends Thread {
+
+        private static final Thread ELSEWHERE = new Thread(() -> { });
+
+        /** @return {@code false}, without touching any flag */
+        public static boolean interrupted() {
+            return false;
+        }
+
+        /** @return a thread that is not the caller */
+        public static Thread currentThread() {
+            return ELSEWHERE;
+        }
+
+        /** Calls the hiding statics as a subclass would, by their bare names. */
+        public static void callTheHidingStatics() {
+            interrupted();
+            currentThread().interrupt(); // ELSEWHERE is never started, so this sets nothing that lasts
+        }
+    }
+
+    /** No thread, but with methods named like {@code Thread}'s (#2118 review). */
+    public static class NotAThread {
+
+        private boolean stopped;
+
+        /** Marks this object stopped. */
+        public void interrupt() {
+            stopped = true;
+        }
+
+        /** @return {@code false} */
+        public static boolean interrupted() {
+            return false;
+        }
+
+        /** @return whether its own interrupt() ran, after calling both by their bare names */
+        public boolean stopThroughItsOwnMethods() {
+            interrupt();
+            interrupted();
+            return stopped;
+        }
+    }
+
+    /**
+     * Takes under a lock released in a finally, inside a loop that stops on an interrupt
+     * (#2117 review): the interrupt the take throws passes through the finally first.
+     */
+    public void takeUnderALockUntilInterrupted() {
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        BlockingQueue<String> work = new LinkedBlockingQueue<>();
+        while (true) {
+            try {
+                lock.lock();
+                try {
+                    work.take();
+                } finally {
+                    lock.unlock();
+                }
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Drains a queue, building a holder from a call and interrupting another thread inside the
+     * range a loop-leaving catch protects (#2117 review): only the call and the take are probed.
+     */
+    public void constructAndInterruptInsideALoop() {
+        BlockingQueue<String> work = new LinkedBlockingQueue<>(java.util.List.of("one"));
+        Thread other = new Thread(() -> { });
+        while (!work.isEmpty()) {
+            try {
+                StringBuilder holder = new StringBuilder(String.valueOf(calls));
+                other.interrupt();
+                work.take();
+                holder.setLength(0);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */
     public static class Worker implements Runnable {
 

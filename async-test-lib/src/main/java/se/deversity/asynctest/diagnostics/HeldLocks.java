@@ -1113,17 +1113,13 @@ public final class HeldLocks {
         }
 
         /**
-         * {@return a commutative digest of the held hashes, or 0 when nothing is held}
+         * {@return a commutative digest of the held hashes that guard an access of the given kind,
+         * or 0 when nothing is held}
          *
          * <p>Commutative on purpose: two threads that took the same two locks in opposite orders
          * are equally protected, and an order-sensitive digest would call that a race. The count
          * is folded in so that a set and a strict subset cannot collide by summing alike.
          */
-        long fingerprint(int extraHash) {
-            return fingerprint(extraHash, false);
-        }
-
-        /** {@return the digest over the locks that guard an access of the given kind} */
         long fingerprint(int extraHash, boolean forWrite) {
             boolean addExtra = extraHash != 0 && !containsHash(extraHash, forWrite);
             int size = addExtra ? 1 : 0;
@@ -1180,10 +1176,6 @@ public final class HeldLocks {
             return value;
         }
 
-        boolean containsHash(int hash) {
-            return containsHash(hash, false);
-        }
-
         /** {@return whether {@code hash} is held in a mode that guards the given access kind} */
         boolean containsHash(int hash, boolean forWrite) {
             return containsHash(hash, forWrite, EVERY_ACQUISITION);
@@ -1218,11 +1210,6 @@ public final class HeldLocks {
                 }
             }
             return !entered;
-        }
-
-        /** {@return a fresh array of the held hashes, plus {@code selfHash} when held} */
-        int[] snapshot(boolean selfHeld, int selfHash) {
-            return snapshot(selfHeld, selfHash, false);
         }
 
         /** {@return a fresh array of the hashes guarding the given access kind, plus self} */

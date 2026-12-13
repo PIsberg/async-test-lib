@@ -13,7 +13,7 @@ import java.util.concurrent.LinkedBlockingDeque;
  *
  * @param <T> the pooled type
  */
-public class GenericObjectPool<T> {
+public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.ObjectPool<T> {
 
     private final LinkedBlockingDeque<T> idle = new LinkedBlockingDeque<>();
 

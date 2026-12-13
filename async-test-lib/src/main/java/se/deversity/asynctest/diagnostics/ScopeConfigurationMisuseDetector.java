@@ -186,7 +186,8 @@ public final class ScopeConfigurationMisuseDetector {
      * @param requestedName          the name passed to {@code withName}, or {@code null} for none
      * @param requestedTimeoutMillis the timeout passed to {@code withTimeout} in milliseconds, or
      *                               {@link #NO_TIMEOUT} when the lambda set none
-     * @param threadFactory          the factory passed to {@code withThreadFactory}, or {@code null}
+     * @param threadFactory          the factory passed to {@code Configuration.withThreadFactory}, or
+     *                               {@code null}
      * @param owner                  the thread opening the scope
      */
     public void recordScopeOpened(String scopeId, @Nullable String requestedName,
@@ -204,7 +205,8 @@ public final class ScopeConfigurationMisuseDetector {
      * @param requestedName    the name passed to {@code withName}, or {@code null} for none
      * @param requestedTimeout the timeout passed to {@code withTimeout}, or {@code null} when the
      *                         lambda set none
-     * @param threadFactory    the factory passed to {@code withThreadFactory}, or {@code null}
+     * @param threadFactory    the factory passed to {@code Configuration.withThreadFactory}, or
+     *                         {@code null}
      * @param owner            the thread opening the scope
      * @since 1.14.4
      */

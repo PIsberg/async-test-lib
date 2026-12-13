@@ -2,6 +2,8 @@ package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.WaitLoopShapesSample;
 import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.MethodVisitor;
@@ -127,6 +129,72 @@ class MissedSignalBackEdgeWeavingTest {
                         + "continue and the closing goto (#1733). Marks were " + marksByMethod);
         assertEquals(1, marksByMethod.get("conditionDeadlineLast"),
                 "the same loop around a Condition, guarded under its lock. Marks were " + marksByMethod);
+    }
+
+    @Test
+    @DisplayName("the interrupt weaver's probe between a receiver and its call does not cost a loop its mark (#2117 review)")
+    void theInterruptProbeLeavesTheMarkAlone() throws Exception {
+        assertEquals(1, marksByMethod.get("calledPredicateDeadlineLast"),
+                "without a probe, the predicate read through isReady() marks the loop. Marks were " + marksByMethod);
+        // The probe goes between ALOAD 0 and the isReady() call, where the interrupt weaver puts it
+        // inside a range a loop-leaving catch protects; it takes and leaves nothing.
+        String name = WaitLoopShapesSample.class.getName();
+        net.bytebuddy.jar.asm.ClassWriter writer = new net.bytebuddy.jar.asm.ClassWriter(0);
+        new ClassReader(ClassFileLocator.ForClassLoader.read(WaitLoopShapesSample.class)).accept(
+                new ClassVisitor(Opcodes.ASM9, writer) {
+                    @Override
+                    public MethodVisitor visitMethod(int access, String method, String descriptor,
+                                                     String signature, String[] exceptions) {
+                        MethodVisitor next = super.visitMethod(access, method, descriptor, signature, exceptions);
+                        if (!"calledPredicateDeadlineLast".equals(method)) {
+                            return next;
+                        }
+                        return new MethodVisitor(Opcodes.ASM9, next) {
+                            @Override
+                            public void visitMethodInsn(int opcode, String owner, String callee, String desc,
+                                                        boolean isInterface) {
+                                if ("isReady".equals(callee)) {
+                                    super.visitMethodInsn(Opcodes.INVOKESTATIC, "se/deversity/asynctest/AgentThreadHooks",
+                                            "interruptCallProtected", "()V", false);
+                                }
+                                super.visitMethodInsn(opcode, owner, callee, desc, isInterface);
+                            }
+                        };
+                    }
+                }, 0);
+        ClassFileLocator locator = new ClassFileLocator.Compound(
+                ClassFileLocator.Simple.of(name, writer.toByteArray()), ClassFileLocator.ForClassLoader.ofSystemLoader());
+        byte[] woven = new ByteBuddy()
+                .redefine(TypePool.Default.of(locator).describe(name).resolve(), locator)
+                .visit(CollectionAccessWeaver.monitorSubstitutions(AgentMonitorHooks.class).get(0))
+                .make()
+                .getBytes();
+        int[] marks = new int[1];
+        int[] probes = new int[1];
+        new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String method, String descriptor,
+                                             String signature, String[] exceptions) {
+                if (!"calledPredicateDeadlineLast".equals(method)) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String callee,
+                                                String desc, boolean isInterface) {
+                        if (opcode == Opcodes.INVOKESTATIC && "loopBackEdge".equals(callee) && "()V".equals(desc)) {
+                            marks[0]++;
+                        }
+                        if (InterruptHandlerWeaver.isProbe(opcode, owner, callee, desc)) {
+                            probes[0]++;
+                        }
+                    }
+                };
+            }
+        }, 0);
+        assertEquals(2, probes[0], "both isReady() calls carry a probe");
+        assertEquals(1, marks[0], "the probe takes and leaves nothing, so isReady() is still read as the "
+                + "predicate the jump tests");
     }
 
     @Test

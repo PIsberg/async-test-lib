@@ -200,7 +200,9 @@ public class InterruptMonitor {
      * interrupt this same thread had set itself, in code the loop ran (#1964). A loop that takes an
      * interrupt as its stop signal, as MBassador's dispatcher does, then ends with no stop asked
      * for, and the work it was there to do waits for ever. A prompt: the agent follows the flag only
-     * through woven code (#2117).
+     * through woven code, and a probe before each protected call catches a clear in unwoven code
+     * only when it happened before that call, not one inside the blocking call itself or below a
+     * woven callee with no loop-leaving catch of its own (#2117).
      *
      * @param loopExit the catch, {@code Owner.method:line} (null-safe)
      * @param setAt    where the thread set the flag, {@code Owner.method:line} (null-safe)
@@ -465,8 +467,9 @@ public class InterruptMonitor {
                         : new GradedFindings.Grade(severity, TrustTier.FACT, finding, DetectorTrust.Evidence.ASSERTED));
             }
             for (String finding : ownInterruptLoopExits) {
-                // A prompt: a clear in code the agent does not weave is not seen, so a flag recorded
-                // as this thread's may have been cleared before an outside stop (#2117).
+                // A prompt: a clear in unwoven code is seen only by the probe before the next
+                // protected call, so a flag recorded as this thread's may still have been cleared
+                // inside the blocking call before an outside stop (#2117).
                 out.add(new GradedFindings.Grade(severity, TrustTier.PROMPT, finding, DetectorTrust.Evidence.HEURISTIC));
             }
             for (String finding : blockingWithoutHandling) {

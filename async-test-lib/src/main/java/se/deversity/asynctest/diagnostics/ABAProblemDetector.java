@@ -652,10 +652,11 @@ public class ABAProblemDetector implements RoundScoped {
         @FunctionalInterface
         public interface SlotRead {
             /**
+             * {@return what the slot holds}
+             *
              * @param holder   the object or array holding the slot
              * @param selector the updater or handle that reaches it, or {@code null} for an element
              * @param index    the element's index, or 0
-             * @return what the slot holds
              */
             @Nullable Object read(Object holder, @Nullable Object selector, int index);
         }
@@ -664,6 +665,8 @@ public class ABAProblemDetector implements RoundScoped {
         @FunctionalInterface
         public interface SlotStore {
             /**
+             * Stores {@code value} into the slot.
+             *
              * @param holder   the object or array holding the slot
              * @param selector the updater or handle that reaches it, or {@code null} for an element
              * @param index    the element's index, or 0
@@ -676,12 +679,13 @@ public class ABAProblemDetector implements RoundScoped {
         @FunctionalInterface
         public interface SlotSwap {
             /**
+             * {@return whether the slot held {@code expected} and now holds {@code update}}
+             *
              * @param holder   the object or array holding the slot
              * @param selector the updater or handle that reaches it, or {@code null} for an element
              * @param index    the element's index, or 0
              * @param expected the reference the slot must hold
              * @param update   the reference to store
-             * @return whether it swapped
              */
             boolean swap(Object holder, @Nullable Object selector, int index,
                          @Nullable Object expected, @Nullable Object update);
@@ -691,11 +695,12 @@ public class ABAProblemDetector implements RoundScoped {
         @FunctionalInterface
         public interface SlotExchange {
             /**
+             * {@return what the slot held before {@code value} was stored}
+             *
              * @param holder   the object or array holding the slot
              * @param selector the updater or handle that reaches it, or {@code null} for an element
              * @param index    the element's index, or 0
              * @param value    the reference to store
-             * @return what the slot held
              */
             @Nullable Object exchange(Object holder, @Nullable Object selector, int index,
                                       @Nullable Object value);
@@ -1251,7 +1256,7 @@ public class ABAProblemDetector implements RoundScoped {
             // An enum constant with a body is an instance of an anonymous subclass, for which
             // isEnum() is false (#1600); it is still one object for the life of its class.
             if (Enum.class.isAssignableFrom(type) || type == String.class || type == Boolean.class || type == Character.class
-                    || Number.class.isAssignableFrom(type) && type.getName().startsWith("java.")) {
+                    || (Number.class.isAssignableFrom(type) && type.getName().startsWith("java."))) {
                 return Shape.VALUE;
             }
             try {
@@ -1271,6 +1276,8 @@ public class ABAProblemDetector implements RoundScoped {
     };
 
     /** A class's reference fields opened for reading; {@code readable} is false when one could not be. */
+    // A cache value, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     private record References(Field[] fields, boolean readable) {
         static final References UNREADABLE = new References(new Field[0], false);
     }

@@ -84,6 +84,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     }
 
     /** A woven read: the locks held at it, and how many woven writes the atomic had seen. */
+    // A carrier, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     record WovenRead(int[] locks, int writesSeen) { }
 
     // ---- #1961: a state published by compareAndSet before the field its readers need ----
@@ -608,8 +610,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                     window.judgedHolds = true;
                     return true;
                 }
-            } catch (IllegalAccessException | RuntimeException e) {
-                continue; // unreadable: not known to hold the slot
+            } catch (IllegalAccessException | RuntimeException e) { // NOPMD - unreadable: not known to hold the slot
+                // unreadable: not known to hold the slot, so the next field is tried
             }
         }
         return false;

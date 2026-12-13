@@ -192,7 +192,7 @@ final class ThreadConstructionWeaver implements AsmVisitorWrapper {
                              int readerFlags) {
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
-            /** The superclass, when this class is a {@code Thread} subclass; otherwise null. */
+            /* The superclass, when this class is a {@code Thread} subclass; otherwise null. */
             private @Nullable String threadSuperclass;
 
             @Override

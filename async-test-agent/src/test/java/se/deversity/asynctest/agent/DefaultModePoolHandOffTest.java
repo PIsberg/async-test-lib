@@ -25,7 +25,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Pins that the agent's default mode, with no option set, sees a commons-pool2 hand-off (#2057).
  *
  * <p>{@code OwnershipTransferWeavingTest} pins the same hand-off with {@code fields=true} and
- * {@code collections=true}, where {@code FieldAccessWeaver} weaves the call sites. The default
+ * {@code collections=true}, where {@code FieldAccessWeaver} weaves the call sites, for calls typed by
+ * the pool class; {@code PoolHookChoiceTest} pins that both weavers send an interface-typed call to
+ * the same confirming hooks (#2121). The default
  * mode weaves only accessors, so a {@code JedisPool} connection changing threads was reported as
  * written by several threads with no order. The twin writes a connection after giving it back,
  * which must still fire.
@@ -138,6 +140,192 @@ class DefaultModePoolHandOffTest {
                 "borrowObject(long) lends the connection as borrowObject() does; the default mode "
                         + "must report the take (#2058). Findings: "
                         + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection borrowed from a keyed pool, in each borrow form, is taken in the default mode (#2121)")
+    void aKeyedPoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughKeyedPool();
+            await(step);
+            bean.useThroughKeyedTimedBorrow();
+            await(step);
+            bean.useThroughKeyedMillisBorrow();
+        });
+
+        assertFalse(report.hasIssues(),
+                "a keyed pool lends through a LinkedBlockingDeque per key; borrowObject(K), (K, Duration), "
+                        + "(K, long) and returnObject(K, V) must each be woven; a shuffle the verifier "
+                        + "refused would fail the bean's load with a VerifyError (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection borrowed from a soft reference pool is taken in the default mode (#2121)")
+    void aSoftReferencePoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughSoftPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "SoftReferenceObjectPool lends under its own monitor (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a borrow typed by a pool subclass is taken in the default mode (#2121)")
+    void aSubclassedPoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughSubclassedPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "javac names the subclass as the owner of the call; the weaver resolves its superclass "
+                        + "(#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    /**
+     * Worker 0 borrows and gives back; worker 1 borrows; then both write, worker 0 to a connection
+     * it no longer holds, through {@code borrow} and {@code giveBack}.
+     */
+    private static AtomicityValidator.AtomicityReport writeAfterGivingBack(
+            java.util.function.Supplier<PooledAccessorBean.Conn> borrow,
+            java.util.function.Consumer<PooledAccessorBean.Conn> giveBack) throws Exception {
+        CyclicBarrier step = new CyclicBarrier(2);
+        return drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledAccessorBean.Conn conn = stale ? borrow.get() : null;
+            if (stale) {
+                giveBack.accept(conn);
+            }
+            await(step);
+            if (!stale) {
+                conn = borrow.get();
+            }
+            await(step);
+            PooledAccessorBean.use(conn);
+            if (!stale) {
+                giveBack.accept(conn);
+            }
+            await(step);
+        });
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a keyed pool still fires (#2121)")
+    void usingAKeyedConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowKeyed, bean::giveBackKeyed).hasIssues(),
+                "the write after a keyed returnObject races the next borrower's; the keyed hand-off "
+                        + "must not have quietened it");
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a soft reference pool still fires (#2121 review)")
+    void usingASoftPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSoft, bean::giveBackSoft).hasIssues(),
+                "the soft pool's hand-off must not quieten a write after the return; also shows the "
+                        + "bean was woven, so the quiet soft pool case above is not quiet by default");
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a subclass-typed pool still fires (#2121 review)")
+    void usingASubclassedPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSubclassed, bean::giveBackSubclassed).hasIssues(),
+                "a subclass-typed hand-off must not quieten a write after the return");
+    }
+
+    @Test
+    @DisplayName("a connection lent by Tomcat's repackaged pool2 is taken in the default mode (#2140)")
+    void tomcatsRepackagedPoolTakesOwnership() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            PooledAccessorBean.Conn conn = bean.borrowTomcat();
+            if (conn != null) {
+                PooledAccessorBean.use(conn);
+                bean.giveBackTomcat(conn);
+            }
+        });
+
+        assertFalse(report.hasIssues(),
+                "org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool is commons-pool2 under another "
+                        + "package, with no commons segment; its hand-off must be seen (#2140). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to Tomcat's repackaged pool2 still fires (#2140)")
+    void usingATomcatPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowTomcat, bean::giveBackTomcat).hasIssues(),
+                "the Tomcat pool's hand-off must not quieten a write after the return; also shows the "
+                        + "bean was woven, so the quiet case above is not quiet by default");
+    }
+
+    @Test
+    @DisplayName("a subclass that overrides borrowObject() lends with no hand-off, and its writes fire (#2121 review)")
+    void anOverridingBorrowIsNoHandOff() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowShared, bean::giveBackShared).hasIssues(),
+                "SharingPool's own borrowObject() hands out one object with no lock; taking its call "
+                        + "for the pool's would order two threads nothing orders");
+    }
+
+    @Test
+    @DisplayName("a connection borrowed and returned through the ObjectPool interface is taken (#2121)")
+    void anInterfaceTypedHandOffTakesOwnership() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            PooledAccessorBean.Conn conn = bean.borrowThroughInterface();
+            if (conn != null) {
+                PooledAccessorBean.use(conn);
+                bean.giveBackThroughInterface(conn);
+            }
+            await(step);
+            bean.useThroughKeyedInterface();
+        });
+
+        assertFalse(report.hasIssues(),
+                "a BasicDataSource borrows through ObjectPool, an INVOKEINTERFACE call; when the pool "
+                        + "behind it is a GenericObjectPool or GenericKeyedObjectPool the hand-off must "
+                        + "be seen (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back through the ObjectPool interface still fires (#2121)")
+    void usingAnInterfaceConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowThroughInterface, bean::giveBackThroughInterface).hasIssues(),
+                "the interface hand-off must not quieten a write after the return; also shows the bean "
+                        + "was woven, so the quiet interface case above is not quiet by default");
+    }
+
+    @Test
+    @DisplayName("an ObjectPool call that reaches a pool overriding borrowObject() still reports a write after the return (#2121)")
+    void anInterfaceCallReachingAnOverridingPoolStillReports() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSharedThroughInterface,
+                        bean::giveBackSharedThroughInterface).hasIssues(),
+                "the interface may reach any implementation; SharingPool's own borrowObject() lends one "
+                        + "object with no lock. This scenario fires for a trusted pool too, so it does not pin "
+                        + "the refusal itself: HappensBeforeTest.onlyAPoolThatLendsAsThePoolIsConfirmed does");
     }
 
     @Test

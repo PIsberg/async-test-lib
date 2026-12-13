@@ -86,7 +86,12 @@ spin path is never taken.
   after its store and a busy slot completes several between a read and the lookup that follows
   it: a slot written 16 times or more measured 1,289 to 1,743 bytes with one to eight writers,
   where the same writes to a slot nobody swaps measured 426 to 576. Its first swap also
-  allocates an eight-entry table that lists the threads swapping it.
+  allocates an eight-entry table that lists the threads swapping it, and each time more threads
+  swap it at once than its tables hold another, kept after, up to 32 tables (#1330); a table is
+  about 72 bytes by layout arithmetic, not measured. The first release to leave a swapped slot's
+  window of sixteen allocates a ring of 32 references to the releases that last left it (#1331),
+  about 150 bytes by the same arithmetic, which then keeps those releases and their clocks
+  alive; a swap allocates nothing for it.
 - A field or container used for a guarded hand-off also keeps each object's put-back once it
   leaves those four (#1753): one small record per object and container, held weakly, at most
   4,096 objects per field or container. A pool of a few objects pays for a few records.

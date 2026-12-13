@@ -19,6 +19,26 @@ class PoolHandOffWeaverTest {
 
     private static final String POOL = "org/apache/commons/pool2/impl/GenericObjectPool";
 
+    private static final String KEYED = "org/apache/commons/pool2/impl/GenericKeyedObjectPool";
+
+    @Test
+    void everyRecognisedKeyedBorrowAndReturnHasACopy() {
+        for (String descriptor : List.of("(Ljava/lang/Object;)Ljava/lang/Object;",
+                "(Ljava/lang/Object;Ljava/time/Duration;)Ljava/lang/Object;", "(Ljava/lang/Object;J)Ljava/lang/Object;")) {
+            assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "borrowObject", descriptor, false),
+                    descriptor + " is a keyed borrow (#2121)");
+            assertDoesNotThrow(() -> PoolHandOffWeaver.copyPoolUnderBorrowArguments(
+                    new MethodVisitor(Opcodes.ASM9) { }, descriptor), descriptor);
+        }
+        String keyedReturn = "(Ljava/lang/Object;Ljava/lang/Object;)V";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "returnObject", keyedReturn, true));
+        assertDoesNotThrow(() -> PoolHandOffWeaver.offerReturned(new MethodVisitor(Opcodes.ASM9) { }, keyedReturn));
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "borrowObject", "()Ljava/lang/Object;",
+                false), "a keyed pool has no unkeyed borrow");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "returnObject", keyedReturn, true),
+                "an unkeyed pool has no keyed return");
+    }
+
     @Test
     void everyRecognisedBorrowHasACopyUnderItsArguments() {
         for (String descriptor : List.of("()Ljava/lang/Object;", "(Ljava/time/Duration;)Ljava/lang/Object;",
@@ -31,11 +51,89 @@ class PoolHandOffWeaverTest {
     }
 
     @Test
+    void aSubclassOwnerIsResolvedThroughTheTypePool() {
+        net.bytebuddy.pool.TypePool pool = net.bytebuddy.pool.TypePool.Default.ofSystemLoader();
+        String borrow = "()Ljava/lang/Object;";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubclassedPool",
+                "borrowObject", borrow, false, pool), "one level below the pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubSubclassedPool",
+                "returnObject", "(Ljava/lang/Object;)V", true, pool), "two levels below the pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/KeyedSubclassedPool",
+                "borrowObject", "(Ljava/lang/Object;J)Ljava/lang/Object;", false, pool), "a keyed subclass");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SharingPool",
+                "borrowObject", borrow, false, pool), "an override may lend without the pool's lock");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SharingPool",
+                "returnObject", "(Ljava/lang/Object;)V", true, pool), "a method it does not override is the pool's");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/Missing",
+                "borrowObject", borrow, false, pool), "an owner the pool cannot read is no pool, and nothing throws");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubclassedPool",
+                "borrowObject", borrow, false, null), "without a type pool only the name counts");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL,
+                "org/apache/commons/pool2/impl/SoftReferenceObjectPool", "borrowObject", "(J)Ljava/lang/Object;",
+                false), "the soft reference pool declares no timed borrow");
+    }
+
+    @Test
     void aBorrowFormWithNoCopyIsRefusedRatherThanWovenWrong() {
-        String keyed = "(Ljava/lang/Object;)Ljava/lang/Object;";
-        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "borrowObject", keyed, false),
-                "a keyed borrow is not recognised");
+        String unknown = "(Ljava/lang/String;I)Ljava/lang/Object;";
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "borrowObject", unknown, false),
+                "a borrow form the pool does not declare is not recognised");
         assertThrows(IllegalArgumentException.class, () -> PoolHandOffWeaver.copyPoolUnderBorrowArguments(
-                new MethodVisitor(Opcodes.ASM9) { }, keyed));
+                new MethodVisitor(Opcodes.ASM9) { }, unknown));
+        assertThrows(IllegalArgumentException.class, () -> PoolHandOffWeaver.offerReturned(
+                new MethodVisitor(Opcodes.ASM9) { }, unknown));
+    }
+
+    @Test
+    void interfaceAndBaseClassCallsAreRecognisedAndConfirmedAtRun() {
+        String api = "org/apache/commons/pool2/";
+        String borrow = "()Ljava/lang/Object;";
+        String giveBack = "(Ljava/lang/Object;)V";
+        String keyedBorrow = "(Ljava/lang/Object;)Ljava/lang/Object;";
+        String keyedReturn = "(Ljava/lang/Object;Ljava/lang/Object;)V";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "ObjectPool", "borrowObject", borrow, false));
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "ObjectPool", "returnObject", giveBack, true));
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "KeyedObjectPool", "borrowObject",
+                keyedBorrow, false));
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "KeyedObjectPool", "returnObject",
+                keyedReturn, true));
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, api + "BaseObjectPool", "borrowObject", borrow, false));
+        for (String type : List.of("ObjectPool", "KeyedObjectPool", "BaseObjectPool")) {
+            assertTrue(PoolHandOffWeaver.confirmsAtRun(api + type, "borrowObject", borrow, null),
+                    type + " may reach any implementation");
+        }
+        assertTrue(!PoolHandOffWeaver.confirmsAtRun(POOL, "borrowObject", borrow, null),
+                "the concrete pool is trusted by its name, as before");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, api + "ObjectPool", "borrowObject", borrow, false),
+                "an interface is never the owner of an INVOKEVIRTUAL");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, POOL, "borrowObject", borrow, false),
+                "nor a class the owner of an INVOKEINTERFACE");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "ObjectPool", "borrowObject",
+                "(Ljava/time/Duration;)Ljava/lang/Object;", false), "the interface declares no timed borrow");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, api + "KeyedObjectPool", "returnObject",
+                giveBack, true), "a keyed return takes the key");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, "com/example/MyObjectPool", "borrowObject",
+                borrow, false), "a name that only ends like the interface is no pool");
+    }
+
+    @Test
+    void tomcatsRepackagedPoolsAreRecognised() {
+        String tomcat = "org/apache/tomcat/dbcp/pool2/impl/";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "GenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "Tomcat's DBCP copy of the generic pool (#2140)");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "GenericKeyedObjectPool", "returnObject",
+                "(Ljava/lang/Object;Ljava/lang/Object;)V", true), "and of the keyed pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "SoftReferenceObjectPool", "returnObject",
+                "(Ljava/lang/Object;)V", true), "and of the soft reference pool");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/MyGenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "a name that only ends like the class is no pool");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "x/mypool2/impl/GenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "the tail starts at a package boundary");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "org/apache/commons/pool/impl/GenericObjectPool",
+                "borrowObject", "()Ljava/lang/Object;", false), "commons-pool 1.x is another pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, "org/apache/tomcat/dbcp/pool2/ObjectPool",
+                "borrowObject", "()Ljava/lang/Object;", false), "Tomcat's DataSource calls through the interface (#2121)");
+        assertTrue(PoolHandOffWeaver.confirmsAtRun("org/apache/tomcat/dbcp/pool2/ObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", null), "which may reach any implementation, so the hook confirms the pool");
     }
 }

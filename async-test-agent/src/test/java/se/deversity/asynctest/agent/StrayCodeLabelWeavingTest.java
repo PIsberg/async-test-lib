@@ -23,6 +23,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * A class whose local variable type annotation starts or ends inside an instruction is woven, and
@@ -59,7 +62,89 @@ class StrayCodeLabelWeavingTest {
         assertWovenKeepingOnlyThePlacedRanges(weave(List.of(PoolHandOffWeaver.INSTANCE, MonitorFieldWeaver.INSTANCE)));
     }
 
+    @Test
+    void aClassAnotherAgentAlreadyWroteWithAWrappedRangeIsWoven() throws ReflectiveOperationException {
+        // What JaCoCo 0.8.16's Instrumenter does: read the class with ASM and write it back. Each end
+        // it never placed goes out as offset 0, so the range ending inside the first SIPUSH (1 to 3)
+        // ends at 65536, past the code, and Byte Buddy's own ClassReader failed on it before any
+        // visitor ran (#2120). The other two come back as 0 to 0 and 0 to 9, on placed offsets:
+        // readable, so kept, with ranges as wrong as the earlier writer made them.
+        byte[] wrapped = asmRoundTrip(strayRanges());
+        List<String> expected = List.of("stray annotation " + STRAY_BOTH, "stray annotation " + STRAY_START,
+                "placed variable x", "placed annotation " + PLACED);
+        assertWoven(weave(wrapped, List.of(AsyncTestAgent.fieldWeaving())), expected);
+        assertWoven(weave(wrapped, CollectionAccessWeaver.substitutions(AgentCollectionHooks.class)), expected);
+    }
+
+    @Test
+    void theRepairWalksInvisibleResourceRangesAndLongConstants() {
+        // An invisible attribute, a resource variable target with two ranges, one wrapped, and a
+        // long constant taking two pool entries: the parts of the walk the JaCoCo shape skips.
+        byte[] stray = new ClassWriter(0) {
+            byte[] build() {
+                visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, OWNER, null, "java/lang/Object", null);
+                MethodVisitor m = visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "m", "()V", null, null);
+                m.visitCode();
+                m.visitLdcInsn(5_000_000_000L);
+                m.visitInsn(Opcodes.POP2);
+                m.visitInsn(Opcodes.RETURN);
+                m.visitAttribute(new RawTypeAnnotations("RuntimeInvisibleTypeAnnotations", TypeReference.RESOURCE_VARIABLE,
+                        new int[][] {{0, 3}, {3, 65_533}}, new String[] {STRAY_END}));
+                m.visitMaxs(2, 1);
+                m.visitEnd();
+                visitEnd();
+                return toByteArray();
+            }
+        }.build();
+        assertThrows(RuntimeException.class, () -> readTheCode(stray), "ASM's own reader fails on the wrapped range");
+        byte[] repaired = StrayCodeLabels.withoutStrayRanges(stray);
+        assertNotSame(stray, repaired, "the annotation with a wrapped range is cut out");
+        readTheCode(repaired);
+
+        byte[] truncated = java.util.Arrays.copyOf(stray, stray.length - 5);
+        assertSame(truncated, StrayCodeLabels.withoutStrayRanges(truncated),
+                "a class file the walk cannot read is handed on as it is, for the reader to judge");
+    }
+
+    @Test
+    void aClassWithNoTypeAnnotationIsHandedOnAsItIs() {
+        byte[] plain = new ClassWriter(0) {
+            byte[] plain() {
+                visit(Opcodes.V17, Opcodes.ACC_PUBLIC, OWNER, null, "java/lang/Object", null);
+                visitEnd();
+                return toByteArray();
+            }
+        }.plain();
+        assertSame(plain, StrayCodeLabels.withoutStrayRanges(plain),
+                "a class with no type annotation is handed back as it came, not copied");
+        byte[] wellFormed = strayRanges(new int[][] {{0, 2}, {2, 3}});
+        assertSame(wellFormed, StrayCodeLabels.withoutStrayRanges(wellFormed),
+                "ranges inside the code are left as they are");
+    }
+
     private static void assertWovenKeepingOnlyThePlacedRanges(byte[] woven) throws ReflectiveOperationException {
+        assertWoven(woven, List.of("placed variable x", "placed annotation " + PLACED));
+    }
+
+    /** Reads every method's code, which is where ASM makes the labels of a local variable annotation. */
+    private static void readTheCode(byte[] classFile) {
+        new ClassReader(classFile).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                                             String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) { };
+            }
+        }, 0);
+    }
+
+    /** {@return {@code classFile} read by ASM and written back, as another ASM-based agent hands it on} */
+    private static byte[] asmRoundTrip(byte[] classFile) {
+        ClassWriter writer = new ClassWriter(0);
+        new ClassReader(classFile).accept(writer, 0);
+        return writer.toByteArray();
+    }
+
+    private static void assertWoven(byte[] woven, List<String> expected) throws ReflectiveOperationException {
         List<String> seen = new ArrayList<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
@@ -83,9 +168,9 @@ class StrayCodeLabelWeavingTest {
                 };
             }
         }, 0);
-        assertEquals(List.of("placed variable x", "placed annotation " + PLACED), seen,
+        assertEquals(expected, seen,
                 "the woven class reads back with its code; every range starting or ending inside an "
-                        + "instruction is dropped and the well-formed ones are kept");
+                        + "instruction, or past the code, is dropped and the readable ones are kept");
         Class<?> loaded = new ClassLoader(StrayCodeLabelWeavingTest.class.getClassLoader()) {
             Class<?> define() {
                 return defineClass(OWNER.replace('/', '.'), woven, 0, woven.length);
@@ -96,7 +181,10 @@ class StrayCodeLabelWeavingTest {
     }
 
     private static byte[] weave(List<AsmVisitorWrapper> wrappers) {
-        byte[] original = strayRanges();
+        return weave(strayRanges(), wrappers);
+    }
+
+    private static byte[] weave(byte[] original, List<AsmVisitorWrapper> wrappers) {
         ClassFileLocator locator = new ClassFileLocator.Compound(
                 ClassFileLocator.Simple.of(OWNER.replace('/', '.'), original),
                 ClassFileLocator.ForClassLoader.ofSystemLoader());
@@ -116,6 +204,12 @@ class StrayCodeLabelWeavingTest {
      * start inside the second), and a placed twin with a variable and an annotation on placed labels}
      */
     private static byte[] strayRanges() {
+        return strayRanges(new int[][] {{1, 2}, {3, 4}, {7, 2}});
+    }
+
+    /** {@link #strayRanges()} with the stray method's annotation ranges given, start and length each. */
+    private static byte[] strayRanges(int[][] ranges) {
+        String[] descriptors = {STRAY_END, STRAY_BOTH, STRAY_START};
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, OWNER, null, "java/lang/Object", null);
 
@@ -128,8 +222,8 @@ class StrayCodeLabelWeavingTest {
         stray.visitIntInsn(Opcodes.SIPUSH, 1000);
         stray.visitInsn(Opcodes.POP);
         stray.visitInsn(Opcodes.RETURN);
-        stray.visitAttribute(new RawTypeAnnotations(new int[][] {{1, 2}, {3, 4}, {7, 2}},
-                new String[] {STRAY_END, STRAY_BOTH, STRAY_START}));
+        stray.visitAttribute(new RawTypeAnnotations("RuntimeVisibleTypeAnnotations", TypeReference.LOCAL_VARIABLE,
+                ranges, java.util.Arrays.copyOf(descriptors, ranges.length)));
         stray.visitMaxs(1, 1);
         stray.visitEnd();
 
@@ -159,11 +253,17 @@ class StrayCodeLabelWeavingTest {
      * range inside an instruction: one local variable annotation of local 0 per range.
      */
     private static final class RawTypeAnnotations extends Attribute {
+        private final int target;
         private final int[][] ranges;
         private final String[] descriptors;
 
-        RawTypeAnnotations(int[][] ranges, String[] descriptors) {
-            super("RuntimeVisibleTypeAnnotations");
+        /**
+         * One annotation per descriptor on local 0: with as many descriptors as ranges, one range
+         * each; with one descriptor, one annotation spanning every range.
+         */
+        RawTypeAnnotations(String name, int target, int[][] ranges, String[] descriptors) {
+            super(name);
+            this.target = target;
             this.ranges = ranges;
             this.descriptors = descriptors;
         }
@@ -176,11 +276,15 @@ class StrayCodeLabelWeavingTest {
         @Override
         protected ByteVector write(ClassWriter classWriter, byte[] code, int codeLength, int maxStack,
                                    int maxLocals) {
-            ByteVector body = new ByteVector().putShort(ranges.length);
-            for (int i = 0; i < ranges.length; i++) {
-                body.putByte(TypeReference.LOCAL_VARIABLE).putShort(1)
-                        .putShort(ranges[i][0]).putShort(ranges[i][1]).putShort(0)
-                        .putByte(0).putShort(classWriter.newUTF8(descriptors[i])).putShort(0);
+            ByteVector body = new ByteVector().putShort(descriptors.length);
+            boolean spanning = descriptors.length == 1 && ranges.length > 1;
+            for (int i = 0; i < descriptors.length; i++) {
+                int[][] mine = spanning ? ranges : new int[][] {ranges[i]};
+                body.putByte(target).putShort(mine.length);
+                for (int[] range : mine) {
+                    body.putShort(range[0]).putShort(range[1]).putShort(0);
+                }
+                body.putByte(0).putShort(classWriter.newUTF8(descriptors[i])).putShort(0);
             }
             return body;
         }

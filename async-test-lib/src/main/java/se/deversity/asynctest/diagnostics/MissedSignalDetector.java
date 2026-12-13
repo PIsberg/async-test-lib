@@ -210,7 +210,7 @@ public class MissedSignalDetector implements RoundScoped {
         /**
          * Whether the thread is one the run handed work to (#1339): no round's end stops it, so
          * its back-edge counts in whichever round it comes, and nothing settles the wait for it
-         * until it has {@link #leftBehind left it behind}.
+         * until it has {@link ConditionState#leftBehind(Thread, PendingWait) left it behind}.
          */
         final boolean helper;
 

@@ -50,8 +50,7 @@ class SubstitutionHooksArePointsTest {
      */
     private static final Set<String> INSERTED_OBSERVATIONS = Set.of(
             // The take of an ownership hand-off, called after the getAndSet it observes (#555, #664).
-            "ownershipTaken", "ownershipOffered", "ownershipRefused", "ownershipDrained",
-            // StampedLock optimistic reads, called around the read they bracket.
+            "ownershipTaken", "ownershipOffered", "ownershipRefused", "ownershipDrained",            // StampedLock optimistic reads, called around the read they bracket.
             "optimisticReadStarted", "optimisticReadValidated", "optimisticReadIgnored");
 
     /** Hook-class methods that are not substitutions. */

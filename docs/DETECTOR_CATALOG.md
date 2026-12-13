@@ -474,12 +474,18 @@ with the empty one, and whose read-back runs before the unlink, leaves the membe
 no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
 `ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each add to it before
 it stores (a set's or list's `add`, `List.add(int, E)`, a queue's or deque's offers, puts and adds,
-and `addAll`, #2102; a JDK queue compares by identity, so it is reached only through a compared
-value that equals it by content, #2115), and number a conditional `remove(key, value)` of a collection before reading the live
-entry. When the removal succeeds, a member still in the unlinked collection is counted when its
+and `addAll`, #2102; a JDK queue compares by identity, so it is reached through a compared value
+that equals it by content, or through the emptiness check below, #2115), and number a conditional
+`remove(key, value)` of a collection before reading the live entry. When the removal succeeds, a member still in the unlinked collection is counted when its
 adder added it after the removal began and read the collection back afterwards under the same map
 and key, and the value the removal compared against does not hold it, so `remove(key, liveSet)`
-discards on purpose and stays silent. On the async-findings probe (`RoomsSilentTest` with a
+discards on purpose and stays silent, unless the removing thread found that collection empty
+through a woven `Queue.isEmpty()` after its last read of the entry, in the same round and with no
+`poll`, `peek` or add of its own since (#2115): a JDK queue other than `LinkedList` compares by
+identity, so `if (q.isEmpty()) map.remove(key, q)` is how an empty queue is dropped, and an offer
+landing after the check is counted as lost when it is still in the queue at analysis, so a drainer
+that runs what is left in the queue it dropped stays silent. `LostQueuedJobWeavingTest` pins both
+directions. On the async-findings probe (`RoomsSilentTest` with a
 membership check before each leave, 4 threads, 200 rounds) three runs reported the same counts of
 lost members the probe measured itself; with `join` in `compute` and `leave` in
 `computeIfPresent`, runs lost nothing and reported nothing. What is not followed is listed in
@@ -576,12 +582,19 @@ true, takes it. A restore puts the taken interrupt back with its origin while th
 the method taking it is still on the stack; a restore of a flag already set changes nothing, and
 one exception caught twice keeps its origin. When such a catch takes an interrupt the same thread
 set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
-a prompt: a clear or a swallow in code the agent does not weave is not seen, so a stop from outside
-after one reads as the thread's own (#2117). A thread that interrupts itself through a stored
-`Thread` reference, `self.interrupt()` on a call owned by `Thread`, sets the flag as its own too
-(#2098), and the finding then says such a call may be the loop's own shutdown; a `Thread` subclass's
-own `interrupt()` and `self::interrupt` are not seen (#2118). A loop stopped from
-outside, a stop in a `run()` included, stays silent.
+a prompt: a clear or a swallow in code the agent does not weave is not seen as it happens, but a
+probe before each call the loop's catch protects finds the flag gone and drops the record, so a
+stop from outside after such a clear before the next protected call stays silent (#2117). A clear
+inside the blocking call itself, one below a woven callee that loops with no loop-leaving catch of
+its own, and a stop that lands between the unwoven clear and the next probe are still taken for
+the thread's own. A thread that interrupts itself through a stored `Thread` reference,
+`self.interrupt()` on a call owned by `Thread` or by a `Thread` subclass, which is how a
+subclass's own `interrupt()` compiles, sets the flag as its own too (#2098, #2118), and the
+finding then says such a call may be the loop's own shutdown. A subclass's statics that hide
+`Thread.currentThread()` or `Thread.interrupted()` are not taken for them, and of the JDK's own
+subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference is not
+seen, and the retry walk of #2009 counts only `Thread.currentThread().interrupt()` as a restore
+(#2118). A loop stopped from outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

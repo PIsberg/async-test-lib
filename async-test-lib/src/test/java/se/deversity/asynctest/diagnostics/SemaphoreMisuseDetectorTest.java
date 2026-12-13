@@ -697,6 +697,30 @@ public class SemaphoreMisuseDetectorTest {
     }
 
     @Test
+    void aPermitTakenInAnEarlierRoundIsStillALeakAfterATimeout() throws Exception {
+        SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
+        Semaphore semaphore = new Semaphore(2);
+        detector.registerSemaphore(semaphore, "permits", 2);
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        detector.markInvocationStart(); // round 1, which completes without the permit coming back
+        Thread holder = holdOne(detector, semaphore, taken, release);
+        try {
+            taken.await();
+            detector.markInvocationStart(); // round 2, in which the same worker is stuck elsewhere
+            detector.markRoundTimedOut();
+
+            SemaphoreMisuseDetector.SemaphoreMisuseReport report = detector.analyze();
+
+            assertFalse(report.permitLeaks.isEmpty(), "the permit was taken in round 1, which ended "
+                    + "without returning it; that the thread is stuck in round 2 does not excuse it: " + report);
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
     void withoutATimeoutPermitsStillHeldAreReported() throws Exception {
         SemaphoreMisuseDetector detector = new SemaphoreMisuseDetector();
         Semaphore semaphore = new Semaphore(2);

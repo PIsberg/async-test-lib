@@ -764,7 +764,7 @@ public class LockOrderValidator {
     public @Nullable HeldThroughWait recordWaitStarted(Object waitedOn) {
         if (!enabled || waitedOn == null) return null;
         int depth = HeldLocks.depth();
-        if (depth == 0 || !(waitedOn instanceof Condition) && !Thread.holdsLock(waitedOn)) {
+        if (depth == 0 || (!(waitedOn instanceof Condition) && !Thread.holdsLock(waitedOn))) {
             return null; // a monitor wait made without the monitor throws and never waits
         }
         IdentityKey[] held = null;

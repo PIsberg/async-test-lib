@@ -225,6 +225,8 @@ final class CollectionAccessWeaver {
      * stack and a call site compiled against the interface expects a {@code Lock}, so each needs
      * a hook returning exactly what the instruction it replaces produced.
      */
+    // A table row, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     private record Entry(Class<?> declaredBy, String method, String hook,
                          @org.jspecify.annotations.Nullable Class<?> returning,
                          boolean isStatic,
@@ -2533,7 +2535,10 @@ final class CollectionAccessWeaver {
                 }
                 if (declaresMethod(declaring, signature)) {
                     if (READ_SUPERTYPES.add(internalName)) {
-                        registerWaitingMethods(internalName, locator.locate(declaring.getName()).resolve());
+                        // Through the same repair the agent's readers apply: an on-disk class JaCoCo
+                        // rewrote offline fails ASM's reader otherwise (#2120 review).
+                        registerWaitingMethods(internalName,
+                                StrayCodeLabels.withoutStrayRanges(locator.locate(declaring.getName()).resolve()));
                     }
                     return;
                 }
@@ -2667,7 +2672,7 @@ final class CollectionAccessWeaver {
                 };
             }
 
-            /** Marks a method of this class that a handle names, and anything a dynamic constant names. */
+            /* Marks a method of this class that a handle names, and anything a dynamic constant names. */
             private void handOut(Object constant) {
                 if (constant instanceof Handle handle) {
                     if (self.equals(handle.getOwner())) {
@@ -2792,8 +2797,8 @@ final class CollectionAccessWeaver {
                     // initializer reaches runs inside it the same way, so it is spared too
                     // (FreeMarker's putBI, #1616); any other method it calls is substituted.
                     if (delegate == null
-                            || sparesTypeInitializer && ("<clinit>".equals(name)
-                                    || initializerHelpers.contains(name + descriptor))) {
+                            || (sparesTypeInitializer && ("<clinit>".equals(name)
+                                    || initializerHelpers.contains(name + descriptor)))) {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
@@ -2979,7 +2984,7 @@ final class CollectionAccessWeaver {
                     super.visitEnd();
                 }
 
-                /**
+                /*
                  * {@return whether {@code bm} calls, under this class's own name, a method this
                  * class does not declare and a woven supertype does that waits} The call compiles
                  * to the subclass's name, as commons-pool2's {@code GenericObjectPool.create} calls
@@ -3289,6 +3294,13 @@ final class CollectionAccessWeaver {
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            if (InterruptHandlerWeaver.isProbe(opcode, owner, name, descriptor)) {
+                // The interrupt weaver's probe takes and leaves nothing and sits between a
+                // receiver's load and its call, so what was just read is still what the call reads
+                // (#2117 review): a predicate read through isDone() keeps its mark.
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             String receiver = nextInstruction();
             if (name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("acquire")) {
                 monitorEntersAt.add(position);
@@ -3434,7 +3446,7 @@ final class CollectionAccessWeaver {
             Target discarded = justSubstituted;
             justSubstituted = null;
             nextInstruction();
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+            if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) || opcode == Opcodes.ATHROW) {
                 exitsAt.add(position);
                 justLeft = true;
             } else if (opcode == Opcodes.MONITORENTER) {
@@ -4001,7 +4013,7 @@ final class CollectionAccessWeaver {
                                                 || closesRotatedLoop(visitedAt)
                                                 || guardsItsEntry(visitedAt, opcode)
                                                 || readsItsPredicateAroundTheWait(visitedAt)));
-                Boolean settled = enclosedOut == null && visitedAt != null ? settledDecisions.get(label) : null;
+                Boolean settled = (enclosedOut == null && visitedAt != null) ? settledDecisions.get(label) : null;
                 boolean marks = settled != null ? settled : judged;
                 if (visitedAt != null && visitedAt < loopTrackedAt) {
                     loopDecisions.put(label, judged); // the last back-edge of the head has the final word

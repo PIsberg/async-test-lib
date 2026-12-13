@@ -82,7 +82,7 @@ public final class AgentConstructionHooks {
      *            reference the constructor initialised, so it is never {@code null}
      */
     // The constructor call builds exactly this type, and the weaver matches the parameter.
-    @SuppressWarnings("PMD.LooseCoupling")
+    @SuppressWarnings({"PMD.LooseCoupling", "NonApiType"})
     public static void linkedHashMapConstructed(LinkedHashMap<?, ?> map) {
         Boolean accessOrder = PENDING_ACCESS_ORDER.get();
         if (accessOrder != null) {

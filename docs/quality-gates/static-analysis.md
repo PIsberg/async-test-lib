@@ -12,7 +12,7 @@ thresholds and japicmp — all of which fail the build.
   `UnusedPrivateField`.
 - **SpotBugs** runs at Max effort / Low threshold and flags repeated `path.getParent()` null paths.
 - **find-sec-bugs** adds 121 security detectors inside the SpotBugs run (see below).
-- **Error Prone** covers main sources only; nine checks are promoted from advisory warning to
+- **Error Prone** covers main sources only; thirty checks are promoted from advisory warning to
   build-failing `ERROR` (see below) — everything else Error Prone finds still prints as a warning
   but does not fail the build.
 - **NullAway** gates nullness on main sources, as an Error Prone check (see below).
@@ -84,7 +84,7 @@ NullAway runs as an Error Prone check on main sources, configured in the parent 
 <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=se.deversity.asynctest ...</arg>
 ```
 
-The same `<arg>` carries the other eight promoted checks (below) — trimmed here since NullAway is the one
+The same `<arg>` carries the other twenty-nine promoted checks (below) — trimmed here since NullAway is the one
 with a migration story worth telling; the full line is in the parent POM.
 
 `build.gradle.kts` sets the same two options through `options.errorprone`. `@Nullable` comes from
@@ -124,13 +124,13 @@ one. Two shapes recur here, and both are cheap to state explicitly rather than s
 Neither `@SuppressWarnings("NullAway")` nor a widened `AnnotatedPackages` exclusion appears in the
 tree, and adding one should be argued for rather than assumed.
 
-### The other eight promoted checks
+### The other twenty-nine promoted checks
 
 The README's Error Prone badge used to describe a single check (NullAway), while the other ~500
 checks Error Prone ships with ran at their default severity — mostly `WARNING`, which javac prints
 but does not fail the build on. A 2026-08 sweep found 65 live warnings across eight checks that had
 never been promoted, fixed each, and promoted the checks so the badge's "passing" claim covers them
-too:
+too; a ninth followed in 2026-12:
 
 - **`ReferenceEquality`** (7 sites) — every one was an already-intentional identity comparison
   (a sentinel object, an identity-keyed cache entry) that already carried a `PMD.CompareObjectsWithEquals`
@@ -154,6 +154,54 @@ too:
   **`StringSplitter`** (1 each) — mechanical modernizations or suppressions with the same "already
   intentional, just not annotated for this specific tool" shape as `ReferenceEquality` above.
 
-Everything Error Prone finds outside these nine checks (NullAway plus the eight above) still prints
-as a warning during `mvn compile` and does not fail the build — the badge measures the promoted set,
-not the tool's full catalog.
+- **`InvalidInlineTag`** (124 flagged lines in 121 javadocs, #2131) — one-line hook javadocs such as
+  `/** Weaves {@code Collection.contains}. @param receiver the collection @return whether present */`
+  in `AgentCollectionHooks` (76), `AgentLockHooks` (21), `TelemetryRegistry` (22) and
+  `AgentMonitorHooks` (5). A block tag is a tag only at the start of a line, so mid-line it rendered
+  as text and the parameter documentation did not exist. Each became a multi-line comment with real
+  block tags; promoted so a mid-line `@param` fails the build instead of printing a warning nobody
+  reads. The check matches only `@param`: `/** Weaves X. @return y */` compiles clean, so
+  `JavadocDescribesRatherThanRestatesTest.blockTagsStartTheirLine` refuses any block tag mid-line in
+  main sources. The Gradle build promotes only NullAway, so Maven is the gate for these checks.
+
+- **Twenty checks from the #2142 triage** (2026-12): every warning Error Prone printed on main code,
+  98 sites, each fixed or suppressed with its reason, then promoted, so main code compiles with no
+  Error Prone warning at all. The first nine:
+  - `InvalidLink` (4): two links named a member that had been renamed (`#KEPT` for
+    `MAX_KEPT`, `#UNSET` for `NO_CONSTANT_YET`) and two one that lives in a sibling class
+    (`ConditionState#leftBehind`, `FieldIndex#FROM`), so the rendered javadoc linked nothing.
+  - `InvalidParam` (6): every one was prose naming an API (`withThreadFactory`, `validate`)
+    next to a parameter with a similar name; qualified (`StampedLock.validate`) rather than
+    suppressed.
+  - `UnusedMethod` (5): delegating overloads in `HeldLocks` and `AtomicityValidator` nothing
+    called; deleted.
+  - `URLEqualsHashCode` (1): `JfrPinningStream` compared code-source URLs with `URL.equals`,
+    which resolves the host of a non-file URL; it compares their text now.
+  - `NotJavadoc` (5), `MissingSummary` (4), `RedundantControlFlow` (1): comments on members of
+    anonymous classes, the `ABAProblemDetector` slot interfaces' summaries, a `continue` at the
+    end of a loop.
+  - `ModifyCollectionInEnhancedForLoop` (1) and `UndefinedEquals` (1): suppressed with their
+    reason. `LoopbackLink` removes from a `ConcurrentHashMap` key set while iterating it, which
+    that set allows, and `remove()` returning true decides which caller closes the connection.
+    `FutureIgnoredDetector` looks a scheduled future up in a set, and such a future compares by
+    identity.
+
+  - The other eleven, 70 sites. `OperatorPrecedence` (38): parentheses added by Error Prone's own
+    patch mode, no other change; with parentheses and whitespace removed, every one of the 42
+    rewritten lines reads as it did. `IdentityHashMapUsage` (5): the five maps are declared as
+    `IdentityHashMap`, so no reader takes them for an `equals` map. `EnumOrdinal` (2):
+    `TrustTier.atLeast` uses `compareTo`. Suppressed with their reason: `WaitNotInLoop` (8, the
+    hooks stand in for one wait the user wrote, inside the user's loop), `JdkObsolete` (3, the
+    hooks substitute `ConcurrentHashMap.elements()` and `keys()`), `ArrayRecordComponent` (6,
+    carriers nothing compares), `ThreadLocalUsage` (3, a fresh one per detector or sink on
+    purpose), `AnnotateFormatMethod` (2, the hooks forward the caller's format string and compose none), `NonApiType`
+    (1, a frozen hook signature), `RethrowReflectiveOperationExceptionAsLinkageError` (1, the
+    `AssertionError` is what fails strict mode) and `ThreadPriorityCheck` (1, a bounded spin's
+    back-off).
+
+A check outside these thirty (NullAway plus the twenty-nine above) that a future Error Prone release
+adds, or that new code trips, prints as a warning during `mvn compile` and does not fail the build:
+the badge measures the promoted set, not the tool's full catalog. Main code compiled with none on
+JDK 21 when #2142 closed; CI compiles the same sources on 25, 26 and 27 with the same flags. Maven is the gate for all thirty: the Gradle build promotes
+only NullAway (`build.gradle.kts`) and passes no `-Werror`, so there the other twenty-nine print
+as warnings.

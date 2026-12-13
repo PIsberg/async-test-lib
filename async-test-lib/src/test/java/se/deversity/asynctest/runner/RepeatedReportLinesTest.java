@@ -7,10 +7,12 @@ import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.diagnostics.UnboundedQueueDetector;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -152,6 +154,72 @@ class RepeatedReportLinesTest {
         assertTrue(console.contains("- Hold one lock"), "the advice stays: " + console);
         String banner = RunReporter.trustBanner("NonAtomicConcurrentMapUpdateDetector", report.grades());
         assertEquals(3, banner.lines().count(), banner);
+    }
+
+    @Test
+    void linesThatListADifferentNumberOfThreadsAreAlike() {
+        assertEquals("""
+                RACES:
+                  - Cart.total: written by (Thread-1, Thread-2) without a lock
+                    ... and 2 more like it, different only in numbers
+                  - Cart.count: written by (Thread-1, Thread-2) without a lock
+                """, RunReporter.onConsole("""
+                RACES:
+                  - Cart.total: written by (Thread-1, Thread-2) without a lock
+                  - Cart.total: written by (Thread-1, Thread-2, Thread-3) without a lock
+                  - Cart.total: written by (Thread-4, Thread-5, Thread-6, Thread-7) without a lock
+                  - Cart.count: written by (Thread-1, Thread-2) without a lock
+                """), "a list of threads is one part, however long (#1794)");
+        String named = """
+                RACES:
+                  - Cart.total: written by (reader, writer)
+                  - Cart.total: written by (reader, writer, auditor)
+                """;
+        assertEquals(named, RunReporter.onConsole(named), "names that differ in more than numbers stay apart");
+    }
+
+    @Test
+    void aThreadListThatEndsASentenceIsOnePartToo() {
+        assertEquals("""
+                ISSUES:
+                  - lock@1: tryLock without unlock detected by threads w-1, w-2. Threads called it in a loop
+                    ... and 1 more like it, different only in numbers
+                """, RunReporter.onConsole("""
+                ISSUES:
+                  - lock@1: tryLock without unlock detected by threads w-1, w-2. Threads called it in a loop
+                  - lock@2: tryLock without unlock detected by threads w-1, w-2, w-3. Threads called it in a loop
+                """), "TryLockMisuseDetector ends its thread list with a period (#1794)");
+    }
+
+    @Test
+    void namesWithoutANumberAreNotOnePart() {
+        String chains = """
+                ISSUES:
+                  - chain@1: chain operations (thenApply, thenApply)
+                  - chain@2: chain operations (thenApply, thenApply, thenApply)
+                """;
+        assertEquals(chains, RunReporter.onConsole(chains), "two chains of different length are two findings");
+        String locks = """
+                ISSUES:
+                  - order@1: nested (lock, lockB)
+                  - order@2: nested (lock, lock, lockB)
+                """;
+        assertEquals(locks, RunReporter.onConsole(locks), "a repeated name with no number is not a thread list");
+    }
+
+    @Test
+    void numberedFindingsAreCountedLikeDashedOnes() {
+        UnboundedQueueDetector detector = new UnboundedQueueDetector();
+        for (int i = 1; i <= 3; i++) {
+            detector.recordQueueCreation(new LinkedBlockingQueue<String>(), "jobs-" + i, -1);
+        }
+        detector.recordQueueCreation(new LinkedBlockingQueue<String>(), "results", -1);
+        String console = RunReporter.onConsole(detector.analyze().toString());
+        assertEquals(1, console.lines().filter(line -> line.contains("] jobs-")).count(), console);
+        assertTrue(console.contains("... and 2 more like it, different only in numbers"), console);
+        assertEquals(1, console.lines().filter(line -> line.contains("] results")).count(),
+                "a queue with another name is another finding: " + console);
+        assertTrue(console.contains("Capacity: Unbounded"), "the lines below a finding go with it: " + console);
     }
 
     private static GradedFindings.Grade grade(TrustTier tier, String summary) {

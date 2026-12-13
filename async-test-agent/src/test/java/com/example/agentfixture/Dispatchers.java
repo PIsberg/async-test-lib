@@ -120,6 +120,44 @@ public final class Dispatchers {
     }
 
     /**
+     * {@return how many of the two queued tasks ran before it was stopped, -1 if it did not stop}
+     * The first task sets the flag and then hands it to {@code clear}, code the agent does not weave,
+     * which clears it; once the dispatcher waits on the empty queue it is interrupted from here
+     * (#2117). The stop came from outside.
+     *
+     * @param clear clears the calling thread's flag, from a class the agent leaves alone
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int clearedElsewhere(Runnable clear) throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        AtomicInteger ran = new AtomicInteger();
+        tasks.add(() -> {
+            interruptThisThread();
+            clear.run();
+            ran.incrementAndGet();
+        });
+        tasks.add(ran::incrementAndGet);
+        Thread dispatcher = new Thread(() -> stopsAfterAClearElsewhere(tasks), "dispatcher-cleared-elsewhere");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        awaitWaiting(dispatcher, () -> ran.get() == 2);
+        dispatcher.interrupt();
+        dispatcher.join(10_000);
+        return dispatcher.isAlive() ? -1 : ran.get();
+    }
+
+    private static void stopsAfterAClearElsewhere(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
      * Waits until {@code ready} holds and {@code thread} is parked, up to 10 seconds.
      *
      * @throws InterruptedException when interrupted while waiting
@@ -221,6 +259,42 @@ public final class Dispatchers {
         while (true) {
             try {
                 tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTask}, with the take under a lock
+     * released in a finally: the interrupt the take throws passes through the finally, whose
+     * {@code unlock()} is a call the loop's catch protects (#2117 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskUnderALock() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        tasks.add(Dispatchers::interruptThisThread);
+        tasks.add(() -> ran[0]++);
+        Thread dispatcher = new Thread(() -> stopsUnderALock(tasks), "dispatcher-under-a-lock");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsUnderALock(BlockingQueue<Runnable> tasks) {
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        while (true) {
+            try {
+                lock.lock();
+                try {
+                    tasks.take().run();
+                } finally {
+                    lock.unlock();
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

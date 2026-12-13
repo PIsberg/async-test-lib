@@ -586,7 +586,7 @@ final class FieldAccessWeaver {
             boolean classHasLock = weaveFieldInstructions && declaresALock(instrumentedType);
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
-                /** The class being woven, and whether its version supports {@code ldc} of a class. */
+                /* The class being woven, and whether its version supports {@code ldc} of a class. */
                 private String internalName = instrumentedType.getInternalName();
                 private boolean classConstantsUsable = true;
 
@@ -1060,7 +1060,7 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;)V", false);
             }
             super.visitInsn(opcode);
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+            if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) || opcode == Opcodes.ATHROW) {
                 fallsThrough = false;
             }
         }
@@ -1168,6 +1168,12 @@ final class FieldAccessWeaver {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            if (InterruptHandlerWeaver.isProbe(opcode, owner, name, descriptor)) {
+                // The interrupt weaver's probe takes and leaves nothing: the constants and the
+                // field just read stay bound to the call after it (#2117 review).
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             monitorFieldStep = 0;
             noteConstant(null);
             if ("lock".equals(name) || "lockInterruptibly".equals(name) || "tryLock".equals(name)) {
@@ -1200,7 +1206,9 @@ final class FieldAccessWeaver {
             // the pool's idle deque, in every mode: a pooled object's accessors are reported
             // without fields=true as well (#1983).
             boolean poolReturn = isPoolCall(opcode, owner, name, descriptor, true);
-            boolean poolBorrow = isPoolCall(opcode, owner, name, descriptor, false);
+            boolean poolBorrow = !poolReturn && isPoolCall(opcode, owner, name, descriptor, false);
+            boolean poolConfirm = (poolReturn || poolBorrow)
+                    && PoolHandOffWeaver.confirmsAtRun(owner, name, descriptor, typePool);
             if (messagePassingOffer) {
                 // [queue, element] -> DUP2 -> SWAP -> [queue, element, element, queue]: the offer is
                 // published with its container before the queue is asked to accept it (#630, #664),
@@ -1215,12 +1223,9 @@ final class FieldAccessWeaver {
                 super.visitInsn(Opcodes.DUP);
             }
             if (poolReturn) {
-                // [pool, object] -> DUP2 -> SWAP -> [pool, object, object, pool]: the return is
-                // published before the pool can hand the object to anyone else (#1983).
-                super.visitInsn(Opcodes.DUP2);
-                super.visitInsn(Opcodes.SWAP);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered",
-                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                // [pool, (key,) object] -> ownershipOffered(object, pool) -> as it was: the return
+                // is published before the pool can hand the object to anyone else (#1983, #2121).
+                PoolHandOffWeaver.offerReturned(getDelegate(), descriptor, poolConfirm);
             }
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
@@ -1243,12 +1248,15 @@ final class FieldAccessWeaver {
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             }
-            if (messagePassingPoll || poolBorrow) {
+            if (messagePassingPoll) {
                 // [queue, taken] -> DUP_X1 -> SWAP -> [taken, taken, queue] -> call -> [taken].
                 super.visitInsn(Opcodes.DUP_X1);
                 super.visitInsn(Opcodes.SWAP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipTaken",
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+            } else if (poolBorrow) {
+                // The same take, to the confirming hook for an interface-typed call (#2121).
+                PoolHandOffWeaver.takeBorrowed(getDelegate(), poolConfirm);
             }
             if (boundField != null && "findVarHandle".equals(name)
                     && descriptor.endsWith(")Ljava/lang/invoke/VarHandle;")) {
@@ -1635,10 +1643,13 @@ final class FieldAccessWeaver {
                             && "()Ljava/lang/Object;".equals(descriptor);
         }
 
-        /** {@return whether this is a commons-pool2 hand-off call; see {@link PoolHandOffWeaver#isPoolCall}} */
-        private static boolean isPoolCall(int opcode, String owner, String name,
-                                          String descriptor, boolean returning) {
-            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning);
+        /**
+         * {@return whether this is a commons-pool2 hand-off call, a subclass owner resolved through
+         * the type pool (#2121); see {@link PoolHandOffWeaver#isPoolCall}}
+         */
+        private boolean isPoolCall(int opcode, String owner, String name,
+                                   String descriptor, boolean returning) {
+            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning, typePool);
         }
 
         /**

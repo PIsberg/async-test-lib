@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.GradedFindings;
@@ -23,6 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the method runs.
  */
 class AgentInterruptHooksTest {
+
+    /**
+     * Every scenario here ends its run, which drops this thread's record, so the probe's gate is
+     * closed again after each (#2139): a set, take, restore or drop that miscounted would show here.
+     */
+    @AfterEach
+    void theGateIsClosedAfterEveryScenario() {
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a record of a self-set flag is still counted");
+    }
 
     private static AsyncTestContext installed() {
         AsyncTestContext context =
@@ -184,12 +194,98 @@ class AgentInterruptHooksTest {
                             && text.contains(Thread.currentThread().getName()),
                     "the finding names the loop, the code that set the flag and the thread: " + text);
             assertEquals(List.of(TrustTier.PROMPT), tiers(report),
-                    "a clear in code the agent does not weave is not seen (#2117), so it is a prompt: " + report);
+                    "a clear in unwoven code inside the blocking call is not seen (#2117), so it is a prompt: " + report);
             assertEquals(1, report.structuredViolations.size(), report.structuredViolations.toString());
         } finally {
             Thread.interrupted();
             AsyncTestContext.uninstall();
         }
+    }
+
+    @Test
+    @DisplayName("a flag its own task set, cleared where nothing is woven, is not the one a later stop sets (#2117)")
+    void aFlagClearedInUnwovenCodeIsNotTheStopsOrigin() {
+        inARun(() -> {
+            set(TASK);                                   // the task sets the flag
+            Thread.interrupted();                        // code the agent does not weave clears it
+            AgentThreadHooks.interruptCallProtected();   // the next take() of the loop, probed
+            Thread.currentThread().interrupt();          // a stop from outside, unseen
+            caught(new InterruptedException(), LOOP);    // takes it and leaves the loop
+            assertEquals(List.of(), loopExits(), "the task's flag was gone before the stop arrived");
+        });
+    }
+
+    @Test
+    @DisplayName("an interrupt taken at a finally keeps its origin through a probe in it (#2117 review)")
+    void aFinallyTakesTheInterruptBeforeItsProbe() {
+        inARun(() -> {
+            InterruptedException thrown = new InterruptedException();
+            set(TASK);                                   // the task sets the flag
+            Thread.interrupted();                        // take() throws, which clears it
+            caught(thrown, null);                        // the finally around the take takes it
+            AgentThreadHooks.interruptCallProtected();   // its unlock(), probed
+            caught(thrown, LOOP);                        // the loop's catch, the same exception
+            assertEquals(1, loopExits().size(), "the flag was taken at the finally, so the probe had "
+                    + "nothing stale to drop: " + loopExits());
+        });
+    }
+
+    @Test
+    @DisplayName("the probe's gate closes again once every record of a self-set flag is taken or dropped (#2139)")
+    void theProbesGateClosesAgain() {
+        inARun(() -> {
+            set(TASK);
+            assertEquals(1, AgentThreadHooks.pendingSelfSets(), "this thread holds a record of its own flag");
+            caught(new InterruptedException(), LOOP);   // taken by the loop's catch
+            assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a taken flag is no longer pending");
+            set(TASK);
+            Thread.interrupted();                       // cleared where nothing is woven
+            AgentThreadHooks.interruptCallProtected();  // the probe drops the stale record
+            assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a dropped record is no longer pending");
+            set(TASK);                                  // set again, and left set when the run ends
+            assertEquals(1, AgentThreadHooks.pendingSelfSets(), "the run ends holding a record");
+        });
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "the end of the run dropped the record it held");
+    }
+
+    @Test
+    @DisplayName("with the gate closed, a probe on a thread with no thread-locals allocates nothing (#2139)")
+    void aClosedGateProbeAllocatesNothing() throws InterruptedException {
+        AllocationBudgets.assumeMeasurable();           // PIT's shared JVM measures no budget (#951)
+        inARun(() -> {
+            set(TASK);                                  // opens the gate, as any self-interrupt did
+            caught(new InterruptedException(), LOOP);   // and closes it
+        });
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "no thread in this JVM holds a record");
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long[] allocated = new long[1];
+        // A fresh thread has no thread-local map: a ThreadLocal.get() on it makes one, which a
+        // virtual thread reaching a probe in a polling loop would pay for once per thread.
+        Thread poller = new Thread(() -> {
+            long start = threads.getCurrentThreadAllocatedBytes(); // -1 when measuring is off
+            for (int i = 0; i < 100_000; i++) {
+                AgentThreadHooks.interruptCallProtected();
+            }
+            allocated[0] = threads.getCurrentThreadAllocatedBytes() - start;
+        }, "poller");
+        poller.start();
+        poller.join();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        assertEquals(0, allocated[0], "100,000 probes with no record pending in the JVM read one volatile "
+                + "each and touch no thread-local");
+    }
+
+    @Test
+    @DisplayName("a probe before the protected call keeps a flag its own task set while it is still set")
+    void aProbeKeepsAFlagStillSet() {
+        inARun(() -> {
+            set(TASK);
+            AgentThreadHooks.interruptCallProtected();   // the next take() of the loop, probed
+            caught(new InterruptedException(), LOOP);
+            assertEquals(1, loopExits().size(), "the flag the probe saw set was the task's");
+        });
     }
 
     @Test

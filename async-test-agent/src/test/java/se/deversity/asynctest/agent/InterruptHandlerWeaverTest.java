@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -45,6 +46,9 @@ class InterruptHandlerWeaverTest {
 
     /** Where a {@code Thread.interrupt()} on any other receiver ran, and whether it was this thread (#2098). */
     static final ConcurrentLinkedQueue<String> SET_ON = new ConcurrentLinkedQueue<>();
+
+    /** How often the probe before a call a loop-leaving catch protects ran (#2117). */
+    static final java.util.concurrent.atomic.AtomicInteger PROBED = new java.util.concurrent.atomic.AtomicInteger();
 
     /** How often a {@code Thread.interrupted()} ran (#1964). */
     static final java.util.concurrent.atomic.AtomicInteger CLEARED = new java.util.concurrent.atomic.AtomicInteger();
@@ -79,6 +83,10 @@ class InterruptHandlerWeaverTest {
         public static void interruptSetOnThread(Thread target, String location) {
             SET_ON.add((target == Thread.currentThread() ? "self|" : "other|") + location);
         }
+
+        public static void interruptCallProtected() {
+            PROBED.incrementAndGet();
+        }
     }
 
     @BeforeEach
@@ -91,6 +99,7 @@ class InterruptHandlerWeaverTest {
         SET.clear();
         SET_ON.clear();
         CLEARED.set(0);
+        PROBED.set(0);
     }
 
     private static Class<?> woven(Class<?> type) {
@@ -358,6 +367,27 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a Thread subclass's own interrupt() and interrupted() reach the hooks, though javac names the subclass (#2118)")
+    void aThreadSubclassesOwnInterruptIsNamed() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.SelfInterruptingThread.class);
+        String owner = InterruptHandlingShapes.SelfInterruptingThread.class.getName();
+
+        Thread self = (Thread) type.getConstructor().newInstance();
+        self.start();
+        self.join(10_000);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("self|" + owner + ".run:"),
+                "interrupt() inside the subclass is the thread setting its own flag: " + SET_ON);
+        assertEquals(1, CLEARED.get(), "and interrupted() inside it is the clear");
+
+        SET_ON.clear();
+        Thread other = (Thread) type.getConstructor().newInstance();
+        type.getMethod("interruptAnother", type).invoke(null, other);
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("other|"), "an interrupt of another instance is handed that thread: " + SET_ON);
+    }
+
+    @Test
     @DisplayName("an interrupt() whose receiver meets at a join is handed it, not taken as this thread's (#2098 review)")
     void anInterruptAtAJoinIsHandedItsReceiver() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
@@ -398,6 +428,113 @@ class InterruptHandlerWeaverTest {
         assertEquals(java.util.Collections.nCopies(6, "java.lang.InterruptedException|null"),
                 List.copyOf(CAUGHT), "one catch each for the first three, three for the retrying loop, none "
                         + "stopping a loop: the third has a loop inside its try, not around it");
+    }
+
+    @Test
+    @DisplayName("each call a loop-leaving catch protects is probed; a catch that stops no loop probes nothing (#2117)")
+    void onlyCallsALoopExitProtectsAreProbed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        invokeAndClearTheFlag(sample, "restoreAfterASleepOutsideALoop");
+        invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
+        assertEquals(0, PROBED.get(), "neither catch leaves a loop, so the calls they protect are not probed");
+
+        invokeAndClearTheFlag(sample, "dispatchUntilInterrupted");
+        assertEquals(3, PROBED.get(), "the take and the task's run on the first pass, the take on the second: "
+                + PROBED.get());
+
+        PROBED.set(0);
+        SET_ON.clear();
+        invokeAndClearTheFlag(sample, "constructAndInterruptInsideALoop");
+        assertEquals(3, PROBED.get(), "String.valueOf, the take and setLength are probed; the StringBuilder's "
+                + "constructor and the Thread.interrupt() are not (#2117 review): " + PROBED.get());
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+    }
+
+    @Test
+    @DisplayName("an interrupt passing through a finally is taken there, before a probe in it reads the flag (#2117 review)")
+    void aFinallyTakesTheInterruptBeforeItsProbes() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+
+        Thread.currentThread().interrupt();
+        invokeAndClearTheFlag(sample, "takeUnderALockUntilInterrupted");
+        List<String> caught = List.copyOf(CAUGHT);
+        assertEquals(2, caught.size(), caught.toString());
+        assertEquals("java.lang.InterruptedException|null", caught.get(0),
+                "the finally takes the interrupt in flight first, with no loop to name");
+        assertTrue(caught.get(1).startsWith("java.lang.InterruptedException|" + owner
+                + ".takeUnderALockUntilInterrupted:"), "then the loop's catch, which leaves the loop: " + caught);
+        assertEquals(3, PROBED.get(), "the lock() and the take, then the unlock() in the finally the "
+                + "interrupt passed through: " + PROBED.get());
+    }
+
+    @Test
+    @DisplayName("a Thread subclass's own interrupt() inside a protected range is the set, not a probed call (#2118 review)")
+    void aThreadSubclassesInterruptInARangeIsNotProbed() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.SelfInterruptingThread.class);
+        Object unstarted = type.getConstructor().newInstance();
+        java.util.concurrent.BlockingQueue<String> work =
+                new java.util.concurrent.LinkedBlockingQueue<>(List.of("one"));
+
+        type.getMethod("interruptInsideALoop", java.util.concurrent.BlockingQueue.class).invoke(unstarted, work);
+        assertEquals(1, PROBED.get(), "the take is probed and the subclass's interrupt() is not, as a call "
+                + "owned by Thread is not: " + PROBED.get());
+        assertEquals(1, SET_ON.size(), SET_ON.toString());
+        assertTrue(SET_ON.peek().startsWith("other|"), "the unstarted instance is not this thread: " + SET_ON);
+    }
+
+    @Test
+    @DisplayName("currentThread() named on a Thread subclass is Thread's: the interrupt after it is this thread's (#2118 review)")
+    void aSubclassesCurrentThreadIsThreads() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.SelfInterruptingThread.class);
+        try {
+            type.getMethod("interruptThroughTheSubclassesCurrentThread").invoke(null);
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(1, SET.size(), "the currentThread().interrupt() form, through its own hook: " + SET);
+        assertTrue(SET_ON.isEmpty(), SET_ON.toString());
+    }
+
+    @Test
+    @DisplayName("statics that hide Thread's, and a class that is no thread, are not Thread's calls (#2118 review)")
+    void hidingStaticsAndNonThreadsAreNotThreadsCalls() throws Exception {
+        woven(InterruptHandlingShapes.HidingThread.class).getMethod("callTheHidingStatics").invoke(null);
+        assertTrue(SET.isEmpty(), "the hiding currentThread() may return another thread: " + SET);
+        assertEquals(0, CLEARED.get(), "the hiding interrupted() does not touch the flag");
+        assertEquals(1, SET_ON.size(), "the interrupt() after it is a receiver-checked one: " + SET_ON);
+        assertTrue(SET_ON.peek().startsWith("other|"), SET_ON.toString());
+
+        SET_ON.clear();
+        Object notAThread = woven(InterruptHandlingShapes.NotAThread.class).getConstructor().newInstance();
+        assertEquals(true, notAThread.getClass().getMethod("stopThroughItsOwnMethods").invoke(notAThread),
+                "the class verifies and runs: a receiver handed to a Thread parameter would not");
+        assertTrue(SET_ON.isEmpty() && SET.isEmpty(), "no thread was interrupted: " + SET_ON + SET);
+        assertEquals(0, CLEARED.get());
+    }
+
+    /** Hooks without the probe, as a library older than the agent would have (#2117 review). */
+    public static class HooksWithoutTheProbe {
+        public static void interruptSwallowingMethodEntered(String locations) { }
+
+        public static void interruptRetryingMethodEntered(String locations) { }
+
+        public static void interruptRetryingFlagRestored(String methodLocations, String location) { }
+
+        public static void interruptCaught(Throwable caught, String loopExit) { }
+
+        public static void interruptSetOnThisThread(String location) { }
+
+        public static void interruptFlagCleared(boolean wasSet) { }
+
+        public static void interruptSetOnThread(Thread target, String location) { }
+    }
+
+    @Test
+    @DisplayName("a hooks class without the probe is refused, not woven into a call that fails in user code (#2117 review)")
+    void hooksWithoutTheProbeAreRefused() {
+        assertThrows(IllegalStateException.class, () -> InterruptHandlerWeaver.of(HooksWithoutTheProbe.class));
     }
 
     @Test

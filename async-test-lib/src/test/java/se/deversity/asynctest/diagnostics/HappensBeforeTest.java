@@ -565,6 +565,17 @@ class HappensBeforeTest {
         assertTrue(HappensBefore.publishesElements(
                 new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
                 "JedisPool reaches GenericObjectPool through a superclass");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericKeyedObjectPool()),
+                "a keyed pool lends through a LinkedBlockingDeque per key (#2121)");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.SoftReferenceObjectPool()),
+                "a soft reference pool lends under its own monitor (#2121)");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool()),
+                "Tomcat's repackaged copy, org.apache.tomcat.dbcp.pool2, is the same pool (#2140)");
+        assertFalse(HappensBefore.publishesElements(new com.example.pool2fixture.mypool2.impl.GenericObjectPool()),
+                "a package that only ends in pool2 is no pool2 copy: the tail starts at a package boundary");
         assertFalse(HappensBefore.publishesElements(new Object()),
                 "a class that is no pool and no java.util.concurrent type orders nothing");
     }
@@ -970,6 +981,129 @@ class HappensBeforeTest {
         } finally {
             HappensBefore.unretire(retired);
         }
+    }
+
+    @Test
+    @DisplayName("between doublings, retiring a round's threads allocates nothing, however many came before (#2136)")
+    void retiringCostsTheSameLateInALongRun() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 50; // far above any real thread id, so no stamp in this JVM holds one
+        long[] earlier = new long[20_000];
+        for (int i = 0; i < earlier.length; i++) {
+            earlier[i] = base + i;
+        }
+        long[][] rounds = new long[1_000][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + earlier.length + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        HappensBefore.retire(earlier);
+        try {
+            long start = threads.getCurrentThreadAllocatedBytes();
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perRound = (threads.getCurrentThreadAllocatedBytes() - start) / rounds.length;
+            // A copy of the whole set per round cost 8 bytes per id ever retired: about 176,000 here,
+            // and past invariant 15's 80,000-byte budget near round 2,500 of a virtual-thread run.
+            assertTrue(perRound < 512, "retiring 4 threads after 20,000 allocated " + perRound + " bytes");
+        } finally {
+            HappensBefore.unretire(earlier);
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("retiring a long run's threads round by round costs a bounded amount per id overall (#2136)")
+    void retiringALongRunCostsABoundedAmountPerId() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 52;
+        long[][] rounds = new long[6_250][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        long start = threads.getCurrentThreadAllocatedBytes();
+        try {
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perId = (threads.getCurrentThreadAllocatedBytes() - start) / (4L * rounds.length);
+            // Doubling costs every set it ever built, about 2 x 8 bytes per slot of the last one: 42
+            // per id here. A copy per round cost about 25,000 per id at this length.
+            assertTrue(perId < 128, "25,000 ids retired 4 at a time allocated " + perId + " bytes per id");
+        } finally {
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("unretire forgets the threads it names and keeps every other retirement (#2136)")
+    void unretireForgetsOnlyWhatItNames() throws InterruptedException {
+        Object hub = new Object();
+        AtomicReference<Thread> first = new AtomicReference<>();
+        onNewThread(() -> first.set(Thread.currentThread()), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        long retired = first.get().threadId();
+        long[] others = new long[5_000];
+        for (int i = 0; i < others.length; i++) {
+            others[i] = (1L << 51) + i;
+        }
+        java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+        // The real id first, so the 5,000 after it make the set double several times around it.
+        HappensBefore.retire(retired);
+        HappensBefore.retire(others);
+        try {
+            HappensBefore.unretire(others);
+            onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                    () -> size.set(HappensBefore.current().size()));
+            assertEquals(2, size.get(), "the first writer is still retired after 5,000 other ids came and went");
+        } finally {
+            HappensBefore.unretire(retired);
+        }
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                () -> size.set(HappensBefore.current().size()));
+        assertEquals(3, size.get(), "once unretired, the first writer's entry is merged in again");
+    }
+
+    /** A pool subclass that lends its own way, as the agent test's {@code SharingPool} does. */
+    static final class OverridingPool
+            extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        public Object borrowObject() {
+            return this;
+        }
+    }
+
+    @Test
+    @DisplayName("a pool reached through an interface is confirmed only when no class overrides the lending (#2121)")
+    void onlyAPoolThatLendsAsThePoolIsConfirmed() {
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "a subclass that overrides nothing lends as the pool does");
+        assertFalse(HappensBefore.lendsAsAPool(new OverridingPool()),
+                "an override of borrowObject may lend without the pool's lock");
+        assertTrue(HappensBefore.publishesElements(new OverridingPool()),
+                "publishesElements still trusts the class, for the calls the weaver checked by name");
+        assertFalse(HappensBefore.lendsAsAPool(new java.util.ArrayDeque<>()), "no pool at all");
+        assertFalse(HappensBefore.lendsAsAPool(null));
     }
 
     @Test

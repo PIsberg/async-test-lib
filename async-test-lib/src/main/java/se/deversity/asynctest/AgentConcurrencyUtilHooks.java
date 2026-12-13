@@ -944,7 +944,7 @@ public final class AgentConcurrencyUtilHooks {
         // the phase did complete, so its arrivals still order. Only a termination forced in the
         // middle of the phase leaves the phase unchanged, and orders nothing (#1499).
         int unmasked = next & Integer.MAX_VALUE;
-        if (phase < 0 || next < 0 && unmasked == phase) {
+        if (phase < 0 || (next < 0 && unmasked == phase)) {
             HappensBefore.retract(token);
             return next;
         }
@@ -4258,7 +4258,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@code onLock}, the clause is registered with a fresh owner token, as {@link #kotlinMutexLock}
      * makes a lock with no owner, and the token is recorded with the calling coroutine's {@code Job}:
      * the mutex then says, through {@code holdsLock}, whether the clause was selected and still holds
-     * it, and a later {@code lock} by the same coroutine that waits for it is reported. kotlinx
+     * it, and a later {@code Mutex.lock} by the same coroutine that waits for it is reported. kotlinx
      * compares owners by identity, so the select and an {@code unlock(null)} behave as with no owner.
      * Every other clause, and every clause while no run hears the call, is registered unchanged.
      * A schedule point, like every substituted call.

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -151,10 +152,17 @@ import org.jspecify.annotations.Nullable;
  *       swap of that object to end, for at most a millisecond, and looks again. The hook notes
  *       what the slot had released before its read ({@link #releasedSoFar}) and the value is
  *       looked for there too. And a slot that has been swapped keeps sixteen releases, not
- *       four. What is left: a swapping thread that loses its processor for more than that
- *       millisecond between its store and its release, a ninth thread swapping one slot at
- *       once, which is not announced, and sixteen completed swaps between a read and its
- *       lookup. Each leaves the read with nothing, which can only add a finding.
+ *       four. A swapping thread that loses its processor for more than that millisecond between
+ *       its store and its release is still announced, and the read takes that thread's clock
+ *       (#1334). Every thread swapping a slot at once is announced, up to 256 (#1330). A release
+ *       that more than sixteen completed swaps pushed out of the window before the read looked
+ *       is found among the slot's last 32 releases to leave the window (#1331). What is left: a
+ *       257th thread swapping one slot at once, and a release more than 48 completed swaps
+ *       behind the read's lookup, each of which leaves the read with nothing and can only add a
+ *       finding. One limit hides a finding instead: an object swapped out and back in after the
+ *       read, by another thread that wrote to it in between, matches the read through its later
+ *       store, which the read never saw, while that store is within reach (#813 has the same
+ *       limit in the window).
  *   <li>A withdrawn release was visible for the length of the refused call, and one another
  *       thread folded into its own release in that time stays. An {@code addAll} into a queue
  *       that inherits {@code AbstractQueue}'s is offered element by element and withdraws the
@@ -168,7 +176,9 @@ import org.jspecify.annotations.Nullable;
  *       still working, went before every ended worker. Inside a run, a worker of an earlier
  *       round that has ended is retired at the next round's start, and stamps built from then on
  *       leave it out (#1857): the detectors pair only accesses of one round, and virtual workers
- *       are a new thread per body, so a shared clock otherwise grew by one entry per body.
+ *       are a new thread per body, so a shared clock otherwise grew by one entry per body. So
+ *       is a thread a body started through a woven {@code Thread.start}, once it has ended
+ *       (#1861); one still running keeps its entry.
  *   <li>A submitted task's end is found by the future its submitter was handed, among the last
  *       16 that thread submitted and has not got yet; a get on another thread, or of an older
  *       future, receives nothing. An object handed through an {@code Exchanger} is released by
@@ -252,20 +262,132 @@ public final class HappensBefore {
     private static final ReferenceQueue<Thread> ENDED = new ReferenceQueue<>();
 
     /**
-     * Workers of rounds that have finished, by id, ascending, whose entries no stamp built since
-     * needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
+     * Workers of rounds that have finished, and threads the bodies started that had ended before a
+     * later round opened (#1861), by id, whose entries no stamp built since needs (#1857). A lookup
      * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
-     * past its allocation budget on JDK 21 and 25.
+     * past its allocation budget on JDK 21 and 25. A retirement allocates only when the set
+     * doubles: a sorted copy of every id per round cost 8 bytes per id the run had retired, 16
+     * when the new ids arrive out of order, as the runner's do, which passed invariant 15's budget
+     * near round 2,500 of a virtual-thread run with a helper per body (#2136).
      * A detector pairs only accesses of the same round, and stamps never change once built, so a
      * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
      * and without this a clock passed through one shared field gained an entry per body ever run.
      */
-    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_REFERENCE_TO_ARRAY",
-            justification = "copy on write: an array is never changed once published, only replaced")
-    private static volatile long[] retired = new long[0];
+    private static volatile RetiredIds retired = RetiredIds.holding(0);
 
-    /** Guards changes to {@link #retired}; readers take the array as it is, without it. */
+    /**
+     * How many ids {@link #retired} holds, published after each change, so the check that
+     * {@code covers} and {@code join} make on every call is one load. A stale value is harmless: 0
+     * skips a lookup, which keeps an entry, and a count above the set's only costs a probe.
+     */
+    private static volatile int retiredCount;
+
+    /** Guards changes to {@link #retired}; readers take the set as it is, without it. */
     private static final Object RETIRING = new Object();
+
+    /**
+     * An insert-only open-addressing set of thread ids (#2136), at most half full, where 0 marks an
+     * empty slot and is no thread's id. Inserts happen in place under {@link #RETIRING}; a lookup
+     * reads without it. A slot only ever goes from empty to an id, so a lookup racing an insert
+     * either finds the id or stops at an empty slot, as it would have just before the insert:
+     * missing a retirement only keeps an entry. It never finds an id nobody retired, which would
+     * drop an entry a stamp needs. Growing and forgetting build a new set and publish it whole.
+     */
+    private static final class RetiredIds {
+
+        private static final long[] NOTHING = {};
+
+        private final java.util.concurrent.atomic.AtomicLongArray slots;
+        private final int mask;
+        /** Ids held; read and written only under {@link #RETIRING}. */
+        private int count;
+
+        private RetiredIds(int capacity) {
+            slots = new java.util.concurrent.atomic.AtomicLongArray(capacity);
+            mask = capacity - 1;
+        }
+
+        /** {@return an empty set with room for {@code ids} ids} */
+        static RetiredIds holding(int ids) {
+            int capacity = 16;
+            while (capacity < 2L * ids) {
+                capacity <<= 1;
+            }
+            return new RetiredIds(capacity);
+        }
+
+        int size() {
+            return count;
+        }
+
+        /** {@return whether {@code more} ids can be added without passing half full} */
+        boolean fits(int more) {
+            return 2L * (count + more) <= slots.length();
+        }
+
+        boolean contains(long id) {
+            if (id == 0) {
+                return false; // the empty slot's mark, which add never stores
+            }
+            int at = slotOf(id);
+            while (true) {
+                long held = slots.getOpaque(at);
+                if (held == id) {
+                    return true;
+                }
+                if (held == 0) {
+                    return false;
+                }
+                at = (at + 1) & mask;
+            }
+        }
+
+        /** Adds {@code id}, ignoring 0; the caller holds {@link #RETIRING} and has made room. */
+        @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE",
+                justification = "count is read and written only under RETIRING")
+        void add(long id) {
+            if (id == 0) {
+                return;
+            }
+            int at = slotOf(id);
+            while (true) {
+                long held = slots.get(at);
+                if (held == id) {
+                    return;
+                }
+                if (held == 0) {
+                    slots.set(at, id);
+                    count++;
+                    return;
+                }
+                at = (at + 1) & mask;
+            }
+        }
+
+        /** {@return a new set of these ids but those in {@code gone}, ascending, with room for {@code more}} */
+        RetiredIds rebuilt(long[] gone, int more) {
+            int kept = 0;
+            for (int i = 0; i < slots.length(); i++) {
+                long id = slots.get(i);
+                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
+                    kept++;
+                }
+            }
+            // Sized for what stays, so the last run's unretire does not leave its largest set behind.
+            RetiredIds next = holding(kept + more);
+            for (int i = 0; i < slots.length(); i++) {
+                long id = slots.get(i);
+                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
+                    next.add(id);
+                }
+            }
+            return next;
+        }
+
+        private int slotOf(long id) {
+            return Long.hashCode(id * 0x9E3779B97F4A7C15L) & mask;
+        }
+    }
 
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
@@ -537,7 +659,10 @@ public final class HappensBefore {
             Stamp stalled = clock.awaitSwapOf(value);
             published = clock.publishedBy(hash, value, true);
             if (published == null) {
-                published = stalled;
+                // A reader that lost its processor while more swaps completed than the slot keeps
+                // finds its value's release only where the slot keeps what left the window, by
+                // the object it stored (#1331). A swap still announced is the later store.
+                published = stalled != null ? stalled : clock.leftPublishedBy(hash, value);
             }
         }
         acquireStamp(me, published);
@@ -772,9 +897,10 @@ public final class HappensBefore {
      * from a {@code finally}: a swap that throws stored nothing, and an announcement it left
      * behind would order a later read of the object after the thrower (#1356). A
      * thread announces one swap at a time: a new announcement ends the last. Allocates an eight
-     * entry table the first time a slot is swapped, and nothing after. A slot more than eight
-     * threads are swapping at once is not announced by the ninth, whose reader keeps the answer
-     * it had before.
+     * entry table the first time a slot is swapped, another the first time more than eight
+     * threads swap it at once, and so on to 256 (#1330), and nothing after. A thread past the
+     * 256th swapping a slot at once is not announced, and its reader keeps the answer it had
+     * before.
      *
      * @param owner the object the slot belongs to; {@code null} is ignored
      * @param field the slot's name within it; {@code null} is ignored
@@ -793,12 +919,15 @@ public final class HappensBefore {
         // The value first: a reader that finds this thread in the table must find what it swaps.
         me.swapping = value;
         int start = (int) (me.thread & (Swappers.SIZE - 1));
-        for (int i = 0; i < Swappers.SIZE; i++) {
-            int at = (start + i) & (Swappers.SIZE - 1);
-            if (swappers.compareAndSet(at, null, me)) {
-                me.swappingInto = swappers;
-                me.swapperSlot = at;
-                return;
+        // A full table hands on to the next, made the first time more threads swap at once (#1330).
+        for (Swappers table = swappers; table != null; table = table.next()) {
+            for (int i = 0; i < Swappers.SIZE; i++) {
+                int at = (start + i) & (Swappers.SIZE - 1);
+                if (table.compareAndSet(at, null, me)) {
+                    me.swappingInto = table;
+                    me.swapperSlot = at;
+                    return;
+                }
             }
         }
         me.swapping = null;
@@ -1126,25 +1255,31 @@ public final class HappensBefore {
     }
 
     /**
-     * Retires a worker of a round that has finished (#1857): stamps built from now on leave its
+     * Retires a thread of a round that has finished (#1857): stamps built from now on leave its
      * entry out. Only the runner calls this, at the start of a later round of the same run, for a
-     * worker that has ended; the run's detectors never pair that worker's accesses with anything
-     * built after it. Stamps already built keep the entry.
+     * worker that has ended or a thread a body started that ended before the round opened
+     * (#1861); the run's detectors never pair that thread's accesses with anything built after it.
+     * Stamps already built keep the entry.
      *
-     * @param threads the ids of the ended workers
+     * @param threads the ids of the ended threads
      */
     @API(status = Status.INTERNAL)
     public static void retire(long... threads) {
         synchronized (RETIRING) {
-            long[] next = Arrays.copyOf(retired, retired.length + threads.length);
-            System.arraycopy(threads, 0, next, retired.length, threads.length);
-            Arrays.sort(next);
-            retired = next;
+            RetiredIds ids = retired;
+            if (!ids.fits(threads.length)) {
+                ids = ids.rebuilt(RetiredIds.NOTHING, threads.length);
+            }
+            for (long thread : threads) {
+                ids.add(thread);
+            }
+            retired = ids;
+            retiredCount = ids.size();
         }
     }
 
     /**
-     * Forgets retirements once their run has ended, so the array holds the running runs' workers.
+     * Forgets retirements once their run has ended, so the set holds the running runs' threads.
      *
      * @param threads the ids passed to {@link #retire}
      */
@@ -1153,22 +1288,15 @@ public final class HappensBefore {
         synchronized (RETIRING) {
             long[] gone = threads.clone();
             Arrays.sort(gone);
-            long[] kept = new long[retired.length];
-            int size = 0;
-            for (long thread : retired) {
-                if (Arrays.binarySearch(gone, thread) < 0) {
-                    kept[size] = thread;
-                    size++;
-                }
-            }
-            retired = Arrays.copyOf(kept, size);
+            RetiredIds kept = retired.rebuilt(gone, 0);
+            retired = kept;
+            retiredCount = kept.size();
         }
     }
 
     /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
     private static boolean retired(long thread, long keep) {
-        long[] ids = retired;
-        return thread != keep && ids.length > 0 && Arrays.binarySearch(ids, thread) >= 0;
+        return thread != keep && retiredCount > 0 && retired.contains(thread);
     }
 
     /**
@@ -1219,8 +1347,9 @@ public final class HappensBefore {
      * {@code ConcurrentMap}, whose interfaces promise the memory consistency effect, and the
      * synchronized wrappers and legacy synchronized collections. An {@code ArrayDeque} or a
      * {@code HashMap} promises nothing, and an element passed through one is not ordered. A
-     * commons-pool2 {@code GenericObjectPool}, or a subclass or shaded copy, hands a returned
-     * object to its next borrower through its idle {@code LinkedBlockingDeque} (#1983).
+     * commons-pool2 {@code GenericObjectPool}, {@code GenericKeyedObjectPool} or
+     * {@code SoftReferenceObjectPool}, or a subclass or shaded copy, hands a returned object to its
+     * next borrower through a lock (#1983, #2121).
      *
      * @param container the queue, map or slot the element went through
      */
@@ -1242,19 +1371,70 @@ public final class HappensBefore {
     }
 
     /**
-     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool}, matched by the
-     * tail of the name so a shaded copy counts (#1983).
+     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool},
+     * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool}, matched by the tail of the
+     * name so a shaded copy counts (#1983, #2121), and so does Tomcat's repackaged copy,
+     * {@code org.apache.tomcat.dbcp.pool2.impl}, which has no {@code commons} segment (#2140).
      *
-     * <p>The pool keeps its idle objects in a {@code LinkedBlockingDeque}, so a returned object
-     * reaches the next borrower through the deque's lock, which orders the hand-off. The answer is
+     * <p>The generic pools keep their idle objects in a {@code LinkedBlockingDeque}, one per key for
+     * the keyed pool, and the soft reference pool lends and takes back in {@code synchronized}
+     * methods, so a returned object reaches the next borrower through a lock, which orders the
+     * hand-off. The answer is
      * computed once per class; a lookup after that allocates nothing.
      */
     private static final ClassValue<Boolean> OBJECT_POOLS = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                if (c.getName().endsWith(".commons.pool2.impl.GenericObjectPool")) {
+                if (isPoolClassName(c.getName())) {
                     return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+    };
+
+    private static boolean isPoolClassName(String name) {
+        return name.endsWith(".pool2.impl.GenericObjectPool")
+                || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
+                || name.endsWith(".pool2.impl.SoftReferenceObjectPool");
+    }
+
+    /**
+     * {@return whether {@code pool} lends as one of the pools {@link #publishesElements} trusts}
+     *
+     * <p>For a {@code borrowObject} or {@code returnObject} typed by commons-pool2's
+     * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}, which
+     * may reach any implementation (#2121). True only when the object's class is, or extends, one of
+     * those pools and no class on the way declares a {@code borrowObject} or {@code returnObject}
+     * of its own: an override may lend without the pool's lock, which is why the weaver refuses a
+     * call typed by such a subclass (#2121 review). Stricter than the weaver, which looks for the
+     * called method's exact descriptor: an override of either method refuses both, which can only
+     * keep a finding. Computed once per class.
+     *
+     * @param pool the object the call was made on
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean lendsAsAPool(@Nullable Object pool) {
+        return pool != null && POOL_LENDERS.get(pool.getClass());
+    }
+
+    private static final ClassValue<Boolean> POOL_LENDERS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                if (isPoolClassName(c.getName())) {
+                    return Boolean.TRUE;
+                }
+                try {
+                    for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
+                        String name = method.getName();
+                        if ("borrowObject".equals(name) || "returnObject".equals(name)) {
+                            return Boolean.FALSE;
+                        }
+                    }
+                } catch (SecurityException | LinkageError unreadable) {
+                    return Boolean.FALSE; // a class whose methods cannot be read is no confirmed pool
                 }
             }
             return Boolean.FALSE;
@@ -1449,7 +1629,7 @@ public final class HappensBefore {
                 return false;
             }
             char first = field.charAt(0);
-            return first >= '0' && first <= '9' || first == '-';
+            return (first >= '0' && first <= '9') || first == '-';
         }
 
         @SuppressWarnings("unchecked")
@@ -1495,7 +1675,7 @@ public final class HappensBefore {
 
         /**
          * A hashed copy of {@link #fields} from {@code head} down, built once a lookup has walked
-         * {@link #FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
+         * {@link FieldIndex#FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
          * library's work collects every field stored under it: ClassGraph's scan put 43 on one,
          * and with {@code fields=true} every plain reference load under the lock looked its field
          * up there, 4.7 billion lookups in 250 s at 11 fields walked each. Built only for a long
@@ -1605,6 +1785,9 @@ public final class HappensBefore {
         private static final AtomicReferenceFieldUpdater<FieldClock, Swappers> SWAPPERS =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Swappers.class, "swappers");
 
+        private static final AtomicReferenceFieldUpdater<FieldClock, LeftWindow> LEFT =
+                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, LeftWindow.class, "left");
+
         private static final AtomicReferenceFieldUpdater<FieldClock, AgedReleases> AGED =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, AgedReleases.class, "aged");
 
@@ -1636,6 +1819,12 @@ public final class HappensBefore {
          */
         private volatile @Nullable AgedReleases aged;
 
+        /**
+         * For a swapped reference slot, the releases that last left the window; {@code null} until
+         * the first leaves (#1331).
+         */
+        private volatile @Nullable LeftWindow left;
+
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
             this.field = field;
@@ -1660,8 +1849,10 @@ public final class HappensBefore {
                 }
                 if (LATEST.compareAndSet(this, seen, next)) {
                     Release dropped = next.trim(kept());
-                    if (dropped != null && guarded) {
-                        age(dropped);
+                    // A guarded field's take, and a swapped slot's late read (#1331), look for an
+                    // object's release after it left the window.
+                    if (dropped != null && (guarded || swappers != null)) {
+                        ageFrom(dropped, kept());
                     }
                     return next;
                 }
@@ -1702,54 +1893,97 @@ public final class HappensBefore {
          * is read before the announcement is checked once more, so it is one the thread had while
          * it was announced: no later than the release it has yet to make (#1334).
          */
-        @SuppressWarnings("ReferenceEquality") // the object read, and the thread that announced it
+        // ReferenceEquality: the object read, and the thread that announced it. ThreadPriorityCheck:
+        // the yield is a bounded spin's back-off, and nothing relies on the scheduler honouring it.
+        @SuppressWarnings({"ReferenceEquality", "ThreadPriorityCheck"})
         @Nullable Stamp awaitSwapOf(Object value) {
             Swappers table = swappers;
             if (table == null) {
                 return null;
             }
             long deadline = 0L;
-            for (int i = 0; i < Swappers.SIZE; i++) {
-                ThreadClock swapper = table.get(i);
-                int spins = 0;
-                while (swapper != null && swapper.swapping == value && table.get(i) == swapper) { // NOPMD CompareObjectsWithEquals - identity is the point
-                    spins++;
-                    if (spins < Swappers.SPINS) {
-                        Thread.onSpinWait();
-                        continue;
+            for (Swappers link = table; link != null; link = link.overflow) {
+                for (int i = 0; i < Swappers.SIZE; i++) {
+                    ThreadClock swapper = link.get(i);
+                    int spins = 0;
+                    while (swapper != null && swapper.swapping == value && link.get(i) == swapper) { // NOPMD CompareObjectsWithEquals - identity is the point
+                        spins++;
+                        if (spins < Swappers.SPINS) {
+                            Thread.onSpinWait();
+                            continue;
+                        }
+                        if (deadline == 0L) {
+                            deadline = System.nanoTime() + Swappers.WAIT_NANOS;
+                        } else if (System.nanoTime() - deadline > 0L) {
+                            Stamp announced = swapper.current;
+                            return swapper.swapping == value && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
+                                    ? announced : null;
+                        }
+                        Thread.yield();
                     }
-                    if (deadline == 0L) {
-                        deadline = System.nanoTime() + Swappers.WAIT_NANOS;
-                    } else if (System.nanoTime() - deadline > 0L) {
-                        Stamp announced = swapper.current;
-                        return swapper.swapping == value && table.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
-                                ? announced : null;
-                    }
-                    Thread.yield();
                 }
             }
             return null;
         }
 
         /**
-         * Keeps {@code dropped}, a guarded release that just left the window, under the object it
-         * stored, so a take of that object under the lock still finds it (#1753). An object
-         * stored under a lock is the one a later take under it returns, however many other
-         * objects the lock saw in between, unlike a volatile read, which returns the latest value.
+         * Keeps {@code dropped}, a release that just left the window, and any older one a trim
+         * racing this one left linked behind it, oldest first, at most {@code depth} of them. Two
+         * releases trimming at once can each cut one link, and the one whose walk meets the
+         * other's cut returns nothing, so the release past that cut is kept only by this walk
+         * (#1331).
+         */
+        private void ageFrom(Release dropped, int depth) {
+            Release older = dropped.previous;
+            if (older != null && depth > 1) {
+                ageFrom(older, depth - 1);
+            }
+            age(dropped);
+        }
+
+        /**
+         * Keeps {@code dropped}, a release that just left the window. A guarded field keeps it
+         * under the object it stored, so a take of that object under the lock still finds it
+         * (#1753): an object stored under a lock is the one a later take under it returns,
+         * however many other objects the lock saw in between, unlike a volatile read, which
+         * returns the latest value. A swapped reference slot keeps its last
+         * {@value LeftWindow#SIZE} in a ring (#1331): a read returned the latest value, but on a
+         * busy slot more swaps than the window holds can complete before its lookup.
          */
         private void age(Release dropped) {
             Object stored = dropped.reference ? dropped.get() : null;
             if (stored == null) {
                 return;
             }
-            AgedReleases table = aged;
-            if (table == null) {
-                AGED.compareAndSet(this, null, new AgedReleases());
-                table = aged;
+            if (guarded) {
+                AgedReleases table = aged;
+                if (table == null) {
+                    AGED.compareAndSet(this, null, new AgedReleases());
+                    table = aged;
+                }
+                if (table != null) {
+                    table.put(stored, dropped);
+                }
             }
-            if (table != null) {
-                table.put(stored, dropped);
+            if (swappers != null) {
+                LeftWindow ring = left;
+                if (ring == null) {
+                    LEFT.compareAndSet(this, null, new LeftWindow());
+                    ring = left;
+                }
+                if (ring != null) {
+                    ring.add(dropped);
+                }
             }
+        }
+
+        /**
+         * {@return what the latest release that stored {@code read}, as {@code value}, published
+         * among the swapped slot's releases that last left the window; {@code null} for none}
+         */
+        @Nullable Stamp leftPublishedBy(long value, Object read) {
+            LeftWindow ring = left;
+            return ring == null ? null : ring.publishedBy(value, read);
         }
 
         /**
@@ -1866,16 +2100,74 @@ public final class HappensBefore {
     }
 
     /**
+     * The releases that last left one swapped reference slot's window, a fixed ring of
+     * {@value #SIZE} written in turn (#1331). A read whose value's release more than sixteen
+     * completed swaps pushed out of the window before its lookup finds it here, up to
+     * {@value #SIZE} swaps further. Allocated once per slot, the first time a release leaves its
+     * window; adding one allocates nothing. It keeps that many releases, and their clocks, alive
+     * beside the window's sixteen.
+     */
+    private static final class LeftWindow extends AtomicReferenceArray<Release> {
+
+        private static final long serialVersionUID = 1L;
+
+        /** Releases kept, a power of two. */
+        static final int SIZE = 32;
+
+        private final AtomicInteger written = new AtomicInteger();
+
+        LeftWindow() {
+            super(SIZE);
+        }
+
+        void add(Release release) {
+            set(written.getAndIncrement() & (SIZE - 1), release);
+        }
+
+        /**
+         * {@return what the newest kept release that stored the object {@code read}, as
+         * {@code value}, published; {@code null} for none} Only a release that said what it stored
+         * counts: one that did not would match every read.
+         */
+        @Nullable Stamp publishedBy(long value, Object read) {
+            int newest = written.get();
+            for (int i = 1; i <= SIZE; i++) {
+                Release release = get((newest - i) & (SIZE - 1));
+                if (release != null && release.known && release.reference
+                        && release.matches(value, read, true)) {
+                    return release.stamp;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
      * The threads trying to swap a value into one reference slot right now, each listed from
      * {@link HappensBefore#swapping} to {@link HappensBefore#swapEnded} (#1328). A fixed table, so
-     * announcing allocates nothing; a thread that finds it full is not listed.
+     * announcing allocates nothing; a thread that finds it full goes on to the next table, made
+     * the first time more threads than one table holds swap the slot at once and kept after
+     * (#1330). Past {@value #LINKS} tables a thread is not listed, and its reader keeps the answer
+     * it had before.
      */
     private static final class Swappers extends AtomicReferenceArray<ThreadClock> {
 
         private static final long serialVersionUID = 1L;
 
-        /** Entries, a power of two: more threads than this swapping one slot at once is rare. */
+        /** Entries per table, a power of two: more threads swapping one slot at once is rare. */
         static final int SIZE = 8;
+
+        /** The most tables one slot chains, {@value #SIZE} threads each. */
+        static final int LINKS = 32;
+
+        private static final AtomicReferenceFieldUpdater<Swappers, Swappers> OVERFLOW =
+                AtomicReferenceFieldUpdater.newUpdater(Swappers.class, Swappers.class, "overflow");
+
+        /** The table after this one; {@code null} until a thread finds this one full. */
+        private transient volatile @Nullable Swappers overflow;
+
+        /** This table's place in its slot's chain, the first being 1. */
+        private final int link;
 
         /** Spins before a waiting reader starts yielding. */
         static final int SPINS = 64;
@@ -1884,7 +2176,26 @@ public final class HappensBefore {
         static final long WAIT_NANOS = 1_000_000L;
 
         Swappers() {
+            this(1);
+        }
+
+        private Swappers(int link) {
             super(SIZE);
+            this.link = link;
+        }
+
+        /**
+         * {@return the table after this one, made when there is none yet; {@code null} past
+         * {@value #LINKS}} A thread calls it only after finding this table full.
+         */
+        @Nullable Swappers next() {
+            Swappers after = overflow;
+            if (after != null || link >= LINKS) {
+                return after;
+            }
+            Swappers created = new Swappers(link + 1);
+            // Lost the race to make it: one chain per slot, the winner's.
+            return OVERFLOW.compareAndSet(this, null, created) ? created : overflow;
         }
     }
 
@@ -2010,7 +2321,7 @@ public final class HappensBefore {
         /** {@return whether this release stored what the read returned; one without a value matches all} */
         private boolean matches(long read, @Nullable Object readObject, boolean byReference) {
             return !known
-                    || value == read && (!reference || !byReference || refersTo(readObject));
+                    || (value == read && (!reference || !byReference || refersTo(readObject)));
         }
     }
 
@@ -2238,7 +2549,7 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            boolean anyRetired = retired.length > 0;
+            boolean anyRetired = retiredCount > 0;
             if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
@@ -2282,7 +2593,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
-            boolean anyRetired = retired.length > 0;
+            boolean anyRetired = retiredCount > 0;
             int size = 0;
             int left = 0;
             int right = 0;
@@ -2290,7 +2601,7 @@ public final class HappensBefore {
                 long next;
                 int count;
                 if (right >= other.threads.length
-                        || left < threads.length && threads[left] < other.threads[right]) {
+                        || (left < threads.length && threads[left] < other.threads[right])) {
                     next = threads[left];
                     count = countAt(left);
                     left++;

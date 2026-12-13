@@ -55,7 +55,7 @@ class RunnerOnlyLifecycleTest {
                 .assertStatistics(stats -> stats.succeeded(1));
 
         assertEquals(0, ALLOWED.get(), "a body was allowed to drive the round");
-        assertEquals(BodyDrivesTheRound.THREADS * BodyDrivesTheRound.ROUNDS * 4, REFUSED.get(),
+        assertEquals(BodyDrivesTheRound.THREADS * BodyDrivesTheRound.ROUNDS * 5, REFUSED.get(),
                 "every call from every body execution is refused");
     }
 
@@ -67,7 +67,8 @@ class RunnerOnlyLifecycleTest {
                 c -> c.setReplaySeedForRound(42L),
                 AsyncTestContext::markInvocationStart,
                 c -> c.openRendezvousForRound(2, 1_000L),
-                AsyncTestContext::markRoundTimedOut)) {
+                AsyncTestContext::markRoundTimedOut,
+                AsyncTestContext::takeEndedSpawnedThreads)) {
             assertDoesNotThrow(() -> call.accept(context));
         }
     }
@@ -82,6 +83,7 @@ class RunnerOnlyLifecycleTest {
             attempt(AsyncTestContext::markInvocationStart);
             attempt(c -> c.setReplaySeedForRound(42L));
             attempt(AsyncTestContext::markRoundTimedOut);
+            attempt(AsyncTestContext::takeEndedSpawnedThreads);
         }
     }
 }

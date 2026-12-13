@@ -7,6 +7,183 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pooled object borrowed through the `ObjectPool` interface hands off as the pool does** (#2121).
+  commons-dbcp2's `PoolingDataSource` borrows and its `PoolableConnection` returns a connection
+  through commons-pool2's `ObjectPool` interface, and Tomcat's copy does the same, an
+  `INVOKEINTERFACE` call the pool hand-off did not weave. Calls typed by `ObjectPool`,
+  `KeyedObjectPool` or `BaseObjectPool` (or a subclass of it that declares neither method) are now
+  woven in every mode, to two new hooks, `ownershipOfferedToPool` and `ownershipTakenFromPool`:
+  such a call may reach any implementation, so they record the hand-off only when
+  `HappensBefore.lendsAsAPool` finds that the pool's class is, or extends, one of the three pools
+  and that no class on the way declares `borrowObject` or `returnObject`, an override that may
+  lend without the pool's lock. A connection a plain pool lends through the interface is now quiet.
+  A pool factory that writes the object in `activateObject` or `passivateObject`, as dbcp2's does,
+  still reports those writes, through the interface as through the class: they fall outside the
+  hand-off window (#2141). `DefaultModePoolHandOffTest` pins the quiet interface hand-off, red
+  before the change, and a write after an interface return that still fires; `PoolHookChoiceTest`
+  pins that both weavers pick the same hooks, which `FieldAccessWeaver` did not for a
+  `BaseObjectPool` subclass until the review.
+
+- **Retiring a round's threads no longer costs more the longer the run** (#2136). Since #1857 and
+  #1861 the runner retires every ended virtual worker and every ended thread a body started, and
+  each retirement copied and re-sorted every id the run had retired so far: 8 bytes per id per
+  round, 16 when the new ids arrive out of order as the runner's do, so about 32 bytes per round
+  per body execution with a helper per body, which passed
+  invariant 15's 80,000-byte budget near round 2,500. The retired ids are now an insert-only
+  open-addressing set that allocates only when it doubles, about 42 bytes per id over a run, and a
+  lookup is a hash probe rather than a binary search. Measured in `HappensBeforeTest`: retiring 4 threads after 20,000 allocated
+  176,032 bytes per round before, and under 512 now.
+
+- **The interrupt probe's gate closes again** (#2139). The gate in front of the #2117 probe was a
+  flag set by the first thread that set its own interrupt flag and never cleared, so from then on
+  every probe of every polling loop in the build read a thread-local, and a virtual thread
+  reaching one was given a thread-local map. It is now a count of the threads holding a record of
+  a flag they set themselves, kept on every path that sets, takes or drops that record, and the end
+  of each invocation drops the worker's record. The probe is back to one volatile read once every
+  such record was taken by a woven catch or `Thread.interrupted()`, dropped by a probe on its own
+  thread, or dropped when its invocation ended. Two records the count does not hear the end of keep
+  it up for the rest of the JVM, which costs the thread-local read, never a wrong answer: one made
+  outside a run on a thread that then ends, and one the JDK erases with a common-pool worker's
+  thread-locals between tasks (JDK 25 and later). Measured by hand, not with JMH and not woven: on
+  JDK 21 on one machine, a loop calling the probe through a `MethodHandle` beside a
+  `ConcurrentLinkedQueue.poll()` of an empty queue (1.7 ns) took about 2 ns more per poll with the
+  gate closed and 2.5 to 4 ns more with it open, an upper bound that includes the call overhead.
+  `AgentInterruptHooksTest` pins that the gate closes after a take, a probe's drop and the end of
+  a run, checks after every scenario that no record is still counted, and that 100,000 probes on a
+  fresh thread with the gate closed allocate nothing; each went red when its part of the fix was
+  broken (0 expected, 1 or 184 bytes found).
+- **A pool class named as Tomcat's DBCP copy names it hands off as commons-pool2 does** (#2140).
+  The pool hand-off (#1983, #2121) recognised a pool by the `commons/pool2/impl` tail of its class
+  name, so Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no
+  match in the agent or the library. Both now match the `pool2/impl` tail, so a call site typed by
+  that class or a subclass of it is woven. Tomcat's own `BasicDataSource` and commons-dbcp2 call
+  the pool through the `ObjectPool` interface, which the entry for interface call sites above
+  covers (#2121).
+  `DefaultModePoolHandOffTest` pins the quiet hand-off and a write after the return that still fires.
+- **A lock-free stack's correct pushes and pops could be reported as unordered** (#2127, #1331).
+  A read of a swapped reference slot looks for the release that stored the object it returned,
+  among the slot's last sixteen. A reader that lost its processor while more than sixteen other
+  swaps completed found nothing and took nothing, so its use of a node another thread had
+  initialised before publishing it was reported as a race. That is the likely cause of
+  `AtomicityValidator` reporting a Treiber stack's `Node.next` once in the corpus idiom lane on a
+  four-core runner (#2127); that run was not reproduced. A swapped slot now also keeps the last 32
+  releases to leave its window, in a ring allocated once per slot, and the read finds its
+  release there up to 48 completed swaps late.
+- **A ninth thread swapping one reference slot at once went unannounced** (#1330). The table of
+  threads in a swap held eight; a ninth swapped unlisted, so a read that returned its object
+  before its release had nothing to wait for and took nothing. A full table now chains to
+  another, made the first time more threads swap the slot at once than its tables hold and kept
+  after, up to 32 tables (256 swappers).
+- **A lock held by a stuck worker is no longer counted as a potential leak when a run times out**
+  (#1849). `LockLeakDetector` reported `acquired 1 times but released only 0 times (1 potential
+  leaks)` at FACT for a worker the runner stopped inside `lock(); try { ... } finally { unlock(); }`,
+  as `SemaphoreMisuseDetector` did for permits before #1841. The runner now tells it the round
+  timed out, and the holds that threads still alive opened in that round are left out of the
+  count and named on a line of thread activity. The "currently held" line stays. A thread that
+  ended holding a lock still leaked it, and so did a live one whose hold dates from an earlier,
+  completed round; a re-entry keeps the round of the hold it re-enters. `SemaphoreMisuseDetector`
+  had the same gap since #1841, excusing a pool worker's permit leaked in a completed round once
+  the worker was stuck in a later one, and now excuses only permits taken in the round that
+  timed out.
+- **An offer lost by `if (q.isEmpty()) map.remove(key, q)` is reported** (#2115). The lost-member
+  rule (#1955) excused every `remove(key, liveCollection)` as a discard on purpose, but a JDK
+  queue other than `LinkedList` compares by identity, so that same-instance removal is the only
+  way to drop an empty queue, and an offer landing between the check and the removal left the
+  map with the queue. With the agent, a woven `isEmpty()` on `Queue`, `Deque` or a queue class
+  that answered true, made by the removing thread after its last read of the entry, in the same
+  round and with no `poll` or `peek` that returned an element and no add of its own since, now
+  marks the removal as one that meant to drop an empty queue. A member added after the check is
+  counted when it is still in the queue at analysis: at `HIGH` when its adder read the queue back,
+  at `MEDIUM` ("lost unless rechecked", #2101) when it never did and never added under the key
+  again. A drainer that runs what is left in the queue it dropped, a queue dropped without the
+  check, and queues kept with `compute` and `computeIfPresent` stay silent
+  (`LostQueuedJobWeavingTest`, `AgentMapCheckThenActHooksTest`). A `size() == 0`,
+  `poll() == null` or `peek() == null` check, or an `isEmpty()` called on `Collection`, a set
+  or a list, is still not seen.
+- **A `Thread` subclass's own `interrupt()` and `interrupted()` are followed** (#2118). javac
+  compiles `interrupt()` written inside `class W extends Thread`, or `w.interrupt()` on one, as
+  a call owned by `W`, and the interrupt weaver matched only calls owned by `Thread`, so such a
+  dispatcher set its own flag unseen. An `interrupt()`, `interrupted()` or `currentThread()`
+  call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
+  class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
+  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
+  `self::interrupt` method reference and a restore through a stored reference on the #2009 retry
+  walk are still not seen.
+- **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
+  (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
+  named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
+  `SoftReferenceObjectPool`, and a call typed by a subclass such as `class MyPool extends
+  GenericObjectPool` (javac names the subclass as the owner) still reported a pooled object as
+  raced. All three are now woven in every mode: the keyed forms `borrowObject(K)`,
+  `(K, Duration)`, `(K, long)` and `returnObject(K, V)` with their own stack copies, a subclass
+  owner resolved through the type pool unless the subclass declares the called method itself (an
+  override may lend without the pool's lock), and `HappensBefore.publishesElements` accepting the
+  keyed and soft reference pools. Tomcat's repackaged `org.apache.tomcat.dbcp.pool2` is matched
+  too (#2140), and so is a call typed by the `ObjectPool` or `KeyedObjectPool` interface (above).
+- **A class JaCoCo already rewrote with a wrapped type annotation range is woven** (#2120). #2024
+  dropped a local variable type annotation whose range ends inside an instruction as the agent
+  reads a class, but a class another ASM-based agent had already written that way (JaCoCo
+  0.8.16's `-javaagent` ahead of this one, on Calcite 1.42.0's `SqlFunctions`) carries the range
+  wrapped to end at 65536, and Byte Buddy's own first read failed with "Index 65536 out of bounds"
+  before any visitor ran, leaving the class unwoven. The agent's class readers now cut such a
+  local or resource variable annotation out of the bytes first, and so does the read of a
+  supertype's class file for its waiting methods (#1607). A class whose constant pool names no type
+  annotation attribute is handed on as it is after one constant pool walk; one that names one is
+  walked once more without copying, and copied only when a range has to go. The cost of those walks
+  on a large build was not measured.
+- **A task's interrupt cleared in unwoven code no longer makes a later stop look like the loop's own**
+  (#2117). `INTERRUPT_MISHANDLING` follows where a thread's interrupt flag came from only through
+  woven code, so when a task set the flag and a library outside `includes=` cleared it, the
+  record still said the flag was the thread's own, and a later stop from outside was reported as
+  the loop stopping itself. The agent now inserts a probe before each call inside a range that a
+  loop-leaving catch of `InterruptedException` protects. When the thread's own flag is no longer
+  set there, the probe drops the stale record. A `finally` now takes an interrupt passing through it
+  as a catch does, so a probe before the `unlock()` in `lock(); try { take(); } finally {
+  unlock(); }` no longer drops the record the throw left; and the field and collection weavers step
+  over the probe, so a predicate read through a call such as `isDone()` keeps its loop mark. While
+  no thread holds a record of a flag it set itself the probe costs one volatile read per protected
+  call (#2139).
+- **Threads a test body starts are retired from the happens-before clocks once they end**
+  (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
+  started a new thread each time and passed a shared field or lock through it still made every
+  clock gain an entry per body ever run, up to the 4,096 cap, which costs memory and time on each
+  merge. With the agent, a thread a body started through `Thread.start` that had ended before a
+  round opened is retired at that round's start, with the workers; one still running keeps its
+  entry. On 60 rounds of 4 platform workers, each body starting one helper that passes a shared
+  field along, the field's clock stays within the test's bound of 16 threads; with the retirement
+  switched off it knew 245 (BodyStartedThreadRetirementTest).
+
+### Changed
+
+- **Twenty more Error Prone checks fail the build, and main code compiles with no warning** (#2142).
+  Error Prone printed 98 warnings over 20 checks on main code that no gate failed on, so the next
+  one of each kind would have arrived unnoticed. Four javadoc links pointed at nothing (three at a
+  renamed or moved member), five package-private overloads were dead, `JfrPinningStream` compared
+  code-source URLs with `URL.equals`, which can resolve a host name, and 38 expressions mixing
+  `&&` with `||`, a ternary, or shifts with bitwise operators now carry the parentheses that say
+  how they group. Every site was fixed, or
+  suppressed with its reason, and all twenty checks were promoted to `ERROR`. With the promotions
+  and the source fixes stashed, the library failed to compile on each of the twenty checks.
+
+- **Hook javadocs carry real `@param` and `@return` tags** (#2131). 121 javadocs in
+  `AgentCollectionHooks`, `AgentLockHooks`, `AgentMonitorHooks` and `TelemetryRegistry`, 115 of
+  them one-line, put the tags mid-line, where javadoc renders them as text. They are multi-line
+  comments now, and the 53 `@param` descriptions that only restated the parameter's name, which the
+  one-line form had hidden from `JavadocDescribesRatherThanRestatesTest`, say what the value is for.
+  Error Prone's `InvalidInlineTag` now fails the build on a mid-line `@param`; it does not see a
+  mid-line `@return`, `@throws` or `@since`, so `JavadocDescribesRatherThanRestatesTest` also
+  refuses any block tag that is not at the start of its javadoc line in main sources (it found 21 in
+  the old `AgentLockHooks`). Comments only; no hook signature changed. The other Error Prone
+  warnings that still only print are #2142.
+- **More near-identical console lines are counted instead of repeated** (#1794). A list of two or
+  more names that differ only in numbers is one part when two lines are compared, so a race
+  reported once with two threads and once with three is one line with a count. Findings numbered
+  `[1]`, `[2]` (`UnboundedQueueDetector`, `SleepInLockDetector`, `ThreadLeakDetector`,
+  `ThreadStarvationDetector`) are counted like the ones that start with a dash, so eight leaked
+  pool threads print as one with "7 more". Listeners and report files still get every line. How
+  often either shape appears in the corpus log was not counted.
 ### Changed
 
 - **CI runs the test suites side by side.** On PR #2122 the longest path through the checks was

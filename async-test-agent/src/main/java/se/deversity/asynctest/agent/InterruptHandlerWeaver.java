@@ -16,6 +16,7 @@ import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.jar.asm.TypePath;
+import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.pool.TypePool;
 
 import java.util.ArrayDeque;
@@ -86,12 +87,15 @@ import java.util.function.Consumer;
  * streamed or buffered, gets three more insertions: a {@code DUP}, an {@code LDC} of the catch's
  * location or an {@code ACONST_NULL}, and a call of {@value #CAUGHT_HOOK} before the first
  * instruction of each catch of {@code InterruptedException}, {@code Exception} or
- * {@code Throwable}; an {@code LDC} of the location and a call of {@value #SET_HOOK} right before
+ * {@code Throwable}, and of each finally; an {@code LDC} of the location and a call of {@value #SET_HOOK} right before
  * each {@code Thread.currentThread().interrupt()}; a {@code DUP} of the receiver, an {@code LDC} of
  * the location and a call of {@value #SET_ON_HOOK} right before every other {@code Thread.interrupt()}
- * call site owned by {@code Thread}, which hands it on when the receiver is the calling thread
- * (#2098); and a {@code DUP} and a call of
- * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A catch gets its location
+ * call site owned by {@code Thread} or a subclass of it (#2118), which hands it on when the receiver
+ * is the calling thread (#2098); and a {@code DUP} and a call of
+ * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A finally's start gets the
+ * catch insertion too, with no location (#2117 review). A call of {@value #PROBE_HOOK}, taking and
+ * leaving nothing, goes before each call (not a constructor, an {@code invokedynamic} or a
+ * {@code Thread.interrupt()}) inside a range a loop-leaving catch protects (#2117). A catch gets its location
  * when a third walk finds it leaves the loop around its range: a backward jump spans the whole
  * range, and every path from each range it protects returns or throws without coming back into it
  * or reading the flag. The catch's start holds only the exception, so the insertion there takes
@@ -124,7 +128,20 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
     /** Takes the receiver and the location of every other {@code Thread.interrupt()} (#2098). */
     static final String SET_ON_HOOK = "interruptSetOnThread";
 
+    /** Runs right before each call inside a range a loop-leaving catch of InterruptedException protects (#2117). */
+    static final String PROBE_HOOK = "interruptCallProtected";
+
     private static final String SET_ON_DESCRIPTOR = "(Ljava/lang/Thread;Ljava/lang/String;)V";
+
+    /**
+     * {@return whether a call is the {@value #PROBE_HOOK} probe this weaver inserted}: a static
+     * {@code ()V} that takes and leaves nothing, which a weaver reading the method after this one
+     * must step over, since it stands between a receiver's load and its call (#2117 review).
+     */
+    static boolean isProbe(int opcode, String owner, String name, String descriptor) {
+        return opcode == Opcodes.INVOKESTATIC && PROBE_HOOK.equals(name) && "()V".equals(descriptor)
+                && owner.endsWith("/AgentThreadHooks");
+    }
 
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/String;)V";
 
@@ -160,6 +177,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, SET_HOOK, String.class);
         requireHook(hooks, CLEARED_HOOK, boolean.class);
         requireHook(hooks, SET_ON_HOOK, Thread.class, String.class);
+        requireHook(hooks, PROBE_HOOK);
         return new InterruptHandlerWeaver(hooks);
     }
 
@@ -203,6 +221,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                              int writerFlags,
                              int readerFlags) {
         String binaryName = instrumentedType.getName();
+        // One per class, shared by its methods: a Thread subclass is resolved once per class (#2118).
+        Map<String, Boolean> threadOwners = new HashMap<>();
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
@@ -213,7 +233,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     return delegate;
                 }
                 return new HandlerReadingVisitor(delegate, hookOwner,
-                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor), typePool);
+                        binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor), typePool,
+                        threadOwners);
             }
         };
     }
@@ -265,13 +286,14 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final BitSet joinAt = new BitSet();
 
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
-                              boolean threadRun, TypePool typePool) {
+                              boolean threadRun, TypePool typePool, Map<String, Boolean> threadOwners) {
             super(Opcodes.ASM9);
             this.target = target;
             this.hookOwner = hookOwner;
             this.methodName = methodName;
             this.threadRun = threadRun;
             this.typePool = typePool;
+            this.threadOwners = threadOwners;
         }
 
         /**
@@ -279,6 +301,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * variable instruction or an {@code IINC}, the value of a {@code BIPUSH}/{@code SIPUSH},
          * 1 for a call that takes an exception (#1821), and -1 otherwise.
          */
+        // A carrier, never compared or hashed.
+        @SuppressWarnings("ArrayRecordComponent")
         private record Insn(int opcode, Label[] targets, String owner, String name, int operand) {
             static final Label[] NONE = new Label[0];
         }
@@ -407,7 +431,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             if (buffering) {
                 blocks.add(new Block(start, end, handler, type == null ? "" : type));
             }
-            if (INTERRUPTED_EXCEPTION.equals(type) || "java/lang/Exception".equals(type)
+            // A finally (no type) takes what is in flight too (#2117 review): an interrupt thrown
+            // through one is taken there, before a probe in its body could read the flag the throw
+            // cleared and drop the record as stale.
+            if (type == null || INTERRUPTED_EXCEPTION.equals(type) || "java/lang/Exception".equals(type)
                     || "java/lang/Throwable".equals(type)) {
                 catchStarts.add(handler);
             }
@@ -501,7 +528,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
-            boolean thread = "java/lang/Thread".equals(owner);
+            // A Thread subclass names itself as the owner of interrupt(), interrupted() and
+            // currentThread() called inside it or on it (#2118): resolved once per class.
+            boolean thread = "java/lang/Thread".equals(owner) || isThreadsOwn(opcode, owner, name, descriptor);
+            String recorded = thread ? "java/lang/Thread" : owner;
             boolean interrupts = thread && opcode == Opcodes.INVOKEVIRTUAL
                     && "interrupt".equals(name) && "()V".equals(descriptor);
             boolean setsTheFlag = afterCurrentThread && interrupts;
@@ -528,7 +558,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     mv.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, SET_ON_HOOK, SET_ON_DESCRIPTOR, false);
                 });
             }
-            instruction(opcode, Insn.NONE, owner, name, takesAnException(descriptor) ? 1 : -1);
+            instruction(opcode, Insn.NONE, recorded, name, takesAnException(descriptor) ? 1 : -1);
             action(mv -> mv.visitMethodInsn(opcode, owner, name, descriptor, isInterface));
             if (clearsTheFlag) {
                 // After a call that leaves a boolean: a copy of it, taken by a call returning nothing.
@@ -642,6 +672,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     restoreAtAction.put(actionOf.get(restore.getKey()), restore.getValue());
                 }
                 Map<Integer, String> loopExits = loopExits();
+                Set<Integer> probeAtAction = new HashSet<>();
+                for (int call : protectedCalls(loopExits.keySet())) {
+                    probeAtAction.add(actionOf.get(call));
+                }
                 Map<Integer, Integer> catchAtAction = new HashMap<>();
                 for (int at = catchAt.nextSetBit(0); at >= 0; at = catchAt.nextSetBit(at + 1)) {
                     catchAtAction.put(actionOf.get(at), at);
@@ -660,6 +694,11 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                         target.visitLdcInsn(retryingLocations);
                         target.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, RETRYING_HOOK,
                                 HOOK_DESCRIPTOR, false);
+                    }
+                    if (probeAtAction.contains(i)) {
+                        // Takes nothing and leaves nothing, so the stack is as it was, arguments
+                        // already pushed for the call included (#2117).
+                        target.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, PROBE_HOOK, "()V", false);
                     }
                     actions.get(i).accept(target);
                     String restored = restoreAtAction.get(i);
@@ -781,7 +820,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN
+                if (opcode == Opcodes.ATHROW || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)
                         || throwsItsArgument(insn) || readsTheFlag(insn)) {
                     continue;
                 }
@@ -834,6 +873,46 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         }
 
         /**
+         * {@return the calls inside a range that one of {@code exits}, catches of InterruptedException
+         * that leave their loop, protects, by instruction index} (#2117) The probe before each sees
+         * whether a flag this thread set is still set when the call that may throw for it starts. A
+         * constructor call is left out, so the {@code NEW}/{@code <init>} shapes the construction
+         * weavers match stay as they are, and so is an {@code invokedynamic}, which links a lambda
+         * or a concatenation and cannot block.
+         */
+        private List<Integer> protectedCalls(Set<Integer> exits) {
+            List<Integer> calls = new ArrayList<>();
+            if (exits.isEmpty()) {
+                return calls;
+            }
+            BitSet seen = new BitSet();
+            for (Block block : blocks) {
+                if (!INTERRUPTED_EXCEPTION.equals(block.type())) {
+                    continue;
+                }
+                Integer handler = labelAt.get(block.handler());
+                Integer start = labelAt.get(block.start());
+                Integer end = labelAt.get(block.end());
+                if (handler == null || start == null || end == null || !exits.contains(handler)) {
+                    continue;
+                }
+                for (int at = start; at < end && at < insns.size(); at++) {
+                    Insn insn = insns.get(at);
+                    int opcode = insn.opcode();
+                    // Not Thread.interrupt(): the set hook before it has just recorded a flag the
+                    // call is about to set, which a probe in between would take for a stale one.
+                    if (opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
+                            && !"<init>".equals(insn.name()) && !seen.get(at)
+                            && !("java/lang/Thread".equals(insn.owner()) && "interrupt".equals(insn.name()))) {
+                        seen.set(at);
+                        calls.add(at);
+                    }
+                }
+            }
+            return calls;
+        }
+
+        /**
          * {@return whether a backward jump spans the whole range {@code [start, end)}}: a loop goes
          * round it, rather than one inside it running before the call that threw (#1964 review).
          */
@@ -869,12 +948,12 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 if (at < 0 || at >= insns.size() || !seen.add(visit)) {
                     continue;
                 }
-                if (at >= start && at < end || readsTheFlag(insns.get(at))) {
+                if ((at >= start && at < end) || readsTheFlag(insns.get(at))) {
                     return false;
                 }
                 Insn insn = insns.get(at);
                 int opcode = insn.opcode();
-                if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN
+                if (opcode == Opcodes.ATHROW || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)
                         || throwsItsArgument(insn)) {
                     continue;
                 }
@@ -1181,9 +1260,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             }
             String name = insn.name();
             return "interrupt".equals(name)
-                    || name.contains("nterrupt") // interrupt or Interrupt, with no case mapping
+                    || (name.contains("nterrupt") // interrupt or Interrupt, with no case mapping
                     && !name.contains("nterruptibl")
-                    && !"interrupted".equals(name) && !"isInterrupted".equals(name);
+                    && !"interrupted".equals(name) && !"isInterrupted".equals(name));
         }
 
         /**
@@ -1236,7 +1315,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 if (opcode == Opcodes.ATHROW || restoresTheFlag(insn) || throwsItsArgument(insn)) {
                     return true;
                 }
-                if (insn.targets().length > 0 || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+                if (insn.targets().length > 0 || (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)) {
                     return false;
                 }
             }
@@ -1262,6 +1341,63 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
             }
             return -1;
+        }
+
+        /** Owners and hidden statics already resolved by {@link #isThreadsOwn}, shared by the class's methods. */
+        private final Map<String, Boolean> threadOwners;
+
+        /**
+         * {@return whether this call, owned by a class other than {@code Thread}, is
+         * {@code Thread}'s own {@code interrupt()}, {@code interrupted()} or {@code currentThread()}}
+         * (#2118)
+         *
+         * <p>javac names a {@code Thread} subclass as the owner of those calls made inside it or on
+         * it. Only the exact shapes count, and a static only when no class between the owner and
+         * {@code Thread} declares one of its own that hides it: a hiding {@code currentThread()}
+         * may return another thread, a hiding {@code interrupted()} may not touch the flag. An
+         * overriding {@code interrupt()} counts, as it does on a call owned by {@code Thread}.
+         * {@code ForkJoinWorkerThread} is the one subclass under {@code java/} matched; an owner
+         * that cannot be read, an array, or nothing, is not a thread.
+         */
+        private boolean isThreadsOwn(int opcode, String owner, String name, String descriptor) {
+            boolean isStatic;
+            if (opcode == Opcodes.INVOKEVIRTUAL && "interrupt".equals(name) && "()V".equals(descriptor)) {
+                isStatic = false;
+            } else if (opcode == Opcodes.INVOKESTATIC && (("interrupted".equals(name) && "()Z".equals(descriptor))
+                    || ("currentThread".equals(name) && "()Ljava/lang/Thread;".equals(descriptor)))) {
+                isStatic = true;
+            } else {
+                return false;
+            }
+            if ("java/util/concurrent/ForkJoinWorkerThread".equals(owner)) {
+                return true;
+            }
+            if (owner.isEmpty() || owner.charAt(0) == '[' || owner.startsWith("java/")) {
+                return false;
+            }
+            return threadOwners.computeIfAbsent(isStatic ? owner + '#' + name : owner, key -> {
+                try {
+                    TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
+                    if (!type.isAssignableTo(Thread.class)) {
+                        return false;
+                    }
+                    // Erasures only, so a malformed generic signature on the way is never resolved.
+                    for (TypeDescription t = type; isStatic && !"java.lang.Thread".equals(t.getName()); ) {
+                        if (!t.getDeclaredMethods().filter(ElementMatchers.named(name)
+                                .and(ElementMatchers.hasDescriptor(descriptor))).isEmpty()) {
+                            return false;
+                        }
+                        TypeDescription.Generic superClass = t.getSuperClass();
+                        if (superClass == null) {
+                            break;
+                        }
+                        t = superClass.asErasure();
+                    }
+                    return true;
+                } catch (RuntimeException | LinkageError e) { // NOPMD - an unresolvable type is not a weaving failure
+                    return false;
+                }
+            });
         }
 
         /** {@return whether a catch of {@code caught}, empty for a finally, takes {@code thrown}; no when a type cannot be read} */

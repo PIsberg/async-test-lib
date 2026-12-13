@@ -363,7 +363,7 @@ public final class JfrPinningStream implements AutoCloseable {
                 if (isJdk(type)) {
                     continue;
                 }
-                return type.startsWith(AGENT_PACKAGE) || !isWovenHook(type) && isLibraryCode(type);
+                return type.startsWith(AGENT_PACKAGE) || (!isWovenHook(type) && isLibraryCode(type));
             }
             return false;
         }
@@ -384,10 +384,17 @@ public final class JfrPinningStream implements AutoCloseable {
                 java.security.CodeSource ours = JfrPinningStream.class.getProtectionDomain().getCodeSource();
                 java.security.CodeSource theirs = found.getProtectionDomain().getCodeSource();
                 return ours != null && theirs != null
-                        && java.util.Objects.equals(ours.getLocation(), theirs.getLocation());
+                        // the text, not URL.equals, which resolves the host of a non-file URL;
+                        // two null locations still count as the same code source, as before
+                        && java.util.Objects.equals(textOf(ours.getLocation()), textOf(theirs.getLocation()));
             } catch (ClassNotFoundException | LinkageError | RuntimeException e) { // NOPMD - unknown is the user's
                 return false;
             }
+        }
+
+        /** {@return {@code url} as text, or {@code null} for none} */
+        private static @Nullable String textOf(java.net.@Nullable URL url) {
+            return url == null ? null : url.toExternalForm();
         }
 
         /**
@@ -556,6 +563,8 @@ public final class JfrPinningStream implements AutoCloseable {
     }
 
     /** One observed pin on a worker, before its site's rounds are known. */
+    // A carrier, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     record Pin(long threadId, String threadName, String site, String reason,
                VirtualThreadPinningDetector.PinningCause cause, long durationMillis,
                StackTraceElement[] frames) {

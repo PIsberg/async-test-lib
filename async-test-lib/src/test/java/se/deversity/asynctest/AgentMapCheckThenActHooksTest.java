@@ -809,6 +809,104 @@ class AgentMapCheckThenActHooksTest {
         assertFalse(report.hasIssues(), "one thread and no other: nothing raced. " + report);
     }
 
+    // ---- #2115: isEmpty() then remove(key, sameQueue), through the queue and map hooks ----
+
+    /** One named thread kept across steps, with {@code context} installed for each. */
+    private static final class Role implements AutoCloseable {
+        private final java.util.concurrent.ExecutorService thread;
+        private final AsyncTestContext context;
+
+        Role(String name, AsyncTestContext context) {
+            this.thread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, name));
+            this.context = context;
+        }
+
+        void run(Runnable step) throws Exception {
+            thread.submit(() -> {
+                AsyncTestContext.install(context);
+                try {
+                    step.run();
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            }).get(10, TimeUnit.SECONDS);
+        }
+
+        @Override
+        public void close() {
+            thread.shutdownNow();
+        }
+    }
+
+    /** A producer's woven offer to the queue mapped under "k", read back while still mapped. */
+    @SuppressWarnings("unchecked")
+    private static void offerAndReadBack(Map<Object, Object> jobs, String job) {
+        java.util.Queue<Object> queue = (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k");
+        assertTrue(AgentCollectionHooks.queueOffer(queue, job));
+        assertTrue(queue == AgentCollectionHooks.mapGet(jobs, "k"), "still mapped");
+    }
+
+    @Test
+    @DisplayName("an offer between a woven isEmpty() and remove(key, sameQueue) is reported through the hooks (#2115)")
+    @SuppressWarnings("unchecked")
+    void anOfferBetweenIsEmptyAndRemoveIsReportedThroughTheHooks() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new ConcurrentHashMap<>();
+        java.util.Queue<Object> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue)));
+        }
+        String report = reportOf(context).toString();
+        assertTrue(report.contains("key 'k': 1 member(s) lost (") && report.contains("found the collection empty "
+                + "with isEmpty()"), "the hooked isEmpty must reach the detector, numbered before it asks: " + report);
+    }
+
+    @Test
+    @DisplayName("a woven poll that returned a job after the isEmpty() withdraws the check (#2115)")
+    @SuppressWarnings("unchecked")
+    void aPollThatFoundAJobWithdrawsTheCheck() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new ConcurrentHashMap<>();
+        java.util.Queue<Object> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> assertTrue("job-1".equals(AgentCollectionHooks.queuePoll(queue))));
+            producer.run(() -> offerAndReadBack(jobs, "job-2"));
+            drainer.run(() -> assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue)));
+        }
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "the drainer took a job after its check, so the check no longer said "
+                + "the queue was empty, and dropping it was a discard on purpose: " + report);
+    }
+
+    @Test
+    @DisplayName("a woven peek that saw a job after the isEmpty() withdraws the check (#2115)")
+    @SuppressWarnings("unchecked")
+    void aPeekThatSawAJobWithdrawsTheCheck() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new ConcurrentHashMap<>();
+        java.util.Queue<Object> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> {
+                assertTrue("job-1".equals(AgentCollectionHooks.queuePeek(queue)));
+                assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue));
+            });
+        }
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "the drainer saw job-1 and dropped the queue anyway: " + report);
+    }
+
     // ---- #1955: an add is numbered before it stores ----
 
     /** A set whose gated add, once armed, holds after storing until {@code release} opens. */

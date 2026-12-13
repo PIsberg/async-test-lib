@@ -468,9 +468,15 @@ not followed, since their `get` may reorder or refresh an entry. Not followed ei
 collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
 value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
 member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
-removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is never
-counted: a queue value reaches this rule only when the compared value equals it by content. The
-`isEmpty()`-then-`remove(key, sameQueue)` idiom that loses a racing offer is not reported (#2115). A join that never reads the collection
+removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is not
+counted, unless the removing thread found that queue empty through a woven `isEmpty()` called on
+`Queue`, `Deque` or a queue class, after its last read of the entry, in the same round, and with
+no `poll` or `peek` that returned an element and no add of its own since (#2115): the
+`isEmpty()`-then-`remove(key, sameQueue)` idiom meant to drop an empty queue, so each member added
+after the check is counted as if the removal had compared with an empty one, and only when it is
+still in the queue at analysis, so a drainer that runs what is left in the queue it dropped loses
+nothing. Not seen as an emptiness check: `size() == 0`, `poll() == null`, `peek() == null`, and
+`isEmpty()` called on `Collection`, a set or a list; with those the removal counts nothing. A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
@@ -950,11 +956,21 @@ Three limits worth knowing before switching it on:
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, or a timed `borrowObject(Duration)` or `borrowObject(long)`
-  (#2058), including a shaded copy and a subclass's own `super` call, and its
-  `returnObject` publishes what the returning thread did to the next borrower, through the pool's
-  idle deque (#1983). The queue and slot takes need `fields=true` or `collections=true`; the pool's
-  two call sites are woven in every mode, the default mode included (#2057). No mode sees a keyed
-  borrow, an `ObjectPool` interface call, or a call site typed by a subclass of the pool (#2121). A queue that orders nothing itself, an
+  (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms (its `Duration`
+  one from commons-pool2 2.13.0), or a `SoftReferenceObjectPool` lends untimed (#2121), including a
+  shaded copy that keeps the `pool2.impl` package tail, Tomcat's repackaged
+  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140), a subclass's own `super` call and a
+  call site typed by a subclass that does not declare the method itself (#2121), and a call typed by
+  the `ObjectPool` or `KeyedObjectPool` interface or by `BaseObjectPool`, the way commons-dbcp2's
+  `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
+  (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
+  the pool's class at run time is one of the three pools, or a subclass declaring neither
+  `borrowObject` nor `returnObject`. Writes a pool factory makes in `activateObject` or
+  `passivateObject` fall outside the hand-off and are still reported (#2141). Its `returnObject` publishes what the returning
+  thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
+  and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
+  every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an
+  implementation of the interface that is none of the three pools records nothing (#2121). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

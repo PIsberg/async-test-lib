@@ -110,11 +110,33 @@ If `[Unreleased]` is empty, don't invent entries — derive them from
 ## 5. Verify locally
 
 The tag triggers a publish, so a red build after tagging means a yanked release. Run the
-same gates CI runs, and **report failures verbatim rather than working around them**:
+same gates CI runs, on the publish's JDK, and **report failures verbatim rather than working around them**:
+
+In Git Bash:
 
 ```bash
+export JAVA_HOME="<a JDK 21>"   # publish.yml's JDK (Temurin there); not the machine default
+mvn -v | grep -q "Java version: 21" || { echo "run the verify on JDK 21, as publish.yml does"; exit 1; }
 mvn --batch-mode clean verify "-Dlicense.mock.mode=true"
 ```
+
+In PowerShell, where `export` and `|| { }` do not work and the Bash lines above fail open:
+
+```powershell
+$env:JAVA_HOME = "<a JDK 21>"
+if (-not ((mvn -v) -match 'Java version: 21')) { throw "run the verify on JDK 21, as publish.yml does" }
+mvn --batch-mode clean verify "-Dlicense.mock.mode=true"
+```
+
+**Run it on JDK 21.** `publish.yml` builds, tests and deploys on 21 only, and SpotBugs and Error
+Prone do not report the same things on every JDK: on 2026-12-10 SpotBugs reported
+`CT_CONSTRUCTOR_THROW` on every CI job that builds the library on 21 while the same static chain
+was green locally on 27 (PR #2088). A verify that passed only on the machine's default JDK (27 here)
+can pass locally and go red after the push. `tests.yml` also runs 25, 26 and 27 as parallel legs,
+and some tests have failed only on 25 and later, so a local verify on 21 does not replace watching
+those legs go green. `mvn -v` is the check that counts: it prints the JDK Maven itself will use,
+which is `JAVA_HOME`, not the `java` on `PATH`. Both gates were tried on this machine: they stop
+with `JAVA_HOME` at JDK 27 and pass at 21.
 
 - Quote every `-D` arg in PowerShell or Maven parses it as a lifecycle phase.
 - The full suite (~133 classes, ~5 min) always runs; `-Dtest=` filters are ignored here.

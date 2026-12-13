@@ -194,7 +194,7 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
         // A get recomputes the fields a set or add left, which is a write; it consumes that work,
         // so the gets after it read (#807). Checked before the swap to keep plain reads read-only.
         state.noteAccess(calendar, !get
-                || state.fieldsPending.get() && state.fieldsPending.getAndSet(false));
+                || (state.fieldsPending.get() && state.fieldsPending.getAndSet(false)));
         if (!get) {
             state.fieldsPending.set(leavesFieldsPending);
         }
