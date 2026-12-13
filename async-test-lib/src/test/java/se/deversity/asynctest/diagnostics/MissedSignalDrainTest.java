@@ -345,6 +345,7 @@ class MissedSignalDrainTest {
                 drain.run();                         // takes 1 of 3
                 add(new AtomicInteger(), 1, run);    // a statistics counter, no gate
                 AgentConcurrencyUtilHooks.submit(queuesNothing, () -> null); // hands the item on
+                schedule(unrelatedTask(), run);      // an execute no add gates
                 AgentConcurrencyUtilHooks.schedule(queuesNothing, lambdaDrain(counter), 1, TimeUnit.HOURS);
             });
             assertEquals(List.of(), findings(run), "the pass re-armed its own drain");
@@ -353,7 +354,38 @@ class MissedSignalDrainTest {
         }
     }
 
-    /** {@return a drain made by one lambda expression, other than {@link #lambdaDrain}} */
+    /**
+     * A thread that took from one drain and abandoned it, then opens another drain of the same class
+     * with its first publish, is no longer in the first drain's pass: a timeout it schedules next does
+     * not defer the abandoned one (#2105 review).
+     */
+    @Test
+    void aTimeoutAfterOpeningAnotherDrainOfTheSameClassLeavesTheAbandonedOneJudged() throws InterruptedException {
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger abandonedCounter = new AtomicInteger();
+            Runnable abandoned = lambdaDrain(abandonedCounter);
+            add(abandonedCounter, 1, run);
+            schedule(abandoned, run);
+            add(abandonedCounter, 1, run);
+            add(abandonedCounter, 1, run);
+            AtomicInteger nextCounter = new AtomicInteger();
+            onAnotherThread(() -> {
+                abandoned.run();                     // takes 1 of 3 and never comes back
+                add(nextCounter, 1, run);            // the first publish to another drain
+                schedule(lambdaDrain(nextCounter), run);
+                AgentConcurrencyUtilHooks.schedule(queuesNothing, unrelatedTask(), 1, TimeUnit.HOURS);
+            });
+
+            List<String> found = findings(run);
+            assertTrue(found.stream().anyMatch(f -> f.contains(" holds 2,")), "the abandoned drain: " + found);
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** {@return a no-op task written in this class, so it is declared where the lambda drains are} */
     private static Runnable unrelatedTask() {
         return () -> { };
     }

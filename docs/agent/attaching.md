@@ -513,12 +513,11 @@ catch is still gated. The `then*Async` executor forms, `invokeAll` and `invokeAn
 so an `execute` that follows one of those on the same thread can still take its add. A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
-and the scheduling thread took from that gate with no add to a gated counter since; that gate is
-not judged stalled until the delay, at most 10 minutes, and the 2 s have passed. Another drain of the
+and the scheduling thread took from that gate with no add to a gated counter or gated schedule
+since; that gate is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed. Another drain of the
 same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A pass that
 re-arms with a fresh object before taking anything is not matched (#2148), and a delayed task of
-the drain's class scheduled after a take, with no add to a gated counter between, is taken for a
-re-arm.
+the drain's class scheduled after a take, with neither between, is taken for a re-arm.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

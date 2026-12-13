@@ -139,8 +139,9 @@ public final class SelfGuard {
      * or an agent with {@code collections=true} attached before it, and otherwise from the first
      * {@link LinkedHashMapOrder#ofOpened} after the agent opened it (#2103); the library itself never
      * opens it. Otherwise the agent supplies it for a map built in a woven class by the three-argument
-     * constructor, the only one that can set access order. Otherwise the order is unknown and this is {@code false}, so a read lock held over the
-     * {@code get} still guards it, as it did before the order could be read.
+     * constructor, the only one that can set access order. Otherwise the order is unknown and this
+     * is {@code false}, so a read lock held over the {@code get} still guards it, as it did before the
+     * order could be read.
      *
      * @param map the map a {@code get} or {@code getOrDefault} reads
      */
@@ -182,8 +183,9 @@ public final class SelfGuard {
 
         /**
          * The package-private {@code accessOrder} field, or {@code null} on a JDK without it. It is
-         * made accessible by the first {@link #ofOpened} after {@code java.util} opened to this
-         * library, since the agent may attach after this class was first asked (#2103 review).
+         * made accessible when this class initialises with {@code java.util} open, or else by the
+         * first {@link #ofOpened} after the agent opened it, since the agent may attach after this
+         * class was first asked (#2103 review).
          */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
 
