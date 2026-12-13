@@ -959,13 +959,16 @@ Three limits worth knowing before switching it on:
   (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms (its `Duration`
   one from commons-pool2 2.13.0), or a `SoftReferenceObjectPool` lends untimed (#2121), including a
   shaded copy that keeps the `pool2.impl` package tail, Tomcat's repackaged
-  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140; Tomcat's own DataSource calls it
-  through the interface, so only code typed by the class gains), a subclass's own `super` call and a
-  call site typed by a subclass that does not declare the method itself (#2121), and its `returnObject` publishes what the returning
+  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140), a subclass's own `super` call and a
+  call site typed by a subclass that does not declare the method itself (#2121), and a call typed by
+  the `ObjectPool` or `KeyedObjectPool` interface or by `BaseObjectPool`, the way Tomcat's and
+  commons-dbcp2's `BasicDataSource` borrow (#2121). Those calls may reach any implementation, so
+  their hooks record the hand-off only when the pool's class at run time is one of the three pools,
+  or a subclass declaring neither `borrowObject` nor `returnObject`. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
-  every mode, the default mode included (#2057). No mode sees an `ObjectPool` or
-  `KeyedObjectPool` interface call, or a `BaseObjectPool` of another kind (#2121). A queue that orders nothing itself, an
+  every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an
+  implementation of the interface that is none of the three pools records nothing (#2121). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

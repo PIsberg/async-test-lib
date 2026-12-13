@@ -12,7 +12,7 @@ import java.util.concurrent.LinkedBlockingDeque;
  * @param <K> the key type
  * @param <T> the pooled type
  */
-public class GenericKeyedObjectPool<K, T> {
+public class GenericKeyedObjectPool<K, T> implements com.example.unwoven.commons.pool2.KeyedObjectPool<K, T> {
 
     private final Map<K, LinkedBlockingDeque<T>> idle = new ConcurrentHashMap<>();
 

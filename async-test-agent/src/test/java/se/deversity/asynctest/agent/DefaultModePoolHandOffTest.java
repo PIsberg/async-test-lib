@@ -284,6 +284,48 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a connection borrowed and returned through the ObjectPool interface is taken (#2121)")
+    void anInterfaceTypedHandOffTakesOwnership() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            PooledAccessorBean.Conn conn = bean.borrowThroughInterface();
+            if (conn != null) {
+                PooledAccessorBean.use(conn);
+                bean.giveBackThroughInterface(conn);
+            }
+            await(step);
+            bean.useThroughKeyedInterface();
+        });
+
+        assertFalse(report.hasIssues(),
+                "a BasicDataSource borrows through ObjectPool, an INVOKEINTERFACE call; when the pool "
+                        + "behind it is a GenericObjectPool or GenericKeyedObjectPool the hand-off must "
+                        + "be seen (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back through the ObjectPool interface still fires (#2121)")
+    void usingAnInterfaceConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowThroughInterface, bean::giveBackThroughInterface).hasIssues(),
+                "the interface hand-off must not quieten a write after the return; also shows the bean "
+                        + "was woven, so the quiet interface case above is not quiet by default");
+    }
+
+    @Test
+    @DisplayName("an ObjectPool call that reaches a pool overriding borrowObject() is no hand-off (#2121)")
+    void anInterfaceCallReachingAnOverridingPoolIsNoHandOff() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSharedThroughInterface,
+                        bean::giveBackSharedThroughInterface).hasIssues(),
+                "the interface may reach any implementation; SharingPool's own borrowObject() lends one "
+                        + "object with no lock, so the run-time check must refuse it");
+    }
+
+    @Test
     @DisplayName("a connection written after it went back to the pool still fires in the default mode")
     void usingAConnectionAfterReturningItIsStillReported() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

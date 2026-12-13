@@ -38,6 +38,13 @@ public final class PooledAccessorBean {
     private final com.example.unwoven.tomcat.dbcp.pool2.impl.GenericObjectPool<Conn> tomcatPool =
             new com.example.unwoven.tomcat.dbcp.pool2.impl.GenericObjectPool<>();
 
+    /** A generic pool reached only through the interface, as a {@code BasicDataSource} reaches it (#2121). */
+    private final com.example.unwoven.commons.pool2.ObjectPool<Conn> interfacePool = new GenericObjectPool<>();
+    private final com.example.unwoven.commons.pool2.KeyedObjectPool<String, Conn> keyedInterfacePool =
+            new GenericKeyedObjectPool<>();
+    /** The sharing pool, reached through the interface: its own borrowObject() lends with no lock. */
+    private final com.example.unwoven.commons.pool2.ObjectPool<Conn> sharingThroughInterface = new SharingPool<>();
+
     public PooledAccessorBean() {
         pool.addObject(new Conn());
         keyedPool.addObject("db", new Conn());
@@ -45,6 +52,38 @@ public final class PooledAccessorBean {
         subclassedPool.addObject(new Conn());
         sharingPool.addObject(new Conn());
         tomcatPool.addObject(new Conn());
+        ((GenericObjectPool<Conn>) interfacePool).addObject(new Conn());
+        ((GenericKeyedObjectPool<String, Conn>) keyedInterfacePool).addObject("db", new Conn());
+        ((SharingPool<Conn>) sharingThroughInterface).addObject(new Conn());
+    }
+
+    /** @return the connection, borrowed through the ObjectPool interface, or {@code null} while lent (#2121) */
+    public Conn borrowThroughInterface() {
+        return interfacePool.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowThroughInterface} lent, given back through the interface */
+    public void giveBackThroughInterface(Conn conn) {
+        interfacePool.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the KeyedObjectPool interface (#2121). */
+    public void useThroughKeyedInterface() {
+        Conn conn = keyedInterfacePool.borrowObject("db");
+        if (conn != null) {
+            use(conn);
+            keyedInterfacePool.returnObject("db", conn);
+        }
+    }
+
+    /** @return the one connection the sharing pool hands every caller, borrowed through the interface */
+    public Conn borrowSharedThroughInterface() {
+        return sharingThroughInterface.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowSharedThroughInterface} lent, given back through the interface */
+    public void giveBackSharedThroughInterface(Conn conn) {
+        sharingThroughInterface.returnObject(conn);
     }
 
     /** @return the connection of a pool named as Tomcat's DBCP copy names it, or {@code null} while lent (#2140) */

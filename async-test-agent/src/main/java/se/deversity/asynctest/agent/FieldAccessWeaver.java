@@ -1207,6 +1207,8 @@ final class FieldAccessWeaver {
             // without fields=true as well (#1983).
             boolean poolReturn = isPoolCall(opcode, owner, name, descriptor, true);
             boolean poolBorrow = !poolReturn && isPoolCall(opcode, owner, name, descriptor, false);
+            boolean poolConfirm = (poolReturn || poolBorrow)
+                    && PoolHandOffWeaver.confirmsAtRun(owner, name, descriptor, null);
             if (messagePassingOffer) {
                 // [queue, element] -> DUP2 -> SWAP -> [queue, element, element, queue]: the offer is
                 // published with its container before the queue is asked to accept it (#630, #664),
@@ -1223,7 +1225,7 @@ final class FieldAccessWeaver {
             if (poolReturn) {
                 // [pool, (key,) object] -> ownershipOffered(object, pool) -> as it was: the return
                 // is published before the pool can hand the object to anyone else (#1983, #2121).
-                PoolHandOffWeaver.offerReturned(getDelegate(), descriptor);
+                PoolHandOffWeaver.offerReturned(getDelegate(), descriptor, poolConfirm);
             }
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
@@ -1246,12 +1248,15 @@ final class FieldAccessWeaver {
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             }
-            if (messagePassingPoll || poolBorrow) {
+            if (messagePassingPoll) {
                 // [queue, taken] -> DUP_X1 -> SWAP -> [taken, taken, queue] -> call -> [taken].
                 super.visitInsn(Opcodes.DUP_X1);
                 super.visitInsn(Opcodes.SWAP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipTaken",
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+            } else if (poolBorrow) {
+                // The same take, to the confirming hook for an interface-typed call (#2121).
+                PoolHandOffWeaver.takeBorrowed(getDelegate(), poolConfirm);
             }
             if (boundField != null && "findVarHandle".equals(name)
                     && descriptor.endsWith(")Ljava/lang/invoke/VarHandle;")) {

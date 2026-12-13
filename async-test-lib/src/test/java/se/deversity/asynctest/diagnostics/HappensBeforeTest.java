@@ -1082,6 +1082,30 @@ class HappensBeforeTest {
         assertEquals(3, size.get(), "once unretired, the first writer's entry is merged in again");
     }
 
+    /** A pool subclass that lends its own way, as the agent test's {@code SharingPool} does. */
+    static final class OverridingPool
+            extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        public Object borrowObject() {
+            return this;
+        }
+    }
+
+    @Test
+    @DisplayName("a pool reached through an interface is confirmed only when no class overrides the lending (#2121)")
+    void onlyAPoolThatLendsAsThePoolIsConfirmed() {
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "a subclass that overrides nothing lends as the pool does");
+        assertFalse(HappensBefore.lendsAsAPool(new OverridingPool()),
+                "an override of borrowObject may lend without the pool's lock");
+        assertTrue(HappensBefore.publishesElements(new OverridingPool()),
+                "publishesElements still trusts the class, for the calls the weaver checked by name");
+        assertFalse(HappensBefore.lendsAsAPool(new java.util.ArrayDeque<>()), "no pool at all");
+        assertFalse(HappensBefore.lendsAsAPool(null));
+    }
+
     @Test
     @DisplayName("two names of one field share the simple-name hash a lock's field list rejects by (#2056)")
     void namesOfOneFieldShareTheirSimpleNameHash() {

@@ -5773,6 +5773,38 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #ownershipOffered(Object, Object)} for a {@code returnObject} typed by commons-pool2's
+     * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}
+     * (#2121). Such a call may reach any implementation, so the offer is recorded only when
+     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is.
+     *
+     * @param offered the object given back, or {@code null}
+     * @param pool    the object {@code returnObject} was called on
+     * @since 1.15.3
+     */
+    public static void ownershipOfferedToPool(@Nullable Object offered, @Nullable Object pool) {
+        if (HappensBefore.lendsAsAPool(pool)) {
+            ownershipOffered(offered, pool);
+        }
+    }
+
+    /**
+     * {@link #ownershipTaken(Object, Object)} for a {@code borrowObject} typed as
+     * {@link #ownershipOfferedToPool} describes (#2121): the take starts a new owner's generation,
+     * so it is recorded only when the pool's class is confirmed, and an implementation that lends
+     * without a lock is left to report its races.
+     *
+     * @param taken the object lent, or {@code null}
+     * @param pool  the object {@code borrowObject} was called on
+     * @since 1.15.3
+     */
+    public static void ownershipTakenFromPool(@Nullable Object taken, @Nullable Object pool) {
+        if (HappensBefore.lendsAsAPool(pool)) {
+            ownershipTaken(taken, pool);
+        }
+    }
+
+    /**
      * {@link #ownershipOffered(Object, Object)} with the enclosing method's own monitor in hand,
      * which joins the locks the offer carries when held; see
      * {@link #ownershipTaken(Object, Object, Object)} (#796).

@@ -1386,11 +1386,53 @@ public final class HappensBefore {
         @Override
         protected Boolean computeValue(Class<?> type) {
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                String name = c.getName();
-                if (name.endsWith(".pool2.impl.GenericObjectPool")
-                        || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
-                        || name.endsWith(".pool2.impl.SoftReferenceObjectPool")) {
+                if (isPoolClassName(c.getName())) {
                     return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+    };
+
+    private static boolean isPoolClassName(String name) {
+        return name.endsWith(".pool2.impl.GenericObjectPool")
+                || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
+                || name.endsWith(".pool2.impl.SoftReferenceObjectPool");
+    }
+
+    /**
+     * {@return whether {@code pool} lends as one of the pools {@link #publishesElements} trusts}
+     *
+     * <p>For a {@code borrowObject} or {@code returnObject} typed by commons-pool2's
+     * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}, which
+     * may reach any implementation (#2121). True only when the object's class is, or extends, one of
+     * those pools and no class on the way declares a {@code borrowObject} or {@code returnObject}
+     * of its own: an override may lend without the pool's lock, which is why the weaver refuses a
+     * call typed by such a subclass (#2121 review). Computed once per class.
+     *
+     * @param pool the object the call was made on
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean lendsAsAPool(@Nullable Object pool) {
+        return pool != null && POOL_LENDERS.get(pool.getClass());
+    }
+
+    private static final ClassValue<Boolean> POOL_LENDERS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                if (isPoolClassName(c.getName())) {
+                    return Boolean.TRUE;
+                }
+                try {
+                    for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
+                        String name = method.getName();
+                        if ("borrowObject".equals(name) || "returnObject".equals(name)) {
+                            return Boolean.FALSE;
+                        }
+                    }
+                } catch (SecurityException | LinkageError unreadable) {
+                    return Boolean.FALSE; // a class whose methods cannot be read is no confirmed pool
                 }
             }
             return Boolean.FALSE;

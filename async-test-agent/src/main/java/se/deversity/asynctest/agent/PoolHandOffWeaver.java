@@ -12,7 +12,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Tells the library when an object goes back into a commons-pool2 {@code GenericObjectPool},
  * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool} and when one comes out, in the
- * agent's default mode (#2057, #2121).
+ * agent's default mode (#2057, #2121), whether the call is typed by the class or by the
+ * {@code ObjectPool} or {@code KeyedObjectPool} interface or {@code BaseObjectPool}.
  *
  * <p>{@link FieldAccessWeaver} weaves these two call sites whenever it runs, which is with
  * {@code fields=true}, {@code collections=true} or {@code arrays=true} (#1983). The default mode
@@ -25,7 +26,9 @@ import org.jspecify.annotations.Nullable;
  * ({@link #offerReturned}) and a call of {@code ownershipOffered(Object, Object)}; before a {@code borrowObject} a copy of the pool under
  * the call's argument ({@link #copyPoolUnderBorrowArguments}), and after it {@code DUP_X1},
  * {@code SWAP} and a call of {@code ownershipTaken(Object, Object)}: the sequences
- * {@code FieldAccessWeaver} inserts. Each
+ * {@code FieldAccessWeaver} inserts. A call typed by an interface or the base class calls
+ * {@code ownershipOfferedToPool} and {@code ownershipTakenFromPool} instead, which record only when
+ * the library confirms the pool's class ({@link #confirmsAtRun}). Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
  * {@code maxStack} grows. A class with neither call is passed through unchanged. A type
  * initializer is not visited: a pool is not borrowed from while its class initializes.
@@ -66,12 +69,19 @@ final class PoolHandOffWeaver {
     private static final String GENERIC_POOL = "/pool2/impl/GenericObjectPool";
     private static final String SOFT_POOL = "/pool2/impl/SoftReferenceObjectPool";
     private static final String KEYED_POOL = "/pool2/impl/GenericKeyedObjectPool";
+    // Types a call may name that can reach any implementation: their offer and take go to the
+    // hooks that confirm the pool's class at run time (#2121).
+    private static final String POOL_INTERFACE = "/pool2/ObjectPool";
+    private static final String KEYED_POOL_INTERFACE = "/pool2/KeyedObjectPool";
+    private static final String BASE_POOL = "/pool2/BaseObjectPool";
 
     /**
      * What {@link #poolKind} found: not a pool, the generic pool (three borrow forms), the soft
-     * reference pool (an untimed borrow only), the keyed pool.
+     * reference pool (an untimed borrow only), the keyed pool, or a type that may reach any
+     * implementation: {@code ANY} for {@code ObjectPool} and {@code BaseObjectPool},
+     * {@code ANY_KEYED} for {@code KeyedObjectPool} (#2121).
      */
-    private enum Kind { NONE, GENERIC, SOFT, KEYED }
+    private enum Kind { NONE, GENERIC, SOFT, KEYED, ANY, ANY_KEYED }
 
     /**
      * {@return whether this is a {@code returnObject} ({@code returning}) or a
@@ -92,8 +102,10 @@ final class PoolHandOffWeaver {
      * <p>A borrow on the generic pools is any of the three forms: no argument, a {@code Duration}
      * wait, or a wait in milliseconds, after the key on the keyed pool (whose {@code Duration} form
      * exists from commons-pool2 2.13.0). The two timed ones lend an object exactly as the untimed one
-     * does (#2058). The soft reference pool has the untimed borrow only. An {@code ObjectPool} or {@code KeyedObjectPool} interface call is
-     * not recognised.
+     * does (#2058). The soft reference pool has the untimed borrow only. A call typed by the
+     * {@code ObjectPool} or {@code KeyedObjectPool} interface ({@code INVOKEINTERFACE}), or by
+     * {@code BaseObjectPool}, is recognised in its untimed forms, which are all those types declare,
+     * and {@link #confirmsAtRun} says so (#2121).
      *
      * <p>The generic pools keep idle objects in a {@code LinkedBlockingDeque}, one per key for the
      * keyed pool, and the soft reference pool lends and takes back under its own monitor, so a
@@ -102,21 +114,27 @@ final class PoolHandOffWeaver {
      * call, so {@code INVOKESPECIAL} counts as well as {@code INVOKEVIRTUAL}. Recognised by the tail
      * of the owner's name, as shaded copies keep it, or, with a {@code typePool}, by the tail of a
      * superclass's: javac names a subclass as the owner of a call typed by it (#2121), unless the
-     * subclass declares the method itself. Only for the concrete classes: a call typed by the
-     * {@code ObjectPool} interface may reach an implementation that orders nothing, and while the
-     * library confirms the pool's class again before it draws the happens-before edge, it records the
-     * take without asking.
+     * subclass declares the method itself. A call typed by the interfaces or the base class may
+     * reach an implementation that orders nothing, so its offer and take go to hooks that record
+     * nothing unless the library confirms the pool's class; a sub-interface of {@code ObjectPool} is
+     * not resolved.
      *
      * @param typePool the pool to resolve a subclass owner through, or {@code null} to match by name only
      */
     static boolean isPoolCall(int opcode, String owner, String name, String descriptor,
                               boolean returning, @Nullable TypePool typePool) {
-        if ((opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL)
+        if ((opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
+                        && opcode != Opcodes.INVOKEINTERFACE)
                 || !(returning ? "returnObject" : "borrowObject").equals(name)) {
             return false;
         }
         Kind kind = poolKind(owner, name, descriptor, typePool);
+        if ((opcode == Opcodes.INVOKEINTERFACE) != isInterface(owner, kind)) {
+            return false; // only the two interfaces are called through INVOKEINTERFACE
+        }
         return switch (kind) {
+            case ANY -> returning ? RETURN.equals(descriptor) : BORROW.equals(descriptor);
+            case ANY_KEYED -> returning ? RETURN_KEYED.equals(descriptor) : BORROW_KEYED.equals(descriptor);
             case KEYED -> returning
                     ? RETURN_KEYED.equals(descriptor)
                     : BORROW_KEYED.equals(descriptor) || BORROW_KEYED_DURATION.equals(descriptor)
@@ -175,7 +193,30 @@ final class PoolHandOffWeaver {
         if (owner.endsWith(SOFT_POOL)) {
             return Kind.SOFT;
         }
+        if (owner.endsWith(POOL_INTERFACE) || owner.endsWith(BASE_POOL)) {
+            return Kind.ANY;
+        }
+        if (owner.endsWith(KEYED_POOL_INTERFACE)) {
+            return Kind.ANY_KEYED;
+        }
         return owner.endsWith(KEYED_POOL) ? Kind.KEYED : Kind.NONE;
+    }
+
+    private static boolean isInterface(String owner, Kind kind) {
+        return kind == Kind.ANY_KEYED || (kind == Kind.ANY && owner.endsWith(POOL_INTERFACE));
+    }
+
+    /**
+     * {@return whether a call {@link #isPoolCall} recognised must have its pool's class confirmed
+     * at run time} True for a call typed by {@code ObjectPool}, {@code KeyedObjectPool} or
+     * {@code BaseObjectPool}, or a subclass of the last, whose offer and take go to
+     * {@code ownershipOfferedToPool} and {@code ownershipTakenFromPool} (#2121).
+     *
+     * @param typePool the pool to resolve a subclass owner through, or {@code null} to match by name only
+     */
+    static boolean confirmsAtRun(String owner, String name, String descriptor, @Nullable TypePool typePool) {
+        Kind kind = poolKind(owner, name, descriptor, typePool);
+        return kind == Kind.ANY || kind == Kind.ANY_KEYED;
     }
 
     /**
@@ -194,6 +235,18 @@ final class PoolHandOffWeaver {
      * @param descriptor the return's descriptor
      */
     static void offerReturned(MethodVisitor next, String descriptor) {
+        offerReturned(next, descriptor, false);
+    }
+
+    /**
+     * {@link #offerReturned(MethodVisitor, String)}, to {@code ownershipOfferedToPool} when
+     * {@code confirm} (#2121).
+     *
+     * @param next       the visitor the instructions go to, the one the call goes to after them
+     * @param descriptor the return's descriptor
+     * @param confirm    whether the pool's class must be confirmed at run time
+     */
+    static void offerReturned(MethodVisitor next, String descriptor, boolean confirm) {
         if (RETURN_KEYED.equals(descriptor)) {
             next.visitInsn(Opcodes.DUP2_X1);
             next.visitInsn(Opcodes.POP2);
@@ -207,7 +260,24 @@ final class PoolHandOffWeaver {
         } else {
             throw new IllegalArgumentException("not a returnObject form this weaver copies under: " + descriptor);
         }
-        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered", HOOK_DESCRIPTOR, false);
+        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                confirm ? "ownershipOfferedToPool" : "ownershipOffered", HOOK_DESCRIPTOR, false);
+    }
+
+    /**
+     * Inserts, after a {@code borrowObject} whose pool {@link #copyPoolUnderBorrowArguments} copied,
+     * the take: {@code [pool, taken] -> DUP_X1, SWAP -> [taken, taken, pool]} and a call of
+     * {@code ownershipTaken(taken, pool)}, or {@code ownershipTakenFromPool} when {@code confirm},
+     * which leaves {@code [taken]}.
+     *
+     * @param next    the visitor the instructions go to
+     * @param confirm whether the pool's class must be confirmed at run time
+     */
+    static void takeBorrowed(MethodVisitor next, boolean confirm) {
+        next.visitInsn(Opcodes.DUP_X1);
+        next.visitInsn(Opcodes.SWAP);
+        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                confirm ? "ownershipTakenFromPool" : "ownershipTaken", HOOK_DESCRIPTOR, false);
     }
 
     /**
@@ -278,9 +348,10 @@ final class PoolHandOffWeaver {
                                         boolean isInterface) {
                 boolean returning = isPoolCall(opcode, owner, name, desc, true, typePool);
                 boolean borrowing = !returning && isPoolCall(opcode, owner, name, desc, false, typePool);
+                boolean confirm = (returning || borrowing) && confirmsAtRun(owner, name, desc, typePool);
                 if (returning) {
                     // [pool, (key,) object] -> call of ownershipOffered(object, pool) -> as it was
-                    offerReturned(getDelegate(), desc);
+                    offerReturned(getDelegate(), desc, confirm);
                 }
                 if (borrowing) {
                     // A copy of the pool waits under the call for the take to name it.
@@ -289,10 +360,7 @@ final class PoolHandOffWeaver {
                 super.visitMethodInsn(opcode, owner, name, desc, isInterface);
                 if (borrowing) {
                     // [pool, taken] -> [taken, taken, pool] -> call -> [taken]
-                    super.visitInsn(Opcodes.DUP_X1);
-                    super.visitInsn(Opcodes.SWAP);
-                    super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipTaken",
-                            HOOK_DESCRIPTOR, false);
+                    takeBorrowed(getDelegate(), confirm);
                 }
             }
         };
