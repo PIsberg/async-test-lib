@@ -365,8 +365,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
   drawn delay lands in the body's last moments can end before the injector finds the worker
-  waiting, as designed (1 run of 25 under CPU load). It asserts one per round at most, and at least
-  one.
+  waiting, as designed (1 run of 25 under CPU load). It asserts one per round at most, and at most
+  one round missing. Its "no leak into the next round" check could not fail, since the pool clears
+  a worker's flag between tasks; `InterruptInjectionFlagTest` now checks on the worker's own thread
+  that the round's end clears a restored flag.
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
