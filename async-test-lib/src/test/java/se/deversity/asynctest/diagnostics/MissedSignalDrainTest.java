@@ -297,10 +297,13 @@ class MissedSignalDrainTest {
 
     /**
      * Each invoke form answers the add before it only once it accepted tasks (#2105 review): no
-     * tasks leaves the add for a fallback execute; a failed task, a timeout and an interrupt come
-     * after the tasks were accepted and answer it, on every form that can throw them.
+     * tasks, or a timed invokeAll whose timeout has already elapsed, leaves the add for a fallback
+     * execute; a failed task, a timeout and an interrupt come after the tasks were accepted and
+     * answer it, on every form that can throw them; and an executor returning null from invokeAll
+     * gets null back, the add answered by the tasks it was given.
      */
     @Test
+    @org.junit.jupiter.api.Timeout(30) // a form that consumed the flag would block on the dropping executor
     void everyInvokeFormAnswersOnlyOnceItAcceptedTasks() throws Exception {
         run();
         java.util.concurrent.ExecutorService inline = inlineService(Runnable::run);
@@ -309,41 +312,72 @@ class MissedSignalDrainTest {
             throw new IllegalStateException("fails");
         });
         List<java.util.concurrent.Callable<Object>> one = List.of(() -> "v");
-        Map<String, java.util.concurrent.Callable<?>> accepted = new LinkedHashMap<>();
-        accepted.put("invokeAny, a failed task", () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails));
-        accepted.put("timed invokeAny, a failed task", () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails, 1, TimeUnit.HOURS));
-        accepted.put("timed invokeAny, a timeout", () -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.NANOSECONDS));
-        accepted.put("invokeAll, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one)));
-        accepted.put("timed invokeAll, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one, 1, TimeUnit.HOURS)));
-        accepted.put("invokeAny, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one)));
-        accepted.put("timed invokeAny, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.HOURS)));
-        for (Map.Entry<String, java.util.concurrent.Callable<?>> form : accepted.entrySet()) {
+        Class<java.util.concurrent.ExecutionException> failed = java.util.concurrent.ExecutionException.class;
+        List<InvokeRow> accepted = List.of(
+                new InvokeRow("invokeAny, a failed task", failed, () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails)),
+                new InvokeRow("timed invokeAny, a failed task", failed,
+                        () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails, 1, TimeUnit.HOURS)),
+                new InvokeRow("timed invokeAny, a timeout", java.util.concurrent.TimeoutException.class,
+                        () -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.NANOSECONDS)),
+                new InvokeRow("invokeAll, an interrupt", InterruptedException.class,
+                        interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one))),
+                new InvokeRow("timed invokeAll, an interrupt", InterruptedException.class,
+                        interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one, 1, TimeUnit.HOURS))),
+                new InvokeRow("invokeAny, an interrupt", InterruptedException.class,
+                        interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one))),
+                new InvokeRow("timed invokeAny, an interrupt", InterruptedException.class,
+                        interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.HOURS))));
+        for (InvokeRow row : accepted) {
             AtomicInteger counter = new AtomicInteger();
             add(counter, 1, null);
-            Exception thrown = assertThrows(Exception.class, form.getValue()::call, form.getKey());
-            Thread.interrupted();
-            assertTrue(thrown instanceof java.util.concurrent.ExecutionException || thrown instanceof InterruptedException
-                    || thrown instanceof java.util.concurrent.TimeoutException, form.getKey() + " threw " + thrown);
-            assertGated(null, counter, form.getKey() + " left the add for a later execute");
+            assertThrows(row.expected(), row.call()::call, row.name());
+            assertGated(null, counter, row.name() + " left the add for a later execute");
             MissedSignalDetector.agentScheduleThrew();
-            assertGated(null, counter, form.getKey() + " left the set-aside add unanswered");
+            assertGated(null, counter, row.name() + " left the set-aside add unanswered");
         }
+
+        java.util.concurrent.ExecutorService returnsNull = new java.util.concurrent.AbstractExecutorService() {
+            @Override public <T> List<java.util.concurrent.Future<T>> invokeAll(
+                    java.util.Collection<? extends java.util.concurrent.Callable<T>> tasks) {
+                return null;
+            }
+            @Override public void execute(Runnable command) { command.run(); }
+            @Override public void shutdown() { }
+            @Override public List<Runnable> shutdownNow() { return List.of(); }
+            @Override public boolean isShutdown() { return false; }
+            @Override public boolean isTerminated() { return false; }
+            @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+        };
+        AtomicInteger stubbed = new AtomicInteger();
+        add(stubbed, 1, null);
+        assertNull(AgentConcurrencyUtilHooks.invokeAll(returnsNull, one), "the executor's null is handed back");
+        assertGated(null, stubbed, "the tasks were handed over, so the add is answered");
+
         Map<String, java.util.concurrent.Callable<?>> none = new LinkedHashMap<>();
-        none.put("invokeAll", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of()));
-        none.put("timed invokeAll", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(), 1, TimeUnit.HOURS));
+        none.put("invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of()));
+        none.put("timed invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(), 1, TimeUnit.HOURS));
+        none.put("timed invokeAll with its timeout elapsed", () -> AgentConcurrencyUtilHooks.invokeAll(inline, one, 0, TimeUnit.NANOSECONDS));
         for (Map.Entry<String, java.util.concurrent.Callable<?>> form : none.entrySet()) {
             AtomicInteger counter = new AtomicInteger();
             add(counter, 1, null);
             form.getValue().call();
-            assertGated(counter, counter, form.getKey() + " of no tasks: the fallback execute is gated by the add");
+            assertGated(counter, counter, form.getKey() + ": the fallback execute is gated by the add");
         }
     }
 
-    /** {@return {@code call} run with the calling thread's interrupt flag set first} */
+    /** One invoke form, what it must throw, and the call. */
+    private record InvokeRow(String name, Class<? extends Exception> expected, java.util.concurrent.Callable<?> call) {
+    }
+
+    /** {@return {@code call} run with the calling thread's interrupt flag set first, and clear after} */
     private static java.util.concurrent.Callable<?> interrupted(java.util.concurrent.Callable<?> call) {
         return () -> {
             Thread.currentThread().interrupt();
-            return call.call();
+            try {
+                return call.call();
+            } finally {
+                Thread.interrupted();
+            }
         };
     }
 

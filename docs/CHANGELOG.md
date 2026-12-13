@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quantum, reads a spinner that got less than one tick as still, so a real livelock on a loaded
   machine could go unreported, and `LivelockDetectorTest.aSpinningWorkerIsStillALivelockCandidate`
   flaked. A still worker is now looked at again 200 ms later, which delays that timed-out round's
-  report by 200 ms, and excused only if its CPU time is still unmoved then (under 10 ms over the
-  250 ms) (a `Selector.select()`, a wait for another thread's class initialisation: no
+  report by 200 ms, and excused only if its CPU time is still unmoved then, under 2 ms (a `Selector.select()`, a wait for another thread's class initialisation: no
   progress); one whose time moved is a candidate, as is one whose second look an interrupt cut
   short. The spin test also waits until its worker runs. The coarse clock is pinned for a plain,
   a yielding and a native-polling spinner; `aSelectingWorkerIsExcusedUnderAStillClock` keeps the
@@ -49,10 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `runAsync`, `supplyAsync`, the `*Async` stage methods, `invokeAll` and `invokeAny` answer the
   add before them without opening, judging or withdrawing
   any gate once the call returned, so a later `execute` on the same thread is not taken as gated
-  by that add (a call that throws answers nothing, for a fallback `execute`; an `invokeAll` or
-  `invokeAny` unless it threw an `ExecutionException`, `TimeoutException` or `InterruptedException`,
-  which come once its tasks were accepted; an `invokeAll` of no tasks answers nothing either; a
-  stage method does not throw when its executor rejects the task), and a timeout
+  by that add (a call that throws answers nothing, for a fallback `execute`, except that an
+  `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
+  `InterruptedException` had accepted its tasks and answers it; an `invokeAll` of no tasks, or a
+  timed one whose timeout had already elapsed, accepted none and answers nothing; a stage method
+  does not throw when its executor rejects the task), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
   in the drain's class after the scheduling thread took from that gate, with no add to a gated
