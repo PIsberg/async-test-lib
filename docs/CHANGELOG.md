@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
+  followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task
+  stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose
+  task was `super::interrupt` (or whose code called `super.interrupt()` on itself), still drew no
+  loop-stop finding. An unbound reference now links to a hook that captures where it was made and
+  takes the thread it is applied to; `super.interrupt()`, the `invokespecial` javac compiles
+  `super::interrupt` to, takes the receiver path a `self.interrupt()` takes. Both directions are
+  pinned in `LoopStoppedByItsOwnInterruptTest`: the own flag is reported, the same reference or
+  call from another thread is not. An `altMetafactory` link (a serializable or marker-interface
+  reference) is still left alone.
+
 - **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE
   worker whose CPU time grew by under 2 ms in the 50 ms sampling window was excused as a thread
   waiting in the kernel (#1960). A thread CPU clock that ticks coarsely, such as Windows' scheduler

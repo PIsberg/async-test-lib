@@ -3,6 +3,7 @@ package com.example.agentfixture;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Dispatcher threads that take an interrupt as their stop signal, as MBassador's do (#1964).
@@ -401,6 +402,156 @@ public final class Dispatchers {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
+            }
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughAMethodReference},
+     * with the flag set through an unbound {@code Thread::interrupt} the dispatcher's own task
+     * applies to the dispatcher (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughAnUnboundReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        Thread dispatcher = new Thread(() -> stopsOnAnUnboundReference(tasks, () -> ran[0]++),
+                "dispatcher-unbound-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsOnAnUnboundReference(BlockingQueue<Runnable> tasks, Runnable second) {
+        Consumer<Thread> stop = Thread::interrupt;
+        Thread self = Thread.currentThread();
+        tasks.add(() -> stop.accept(self));
+        tasks.add(second);
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return whether the dispatcher stopped} As {@link #shutDownThroughAMethodReference}, with an
+     * unbound {@code Thread::interrupt} applied to the dispatcher on this thread: the stop signal
+     * (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughAnUnboundReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(() -> { });
+        Thread dispatcher = new Thread(() -> stopsWhenShutDownByAnUnboundReference(tasks),
+                "dispatcher-shut-down-by-unbound-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        awaitWaiting(dispatcher, tasks::isEmpty);
+        Consumer<Thread> stop = Thread::interrupt;
+        stop.accept(dispatcher);
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive();
+    }
+
+    private static void stopsWhenShutDownByAnUnboundReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTask}, with a dispatcher thread
+     * whose own task is {@code super::interrupt}, which javac compiles to a synthetic method's
+     * {@code invokespecial} (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughASuperReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        SuperDispatcher dispatcher = new SuperDispatcher(tasks, true);
+        tasks.add(() -> ran[0]++);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    /**
+     * {@return whether the dispatcher stopped} A dispatcher thread stopped from this thread by a
+     * {@code shutdown()} of its own that calls {@code super.interrupt()}: the stop signal (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughASuperCall() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(() -> { });
+        SuperDispatcher dispatcher = new SuperDispatcher(tasks, false);
+        dispatcher.start();
+        awaitWaiting(dispatcher, tasks::isEmpty);
+        dispatcher.shutdown();
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive();
+    }
+
+    private static void stopsOnASuperReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsWhenShutDownBySuper(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** A dispatcher thread that stops through its superclass's {@code interrupt()} (#2146). */
+    static final class SuperDispatcher extends Thread {
+        private final BlockingQueue<Runnable> tasks;
+        private final boolean stopsItself;
+
+        SuperDispatcher(BlockingQueue<Runnable> tasks, boolean stopsItself) {
+            super(stopsItself ? "dispatcher-super-reference" : "dispatcher-shut-down-by-super");
+            setDaemon(true);
+            this.tasks = tasks;
+            this.stopsItself = stopsItself;
+            if (stopsItself) {
+                tasks.add(super::interrupt);
+            }
+        }
+
+        void shutdown() {
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            if (stopsItself) {
+                stopsOnASuperReference(tasks);
+            } else {
+                stopsWhenShutDownBySuper(tasks);
             }
         }
     }

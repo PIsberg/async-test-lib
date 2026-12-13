@@ -990,7 +990,19 @@ public class InterruptHandlingShapes {
         }
     }
 
-    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118). */
+    /**
+     * A thread that sets its own flag through {@code super::interrupt}, which javac compiles to a
+     * synthetic method's {@code invokespecial} (#2146).
+     */
+    public static final class SuperInterruptingThread extends Thread {
+        @Override
+        public void run() {
+            Runnable stop = super::interrupt;
+            stop.run();
+        }
+    }
+
+    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118, #2146). */
     public void interruptThroughAnUnboundReference() {
         java.util.function.Consumer<Thread> restore = Thread::interrupt;
         restore.accept(Thread.currentThread());
