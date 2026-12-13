@@ -8993,8 +8993,8 @@ public final class AgentConcurrencyUtilHooks {
         try {
             return java.util.concurrent.AbstractExecutorService.class.equals(receiver.getClass()
                     .getMethod("invokeAll", Collection.class, long.class, TimeUnit.class).getDeclaringClass());
-        } catch (NoSuchMethodException | RuntimeException e) {
-            return false;
+        } catch (NoSuchMethodException | RuntimeException | LinkageError e) {
+            return false; // a public signature naming a class absent at run time: the call must not fail here
         }
     }
 
