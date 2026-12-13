@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
   throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
   no stack and would read as lost. It, a `Callable` submit or schedule, a periodic schedule,
-  `runAsync` and `supplyAsync` answer the add before them without opening, judging or withdrawing
+  `runAsync`, `supplyAsync`, the `*Async` stage methods, `invokeAll` and `invokeAny` answer the
+  add before them without opening, judging or withdrawing
   any gate once the call returned, so a later `execute` on the same thread is not taken as gated
   by that add (a call that throws answers nothing, for a fallback `execute`), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed

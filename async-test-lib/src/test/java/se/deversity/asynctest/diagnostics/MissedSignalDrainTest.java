@@ -216,6 +216,22 @@ class MissedSignalDrainTest {
             forms.put("a supplyAsync", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null));
             forms.put("a delayed schedule with no unit", () -> AgentConcurrencyUtilHooks.schedule(queuesNothing,
                     () -> { }, 1, null));
+            java.util.concurrent.CompletableFuture<Object> done = java.util.concurrent.CompletableFuture.completedFuture(null);
+            forms.put("a thenApplyAsync", () -> AgentConcurrencyUtilHooks.thenApplyAsync(done, x -> x));
+            forms.put("a thenApplyAsync on an executor", () -> AgentConcurrencyUtilHooks.thenApplyAsync(done, x -> x, LOOP));
+            forms.put("a thenRunAsync on an executor", () -> AgentConcurrencyUtilHooks.thenRunAsync(done, () -> { }, LOOP));
+            forms.put("a whenCompleteAsync on an executor", () -> AgentConcurrencyUtilHooks.whenCompleteAsync(done, (v, e) -> { }, LOOP));
+            forms.put("a handleAsync on an executor", () -> AgentConcurrencyUtilHooks.handleAsync(done, (v, e) -> v, LOOP));
+            forms.put("a thenComposeAsync on an executor", () -> AgentConcurrencyUtilHooks.thenComposeAsync(done, v -> done, LOOP));
+            forms.put("a CompletionStage thenApplyAsync on an executor", () -> AgentConcurrencyUtilHooks.thenApplyAsync(
+                    (java.util.concurrent.CompletionStage<Object>) done, x -> x, LOOP));
+            java.util.concurrent.ExecutorService inline = inlineExecutor();
+            forms.put("an invokeAll", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(() -> null))));
+            forms.put("a timed invokeAll", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAll(inline,
+                    List.of(() -> null), 1, TimeUnit.HOURS)));
+            forms.put("an invokeAny", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAny(inline, List.of(() -> null))));
+            forms.put("a timed invokeAny", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAny(inline,
+                    List.of(() -> null), 1, TimeUnit.HOURS)));
             forms.forEach((form, call) -> {
                 AtomicInteger counter = new AtomicInteger();
                 add(counter, 1, null);
@@ -225,6 +241,27 @@ class MissedSignalDrainTest {
             });
         } finally {
             queuesNothing.shutdownNow();
+        }
+    }
+
+    /** {@return an executor service that runs each task on the calling thread} */
+    private static java.util.concurrent.ExecutorService inlineExecutor() {
+        return new java.util.concurrent.AbstractExecutorService() {
+            @Override public void execute(Runnable command) { command.run(); }
+            @Override public void shutdown() { }
+            @Override public List<Runnable> shutdownNow() { return List.of(); }
+            @Override public boolean isShutdown() { return false; }
+            @Override public boolean isTerminated() { return false; }
+            @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+        };
+    }
+
+    /** Runs an invoke form, turning its checked exceptions into a test failure. */
+    private static void invokeQuietly(java.util.concurrent.Callable<?> invoke) {
+        try {
+            invoke.call();
+        } catch (Exception e) {
+            throw new AssertionError(e);
         }
     }
 

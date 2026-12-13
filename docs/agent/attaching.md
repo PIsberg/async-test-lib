@@ -507,10 +507,10 @@ A work-in-progress drain is followed when both options are on (#1950): `fields=t
 both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
 (#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
 stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
-`runAsync` and `supplyAsync`, answer the add before them once the call returned, without opening,
-judging or withdrawing any gate; a call that throws answers nothing, so a fallback `execute` in its
-catch is still gated. The `then*Async` executor forms, `invokeAll` and `invokeAny` answer nothing,
-so an `execute` that follows one of those on the same thread can still take its add. A delayed
+`runAsync`, `supplyAsync`, every `*Async` stage method (`thenApplyAsync`, `whenCompleteAsync` and
+the rest, on a `CompletableFuture` or another `CompletionStage`), `invokeAll` and `invokeAny`,
+answer the add before them once the call returned, without opening, judging or withdrawing any
+gate; a call that throws answers nothing, so a fallback `execute` in its catch is still gated. A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or

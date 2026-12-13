@@ -1223,7 +1223,8 @@ public class MissedSignalDetector implements RoundScoped {
     /**
      * A woven schedule that gates no drain and that the executor accepted (#2105): a
      * {@code Callable} submit or schedule, a periodic schedule, a {@code runAsync} or
-     * {@code supplyAsync}, or a delayed schedule whose task or unit was {@code null}. It answers the
+     * {@code supplyAsync}, an {@code *Async} stage method, an {@code invokeAll} or {@code invokeAny},
+     * or a delayed schedule whose task or unit was {@code null}. It answers the
      * calling thread's last add, so a later {@code execute} on this thread with no add between does
      * not take that add for its own, and opens, judges and withdraws no gate. A call that throws
      * answers nothing: a fallback {@code execute} in its catch is still gated by the add.
