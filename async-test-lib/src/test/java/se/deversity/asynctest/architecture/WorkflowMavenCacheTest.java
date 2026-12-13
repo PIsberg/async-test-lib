@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -222,6 +223,20 @@ class WorkflowMavenCacheTest {
                         + "Fewer means the scan stopped matching, which is not a pass.");
     }
 
+    @Test
+    @DisplayName("a setup-java cache: input is found however it is spelled (#2128 review)")
+    void theCacheInputIsFoundHoweverItIsSpelled() {
+        for (String input : List.of("          cache: maven\n", "          cache : maven\n", "          'cache': maven\n",
+                "          \"cache\": 'gradle'\n", "        with: { java-version: '21', cache: maven }\n",
+                "          cache:\n            maven\n")) {
+            assertTrue(SETUP_JAVA_CACHE.matcher(input).find(), "not found: " + input);
+        }
+        for (String input : List.of("          cache-dependency-path: '**/pom.xml'\n", "          cache-read-only: true\n",
+                "          java-version: '21'\n")) {
+            assertFalse(SETUP_JAVA_CACHE.matcher(input).find(), "not a cache: input: " + input);
+        }
+    }
+
     /** {@return whether a setup-java step of the job has a cache: input} */
     private static boolean setupJavaCaches(List<String> job) {
         return stepsOf(job).stream()
@@ -230,7 +245,7 @@ class WorkflowMavenCacheTest {
 
     /** A {@code cache:} input, however its value is spelled (#2128 review). */
     private static final Pattern SETUP_JAVA_CACHE =
-            Pattern.compile("(?m)^\\s+[\"']?cache[\"']?[ \\t]*:[ \\t]*\\S|[{,]\\s*[\"']?cache[\"']?\\s*:");
+            Pattern.compile("(?m)^\\s+[\"']?cache[\"']?[ \\t]*:\\s*\\S|[{,]\\s*[\"']?cache[\"']?\\s*:");
 
     /** The steps of a job as text, each starting at its {@code - } line. */
     private static List<String> stepsOf(List<String> job) {

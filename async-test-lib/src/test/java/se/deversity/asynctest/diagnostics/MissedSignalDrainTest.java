@@ -353,6 +353,19 @@ class MissedSignalDrainTest {
         assertNull(AgentConcurrencyUtilHooks.invokeAll(returnsNull, one), "the executor's null is handed back");
         assertGated(null, stubbed, "the tasks were handed over, so the add is answered");
 
+        try (java.util.concurrent.ExecutorService virtual = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+                java.util.concurrent.ForkJoinPool forkJoin = new java.util.concurrent.ForkJoinPool(1)) {
+            for (java.util.concurrent.ExecutorService submitsFirst : List.of(virtual, forkJoin)) {
+                AtomicInteger counter = new AtomicInteger();
+                add(counter, 1, null);
+                AgentConcurrencyUtilHooks.invokeAll(submitsFirst, one, 0, TimeUnit.NANOSECONDS);
+                String name = submitsFirst.getClass().getSimpleName();
+                assertGated(null, counter, name + " hands the tasks over before it reads the timeout: answered");
+                MissedSignalDetector.agentScheduleThrew();
+                assertGated(null, counter, name + " left the set-aside add unanswered");
+            }
+        }
+
         Map<String, java.util.concurrent.Callable<?>> none = new LinkedHashMap<>();
         none.put("invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of()));
         none.put("timed invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(), 1, TimeUnit.HOURS));

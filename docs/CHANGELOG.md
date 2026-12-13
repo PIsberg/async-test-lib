@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by that add (a call that throws answers nothing, for a fallback `execute`, except that an
   `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
   `InterruptedException` had accepted its tasks and answers it; an `invokeAll` of no tasks, or a
-  timed one whose timeout had already elapsed, accepted none and answers nothing; a stage method
+  timed one whose timeout had already elapsed on `AbstractExecutorService`'s own `invokeAll`,
+  accepted none and answers nothing; a stage method
   does not throw when its executor rejects the task), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared

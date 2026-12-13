@@ -73,7 +73,7 @@ public class LivelockDetector {
      * 250 ms to the second look, an absolute bar for whether the clock moved at all. A coarse clock
      * moves in whole ticks (15.6 ms on Windows), so it can read a busy thread as still over the
      * window, and a still thread is excused only after the second look (#2145); by then any tick
-     * clears the bar. A fine clock charges a spinner on under 1% of a core 2 ms by the second look,
+     * clears the bar. A fine clock charges a spinner on 0.8% of a core or more 2 ms by the second look,
      * which a share of the window would not (#2145 review).
      */
     private static final long IDLE_CPU_NANOS = 2_000_000L;

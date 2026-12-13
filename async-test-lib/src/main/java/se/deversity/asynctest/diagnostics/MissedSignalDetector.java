@@ -1230,8 +1230,9 @@ public class MissedSignalDetector implements RoundScoped {
      * answers nothing: a fallback {@code execute} in its catch is still gated by the add. An
      * {@code invokeAll} or {@code invokeAny} that throws after accepting its tasks (an
      * {@code ExecutionException}, {@code TimeoutException} or {@code InterruptedException}) answers
-     * it; an {@code invokeAll} of no tasks, or a timed one whose timeout had already elapsed,
-     * accepted none and does not; and a stage method whose executor rejects the task returns a stage
+     * it; an {@code invokeAll} of no tasks, or a timed one whose timeout had already elapsed on
+     * {@code AbstractExecutorService}'s own {@code invokeAll} (not {@code ForkJoinPool}'s or the
+     * virtual-thread executor's, which hand every task over first), accepted none and does not; and a stage method whose executor rejects the task returns a stage
      * completed exceptionally, so it answers too.
      */
     public static void agentScheduleAnswered() {

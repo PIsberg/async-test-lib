@@ -172,7 +172,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -8982,6 +8982,22 @@ public final class AgentConcurrencyUtilHooks {
         return tasks == null ? 0 : tasks.size();
     }
 
+    /**
+     * {@return whether {@code receiver}'s timed {@code invokeAll} is {@code AbstractExecutorService}'s
+     * own}, which checks the timeout before it hands over the first task, so a timeout already
+     * elapsed hands over none (#2105 review). {@code ForkJoinPool} and the virtual-thread executor
+     * submit every task first. Read only for such a timeout, a rare call; an answer it cannot get is
+     * no, so the tasks count as handed over.
+     */
+    private static boolean handsOverNothingOnceElapsed(ExecutorService receiver) {
+        try {
+            return java.util.concurrent.AbstractExecutorService.class.equals(receiver.getClass()
+                    .getMethod("invokeAll", Collection.class, long.class, TimeUnit.class).getDeclaringClass());
+        } catch (NoSuchMethodException | RuntimeException e) {
+            return false;
+        }
+    }
+
     /** {@return the executor of the task this thread runs, when it is {@code pool}, else {@code null}} */
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object runningOn(ExecutorService pool) {
@@ -9003,14 +9019,15 @@ public final class AgentConcurrencyUtilHooks {
                                                  Collection<? extends Callable<Object>> tasks)
             throws InterruptedException {
         ControlledSchedule.point();
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        int count = taskCount(tasks); // read before the call, which the tasks may change
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
             var result = receiver.invokeAll(tasks);
             // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
             // the result, which an executor may return as null (#2105 review).
-            accepted = taskCount(tasks) > 0;
+            accepted = count > 0;
             return result;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
@@ -9122,14 +9139,17 @@ public final class AgentConcurrencyUtilHooks {
                                                  long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        int count = taskCount(tasks); // read before the call, which the tasks may change
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
             var result = receiver.invokeAll(tasks, timeout, unit);
-            // No tasks, or a timeout already elapsed, which returns every task cancelled before the
-            // first is handed over, accepted none: left for a fallback execute (#2105 review).
-            accepted = taskCount(tasks) > 0 && unit.toNanos(timeout) > 0;
+            // No tasks accepted none; nor did a timeout already elapsed on AbstractExecutorService's
+            // own invokeAll, which returns every task cancelled before handing one over. Both are left
+            // for a fallback execute (#2105 review). The timeout's sign is read, not the unit, which
+            // the call may have accepted as null.
+            accepted = count > 0 && (timeout > 0 || !handsOverNothingOnceElapsed(receiver));
             return result;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
