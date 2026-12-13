@@ -69,18 +69,14 @@ public class LivelockDetector {
     private static final int TIMEOUT_SAMPLES = 5;
 
     /**
-     * CPU time below this over the 50 ms sampling window reads as still: 2 ms, 4% of it. A coarse
-     * clock (Windows' 15.6 ms scheduler tick) can read a busy thread as still over the window, so a
-     * still thread is excused only after the second look (#2145).
+     * CPU time below this reads as still: 2 ms, over the 50 ms sampling window and again over the
+     * 250 ms to the second look, an absolute bar for whether the clock moved at all. A coarse clock
+     * moves in whole ticks (15.6 ms on Windows), so it can read a busy thread as still over the
+     * window, and a still thread is excused only after the second look (#2145); by then any tick
+     * clears the bar. A fine clock charges a spinner on under 1% of a core 2 ms by the second look,
+     * which a share of the window would not (#2145 review).
      */
     private static final long IDLE_CPU_NANOS = 2_000_000L;
-
-    /**
-     * The same 4% over the 250 ms from the window's start to the second look: 10 ms, under one tick
-     * of the coarsest common clock, so a spinner that got even one tick by then reads as moved, and
-     * a mostly waiting thread charged a few milliseconds does not (#2145 review).
-     */
-    private static final long IDLE_CPU_NANOS_BY_THE_SECOND_LOOK = 10_000_000L;
 
     /** The gap between those samples, in milliseconds. */
     private static final long TIMEOUT_SAMPLE_GAP_MS = 10;
@@ -233,7 +229,7 @@ public class LivelockDetector {
             }
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
-            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart, IDLE_CPU_NANOS)) {
+            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
                 // RUNNABLE to Java but no CPU time over the window: a wait in the kernel (a
                 // Selector.select, a socket read, #1960), a wait for another thread's class
                 // initialisation, or a spinner a coarse clock read as still because it got less than a
@@ -277,7 +273,7 @@ public class LivelockDetector {
             if (!workersInBody.contains(worker)) {
                 continue;
             }
-            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart, IDLE_CPU_NANOS_BY_THE_SECOND_LOOK);
+            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart);
             (moved ? timedOutRunning : timedOutElsewhere).add(worker.getName());
         }
     }
@@ -298,10 +294,10 @@ public class LivelockDetector {
      * true whenever that cannot be told (a virtual thread, no CPU-time support), so only a thread
      * whose CPU time provably stood still can be excused.
      */
-    private boolean usedCpuSince(Thread thread, Map<Thread, Long> before, long idleNanos) {
+    private boolean usedCpuSince(Thread thread, Map<Thread, Long> before) {
         long start = before.getOrDefault(thread, -1L);
         long now = cpuTimeOf(thread);
-        return start < 0 || now < 0 || now - start >= idleNanos;
+        return start < 0 || now < 0 || now - start >= IDLE_CPU_NANOS;
     }
 
     /**

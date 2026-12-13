@@ -575,9 +575,10 @@ public class LivelockDetectorTest {
             invoke(touch);
         }, "livelock-2145-init-waiter");
         waiter.setDaemon(true);
-        waiter.start();
         try {
+            // The initialiser holds the class's initialisation first, so the waiter cannot run it.
             assertTrue(slowInitStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            waiter.start();
             assertTrue(touching.await(10, java.util.concurrent.TimeUnit.SECONDS));
             Thread.sleep(50); // into the class-initialisation wait
             assertEquals(Thread.State.RUNNABLE, waiter.getState(), "a class-initialisation wait reads RUNNABLE");
@@ -642,8 +643,32 @@ public class LivelockDetectorTest {
      * second after}: a coarse clock whose tick lands after the sampling window.
      */
     private static java.util.function.ToLongFunction<Thread> stillThenTicking() {
+        return stillThenAt(1_000_000_000L);
+    }
+
+    /** {@return a CPU clock that reads 0 for the window's start and end, and {@code nanos} after} */
+    private static java.util.function.ToLongFunction<Thread> stillThenAt(long nanos) {
         java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
-        return thread -> reads.incrementAndGet() <= 2 ? 0L : 1_000_000_000L;
+        return thread -> reads.incrementAndGet() <= 2 ? 0L : nanos;
+    }
+
+    /**
+     * The second look asks whether the clock moved at all: one tick of a coarse clock, 15.6 ms, is a
+     * move, and 1 ms, under the 2 ms bar, is not (#2145 review).
+     */
+    @Test
+    void theSecondLookCountsOneTickAsAMove() throws Exception {
+        LivelockDetector.LivelockReport tick = spinAndTimeOut(new LivelockDetector(stillThenAt(15_625_000L)),
+                "livelock-2145-one-tick", () -> { }, false);
+        assertTrue(tick.livelockCandidates.contains("livelock-2145-one-tick"), tick.toString());
+        LivelockDetector.LivelockReport under = spinAndTimeOut(new LivelockDetector(stillThenAt(1_000_000L)),
+                "livelock-2145-under-the-bar", () -> { }, false);
+        assertTrue(under.noProgressThreads.contains("livelock-2145-under-the-bar"), under.toString());
+        assertFalse(under.livelockCandidates.contains("livelock-2145-under-the-bar"), under.toString());
+        LivelockDetector.LivelockReport atTheBar = spinAndTimeOut(new LivelockDetector(stillThenAt(2_000_000L)),
+                "livelock-2145-at-the-bar", () -> { }, false);
+        assertTrue(atTheBar.livelockCandidates.contains("livelock-2145-at-the-bar"),
+                "2 ms by the second look is a move, however long the look: " + atTheBar);
     }
 
     /** A thread waiting in the kernel is excused under a still clock: still at the second look too (#1960, #2145). */
@@ -720,11 +745,13 @@ public class LivelockDetectorTest {
             if (interruptCaller) {
                 Thread.currentThread().interrupt();
             }
+            boolean flagKept;
             try {
                 detector.roundTimedOut();
             } finally {
-                Thread.interrupted();
+                flagKept = Thread.interrupted();
             }
+            assertEquals(interruptCaller, flagKept, "roundTimedOut() hands the caller's interrupt back, and sets none");
             return detector.analyze();
         } finally {
             stop.set(true);
