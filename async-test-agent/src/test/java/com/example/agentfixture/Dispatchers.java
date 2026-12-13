@@ -565,6 +565,35 @@ public final class Dispatchers {
         return !dispatcher.isAlive() && dispatcher.closed;
     }
 
+    /**
+     * {@return whether the dispatcher stopped} As {@link #shutDownThroughAMethodReference}, with a
+     * dispatcher whose {@code interrupt()} is an override, so the reference names it (#2146 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughAReferenceToAnOverride() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(() -> { });
+        OverridingDispatcher dispatcher = new OverridingDispatcher(tasks, OverridingDispatcher.STOPPED_BY_A_REFERENCE);
+        dispatcher.start();
+        awaitWaiting(dispatcher, tasks::isEmpty);
+        Runnable stop = dispatcher::interrupt;
+        stop.run();
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive() && dispatcher.closed;
+    }
+
+    private static void stopsWhenShutDownByAReferenceToAnOverride(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     private static void stopsOnAnOverridingReference(BlockingQueue<Runnable> tasks) {
         while (true) {
             try {
@@ -600,16 +629,25 @@ public final class Dispatchers {
 
     /** A dispatcher thread whose {@code interrupt()} closes something before it interrupts (#2146 review). */
     static final class OverridingDispatcher extends Thread {
+        /** Stopped from another thread through {@code dispatcher::interrupt}. */
+        static final int STOPPED_BY_A_REFERENCE = 2;
+
         private final BlockingQueue<Runnable> tasks;
-        private final boolean stopsItself;
+        private final int mode;
         volatile boolean closed;
 
         OverridingDispatcher(BlockingQueue<Runnable> tasks, boolean stopsItself) {
-            super(stopsItself ? "dispatcher-overriding-reference" : "dispatcher-shut-down-through-override");
+            this(tasks, stopsItself ? 1 : 0);
+        }
+
+        OverridingDispatcher(BlockingQueue<Runnable> tasks, int mode) {
+            super(mode == 1 ? "dispatcher-overriding-reference"
+                    : mode == STOPPED_BY_A_REFERENCE ? "dispatcher-shut-down-by-a-reference-to-an-override"
+                    : "dispatcher-shut-down-through-override");
             setDaemon(true);
             this.tasks = tasks;
-            this.stopsItself = stopsItself;
-            if (stopsItself) {
+            this.mode = mode;
+            if (mode == 1) {
                 tasks.add(this::interrupt);
             }
         }
@@ -625,8 +663,10 @@ public final class Dispatchers {
 
         @Override
         public void run() {
-            if (stopsItself) {
+            if (mode == 1) {
                 stopsOnAnOverridingReference(tasks);
+            } else if (mode == STOPPED_BY_A_REFERENCE) {
+                stopsWhenShutDownByAReferenceToAnOverride(tasks);
             } else {
                 stopsWhenShutDownThroughAnOverride(tasks);
             }

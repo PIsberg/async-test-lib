@@ -280,7 +280,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         private final boolean threadRun;
         /**
          * Whether this method is an {@code interrupt()} override: its {@code super.interrupt()} is
-         * left alone, since the call that reached the override was already followed (#2146 review).
+         * left alone, since the call that reached the override is followed at its call site when
+         * that site is woven (#2146 review). Only this method's own: an override that reaches
+         * {@code super.interrupt()} through a helper or a lambda is still followed twice.
          */
         private final boolean interruptOverride;
         private final TypePool typePool;
@@ -578,8 +580,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             String recorded = thread ? "java/lang/Thread" : owner;
             // INVOKESPECIAL too: super.interrupt() in a Thread subclass, and the synthetic method
             // javac compiles super::interrupt to (#2146); but not inside an interrupt() override,
-            // whose caller was followed already: a second hook would see the flag still clear and
-            // take a shutdown from outside for the thread's own set (#2146 review).
+            // whose caller is followed at its site when that is woven: a second hook would see the
+            // flag still clear and take a restore that dispatched here for the thread's own set
+            // (#2146 review).
             boolean interrupts = thread
                     && (opcode == Opcodes.INVOKEVIRTUAL || (opcode == Opcodes.INVOKESPECIAL && !interruptOverride))
                     && "interrupt".equals(name) && "()V".equals(descriptor);
@@ -1497,8 +1500,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * {@return whether an {@code invokedynamic} links an unbound {@code Thread::interrupt}}, a
          * reference that captures nothing and takes the thread when it is applied
          * ({@code threads.forEach(Thread::interrupt)}, #2146): {@code LambdaMetafactory.metafactory}
-         * with a virtual {@code Thread.interrupt()V} target, no captured value, and an instantiated
-         * type taking one thread and returning nothing. An {@code altMetafactory} link is left alone,
+         * with a virtual {@code interrupt()V} target owned by {@code Thread} or a subclass that
+         * overrides it, no captured value, and an instantiated type taking one thread and returning
+         * nothing. An {@code altMetafactory} link is left alone,
          * as for a bound reference.
          */
         private boolean unboundInterruptReference(String descriptor, Handle bootstrap, Object[] arguments) {

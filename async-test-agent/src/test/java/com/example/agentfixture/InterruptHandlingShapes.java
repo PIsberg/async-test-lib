@@ -1008,6 +1008,41 @@ public class InterruptHandlingShapes {
         restore.accept(Thread.currentThread());
     }
 
+    /**
+     * A thread whose {@code interrupt()} override ends in {@code super.interrupt()} (#2146 review):
+     * mode 0 calls {@code interrupt()} on itself, mode 1 applies an unbound
+     * {@code OverridingThread::interrupt} to itself, whose owner javac names as this class.
+     */
+    public static final class OverridingThread extends Thread {
+        private final int mode;
+
+        /** @param mode how {@link #run} interrupts this thread */
+        public OverridingThread(int mode) {
+            this.mode = mode;
+        }
+
+        @Override
+        public void interrupt() {
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            if (mode == 0) {
+                interrupt();
+            } else {
+                java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+                stop.accept(this);
+            }
+        }
+    }
+
+    /** Applies an unbound reference to an {@code interrupt()} override to a thread that is not this one (#2146 review). */
+    public void interruptAnOverridingThreadThroughAnUnboundReference() {
+        java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+        stop.accept(new OverridingThread(0)); // not started: sets nothing that outlives it
+    }
+
     /** Applies an unbound {@code Thread::interrupt}, typed for a subclass, to a thread that is not this one (#2146 review). */
     public void interruptAnotherThroughAnUnboundReference() {
         java.util.function.Consumer<Waker> stop = Thread::interrupt;

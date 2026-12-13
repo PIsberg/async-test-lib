@@ -123,6 +123,11 @@ class LoopStoppedByItsOwnInterruptTest {
         assertTrue(Dispatchers.shutDownThroughAnOverride(), "the override closed and stopped the dispatcher");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughAReferenceToAnOverride() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAReferenceToAnOverride(), "the override closed and stopped the dispatcher");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -169,6 +174,9 @@ class LoopStoppedByItsOwnInterruptTest {
             assertFalse(loopExitReportedOn("stopsWhenShutDownThroughAnOverride"),
                     "an override's super.interrupt() inside a shutdown from another thread is the stop signal, "
                             + "not a second set (#2146 review); findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownByAReferenceToAnOverride"),
+                    "a reference to an override run on another thread is the stop signal (#2146 review); "
+                            + "findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDownBySuper"),
                     "super.interrupt() called on another thread is the stop signal (#2146); findings were: "
                             + findings.violations());

@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the thread it is applied to; such a reference now captures a value, so each evaluation
   allocates one. `super.interrupt()`, and the `invokespecial` javac compiles `super::interrupt`
   to, take the receiver path a `self.interrupt()` takes, except inside an `interrupt()` override,
-  whose caller was followed already: hooking it again took a shutdown from outside, routed through
-  an override ending in `super.interrupt()`, for the thread's own set. A reference to such an
+  whose caller is followed at its site when that site is woven: hooking it again took a restore
+  that dispatched to an override ending in `super.interrupt()` for the thread's own set. An
+  override reaching `super.interrupt()` through a helper or a lambda is still followed twice. A reference to such an
   override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
   `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
   `super::interrupt`, a direct `super.interrupt()` and a reference to an override, and stays

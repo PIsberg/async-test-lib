@@ -466,6 +466,34 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("an interrupt() override's super.interrupt() is not hooked again, and a reference to the override is followed (#2146 review)")
+    void anInterruptOverrideIsFollowedOnce() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.OverridingThread.class);
+        String owner = InterruptHandlingShapes.OverridingThread.class.getName();
+
+        Thread callsItself = (Thread) type.getConstructor(int.class).newInstance(0);
+        callsItself.start();
+        callsItself.join(10_000);
+        assertEquals(1, SET_ON.size(), "the call site is followed, the override's super.interrupt() is not: " + SET_ON);
+        assertTrue(SET_ON.peek().startsWith("self|" + owner + ".run:"), SET_ON.toString());
+
+        SET_ON.clear();
+        Thread throughAReference = (Thread) type.getConstructor(int.class).newInstance(1);
+        throughAReference.start();
+        throughAReference.join(10_000);
+        assertEquals(1, REFERENCED.size(), "OverridingThread::interrupt names the subclass and still links: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("self|" + owner + ".run:"), REFERENCED.toString());
+        assertTrue(SET_ON.isEmpty(), "and the override it runs is not hooked again: " + SET_ON);
+
+        REFERENCED.clear();
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        sample.getClass().getMethod("interruptAnOverridingThreadThroughAnUnboundReference").invoke(sample);
+        assertFalse(Thread.currentThread().isInterrupted(), "the other thread was interrupted, not this one");
+        assertEquals(1, REFERENCED.size(), REFERENCED.toString());
+        assertTrue(REFERENCED.peek().startsWith("other|"), REFERENCED.toString());
+    }
+
+    @Test
     @DisplayName("a Thread subclass's own interrupt() and interrupted() reach the hooks, though javac names the subclass (#2118)")
     void aThreadSubclassesOwnInterruptIsNamed() throws Exception {
         Class<?> type = woven(InterruptHandlingShapes.SelfInterruptingThread.class);
