@@ -110,11 +110,20 @@ If `[Unreleased]` is empty, don't invent entries — derive them from
 ## 5. Verify locally
 
 The tag triggers a publish, so a red build after tagging means a yanked release. Run the
-same gates CI runs, and **report failures verbatim rather than working around them**:
+same gates CI runs, on CI's JDK, and **report failures verbatim rather than working around them**:
 
 ```bash
+export JAVA_HOME="<a JDK 21>"   # CI's primary JDK and publish.yml's; not the machine default
+mvn -v | grep -q "Java version: 21" || { echo "run the verify on JDK 21, as CI and publish.yml do"; exit 1; }
 mvn --batch-mode clean verify "-Dlicense.mock.mode=true"
 ```
+
+**Run it on JDK 21.** CI builds the library on 21 first and `publish.yml` builds and tests on 21,
+and SpotBugs and Error Prone do not report the same things on every JDK: on 2026-12-10 SpotBugs
+reported `CT_CONSTRUCTOR_THROW` on every CI job that builds the library on 21 while the same
+static chain was green locally on 27 (PR #2088). A verify that passed only on the machine's default
+JDK (27 here) can pass locally and go red on the release PR. `mvn -v` is the check that counts: it
+prints the JDK Maven itself will use, which is `JAVA_HOME`, not the `java` on `PATH`.
 
 - Quote every `-D` arg in PowerShell or Maven parses it as a lifecycle phase.
 - The full suite (~133 classes, ~5 min) always runs; `-Dtest=` filters are ignored here.
