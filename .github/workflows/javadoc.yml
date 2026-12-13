@@ -73,7 +73,7 @@ jobs:
           distribution: 'temurin'
       # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
       # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
-      # (#2128).
+      # (#2128). Push runs are tags only here, so only a manual run from main saves it.
       - name: Restore the shared Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

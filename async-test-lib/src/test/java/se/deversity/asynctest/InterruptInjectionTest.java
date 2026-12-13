@@ -45,10 +45,9 @@ class InterruptInjectionTest {
     }
 
     @Test
-    void aBodyThatRestoresTheFlagPassesAndTheFlagDoesNotLeakIntoTheNextRound() throws Throwable {
+    void aBodyThatRestoresTheFlagPasses() throws Throwable {
         AtomicInteger interrupted = new AtomicInteger();
         AsyncTestRunner.run(config(), () -> {
-            assertFalse(Thread.currentThread().isInterrupted(), "an injected interrupt leaked into a later body");
             try {
                 Thread.sleep(300);
             } catch (InterruptedException e) {
@@ -58,9 +57,9 @@ class InterruptInjectionTest {
         });
         // At most one per round. A round can see none: its delay is drawn within the previous body's
         // time, and when it lands in the body's last moments a loaded machine can end the sleep before
-        // the injector finds the worker waiting (3 of 4 in 1 of 25 runs under CPU load, #2149). The
-        // assertFalse above cannot see a leak, since the pool clears a worker's flag between tasks;
-        // InterruptInjectionFlagTest checks that leave() clears it (#2149 review).
+        // the injector finds the worker waiting (3 of 4 in 1 of 25 runs under CPU load, #2149). A leak
+        // into the next round cannot be seen from here, since the pool clears a worker's flag between
+        // tasks; InterruptInjectionFlagTest checks that leave() clears it (#2149 review).
         assertTrue(interrupted.get() >= ROUNDS - 1 && interrupted.get() <= ROUNDS,
                 "one interrupt per round, one round at most missing: " + interrupted.get());
     }

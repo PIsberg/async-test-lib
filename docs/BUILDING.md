@@ -89,7 +89,7 @@ GitHub gives a repository 10 GB of Actions cache and evicts the least recently u
 that. A cache a pull request saves is readable by that pull request alone, so on 2026-12-12, with
 the quota at 10.9 GB (one release PR held 21 entries, 6.5 GB, and the findings regression matrix one
 entry of 200 to 590 MB per leg), main's entries had been evicted and the next run fetched
-everything from Central. Every workflow therefore restores with `actions/cache/restore` and saves
+everything from Central. Every workflow therefore restores with `actions/cache/restore`, and a job that saves does so
 with `actions/cache/save` under `if: github.ref == 'refs/heads/main'`. A pull request that changes
 a pom misses the exact key and restores main's previous entry through `restore-keys`, so it fetches
 only what changed. `WorkflowMavenCacheTest` pins this. No job uses setup-java's `cache:` input, which

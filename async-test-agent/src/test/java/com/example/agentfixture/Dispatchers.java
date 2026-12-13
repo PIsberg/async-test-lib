@@ -573,10 +573,20 @@ public final class Dispatchers {
      */
     public static boolean shutDownThroughAReferenceToAnOverride() throws InterruptedException {
         BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
-        tasks.add(() -> { });
+        AtomicInteger started = new AtomicInteger();
+        // The task restores the flag, which dispatches to the override, and the loop then catches it:
+        // a second hook on the override's super.interrupt() would be read there as an own set.
+        tasks.add(() -> {
+            started.incrementAndGet();
+            try {
+                sleepOrWrap();
+            } catch (IllegalStateException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
         OverridingDispatcher dispatcher = new OverridingDispatcher(tasks, OverridingDispatcher.STOPPED_BY_A_REFERENCE);
         dispatcher.start();
-        awaitWaiting(dispatcher, tasks::isEmpty);
+        awaitWaiting(dispatcher, () -> started.get() == 1);
         Runnable stop = dispatcher::interrupt;
         stop.run();
         dispatcher.join(10_000);

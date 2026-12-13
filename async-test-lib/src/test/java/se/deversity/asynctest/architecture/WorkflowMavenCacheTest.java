@@ -229,7 +229,8 @@ class WorkflowMavenCacheTest {
     }
 
     /** A {@code cache:} input, however its value is spelled (#2128 review). */
-    private static final Pattern SETUP_JAVA_CACHE = Pattern.compile("(?m)^\\s+cache:\\s*\\S");
+    private static final Pattern SETUP_JAVA_CACHE =
+            Pattern.compile("(?m)^\\s+[\"']?cache[\"']?[ \\t]*:[ \\t]*\\S|[{,]\\s*[\"']?cache[\"']?\\s*:");
 
     /** The steps of a job as text, each starting at its {@code - } line. */
     private static List<String> stepsOf(List<String> job) {
