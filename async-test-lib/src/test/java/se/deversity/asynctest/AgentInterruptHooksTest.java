@@ -278,6 +278,49 @@ class AgentInterruptHooksTest {
     }
 
     @Test
+    @DisplayName("a self-interrupt through a reference that would record nothing allocates nothing (#2152)")
+    void anIgnoredSelfInterruptThroughAReferenceAllocatesNothing() throws InterruptedException {
+        AllocationBudgets.assumeMeasurable();           // PIT's shared JVM measures no budget (#951)
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long[] allocated = new long[2];
+        Thread caller = new Thread(() -> {
+            Thread self = Thread.currentThread();
+            for (int i = 0; i < 100_000; i++) {
+                AgentThreadHooks.interruptSetOnThread(self, TASK); // warm: the thread-local map, compiled code
+            }
+            long start = threads.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 100_000; i++) {
+                AgentThreadHooks.interruptSetOnThread(self, TASK); // outside any run
+            }
+            allocated[0] = threads.getCurrentThreadAllocatedBytes() - start;
+            installed();
+            try {
+                self.interrupt();                           // the flag is already set
+                for (int i = 0; i < 100_000; i++) {
+                    AgentThreadHooks.interruptSetOnThread(self, TASK);
+                }
+                start = threads.getCurrentThreadAllocatedBytes();
+                for (int i = 0; i < 100_000; i++) {
+                    AgentThreadHooks.interruptSetOnThread(self, TASK);
+                }
+                allocated[1] = threads.getCurrentThreadAllocatedBytes() - start;
+            } finally {
+                Thread.interrupted();
+                AsyncTestContext.uninstall();
+            }
+        }, "self-interrupter");
+        caller.start();
+        caller.join();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertions below would pass by measuring nothing");
+        assertEquals(0, allocated[0], "100,000 self-interrupts outside a run are ignored, so none builds "
+                + "the marked location or walks the stack");
+        assertEquals(0, allocated[1], "100,000 self-interrupts with the flag already set are ignored, so "
+                + "none builds the marked location or walks the stack");
+    }
+
+    @Test
     @DisplayName("a probe before the protected call keeps a flag its own task set while it is still set")
     void aProbeKeepsAFlagStillSet() {
         inARun(() -> {

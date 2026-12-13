@@ -827,7 +827,10 @@ public final class AgentThreadHooks {
      * is not {@code Thread.currentThread().interrupt()}, with its receiver (#2098). When the
      * receiver is the calling thread, as {@code self.interrupt()} on a {@code Thread} stored earlier
      * is, this is that thread setting its own flag, and {@link #interruptSetOnThisThread} takes it;
-     * an interrupt of any other thread costs one comparison. Replaces nothing and must not throw.
+     * an interrupt of any other thread costs one comparison. A self-interrupt that would be ignored
+     * (outside a run, or with the flag already set) allocates nothing (#2152), and one made inside a
+     * {@code Thread} subclass's {@code interrupt()} override is the override's caller's (#2150).
+     * Replaces nothing and must not throw.
      *
      * @param target   the thread about to be interrupted; {@code null} makes the call throw, not this
      * @param location the call, {@code Owner.method:line}
@@ -835,10 +838,20 @@ public final class AgentThreadHooks {
      */
     @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the calling thread itself
     public static void interruptSetOnThread(@Nullable Thread target, String location) {
-        if (target == Thread.currentThread() && !insideAnInterruptOverride()) {
+        if (target == Thread.currentThread() && aSetWouldCount() && !insideAnInterruptOverride()) {
             // Marked, since a call through a reference is often a shutdown() of the loop's own.
             interruptSetOnThisThread(location + InterruptMonitor.THROUGH_A_REFERENCE);
         }
+    }
+
+    /**
+     * {@return whether {@link #interruptSetOnThisThread} would record a set this thread made now}
+     * Its early returns, taken first, so a self-interrupt it would ignore (outside a run, or with
+     * the flag already set) neither walks the stack nor builds the marked location (#2152).
+     */
+    private static boolean aSetWouldCount() {
+        return !Thread.currentThread().isInterrupted()
+                && (AsyncTestContext.currentInterruptMonitor() != null || INTERRUPT_ORIGIN.get() != null);
     }
 
     /** Keeps classes, so a frame can be told to be a {@code Thread} subclass's own {@code interrupt()}. */

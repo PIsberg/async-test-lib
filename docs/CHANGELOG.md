@@ -368,6 +368,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of setup-java, however spelled, and was red on the workflows before the change; the #890 check
   also fails a job with a dependency set of its own that restores the shared entry.
 
+- **A thread interrupting itself through a reference allocates nothing when the interrupt is
+  ignored** (#2152). `interruptSetOnThread`, which runs before every woven `self.interrupt()`,
+  `self::interrupt`, unbound `Thread::interrupt` and `super.interrupt()`, built its marked location
+  before `interruptSetOnThisThread` returned early outside a run or with the flag already set, and
+  #2150's stack walk would have run there too. Those checks now come first.
+  `AgentInterruptHooksTest.anIgnoredSelfInterruptThroughAReferenceAllocatesNothing` measures
+  100,000 such calls on a warmed thread: 93 MB before, 0 after, and 7.6 MB with only the
+  concatenation moved back ahead of the checks. Unwarmed, the same loop reads about 2 KB once,
+  which is a one-time warm-up cost rather than a per-call allocation; the 80 bytes that stopped the
+  first attempt are likely the same.
+
 - **A restored Maven cache no longer carries this library's own artifacts** (#2151). Every cache
   path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from standing
   in for the one built from the commit (#890), and the test pinned that line, but it excluded
