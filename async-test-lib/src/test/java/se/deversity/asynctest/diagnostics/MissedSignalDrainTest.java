@@ -10,9 +10,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 
 /**
  * A drain that gave up its turn with work still counted (#1950), fed exactly as the woven
@@ -128,6 +132,42 @@ class MissedSignalDrainTest {
                 && finding.contains("the 1 adds since the last take"), finding);
         assertTrue(run.analyze().hasIssues());
         assertTrue(run.analyze().toString().contains("work-in-progress"), run.analyze().toString());
+    }
+
+    /**
+     * Through the woven {@code schedule} hook (#2105): an immediate schedule gates the drain as
+     * {@code execute} does, and a delayed one gates nothing, since a drain waiting out its delay is
+     * on no stack and would read as a lost one.
+     */
+    @Test
+    void anImmediateScheduleGatesTheDrainAndADelayedOneDoesNot() throws InterruptedException {
+        ScheduledThreadPoolExecutor queuesNothing = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+                return null; // the test runs the drain itself, as with Loop
+            }
+        };
+        try {
+            assertEquals(1, stalledAfterSchedule(queuesNothing, 0).size());
+            assertEquals(List.of(), stalledAfterSchedule(queuesNothing, TimeUnit.HOURS.toMillis(1)));
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** {@return the findings of a drain scheduled through the hook that takes 2 of 3 and returns} */
+    private static List<String> stalledAfterSchedule(ScheduledExecutorService on, long delayMillis)
+            throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        Drain drain = new Drain(counter, 2, new CountDownLatch(0));
+        add(counter, 1, run);
+        AgentConcurrencyUtilHooks.schedule(on, drain, delayMillis, TimeUnit.MILLISECONDS);
+        add(counter, 1, run);
+        add(counter, 1, run);
+        onAnotherThread(drain);
+        add(counter, 1, run);
+        return findings(run);
     }
 
     @Test

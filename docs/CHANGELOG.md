@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A work-in-progress drain scheduled with `submit` or `schedule` is followed** (#2105). Only
+  `Executor.execute` gated a drain, so the same stalled drain scheduled with
+  `ExecutorService.submit(Runnable)` or `ScheduledExecutorService.schedule` drew no
+  `MISSED_SIGNAL` finding. Both `submit(Runnable)` forms and a `schedule(Runnable, delay, unit)`
+  with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
+  throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
+  no stack and would read as lost. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  publisher through each call, red before the change, the fixed twins silent;
+  `MissedSignalDrainTest` pins the delay rule.
+
 - **A work-in-progress counter that extends `AtomicInteger` is followed** (#2105). RxJava's
   `QueueDrainObserver` and Reactor's drain operators are their own counter: the class extends
   `AtomicInteger` and calls `getAndIncrement()` on itself, a call javac names by the subclass.

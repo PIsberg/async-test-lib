@@ -501,7 +501,10 @@ keys past their cap are dropped without a count.
 
 A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
 `AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
-`getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`.
+`getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`,
+both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
+(#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
+stack, which reads as a lost one.
 An add that finds a counter at 0, followed on the same thread by an `execute` with no other counter
 add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before
@@ -515,7 +518,8 @@ counter is no gate. A counter class that extends `AtomicInteger`, as RxJava's an
 operators do, is followed too (#2105): the weaver resolves a call's owner through the type pool and
 substitutes it when the class inherits the form from `AtomicInteger`, leaving an override alone
 (`AbandonedDrainSubclassWeavingTest`). Not followed: `AtomicLong` and field-updater counters, `compareAndSet`, the update and
-accumulate forms, `getAndSet` and `set`, `submit` and `schedule`, and an add that finds 0 on
+accumulate forms, `getAndSet` and `set`, a `Callable` or a scheduler outside the JDK's interfaces
+(RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
 reported.
 Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
