@@ -603,8 +603,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 // bound receiver and a location captured beside it, and interrupts the receiver
                 // itself. One more value under the call, taken by it, so the stack is as it was.
                 String location = methodName + ":" + line;
-                Type[] captured = Type.getArgumentTypes(descriptor);
-                String linked = "(" + captured[0].getDescriptor() + "Ljava/lang/String;)"
+                // Thread, whatever the receiver's static type: LambdaMetafactory wants each captured
+                // type equal to the hook's parameter, and the verifier takes a subclass on the stack.
+                String linked = "(Ljava/lang/Thread;Ljava/lang/String;)"
                         + Type.getReturnType(descriptor).getDescriptor();
                 arguments[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, REFERENCE_HOOK, SET_ON_DESCRIPTOR, false);
                 action(mv -> {
@@ -1426,10 +1427,12 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /**
          * {@return whether an {@code invokedynamic} links a method reference to {@code interrupt()}
          * bound to one thread}, {@code self::interrupt} (#2118): {@code LambdaMetafactory.metafactory}
-         * (not the serializable {@code altMetafactory}, whose target a deserializer checks) with a
-         * virtual {@code interrupt()V} target owned by {@code Thread} or a subclass, and the receiver
-         * as the one captured value. An unbound {@code Thread::interrupt} captures nothing and is
-         * left alone.
+         * with a virtual {@code Thread.interrupt()V} target and the receiver, a {@code Thread} of any
+         * subclass, as the one captured value: javac names {@code Thread} as the target's owner even
+         * for {@code w::interrupt} on a subclass. Left alone: an unbound {@code Thread::interrupt},
+         * which captures nothing; any {@code altMetafactory} link (a serializable reference, whose
+         * target a deserializer checks, or one with a marker interface); and {@code super::interrupt},
+         * which javac compiles to a synthetic method's {@code invokespecial}.
          */
         private boolean boundInterruptReference(String descriptor, Handle bootstrap, Object[] arguments) {
             if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
@@ -1439,9 +1442,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 return false;
             }
             Type[] captured = Type.getArgumentTypes(descriptor);
-            return captured.length == 1 && captured[0].getSort() == Type.OBJECT
-                    && ("java/lang/Thread".equals(target.getOwner())
-                        || isThreadsOwn(Opcodes.INVOKEVIRTUAL, target.getOwner(), "interrupt", "()V"));
+            return "java/lang/Thread".equals(target.getOwner())
+                    && captured.length == 1 && captured[0].getSort() == Type.OBJECT;
         }
 
         /**

@@ -719,7 +719,9 @@ public final class AgentThreadHooks {
     /**
      * Where the woven method that called a hook sits in {@link #frames()}, called from a helper the
      * hook called: frames, the helper, the hook, the woven method. {@link #interruptSetOnThread}
-     * adds one frame above that; the check reads the frame's height from the bottom, so it holds.
+     * adds one frame above that, and {@link #interruptThroughAMethodReference} two, its own and the
+     * lambda's, with the woven method perhaps not on the stack at all (#2118); the check reads the
+     * frame's height from the bottom, so it holds.
      */
     private static final int WOVEN = 3;
 
@@ -847,6 +849,7 @@ public final class AgentThreadHooks {
      *
      * @param target   the thread the reference was bound to
      * @param location where the reference was made, {@code method:line}
+     * @since 1.15.3
      */
     public static void interruptThroughAMethodReference(Thread target, String location) {
         interruptSetOnThread(target, location);

@@ -425,6 +425,19 @@ class InterruptHandlerWeaverTest {
                 "the reference is bound to this thread and names where it was made: " + REFERENCED);
 
         REFERENCED.clear();
+        sample.getClass().getMethod("interruptThroughASubclassTypedReference").invoke(sample);
+        assertEquals(1, REFERENCED.size(), "a subclass-typed receiver links and reaches the hook: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("other|"), REFERENCED.toString());
+
+        REFERENCED.clear();
+        Thread waker = (Thread) woven(InterruptHandlingShapes.Waker.class).getConstructor().newInstance();
+        waker.start();
+        waker.join(10_000);
+        assertEquals(1, REFERENCED.size(), "this::interrupt in a Thread subclass links: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("self|" + InterruptHandlingShapes.Waker.class.getName() + ".run:"),
+                REFERENCED.toString());
+
+        REFERENCED.clear();
         sample.getClass().getMethod("interruptThroughAnUnboundReference").invoke(sample);
         assertTrue(Thread.interrupted(), "the unbound reference still interrupts");
         assertTrue(REFERENCED.isEmpty(), "an unbound Thread::interrupt captures no receiver to hand on: " + REFERENCED);
@@ -593,12 +606,43 @@ class InterruptHandlerWeaverTest {
         public static void interruptFlagCleared(boolean wasSet) { }
 
         public static void interruptSetOnThread(Thread target, String location) { }
+
+        public static void interruptThroughAMethodReference(Thread target, String location) { }
     }
 
     @Test
     @DisplayName("a hooks class without the probe is refused, not woven into a call that fails in user code (#2117 review)")
     void hooksWithoutTheProbeAreRefused() {
-        assertThrows(IllegalStateException.class, () -> InterruptHandlerWeaver.of(HooksWithoutTheProbe.class));
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> InterruptHandlerWeaver.of(HooksWithoutTheProbe.class));
+        assertTrue(refused.getMessage().contains(InterruptHandlerWeaver.PROBE_HOOK), refused.getMessage());
+    }
+
+    /** Hooks without the method-reference target, as a library older than the agent would have (#2118 review). */
+    public static class HooksWithoutTheReference {
+        public static void interruptSwallowingMethodEntered(String locations) { }
+
+        public static void interruptRetryingMethodEntered(String locations) { }
+
+        public static void interruptRetryingFlagRestored(String methodLocations, String location) { }
+
+        public static void interruptCaught(Throwable caught, String loopExit) { }
+
+        public static void interruptSetOnThisThread(String location) { }
+
+        public static void interruptFlagCleared(boolean wasSet) { }
+
+        public static void interruptSetOnThread(Thread target, String location) { }
+
+        public static void interruptCallProtected() { }
+    }
+
+    @Test
+    @DisplayName("a hooks class without the method-reference target is refused (#2118 review)")
+    void hooksWithoutTheReferenceAreRefused() {
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> InterruptHandlerWeaver.of(HooksWithoutTheReference.class));
+        assertTrue(refused.getMessage().contains(InterruptHandlerWeaver.REFERENCE_HOOK), refused.getMessage());
     }
 
     @Test

@@ -140,13 +140,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A thread that sets its own flag through `self::interrupt` is followed** (#2118). A method
   reference compiles to an `invokedynamic`, not a call, so the interrupt weaver never saw it, and a
   dispatcher that queued `self::interrupt` as a task and then stopped on its own flag drew no
-  finding. A `LambdaMetafactory.metafactory` link whose target is `interrupt()` on `Thread` or a
-  subclass, with the thread as its one captured value, now targets
+  finding. A `LambdaMetafactory.metafactory` link whose target is `Thread.interrupt()`, with the
+  thread (of any subclass) as its one captured value, now targets
   `AgentThreadHooks.interruptThroughAMethodReference` with the location captured beside it; the
   hook does the bookkeeping of a `self.interrupt()` and then interrupts the thread. A reference run
   on another thread, `dispatcher::interrupt` as a shutdown, stays the stop signal
-  (`LoopStoppedByItsOwnInterruptTest`, `InterruptHandlerWeaverTest`). An unbound
-  `Thread::interrupt` and a serializable reference (`altMetafactory`) are left alone.
+  (`LoopStoppedByItsOwnInterruptTest`, `InterruptHandlerWeaverTest`, `AgentInterruptHooksTest`).
+  An unbound `Thread::interrupt`, any `altMetafactory` link (a serializable reference or one with a
+  marker interface) and `super::interrupt` are left alone.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
