@@ -273,6 +273,73 @@ public class InterruptHandlingShapes {
     private final Thread peer = new Thread(() -> { });
 
     /**
+     * Restores the flag through a stored reference to this thread and goes round the loop again
+     * (#2118): the same retry as {@link #restoreAndRetryInALoop}.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreThroughAStoredSelfAndRetry() {
+        Thread self = Thread.currentThread();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                self.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and no retry: interrupts a peer held in a local, as {@link #interruptAPeerAndRetry}
+     * does through the field (#2118).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptALocalPeerAndRetry() {
+        Thread other = peer;
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                other.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and not known to retry: the local holds this thread or, on one branch, the peer
+     * (#2118).
+     *
+     * @param toPeer whether the local is moved to the peer
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptALocalSometimesAPeerAndRetry(boolean toPeer) {
+        Thread target = Thread.currentThread();
+        if (toPeer) {
+            target = peer;
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                target.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
      * Not a restore: interrupts another thread, not this one, then the loop goes round (#2009
      * review).
      *

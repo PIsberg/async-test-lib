@@ -157,6 +157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A restore through a stored reference to the current thread counts on a retry path** (#2118).
+  The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a
+  catch goes round its loop into the call again, so `Thread self = Thread.currentThread(); ...
+  catch (InterruptedException e) { self.interrupt(); }` in a retry loop was not named. An
+  `interrupt()` on a local counts now when the local is not a parameter and every store to it in
+  the method is `Thread.currentThread()`, none of them reached from two places.
+  `InterruptHandlerWeaverTest` pins the stored self, red before the change, and two twins: a local
+  holding a peer, and one moved to a peer on a branch. A `self::interrupt` method reference is
+  still not seen.
+
 - **A member lost from a collection held in a `Hashtable` or a `synchronizedMap` is reported**
   (#2103). The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) followed collection
   values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional

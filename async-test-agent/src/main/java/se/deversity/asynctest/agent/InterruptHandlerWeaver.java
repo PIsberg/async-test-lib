@@ -234,7 +234,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 }
                 return new HandlerReadingVisitor(delegate, hookOwner,
                         binaryName + "." + name, "run".equals(name) && "()V".equals(descriptor), typePool,
-                        threadOwners);
+                        threadOwners, (Type.getArgumentsAndReturnSizes(descriptor) >> 2)
+                                - ((access & Opcodes.ACC_STATIC) != 0 ? 1 : 0));
             }
         };
     }
@@ -285,9 +286,14 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /** Indexes of the instructions a stack map frame precedes, while buffering: joins (#2098 review). */
         private final BitSet joinAt = new BitSet();
 
+        /** The locals the caller fills, {@code this} and the parameters: what they hold is not known. */
+        private final int parameterSlots;
+
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
-                              boolean threadRun, TypePool typePool, Map<String, Boolean> threadOwners) {
+                              boolean threadRun, TypePool typePool, Map<String, Boolean> threadOwners,
+                              int parameterSlots) {
             super(Opcodes.ASM9);
+            this.parameterSlots = parameterSlots;
             this.target = target;
             this.hookOwner = hookOwner;
             this.methodName = methodName;
@@ -794,9 +800,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * and a call that reads the flag ({@code isInterrupted}, {@code interrupted}): a loop that
          * checks it stops there, the idiom for a worker loop. A local set non-zero on the way
          * decides the branch that tests it, so {@code done = true} under a {@code while (!done)}
-         * ends the loop. Only {@code Thread.currentThread().interrupt()} counts as the restore,
-         * since a call that merely names an interrupt, or interrupts another thread, sets nothing
-         * here. Only ordinary edges are followed, and a walk past its bound reports nothing.
+         * ends the loop. Only {@code Thread.currentThread().interrupt()} counts as the restore, or
+         * an {@code interrupt()} on a local every store to which is {@code Thread.currentThread()}
+         * (#2118), since a call that merely names an interrupt, or interrupts another thread, sets
+         * nothing here. Only ordinary edges are followed, and a walk past its bound reports nothing.
          */
         private Set<Integer> retries(int handler, int start, int end) {
             Set<Integer> restores = new HashSet<>();
@@ -965,7 +972,10 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             return true;
         }
 
-        /** {@return whether the instruction at {@code at} is {@code Thread.currentThread().interrupt()}} */
+        /**
+         * {@return whether the instruction at {@code at} is {@code Thread.currentThread().interrupt()},
+         * or {@code self.interrupt()} on a local that only ever holds this thread (#2118)}
+         */
         private boolean interruptsThisThread(int at) {
             Insn insn = insns.get(at);
             if (at == 0 || joinAt.get(at) || insn.opcode() != Opcodes.INVOKEVIRTUAL
@@ -974,8 +984,37 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                 return false;
             }
             Insn receiver = insns.get(at - 1);
-            return receiver.opcode() == Opcodes.INVOKESTATIC && "currentThread".equals(receiver.name())
-                    && "java/lang/Thread".equals(receiver.owner());
+            if (receiver.opcode() == Opcodes.ALOAD) {
+                return holdsOnlyThisThread(receiver.operand());
+            }
+            return isCurrentThread(receiver);
+        }
+
+        private static boolean isCurrentThread(Insn insn) {
+            return insn.opcode() == Opcodes.INVOKESTATIC && "currentThread".equals(insn.name())
+                    && "java/lang/Thread".equals(insn.owner());
+        }
+
+        /**
+         * {@return whether every store to {@code local} in the method is {@code Thread.currentThread()},
+         * with at least one} A parameter, a store of anything else, or a store reached from two
+         * places, where the value may come from either, leaves the local unknown.
+         */
+        private boolean holdsOnlyThisThread(int local) {
+            if (local < parameterSlots) {
+                return false;
+            }
+            boolean stored = false;
+            for (int i = 0; i < insns.size(); i++) {
+                Insn insn = insns.get(i);
+                if (insn.opcode() == Opcodes.ASTORE && insn.operand() == local) {
+                    if (i == 0 || joinAt.get(i) || !isCurrentThread(insns.get(i - 1))) {
+                        return false;
+                    }
+                    stored = true;
+                }
+            }
+            return stored;
         }
 
         /** {@return whether {@code insn} is a call that reads the interrupt flag} */
