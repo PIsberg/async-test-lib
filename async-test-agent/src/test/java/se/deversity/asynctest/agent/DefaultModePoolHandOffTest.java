@@ -246,6 +246,35 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a connection lent by Tomcat's repackaged pool2 is taken in the default mode (#2140)")
+    void tomcatsRepackagedPoolTakesOwnership() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            PooledAccessorBean.Conn conn = bean.borrowTomcat();
+            if (conn != null) {
+                PooledAccessorBean.use(conn);
+                bean.giveBackTomcat(conn);
+            }
+        });
+
+        assertFalse(report.hasIssues(),
+                "org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool is commons-pool2 under another "
+                        + "package, with no commons segment; its hand-off must be seen (#2140). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to Tomcat's repackaged pool2 still fires (#2140)")
+    void usingATomcatPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowTomcat, bean::giveBackTomcat).hasIssues(),
+                "the Tomcat pool's hand-off must not quieten a write after the return; also shows the "
+                        + "bean was woven, so the quiet case above is not quiet by default");
+    }
+
+    @Test
     @DisplayName("a subclass that overrides borrowObject() lends with no hand-off, and its writes fire (#2121 review)")
     void anOverridingBorrowIsNoHandOff() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

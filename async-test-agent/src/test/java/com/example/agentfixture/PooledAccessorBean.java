@@ -35,6 +35,8 @@ public final class PooledAccessorBean {
     private final SoftReferenceObjectPool<Conn> softPool = new SoftReferenceObjectPool<>();
     private final SubclassedPool<Conn> subclassedPool = new SubclassedPool<>();
     private final SharingPool<Conn> sharingPool = new SharingPool<>();
+    private final com.example.unwoven.tomcat.dbcp.pool2.impl.GenericObjectPool<Conn> tomcatPool =
+            new com.example.unwoven.tomcat.dbcp.pool2.impl.GenericObjectPool<>();
 
     public PooledAccessorBean() {
         pool.addObject(new Conn());
@@ -42,6 +44,17 @@ public final class PooledAccessorBean {
         softPool.addObject(new Conn());
         subclassedPool.addObject(new Conn());
         sharingPool.addObject(new Conn());
+        tomcatPool.addObject(new Conn());
+    }
+
+    /** @return the connection of a pool named as Tomcat's DBCP copy names it, or {@code null} while lent (#2140) */
+    public Conn borrowTomcat() {
+        return tomcatPool.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowTomcat} lent, given back */
+    public void giveBackTomcat(Conn conn) {
+        tomcatPool.returnObject(conn);
     }
 
     /** @return the soft pool's connection, or {@code null} while another thread holds it */

@@ -83,4 +83,17 @@ class PoolHandOffWeaverTest {
         assertThrows(IllegalArgumentException.class, () -> PoolHandOffWeaver.offerReturned(
                 new MethodVisitor(Opcodes.ASM9) { }, unknown));
     }
+
+    @Test
+    void tomcatsRepackagedPoolsAreRecognised() {
+        String tomcat = "org/apache/tomcat/dbcp/pool2/impl/";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "GenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "Tomcat's DBCP copy of the generic pool (#2140)");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "GenericKeyedObjectPool", "returnObject",
+                "(Ljava/lang/Object;Ljava/lang/Object;)V", true), "and of the keyed pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, tomcat + "SoftReferenceObjectPool", "returnObject",
+                "(Ljava/lang/Object;)V", true), "and of the soft reference pool");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/MyGenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "a name that only ends like the class is no pool");
+    }
 }

@@ -1263,7 +1263,8 @@ public final class HappensBefore {
     /**
      * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool},
      * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool}, matched by the tail of the
-     * name so a shaded copy counts (#1983, #2121).
+     * name so a shaded copy counts (#1983, #2121), and so does Tomcat's repackaged copy,
+     * {@code org.apache.tomcat.dbcp.pool2.impl}, which has no {@code commons} segment (#2140).
      *
      * <p>The generic pools keep their idle objects in a {@code LinkedBlockingDeque}, one per key for
      * the keyed pool, and the soft reference pool lends and takes back in {@code synchronized}
@@ -1276,9 +1277,9 @@ public final class HappensBefore {
         protected Boolean computeValue(Class<?> type) {
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
                 String name = c.getName();
-                if (name.endsWith(".commons.pool2.impl.GenericObjectPool")
-                        || name.endsWith(".commons.pool2.impl.GenericKeyedObjectPool")
-                        || name.endsWith(".commons.pool2.impl.SoftReferenceObjectPool")) {
+                if (name.endsWith(".pool2.impl.GenericObjectPool")
+                        || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
+                        || name.endsWith(".pool2.impl.SoftReferenceObjectPool")) {
                     return Boolean.TRUE;
                 }
             }

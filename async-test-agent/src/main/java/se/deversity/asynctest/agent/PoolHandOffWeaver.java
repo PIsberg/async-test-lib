@@ -58,10 +58,14 @@ final class PoolHandOffWeaver {
     private static final String BORROW_KEYED_MILLIS = "(Ljava/lang/Object;J)Ljava/lang/Object;";
     private static final String RETURN_KEYED = "(Ljava/lang/Object;Ljava/lang/Object;)V";
 
-    /** The tails of the pools' names, as shaded copies keep them, matching HappensBefore's class test. */
-    private static final String GENERIC_POOL = "/commons/pool2/impl/GenericObjectPool";
-    private static final String SOFT_POOL = "/commons/pool2/impl/SoftReferenceObjectPool";
-    private static final String KEYED_POOL = "/commons/pool2/impl/GenericKeyedObjectPool";
+    /**
+     * The tails of the pools' names, matching HappensBefore's class test: shaded copies keep them,
+     * and so does Tomcat's repackaged copy, {@code org/apache/tomcat/dbcp/pool2/impl}, which has no
+     * {@code commons} segment (#2140).
+     */
+    private static final String GENERIC_POOL = "/pool2/impl/GenericObjectPool";
+    private static final String SOFT_POOL = "/pool2/impl/SoftReferenceObjectPool";
+    private static final String KEYED_POOL = "/pool2/impl/GenericKeyedObjectPool";
 
     /**
      * What {@link #poolKind} found: not a pool, the generic pool (three borrow forms), the soft
