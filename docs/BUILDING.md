@@ -92,8 +92,9 @@ entry of 200 to 590 MB per leg), main's entries had been evicted and the next ru
 everything from Central. Every workflow therefore restores with `actions/cache/restore` and saves
 with `actions/cache/save` under `if: github.ref == 'refs/heads/main'`. A pull request that changes
 a pom misses the exact key and restores main's previous entry through `restore-keys`, so it fetches
-only what changed. `WorkflowMavenCacheTest` pins this. The setup-java `cache: maven` jobs (a few
-tens of MB each) still save from every branch: setup-java has no read-only switch.
+only what changed. `WorkflowMavenCacheTest` pins this. No job uses setup-java's `cache: maven`, which
+saves from every branch and has no read-only switch: the lighter jobs that used it share one
+`maven-<os>-shared-` entry, restored everywhere and saved from main only (#2128).
 
 Both property families are set because Maven 3.9 resolves through
 `maven-resolver-transport-http`, which reads `aether.connector.http.*` and contains no reference

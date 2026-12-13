@@ -55,12 +55,23 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
           # Generates ~/.m2/settings.xml with a <server id="central"> entry
           # used by central-publishing-maven-plugin to authenticate with the portal
           server-id: central
           server-username: MAVEN_CENTRAL_USERNAME
           server-password: MAVEN_CENTRAL_PASSWORD
+      # One entry per OS shared by these lighter jobs, as setup-java's cache: maven was, but saved
+      # from main only: setup-java saved from any pom-changing pull request (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
 
       - name: Import GPG key
         run: |
@@ -278,6 +289,16 @@ jobs:
           \`\`\`bash
           gpg --verify async-test-lib-${VERSION}.jar.asc async-test-lib-${VERSION}.jar
           \`\`\`"
+
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save the shared Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   # The Gradle build plugin (#1099) goes to the Gradle Plugin Portal, a different registry with its
   # own account: GRADLE_PUBLISH_KEY and GRADLE_PUBLISH_SECRET, the API key of the portal account

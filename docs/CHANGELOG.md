@@ -335,6 +335,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Maintenance
 
+- **No workflow saves a Maven cache from a pull request** (#2128). Nine jobs (demo, guardrails,
+  javadoc, license-e2e, mutation, publish, sbom, and tests.yml's OS-Sensitive and publish-docs) used
+  setup-java's `cache: maven`, which saves in a post step on any branch whose pom hash has no
+  entry, so every pom-changing pull request saved PR-scoped entries into the 10 GB quota that #2124
+  reclaimed. They now restore one `maven-<os>-shared-` entry with `actions/cache/restore` and save
+  it from main only. `WorkflowMavenCacheTest.onlyMainSavesACache` fails on `cache: maven`; it was
+  red on the workflows before the change.
+
+- **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
+  drawn delay lands in the body's last moments can end before the injector finds the worker
+  waiting, as designed (1 run of 25 under CPU load). It asserts one per round at most, and at least
+  one.
+
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
   request is readable by that pull request alone, and PR #2123 had saved 21 of them (6.5 GB); the

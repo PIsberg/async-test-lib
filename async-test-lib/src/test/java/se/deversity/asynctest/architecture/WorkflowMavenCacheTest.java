@@ -43,7 +43,7 @@ class WorkflowMavenCacheTest {
             String relative = repoRoot().relativize(file).toString().replace('\\', '/');
             for (List<String> job : jobsOf(readLines(file))) {
                 String body = String.join("\n", job);
-                if (!body.contains("cache: maven")) {
+                if (!body.contains("cache: maven") && !body.contains("uses: actions/cache/restore@")) {
                     continue;
                 }
                 caching++;
@@ -53,12 +53,12 @@ class WorkflowMavenCacheTest {
             }
         }
         assertTrue(unread.isEmpty(),
-                "These jobs restore ~/.m2/repository through setup-java's cache: maven and then run "
+                "These jobs restore ~/.m2/repository and then run "
                         + "Maven against another repository with -Dmaven.repo.local, so the cache is "
                         + "never read and every run downloads every dependency from Central (#887). "
                         + "Drop the redirect:\n  " + String.join("\n  ", unread));
         assertTrue(caching >= 5,
-                "Matched " + caching + " jobs with cache: maven; the workflows have more than that. "
+                "Matched " + caching + " jobs restoring a Maven cache; the workflows have more than that. "
                         + "Fewer means the scan stopped matching, which is not a pass.");
     }
 
@@ -186,6 +186,12 @@ class WorkflowMavenCacheTest {
                     if (step.contains("uses: actions/cache@")) {
                         offending.add(relative + ": " + job.get(0).strip()
                                 + " uses actions/cache, which saves from every branch");
+                    }
+                    // setup-java saves its cache in a post step on any branch whose pom hash has no
+                    // entry yet, so a pom-changing pull request saved one entry per OS (#2128).
+                    if (step.contains("uses: actions/setup-java@") && step.contains("cache: maven")) {
+                        offending.add(relative + ": " + job.get(0).strip()
+                                + " uses setup-java's cache: maven, which saves from every branch");
                     }
                     if (step.contains("uses: actions/cache/save@")) {
                         saves++;
