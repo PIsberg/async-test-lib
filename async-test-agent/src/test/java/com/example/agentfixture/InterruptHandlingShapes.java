@@ -964,6 +964,38 @@ public class InterruptHandlingShapes {
         self.interrupt();
     }
 
+    /** Sets this thread's flag through a method reference bound to it, {@code self::interrupt} (#2118). */
+    public void interruptThroughABoundReference() {
+        Thread self = Thread.currentThread();
+        Runnable restore = self::interrupt;
+        restore.run();
+    }
+
+    /**
+     * Interrupts a subclass-typed thread through {@code w::interrupt}: the reference's captured type
+     * is the subclass, and the woven link must still bind (#2118 review).
+     */
+    public void interruptThroughASubclassTypedReference() {
+        Waker waker = new Waker();
+        Runnable wake = waker::interrupt;
+        wake.run(); // not started: sets nothing that outlives it
+    }
+
+    /** A thread subclass that interrupts itself through {@code this::interrupt} (#2118 review). */
+    public static final class Waker extends Thread {
+        @Override
+        public void run() {
+            Runnable stop = this::interrupt;
+            stop.run();
+        }
+    }
+
+    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118). */
+    public void interruptThroughAnUnboundReference() {
+        java.util.function.Consumer<Thread> restore = Thread::interrupt;
+        restore.accept(Thread.currentThread());
+    }
+
     /** Interrupts a thread that is not this one (#2098). */
     public void interruptAnotherThread() {
         Thread other = new Thread(() -> { });

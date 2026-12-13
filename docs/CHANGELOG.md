@@ -15,8 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MISSED_SIGNAL` finding. Both `submit(Runnable)` forms and a `schedule(Runnable, delay, unit)`
   with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
   throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
-  no stack and would read as lost. It still answers the add before it, so a later `execute` on the
-  same thread is not taken as gated by that add. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  no stack and would read as lost. It, a `Callable` submit or schedule, a periodic schedule,
+  `runAsync` and `supplyAsync` answer the add before them without opening, judging or withdrawing
+  any gate once the call returned, so a later `execute` on the same thread is not taken as gated
+  by that add (a call that throws answers nothing, for a fallback `execute`), and a timeout
+  scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
+  `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
+  in the drain's class after the scheduling thread took from that gate, with no add to a gated
+  counter, gated schedule or other delayed schedule between) keeps that gate from being judged until the delay (at most 10 minutes) and the
+  2 s stall have passed; sibling drains of the same class stay judged. A task an executor runs
+  inline during any schedule that gates no drain cannot take the add before that schedule. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
   publisher through each call, red before the change, the fixed twins silent;
   `MissedSignalDrainTest` pins the delay rule.
 
@@ -132,8 +140,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dispatcher set its own flag unseen. An `interrupt()`, `interrupted()` or `currentThread()`
   call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
   class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
-  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
-  `self::interrupt` method reference is still not seen.
+  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched.
+- **A thread that sets its own flag through `self::interrupt` is followed** (#2118). A method
+  reference compiles to an `invokedynamic`, not a call, so the interrupt weaver never saw it, and a
+  dispatcher that queued `self::interrupt` as a task and then stopped on its own flag drew no
+  finding. A `LambdaMetafactory.metafactory` link whose target is `Thread.interrupt()`, with the
+  thread (of any subclass) as its one captured value, now targets
+  `AgentThreadHooks.interruptThroughAMethodReference` with the location captured beside it; the
+  hook does the bookkeeping of a `self.interrupt()` and then interrupts the thread. A reference run
+  on another thread, `dispatcher::interrupt` as a shutdown, stays the stop signal
+  (`LoopStoppedByItsOwnInterruptTest`, `InterruptHandlerWeaverTest`, `AgentInterruptHooksTest`).
+  An unbound `Thread::interrupt`, any `altMetafactory` link (a serializable reference or one with a
+  marker interface) and `super::interrupt` are left alone.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
@@ -197,7 +215,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional
   `remove(key, value)`, and a `get` on other maps can reorder or refresh. It now also follows the
   JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, a `TreeMap`
-  in natural order, an `EnumMap` or a `Hashtable` of the exact class, whose `get` only reads and
+  in natural order, an `EnumMap`, a `Hashtable` or a `LinkedHashMap` read to be in insertion order
+  (an access-ordered one reorders on `get` and stays unfollowed; the order is read even when the
+  library first asked for it before the agent attached) of the exact class, whose `get` only reads and
   whose keys `equals` tells apart, and takes that read under the map's monitor together with the
   removal. Against a removal that compares with an empty collection, a joiner's read-back there
   waits for the removal, so only a join that never rechecks loses its member (#2101); a removal

@@ -165,6 +165,15 @@ class SynchronizedRoomMapHooksTest {
         assertTrue(report.toString().contains(LOST), report::toString);
     }
 
+    @Test
+    @DisplayName("a join lost through a synchronizedMap over an insertion-ordered LinkedHashMap is reported (#2103)")
+    void aJoinLostThroughASynchronizedInsertionOrderedMapIsReported() throws InterruptedException {
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(Collections.synchronizedMap(new LinkedHashMap<>())),
+                "a get on an insertion-ordered LinkedHashMap only reads");
+        var report = lostJoin(Collections.synchronizedMap(new LinkedHashMap<>()));
+        assertTrue(report.toString().contains(LOST), report::toString);
+    }
+
     /** A key whose hashCode notes whether a {@code mapRemove} frame holds {@code monitor} when a map hashes it. */
     private static final class ProbingKey {
         private final Object monitor;
@@ -224,13 +233,16 @@ class SynchronizedRoomMapHooksTest {
                 Collections.synchronizedMap(new java.util.IdentityHashMap<>())));
     }
 
-    /** An access-ordered map that counts its gets, each of which moves the entry to the end. */
-    private static final class CountingAccessOrderedMap extends LinkedHashMap<Object, Object> {
+    /**
+     * A map class of the user's that counts its gets; in access order each moves the entry to the
+     * end. In insertion order it is rejected by its class alone, as a subclass's get may do anything.
+     */
+    private static final class CountingMap extends LinkedHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
         final transient AtomicInteger gets = new AtomicInteger();
 
-        CountingAccessOrderedMap() {
-            super(16, 0.75f, true);
+        CountingMap(boolean accessOrder) {
+            super(16, 0.75f, accessOrder);
         }
 
         @Override
@@ -260,7 +272,7 @@ class SynchronizedRoomMapHooksTest {
             followed.put("seen", ConcurrentHashMap.newKeySet());
             AgentCollectionHooks.mapGet(followed, "seen"); // the detector follows a collection now
             for (Map<Object, Object> backing : java.util.List.<Map<Object, Object>>of(
-                    new LinkedHashMap<>(16, 0.75f, true), new CountingAccessOrderedMap())) {
+                    new LinkedHashMap<>(16, 0.75f, true), new CountingMap(true), new CountingMap(false))) {
                 backing.put("lobby", ConcurrentHashMap.newKeySet());
                 backing.put("other", ConcurrentHashMap.newKeySet());
                 Map<Object, Object> rooms = Collections.synchronizedMap(backing);
@@ -268,8 +280,9 @@ class SynchronizedRoomMapHooksTest {
                 assertFalse(AgentCollectionHooks.mapRemove(rooms, "lobby", java.util.Set.of("x")));
                 assertEquals(java.util.List.of("lobby", "other"), new java.util.ArrayList<>(backing.keySet()),
                         "no read reordered the access-ordered map");
-                if (backing instanceof CountingAccessOrderedMap counting) {
+                if (backing instanceof CountingMap counting) {
                     assertEquals(0, counting.gets.get(), "a map class of the user's is never read first");
+                    assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(rooms));
                 }
             }
         } finally {

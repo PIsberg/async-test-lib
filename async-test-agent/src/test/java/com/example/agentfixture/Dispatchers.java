@@ -339,4 +339,69 @@ public final class Dispatchers {
             }
         }
     }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTask}, with the flag set through
+     * a method reference the dispatcher binds to itself, {@code self::interrupt}, an
+     * {@code invokedynamic} rather than a call (#2118).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughAMethodReference() throws InterruptedException {
+        // A LinkedBlockingQueue: its take checks the flag on every JDK, where a LinkedBlockingDeque's
+        // takes a queued task without looking before JDK 26.
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        Thread dispatcher = new Thread(() -> stopsOnAMethodReference(tasks, () -> ran[0]++),
+                "dispatcher-method-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsOnAMethodReference(BlockingQueue<Runnable> tasks, Runnable second) {
+        Thread self = Thread.currentThread();
+        tasks.add(self::interrupt);
+        tasks.add(second);
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return whether the dispatcher stopped} As {@link #shutDown}, with the interrupt from outside
+     * sent through a method reference bound to the dispatcher, {@code dispatcher::interrupt}, run on
+     * this thread: the stop signal, not the dispatcher's own flag (#2118).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughAMethodReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(() -> { });
+        Thread dispatcher = new Thread(() -> stopsWhenShutDownByAReference(tasks), "dispatcher-shut-down-by-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        awaitWaiting(dispatcher, tasks::isEmpty);
+        Runnable stop = dispatcher::interrupt;
+        stop.run();
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive();
+    }
+
+    private static void stopsWhenShutDownByAReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
 }

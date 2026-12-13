@@ -103,15 +103,17 @@ import org.jspecify.annotations.Nullable;
  * <p><strong>A drain with work still counted (#1950).</strong> The agent also feeds a lost wakeup
  * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
  * schedules the drain, and every other add trusts the running drain to come back for its work. An
- * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute} makes
- * the counter that task's gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative
- * add on it is the drain taking work off, from whatever thread. A run whose threads added to the
+ * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute}, a
+ * {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's
+ * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. A run whose threads added to the
  * counter reports it at analysis when the counter is above 0, nothing has taken from it and no add
  * has found it at 0 for {@link #DRAIN_STALLED_AFTER}, and no other thread is inside the task. A
  * counter nothing took from, one first taken from outside the task (a gauge), and one that
  * schedules the same task from above 0 (tasks in flight) are no gates. A task the executor has not
  * run since the add from 0 reads the same as a drain that ran and took nothing, and is reported
- * too. The gates are static, since the drain usually runs on an executor no run started, and held
+ * too. A delayed schedule of the gate's own task, the drain re-arming itself, defers that judgement
+ * until the delay, at most {@link #MAX_DEFERRAL_NANOS}, has ended ({@link #agentScheduleDeferred}).
+ * The gates are static, since the drain usually runs on an executor no run started, and held
  * weakly, at most {@link #MAX_DRAIN_GATES} at once.
  *
  * <p>Usage:
@@ -872,6 +874,8 @@ public class MissedSignalDetector implements RoundScoped {
     static final Duration DRAIN_STALLED_AFTER = Duration.ofSeconds(2);
     /** At most this many counters are followed at once; past it the least recently active is let go. */
     static final int MAX_DRAIN_GATES = 64;
+    /** The longest delay a re-arming drain is trusted to wait out (#2105), so no sum overflows. */
+    static final long MAX_DEFERRAL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
     /** The counters whose add from 0 was followed by a schedule; replaced whole, read lock-free. */
     private static volatile List<DrainGate> drainGates = List.of();
     private static final Object DRAIN_GATES_LOCK = new Object();
@@ -879,11 +883,21 @@ public class MissedSignalDetector implements RoundScoped {
     private static volatile boolean drainsFollowed;
     /**
      * Per thread, the counter of its last add until its next add or schedule: slot 0 when that add
-     * found the counter at 0, slot 1 when it found more. A JDK array, so a long-lived thread does
-     * not keep this library's class loader alive.
+     * found the counter at 0, slot 1 when it found more; slots 2 and 3, slots 0 and 1 set aside while
+     * a schedule call runs, put back if the call throws. A JDK array, so a long-lived thread does not
+     * keep this library's class loader alive.
      */
     private static final ThreadLocal<AtomicInteger[]> LAST_ADD =
-            ThreadLocal.withInitial(() -> new AtomicInteger[2]);
+            ThreadLocal.withInitial(() -> new AtomicInteger[4]);
+
+    /**
+     * Per thread, the weak reference of the gate it took from since it last added to a gated
+     * counter, scheduled a gated task or made a delayed schedule; a delayed re-arm of the drain
+     * defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
+     * counter, or the class loader of a counter subclass, alive; {@link #LAST_ADD} still holds the
+     * counter of an add until the thread's next add or schedule.
+     */
+    private static final ThreadLocal<Object[]> TAKEN_FROM = ThreadLocal.withInitial(() -> new Object[1]);
 
     /** {@return the class whose frame runs {@code task}: the declaring class of a lambda or method reference} */
     private static String taskClass(Runnable task) {
@@ -902,6 +916,8 @@ public class MissedSignalDetector implements RoundScoped {
         final WeakReference<AtomicInteger> counter;
         final String task;
         final String taskClass;
+        /** The task itself, which a re-arm of anything but a lambda must be (#2105 review). */
+        final WeakReference<Runnable> taskRef;
         final boolean lambda;
         final String executor;
         final SiteCapture.@Nullable Site scheduledAt;
@@ -915,9 +931,14 @@ public class MissedSignalDetector implements RoundScoped {
         volatile int lastTakeLeft;
         volatile long openedNanos;
         volatile long activeNanos;
+        /** Until when the drain waits out a delayed schedule of its own task (#2105): no stall before. */
+        volatile long deferredUntilNanos;
+        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> DEFERRED_UNTIL =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "deferredUntilNanos");
 
         DrainGate(AtomicInteger counter, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
+            this.taskRef = new WeakReference<>(task);
             this.taskClass = taskClass(task);
             this.lambda = !taskClass.equals(task.getClass().getName());
             String simple = taskClass.substring(taskClass.lastIndexOf('.') + 1);
@@ -927,6 +948,35 @@ public class MissedSignalDetector implements RoundScoped {
             this.scheduledAt = SiteCapture.capture().orElse(null);
             this.openedNanos = System.nanoTime();
             this.activeNanos = openedNanos;
+            this.deferredUntilNanos = openedNanos;
+        }
+
+        /** The drain's own task was scheduled to run {@code delayNanos} from now (#2105). */
+        void deferred(long delayNanos) {
+            long until = System.nanoTime() + Math.min(delayNanos, MAX_DEFERRAL_NANOS);
+            long was;
+            do {
+                was = deferredUntilNanos;
+                if (until - was <= 0) {
+                    return;
+                }
+            } while (!DEFERRED_UNTIL.compareAndSet(this, was, until));
+        }
+
+        /** {@return whether {@code task} is this gate's own task object} */
+        @SuppressWarnings("ReferenceEquality") // the task's identity is the point
+        boolean isOwn(Runnable task) {
+            return taskRef.get() == task; // NOPMD CompareObjectsWithEquals - identity is the point
+        }
+
+        /**
+         * {@return whether {@code task} is declared in this gate's task class}: the class itself, or
+         * a lambda or method reference written in it. Compares without building a name.
+         */
+        boolean declares(Runnable task) {
+            String name = task.getClass().getName();
+            return name.startsWith(taskClass)
+                    && (name.length() == taskClass.length() || name.startsWith("$$Lambda", taskClass.length()));
         }
 
         /** An add that found the counter at 0: the drain is owed from now. */
@@ -973,7 +1023,8 @@ public class MissedSignalDetector implements RoundScoped {
                 return null;
             }
             int counted = live.get();
-            long idle = now - Math.max(lastTakeNanos, openedNanos);
+            long untouched = now - Math.max(lastTakeNanos, openedNanos);
+            long idle = Math.min(untouched, now - deferredUntilNanos);
             if (counted <= 0 || idle < stalledAfterNanos) {
                 return null;
             }
@@ -987,7 +1038,7 @@ public class MissedSignalDetector implements RoundScoped {
                             + " only when an add finds it at 0 holds %d, the last take from it left %d, nothing"
                             + " has taken from it for %.1f s and no thread is running it, and the %d adds since"
                             + " the last take scheduled nothing",
-                    task, executor, counted, lastTakeLeft, idle / 1e9, addsSinceTake.get());
+                    task, executor, counted, lastTakeLeft, untouched / 1e9, addsSinceTake.get());
         }
     }
 
@@ -1058,6 +1109,7 @@ public class MissedSignalDetector implements RoundScoped {
             return false;
         }
         if (delta > 0) {
+            TAKEN_FROM.get()[0] = null; // a pass that publishes to a gate is no longer re-arming
             if (fromZero) {
                 gate.opened();
             } else {
@@ -1067,12 +1119,14 @@ public class MissedSignalDetector implements RoundScoped {
         }
         if (delta < 0) {
             gate.taken(previous + delta);
+            TAKEN_FROM.get()[0] = gate.counter;
         }
         return false;
     }
 
     /**
-     * A woven {@code Executor.execute} (#1950): right after the calling thread's add found a
+     * A woven {@code Executor.execute}, {@code submit(Runnable)} or immediate {@code schedule}
+     * (#1950, #2105): right after the calling thread's add found a
      * counter at 0, the counter gates this task, the work-in-progress drain. Right after an add
      * that found it above 0, a schedule of the same task means the counter counts tasks in flight,
      * not work a drain owes, and the counter is no gate.
@@ -1101,6 +1155,7 @@ public class MissedSignalDetector implements RoundScoped {
         if (opened == null || opened.get() <= 0) {
             return null;
         }
+        TAKEN_FROM.get()[0] = null; // a pass that schedules a gated task is no longer re-arming
         if (drainGate(drainGates, opened) != null) {
             return opened;
         }
@@ -1165,9 +1220,114 @@ public class MissedSignalDetector implements RoundScoped {
         }
     }
 
+    /**
+     * A woven schedule that gates no drain and that the executor accepted (#2105): a
+     * {@code Callable} submit or schedule, a periodic schedule, a {@code runAsync} or
+     * {@code supplyAsync}, or a delayed schedule whose task or unit was {@code null}. It answers the
+     * calling thread's last add, so a later {@code execute} on this thread with no add between does
+     * not take that add for its own, and opens, judges and withdraws no gate. A call that throws
+     * answers nothing: a fallback {@code execute} in its catch is still gated by the add.
+     */
+    public static void agentScheduleAnswered() {
+        if (drainsFollowed) {
+            AtomicInteger[] last = LAST_ADD.get();
+            last[0] = null;
+            last[1] = null;
+            last[2] = null;
+            last[3] = null;
+        }
+    }
+
+    /**
+     * A woven schedule that gates no drain is about to call the executor (#2105 review). The calling
+     * thread's last add is set aside for the call, so a task the executor runs inline (a caller-runs
+     * policy, a direct executor) cannot take it for its own {@code execute}; {@link
+     * #agentScheduleAnswered} drops it once the call returned, {@link #agentScheduleThrew} puts it
+     * back. A schedule nested inside the inline task drops the set-aside add with its own.
+     */
+    public static void agentScheduleCalling() {
+        if (drainsFollowed) {
+            AtomicInteger[] last = LAST_ADD.get();
+            last[2] = last[0];
+            last[3] = last[1];
+            last[0] = null;
+            last[1] = null;
+        }
+    }
+
+    /**
+     * The schedule call {@link #agentScheduleCalling} announced threw (#2105 review): the add set
+     * aside is the calling thread's last add again, so a fallback {@code execute} in its catch is
+     * gated by it, unless the inline task added since.
+     */
+    public static void agentScheduleThrew() {
+        if (drainsFollowed) {
+            AtomicInteger[] last = LAST_ADD.get();
+            if (last[0] == null && last[1] == null) {
+                last[0] = last[2];
+                last[1] = last[3];
+            }
+            last[2] = null;
+            last[3] = null;
+        }
+    }
+
+    /**
+     * A woven one-shot schedule of {@code task} with a positive delay, which the scheduler accepted
+     * (#2105). It answers the calling thread's last add as {@link #agentScheduleAnswered} does,
+     * since a drain waiting out its delay is on no stack and the stall rule would read it as lost.
+     * When the drain is re-arming itself, its gate is not judged stalled until the delay and
+     * {@link #DRAIN_STALLED_AFTER} have passed: the gate whose task is this very object, and the gate
+     * the calling thread took from since it last added to a gated counter, scheduled a gated task or
+     * made a delayed schedule, when {@code task} is declared in that gate's task class (a fresh
+     * lambda, method reference or task object made for the re-arm).
+     * Any other gate of the same class, a sibling drain, stays judged. A pass that re-arms with a
+     * fresh object before it took anything is not matched, and a delayed schedule of another task of
+     * the drain's class after a take, with no add to a gated counter, gated schedule or other delayed
+     * schedule between, is taken for a re-arm. Every delayed schedule ends the window.
+     *
+     * @param task       the task scheduled
+     * @param delayNanos the delay before it runs
+     */
+    @SuppressWarnings("ReferenceEquality") // a gate, by identity, deferred once
+    public static void agentScheduleDeferred(Runnable task, long delayNanos) {
+        if (!drainsFollowed) {
+            return;
+        }
+        AtomicInteger[] last = LAST_ADD.get();
+        last[0] = null;
+        last[1] = null;
+        last[2] = null;
+        last[3] = null;
+        List<DrainGate> gates = drainGates;
+        if (gates.isEmpty()) {
+            TAKEN_FROM.get()[0] = null;
+            return;
+        }
+        Object[] takenSlot = TAKEN_FROM.get();
+        AtomicInteger taken = takenSlot[0] instanceof WeakReference<?> ref && ref.get() instanceof AtomicInteger c
+                ? c : null;
+        takenSlot[0] = null;
+        DrainGate takenFrom = taken == null ? null : drainGate(gates, taken);
+        if (takenFrom != null && takenFrom.declares(task)) {
+            takenFrom.deferred(delayNanos);
+        }
+        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
+            DrainGate gate = gates.get(i);
+            if (gate != takenFrom && gate.isOwn(task)) { // NOPMD CompareObjectsWithEquals - already deferred
+                gate.deferred(delayNanos);
+            }
+        }
+    }
+
     /** {@return how many counters are followed}; for the memory-bound test. */
     static int drainGates() {
         return drainGates.size();
+    }
+
+    /** {@return whether {@code counter} gates a drain}; for tests that must not depend on other gates. */
+    static boolean gates(AtomicInteger counter) {
+        return drainGate(drainGates, counter) != null;
     }
 
     // ---- Analysis ----------------------------------------------------------

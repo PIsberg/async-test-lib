@@ -92,7 +92,9 @@ import java.util.function.Consumer;
  * each {@code Thread.currentThread().interrupt()}; a {@code DUP} of the receiver, an {@code LDC} of
  * the location and a call of {@value #SET_ON_HOOK} right before every other {@code Thread.interrupt()}
  * call site owned by {@code Thread} or a subclass of it (#2118), which hands it on when the receiver
- * is the calling thread (#2098); and a {@code DUP} and a call of
+ * is the calling thread (#2098); an {@code LDC} of the location before each {@code invokedynamic}
+ * linking {@code self::interrupt}, whose target becomes {@value #REFERENCE_HOOK} with the location
+ * captured beside the thread (#2118); and a {@code DUP} and a call of
  * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A finally's start gets the
  * catch insertion too, with no location (#2117 review). A call of {@value #PROBE_HOOK}, taking and
  * leaving nothing, goes before each call (not a constructor, an {@code invokedynamic} or a
@@ -128,6 +130,12 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
     /** Takes the receiver and the location of every other {@code Thread.interrupt()} (#2098). */
     static final String SET_ON_HOOK = "interruptSetOnThread";
+
+    /**
+     * Replaces {@code Thread.interrupt} as the target of a method reference bound to a thread,
+     * {@code self::interrupt}, taking the receiver and the location, and interrupts it (#2118).
+     */
+    static final String REFERENCE_HOOK = "interruptThroughAMethodReference";
 
     /** Runs right before each call inside a range a loop-leaving catch of InterruptedException protects (#2117). */
     static final String PROBE_HOOK = "interruptCallProtected";
@@ -178,6 +186,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, SET_HOOK, String.class);
         requireHook(hooks, CLEARED_HOOK, boolean.class);
         requireHook(hooks, SET_ON_HOOK, Thread.class, String.class);
+        requireHook(hooks, REFERENCE_HOOK, Thread.class, String.class);
         requireHook(hooks, PROBE_HOOK);
         return new InterruptHandlerWeaver(hooks);
     }
@@ -589,6 +598,22 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                                            Object... bootstrapMethodArguments) {
             instruction(Opcodes.INVOKEDYNAMIC, Insn.NONE, "", "");
             Object[] arguments = bootstrapMethodArguments.clone();
+            if (boundInterruptReference(descriptor, bootstrapMethodHandle, arguments)) {
+                // self::interrupt (#2118): the lambda's target becomes the hook, which takes the
+                // bound receiver and a location captured beside it, and interrupts the receiver
+                // itself. One more value under the call, taken by it, so the stack is as it was.
+                String location = methodName + ":" + line;
+                // Thread, whatever the receiver's static type: LambdaMetafactory wants each captured
+                // type equal to the hook's parameter, and the verifier takes a subclass on the stack.
+                String linked = "(Ljava/lang/Thread;Ljava/lang/String;)"
+                        + Type.getReturnType(descriptor).getDescriptor();
+                arguments[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, REFERENCE_HOOK, SET_ON_DESCRIPTOR, false);
+                action(mv -> {
+                    mv.visitLdcInsn(location);
+                    mv.visitInvokeDynamicInsn(name, linked, bootstrapMethodHandle, arguments);
+                });
+                return;
+            }
             action(mv -> mv.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
                     arguments));
         }
@@ -1398,6 +1423,28 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
         /** Owners and hidden statics already resolved by {@link #isThreadsOwn}, shared by the class's methods. */
         private final Map<String, Boolean> threadOwners;
+
+        /**
+         * {@return whether an {@code invokedynamic} links a method reference to {@code interrupt()}
+         * bound to one thread}, {@code self::interrupt} (#2118): {@code LambdaMetafactory.metafactory}
+         * with a virtual {@code Thread.interrupt()V} target and the receiver, a {@code Thread} of any
+         * subclass, as the one captured value: javac names {@code Thread} as the target's owner even
+         * for {@code w::interrupt} on a subclass. Left alone: an unbound {@code Thread::interrupt},
+         * which captures nothing; any {@code altMetafactory} link (a serializable reference, whose
+         * target a deserializer checks, or one with a marker interface); and {@code super::interrupt},
+         * which javac compiles to a synthetic method's {@code invokespecial}.
+         */
+        private boolean boundInterruptReference(String descriptor, Handle bootstrap, Object[] arguments) {
+            if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
+                    || !"metafactory".equals(bootstrap.getName()) || arguments.length != 3
+                    || !(arguments[1] instanceof Handle target) || target.getTag() != Opcodes.H_INVOKEVIRTUAL
+                    || !"interrupt".equals(target.getName()) || !"()V".equals(target.getDesc())) {
+                return false;
+            }
+            Type[] captured = Type.getArgumentTypes(descriptor);
+            return "java/lang/Thread".equals(target.getOwner())
+                    && captured.length == 1 && captured[0].getSort() == Type.OBJECT;
+        }
 
         /**
          * {@return whether this call, owned by a class other than {@code Thread}, is

@@ -78,6 +78,16 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(0, Dispatchers.ownTaskUnderALock(), "the dispatcher ended before the second task");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughAMethodReference() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughAMethodReference(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughAMethodReference() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAMethodReference(), "the interrupt from outside stopped the dispatcher");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -103,6 +113,12 @@ class LoopStoppedByItsOwnInterruptTest {
                     "the interrupt passed through the finally's unlock() to the loop's catch; the "
                             + "probe before unlock() must not drop the task's flag (#2117 review); "
                             + "findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnAMethodReference"),
+                    "the dispatcher ended on a flag it set through self::interrupt (#2118); findings were: "
+                            + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownByAReference"),
+                    "dispatcher::interrupt run on another thread is the stop signal (#2118); findings were: "
+                            + findings.violations());
             assertFalse(loopExitReportedOn("stopsAfterARestoredShutdown"),
                     "the flag the task restored twice was the shutdown's; findings were: "
                             + findings.violations());

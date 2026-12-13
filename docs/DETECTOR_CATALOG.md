@@ -403,6 +403,9 @@ thread by a schedule marks the counter as that task's gate, and a negative add o
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
 is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and no thread is inside
 the task: the drain returned with work counted and nothing scheduled it again before the analysis.
+A delayed `schedule` that re-arms the drain (its task object, or a task of its class after the
+thread took from it, with no add to a gated counter, gated or delayed schedule between) defers that judgement until the delay, at most 10 minutes, and the 2 s have
+passed.
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
 rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
@@ -599,8 +602,9 @@ the thread's own. A thread that interrupts itself through a stored `Thread` refe
 subclass's own `interrupt()` compiles, sets the flag as its own too (#2098, #2118), and the
 finding then says such a call may be the loop's own shutdown. A subclass's statics that hide
 `Thread.currentThread()` or `Thread.interrupted()` are not taken for them, and of the JDK's own
-subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference is not
-seen. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
+subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference bound to
+the thread, of any subclass, counts too (#2118), wherever it runs; an unbound `Thread::interrupt`,
+a serializable or marker-interface reference and `super::interrupt` are not seen. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
 `self.interrupt()` on a local slot every store to which is `Thread.currentThread()` (#2118), not a
 parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
 counted. A loop stopped from outside, a stop in a `run()` included, stays silent.
@@ -623,9 +627,11 @@ the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms, and th
 behind a waiter that holds its monitor (#2099), confirmed when the wait ends by the thread's state
 and the lock its `ThreadInfo` names. A virtual thread has no `ThreadInfo`, so its `BLOCKED` state
 confirms it: it registered right before entering the monitor the waiter still holds. Entering a
-`synchronized` method has no hook before it and is not seen, nor is a custom `Lock`, and under a
+`synchronized` method has no hook before it and is not seen, nor is a custom `Lock`. Under a
 controlled schedule a worker waiting for its turn on a held lock parks in the schedule, not in the
-lock's queue, so two workers are not judged there (#2099).
+lock's queue; with two workers the waiter's wait hands it the round and it queues on the lock, so
+the finding is reported (`WaitHoldingLockControlledScheduleTest`), but a third worker that stays
+runnable can keep it parked past the wait, and then nothing is reported (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

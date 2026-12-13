@@ -305,6 +305,27 @@ class AgentInterruptHooksTest {
     }
 
     @Test
+    @DisplayName("a self::interrupt run on its own thread interrupts it and marks the flag as its own; run for another thread, it only interrupts that one (#2118)")
+    void aMethodReferenceInterruptsAndMarksOnlyItsOwnThread() {
+        inARun(() -> {
+            AgentThreadHooks.interruptThroughAMethodReference(Thread.currentThread(), TASK);
+            assertTrue(Thread.currentThread().isInterrupted(), "the hook performs the interrupt");
+            caught(new InterruptedException(), LOOP);
+            List<String> exits = loopExits();
+            assertEquals(1, exits.size(), "the thread set its flag through the reference: " + exits);
+            assertTrue(exits.get(0).contains(TASK), exits.toString());
+        });
+        Thread other = new Thread(() -> { });
+        inARun(() -> {
+            AgentThreadHooks.interruptThroughAMethodReference(other, TASK);
+            assertTrue(other.isInterrupted(), "the hook interrupts the thread the reference was bound to");
+            Thread.currentThread().interrupt();                  // then a stop from outside
+            caught(new InterruptedException(), LOOP);
+            assertEquals(List.of(), loopExits(), "the reference was bound to another thread");
+        });
+    }
+
+    @Test
     @DisplayName("an interrupt() of another thread does not mark this thread's flag as its own (#2098)")
     void anInterruptOfAnotherThreadIsNotThisThreadsOwn() {
         Thread other = new Thread(() -> { });
