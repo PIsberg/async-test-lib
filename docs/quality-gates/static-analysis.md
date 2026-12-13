@@ -12,7 +12,7 @@ thresholds and japicmp — all of which fail the build.
   `UnusedPrivateField`.
 - **SpotBugs** runs at Max effort / Low threshold and flags repeated `path.getParent()` null paths.
 - **find-sec-bugs** adds 121 security detectors inside the SpotBugs run (see below).
-- **Error Prone** covers main sources only; nine checks are promoted from advisory warning to
+- **Error Prone** covers main sources only; ten checks are promoted from advisory warning to
   build-failing `ERROR` (see below) — everything else Error Prone finds still prints as a warning
   but does not fail the build.
 - **NullAway** gates nullness on main sources, as an Error Prone check (see below).
@@ -84,7 +84,7 @@ NullAway runs as an Error Prone check on main sources, configured in the parent 
 <arg>-Xplugin:ErrorProne -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=se.deversity.asynctest ...</arg>
 ```
 
-The same `<arg>` carries the other eight promoted checks (below) — trimmed here since NullAway is the one
+The same `<arg>` carries the other nine promoted checks (below) — trimmed here since NullAway is the one
 with a migration story worth telling; the full line is in the parent POM.
 
 `build.gradle.kts` sets the same two options through `options.errorprone`. `@Nullable` comes from
@@ -124,7 +124,7 @@ one. Two shapes recur here, and both are cheap to state explicitly rather than s
 Neither `@SuppressWarnings("NullAway")` nor a widened `AnnotatedPackages` exclusion appears in the
 tree, and adding one should be argued for rather than assumed.
 
-### The other eight promoted checks
+### The other nine promoted checks
 
 The README's Error Prone badge used to describe a single check (NullAway), while the other ~500
 checks Error Prone ships with ran at their default severity — mostly `WARNING`, which javac prints
@@ -154,6 +154,13 @@ too:
   **`StringSplitter`** (1 each) — mechanical modernizations or suppressions with the same "already
   intentional, just not annotated for this specific tool" shape as `ReferenceEquality` above.
 
-Everything Error Prone finds outside these nine checks (NullAway plus the eight above) still prints
+- **`InvalidInlineTag`** (124 sites, #2131) — one-line hook javadocs such as
+  `/** Weaves {@code Collection.contains}. @param receiver the collection @return whether present */`
+  in `AgentCollectionHooks` (76), `AgentLockHooks` (21), `TelemetryRegistry` (22) and
+  `AgentMonitorHooks` (5). A block tag is a tag only at the start of a line, so mid-line it rendered
+  as text and the parameter documentation did not exist. Each became a multi-line comment with real
+  block tags; promoted so the one-line form fails the build instead of printing a warning nobody reads.
+
+Everything Error Prone finds outside these ten checks (NullAway plus the nine above) still prints
 as a warning during `mvn compile` and does not fail the build — the badge measures the promoted set,
 not the tool's full catalog.

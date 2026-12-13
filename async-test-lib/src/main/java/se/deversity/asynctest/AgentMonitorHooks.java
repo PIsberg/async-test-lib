@@ -185,7 +185,12 @@ public final class AgentMonitorHooks {
     // inside lock()/unlock(), which is where the condition's lock is held when await returns.
     // ------------------------------------------------------------------------------------------
 
-    /** Weaves {@code Condition.await()}. @param receiver the condition @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code Condition.await()}.
+     *
+     * @param receiver the condition
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void conditionAwait(Condition receiver) throws InterruptedException {
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
@@ -211,7 +216,15 @@ public final class AgentMonitorHooks {
         }
     }
 
-    /** Weaves {@code Condition.await(long, TimeUnit)}. @param receiver the condition @param time the maximum time to wait @param unit its unit @return false if the time elapsed first @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code Condition.await(long, TimeUnit)}.
+     *
+     * @param receiver the condition
+     * @param time the maximum time to wait
+     * @param unit its unit
+     * @return false if the time elapsed first
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean conditionAwait(Condition receiver, long time, TimeUnit unit) throws InterruptedException {
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
@@ -239,7 +252,14 @@ public final class AgentMonitorHooks {
         }
     }
 
-    /** Weaves {@code Condition.awaitNanos(long)}. @param receiver the condition @param nanosTimeout the maximum time to wait @return the time left, as the condition reports it @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code Condition.awaitNanos(long)}.
+     *
+     * @param receiver the condition
+     * @param nanosTimeout the maximum time to wait
+     * @return the time left, as the condition reports it
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static long conditionAwaitNanos(Condition receiver, long nanosTimeout) throws InterruptedException {
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
@@ -265,7 +285,11 @@ public final class AgentMonitorHooks {
         }
     }
 
-    /** Weaves {@code Condition.awaitUninterruptibly()}. @param receiver the condition */
+    /**
+     * Weaves {@code Condition.awaitUninterruptibly()}.
+     *
+     * @param receiver the condition
+     */
     public static void conditionAwaitUninterruptibly(Condition receiver) {
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
@@ -289,7 +313,14 @@ public final class AgentMonitorHooks {
         }
     }
 
-    /** Weaves {@code Condition.awaitUntil(Date)}. @param receiver the condition @param deadline the absolute time to wait until @return false if the deadline passed first @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code Condition.awaitUntil(Date)}.
+     *
+     * @param receiver the condition
+     * @param deadline the absolute time to wait until
+     * @return false if the deadline passed first
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean conditionAwaitUntil(Condition receiver, Date deadline) throws InterruptedException {
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);

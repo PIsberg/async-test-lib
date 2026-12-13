@@ -570,14 +570,24 @@ public final class AgentCollectionHooks {
         return entry;
     }
 
-    /** Weaves {@code NavigableMap.firstEntry}, a read (#1294). @param receiver the map @return its first entry, or null */
+    /**
+     * Weaves {@code NavigableMap.firstEntry}, a read (#1294).
+     *
+     * @param receiver the map
+     * @return its first entry, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigableFirstEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "firstEntry", false);
         return receivedEntry(receiver, receiver.firstEntry());
     }
 
-    /** Weaves {@code NavigableMap.lastEntry}, a read (#1294). @param receiver the map @return its last entry, or null */
+    /**
+     * Weaves {@code NavigableMap.lastEntry}, a read (#1294).
+     *
+     * @param receiver the map
+     * @return its last entry, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigableLastEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "lastEntry", false);
@@ -640,14 +650,24 @@ public final class AgentCollectionHooks {
         return receivedEntry(receiver, receiver.higherEntry(key));
     }
 
-    /** Weaves {@code NavigableMap.pollFirstEntry}, a removal (#1294). @param receiver the map @return the entry removed, or null */
+    /**
+     * Weaves {@code NavigableMap.pollFirstEntry}, a removal (#1294).
+     *
+     * @param receiver the map
+     * @return the entry removed, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigablePollFirstEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollFirstEntry", true);
         return receivedEntry(receiver, receiver.pollFirstEntry());
     }
 
-    /** Weaves {@code NavigableMap.pollLastEntry}, a removal (#1294). @param receiver the map @return the entry removed, or null */
+    /**
+     * Weaves {@code NavigableMap.pollLastEntry}, a removal (#1294).
+     *
+     * @param receiver the map
+     * @return the entry removed, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigablePollLastEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollLastEntry", true);
@@ -739,133 +759,233 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.peekFirst}, a read of the head (#1294). @param receiver the deque @return the first element, or null */
+    /**
+     * Weaves {@code Deque.peekFirst}, a read of the head (#1294).
+     *
+     * @param receiver the deque
+     * @return the first element, or null
+     */
     public static @Nullable Object dequePeekFirst(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peekFirst", false);
         return received(receiver, receiver.peekFirst());
     }
 
-    /** Weaves {@code Deque.peekLast}, a read of the tail (#1294). @param receiver the deque @return the last element, or null */
+    /**
+     * Weaves {@code Deque.peekLast}, a read of the tail (#1294).
+     *
+     * @param receiver the deque
+     * @return the last element, or null
+     */
     public static @Nullable Object dequePeekLast(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peekLast", false);
         return received(receiver, receiver.peekLast());
     }
 
-    /** Weaves {@code Vector.elementAt}, a read of one element (#1294). @param receiver the vector @param index the index @return the element */
+    /**
+     * Weaves {@code Vector.elementAt}, a read of one element (#1294).
+     *
+     * @param receiver the vector
+     * @param index the index
+     * @return the element
+     */
     public static @Nullable Object vectorElementAt(java.util.Vector<Object> receiver, int index) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "elementAt", false);
         return received(receiver, receiver.elementAt(index));
     }
 
-    /** Weaves {@code Vector.firstElement}, a read of the first element (#1294). @param receiver the vector @return the first element */
+    /**
+     * Weaves {@code Vector.firstElement}, a read of the first element (#1294).
+     *
+     * @param receiver the vector
+     * @return the first element
+     */
     public static @Nullable Object vectorFirstElement(java.util.Vector<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "firstElement", false);
         return received(receiver, receiver.firstElement());
     }
 
-    /** Weaves {@code Vector.lastElement}, a read of the last element (#1294). @param receiver the vector @return the last element */
+    /**
+     * Weaves {@code Vector.lastElement}, a read of the last element (#1294).
+     *
+     * @param receiver the vector
+     * @return the last element
+     */
     public static @Nullable Object vectorLastElement(java.util.Vector<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "lastElement", false);
         return received(receiver, receiver.lastElement());
     }
 
-    /** Weaves {@code Stack.peek}, a read of the top (#1294). @param receiver the stack @return the top element */
+    /**
+     * Weaves {@code Stack.peek}, a read of the top (#1294).
+     *
+     * @param receiver the stack
+     * @return the top element
+     */
     public static @Nullable Object stackPeek(java.util.Stack<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "peek", false);
         return received(receiver, receiver.peek());
     }
 
-    /** Weaves {@code Stack.pop}, which takes the top (#1294). @param receiver the stack @return the element taken */
+    /**
+     * Weaves {@code Stack.pop}, which takes the top (#1294).
+     *
+     * @param receiver the stack
+     * @return the element taken
+     */
     public static @Nullable Object stackPop(java.util.Stack<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "pop", true);
         return received(receiver, receiver.pop());
     }
 
-    /** Weaves {@code Deque.getFirst}, a read of the head that throws when there is none (#1294). @param receiver the deque @return the first element */
+    /**
+     * Weaves {@code Deque.getFirst}, a read of the head that throws when there is none (#1294).
+     *
+     * @param receiver the deque
+     * @return the first element
+     */
     public static @Nullable Object dequeGetFirst(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getFirst", false);
         return received(receiver, receiver.getFirst());
     }
 
-    /** Weaves {@code Deque.getLast}, a read of the tail that throws when there is none (#1294). @param receiver the deque @return the last element */
+    /**
+     * Weaves {@code Deque.getLast}, a read of the tail that throws when there is none (#1294).
+     *
+     * @param receiver the deque
+     * @return the last element
+     */
     public static @Nullable Object dequeGetLast(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getLast", false);
         return received(receiver, receiver.getLast());
     }
 
-    /** Weaves {@code List.getFirst}, a read of the first element (#1294). @param receiver the list @return the first element */
+    /**
+     * Weaves {@code List.getFirst}, a read of the first element (#1294).
+     *
+     * @param receiver the list
+     * @return the first element
+     */
     public static @Nullable Object listGetFirst(List<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getFirst", false);
         return received(receiver, receiver.getFirst());
     }
 
-    /** Weaves {@code List.getLast}, a read of the last element (#1294). @param receiver the list @return the last element */
+    /**
+     * Weaves {@code List.getLast}, a read of the last element (#1294).
+     *
+     * @param receiver the list
+     * @return the last element
+     */
     public static @Nullable Object listGetLast(List<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getLast", false);
         return received(receiver, receiver.getLast());
     }
 
-    /** Weaves {@code SortedSet.first}, a read of the lowest element (#1294). @param receiver the set @return the lowest element */
+    /**
+     * Weaves {@code SortedSet.first}, a read of the lowest element (#1294).
+     *
+     * @param receiver the set
+     * @return the lowest element
+     */
     public static @Nullable Object sortedSetFirst(java.util.SortedSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "first", false);
         return received(receiver, receiver.first());
     }
 
-    /** Weaves {@code SortedSet.last}, a read of the highest element (#1294). @param receiver the set @return the highest element */
+    /**
+     * Weaves {@code SortedSet.last}, a read of the highest element (#1294).
+     *
+     * @param receiver the set
+     * @return the highest element
+     */
     public static @Nullable Object sortedSetLast(java.util.SortedSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "last", false);
         return received(receiver, receiver.last());
     }
 
-    /** Weaves {@code NavigableSet.floor}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.floor}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetFloor(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "floor", false);
         return received(receiver, receiver.floor(bound));
     }
 
-    /** Weaves {@code NavigableSet.ceiling}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.ceiling}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetCeiling(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "ceiling", false);
         return received(receiver, receiver.ceiling(bound));
     }
 
-    /** Weaves {@code NavigableSet.lower}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.lower}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetLower(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "lower", false);
         return received(receiver, receiver.lower(bound));
     }
 
-    /** Weaves {@code NavigableSet.higher}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.higher}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetHigher(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "higher", false);
         return received(receiver, receiver.higher(bound));
     }
 
-    /** Weaves {@code NavigableSet.pollFirst}, which takes the lowest element (#1294). @param receiver the set @return the element taken, or null */
+    /**
+     * Weaves {@code NavigableSet.pollFirst}, which takes the lowest element (#1294).
+     *
+     * @param receiver the set
+     * @return the element taken, or null
+     */
     public static @Nullable Object navigableSetPollFirst(java.util.NavigableSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollFirst", true);
         return received(receiver, receiver.pollFirst());
     }
 
-    /** Weaves {@code NavigableSet.pollLast}, which takes the highest element (#1294). @param receiver the set @return the element taken, or null */
+    /**
+     * Weaves {@code NavigableSet.pollLast}, which takes the highest element (#1294).
+     *
+     * @param receiver the set
+     * @return the element taken, or null
+     */
     public static @Nullable Object navigableSetPollLast(java.util.NavigableSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollLast", true);
@@ -1672,7 +1792,14 @@ public final class AgentCollectionHooks {
         return receiver.clone();
     }
 
-    /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
+    /**
+     * Weaves {@code Map.put}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @param value the value
+     * @return the previous value
+     */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
         return put(receiver, key, value, false);
     }
@@ -1773,7 +1900,13 @@ public final class AgentCollectionHooks {
         return mapPut((Map<Object, Object>) receiver, key, value);
     }
 
-    /** Weaves {@code Map.get}. @param receiver the map @param key the key @return the mapped value */
+    /**
+     * Weaves {@code Map.get}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @return the mapped value
+     */
     public static @Nullable Object mapGet(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
@@ -1986,7 +2119,13 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
+    /**
+     * Weaves {@code Map.remove}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @return the removed value
+     */
     public static @Nullable Object mapRemove(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
@@ -2305,7 +2444,13 @@ public final class AgentCollectionHooks {
         return removed;
     }
 
-    /** Weaves {@code Map.containsKey}. @param receiver the map @param key the key @return whether the key is present */
+    /**
+     * Weaves {@code Map.containsKey}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @return whether the key is present
+     */
     public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
@@ -2351,7 +2496,14 @@ public final class AgentCollectionHooks {
     // and recorded as the write it is: on a plain map they are as unsafe as a put (#1499). The
     // record skips the maps that synchronize themselves, so the stand-in's maps are not recorded.
 
-    /** Weaves {@code Map.compute}. @param receiver the map @param key the key @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.compute}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @param remapping the function
+     * @return the new value
+     */
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
@@ -2367,7 +2519,14 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Map.computeIfPresent}. @param receiver the map @param key the key @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.computeIfPresent}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @param remapping the function
+     * @return the new value
+     */
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
@@ -2382,7 +2541,14 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Map.computeIfAbsent}. @param receiver the map @param key the key @param mapping the function @return the current or computed value */
+    /**
+     * Weaves {@code Map.computeIfAbsent}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @param mapping the function
+     * @return the current or computed value
+     */
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
@@ -2417,7 +2583,15 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Map.merge}. @param receiver the map @param key the key @param value the value to merge @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.merge}.
+     *
+     * @param receiver the map
+     * @param key the key
+     * @param value the value to merge
+     * @param remapping the function
+     * @return the new value
+     */
     @SuppressWarnings("ReferenceEquality") // the same object went in, or it did not
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
@@ -2454,12 +2628,25 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Collection.add}. @param receiver the collection @param element the element @return whether it changed */
+    /**
+     * Weaves {@code Collection.add}.
+     *
+     * @param receiver the collection
+     * @param element the element
+     * @return whether it changed
+     */
     public static boolean collectionAdd(Collection<Object> receiver, Object element) {
         return collectionAdd(receiver, element, null);
     }
 
-    /** Weaves {@code Collection.add}, with the enclosing method's own monitor (#796). @param receiver the collection @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it changed */
+    /**
+     * Weaves {@code Collection.add}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the collection
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it changed
+     */
     public static boolean collectionAdd(Collection<Object> receiver, Object element,
                                         @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2496,12 +2683,25 @@ public final class AgentCollectionHooks {
         return added;
     }
 
-    /** Weaves {@code Collection.remove}. @param receiver the collection @param element the element @return whether it changed */
+    /**
+     * Weaves {@code Collection.remove}.
+     *
+     * @param receiver the collection
+     * @param element the element
+     * @return whether it changed
+     */
     public static boolean collectionRemove(Collection<Object> receiver, Object element) {
         return collectionRemove(receiver, element, null);
     }
 
-    /** Weaves {@code Collection.remove}, with the enclosing method's own monitor (#796). @param receiver the collection @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it changed */
+    /**
+     * Weaves {@code Collection.remove}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the collection
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it changed
+     */
     public static boolean collectionRemove(Collection<Object> receiver, Object element,
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2719,7 +2919,13 @@ public final class AgentCollectionHooks {
         return removed;
     }
 
-    /** Weaves {@code Collection.contains}. @param receiver the collection @param element the element @return whether present */
+    /**
+     * Weaves {@code Collection.contains}.
+     *
+     * @param receiver the collection
+     * @param element the element
+     * @return whether present
+     */
     public static boolean collectionContains(Collection<Object> receiver, Object element) {
         ControlledSchedule.point();
         record(receiver, "contains", false);
@@ -2728,21 +2934,38 @@ public final class AgentCollectionHooks {
         return found;
     }
 
-    /** Weaves {@code Collection.clear}. @param receiver the collection */
+    /**
+     * Weaves {@code Collection.clear}.
+     *
+     * @param receiver the collection
+     */
     public static void collectionClear(Collection<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "clear", true);
         receiver.clear();
     }
 
-    /** Weaves {@code List.get}. @param receiver the list @param index the index @return the element */
+    /**
+     * Weaves {@code List.get}.
+     *
+     * @param receiver the list
+     * @param index the index
+     * @return the element
+     */
     public static @Nullable Object listGet(List<Object> receiver, int index) {
         ControlledSchedule.point();
         record(receiver, "get", false);
         return received(receiver, receiver.get(index));
     }
 
-    /** Weaves {@code List.set}. @param receiver the list @param index the index @param element the element @return the previous element */
+    /**
+     * Weaves {@code List.set}.
+     *
+     * @param receiver the list
+     * @param index the index
+     * @param element the element
+     * @return the previous element
+     */
     public static @Nullable Object listSet(List<Object> receiver, int index, Object element) {
         ControlledSchedule.point();
         record(receiver, "set", true);
@@ -2792,12 +3015,25 @@ public final class AgentCollectionHooks {
         return received(receiver, receiver.remove(index));
     }
 
-    /** Weaves {@code Queue.offer}. @param receiver the queue @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Queue.offer}.
+     *
+     * @param receiver the queue
+     * @param element the element
+     * @return whether it was accepted
+     */
     public static boolean queueOffer(Queue<Object> receiver, Object element) {
         return queueOffer(receiver, element, null);
     }
 
-    /** Weaves {@code Queue.offer}, with the enclosing method's own monitor (#796). @param receiver the queue @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Queue.offer}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean queueOffer(Queue<Object> receiver, Object element,
                                      @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2818,12 +3054,23 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Queue.poll}. @param receiver the queue @return the head, or null */
+    /**
+     * Weaves {@code Queue.poll}.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     */
     public static @Nullable Object queuePoll(Queue<Object> receiver) {
         return queuePoll(receiver, null);
     }
 
-    /** Weaves {@code Queue.poll}, with the enclosing method's own monitor (#796). @param receiver the queue @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the head, or null */
+    /**
+     * Weaves {@code Queue.poll}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the head, or null
+     */
     public static @Nullable Object queuePoll(Queue<Object> receiver,
                                              @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2878,7 +3125,12 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Queue.isEmpty} (#1249). @param receiver the queue @return whether it was empty */
+    /**
+     * Weaves {@code Queue.isEmpty} (#1249).
+     *
+     * @param receiver the queue
+     * @return whether it was empty
+     */
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "isEmpty", false);
@@ -2908,7 +3160,12 @@ public final class AgentCollectionHooks {
         return name.startsWith("java.") || name.startsWith("javax.");
     }
 
-    /** Weaves {@code Queue.element} (#1249). @param receiver the queue @return the head */
+    /**
+     * Weaves {@code Queue.element} (#1249).
+     *
+     * @param receiver the queue
+     * @return the head
+     */
     public static Object queueElement(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "element", false);
@@ -2941,7 +3198,12 @@ public final class AgentCollectionHooks {
         return AsyncTestContext.currentBlockingQueueDetector();
     }
 
-    /** Weaves {@code Queue.peek}. @param receiver the queue @return the head, or null */
+    /**
+     * Weaves {@code Queue.peek}.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     */
     public static @Nullable Object queuePeek(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peek", false);
@@ -2957,12 +3219,25 @@ public final class AgentCollectionHooks {
     // ---- The entry and removal forms #664 left unwoven (#692). Offers publish before the
     //      structure accepts the element and takes after it let go, like offer and poll above.
 
-    /** Weaves {@code Deque.offerFirst}, an offer at one end (#692). @param receiver the deque @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerFirst}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferFirst(Deque<Object> receiver, Object element) {
         return dequeOfferFirst(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.offerFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferFirst(Deque<Object> receiver, Object element,
                                           @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2982,12 +3257,25 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Deque.offerLast}, an offer at one end (#692). @param receiver the deque @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerLast}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferLast(Deque<Object> receiver, Object element) {
         return dequeOfferLast(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.offerLast}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferLast(Deque<Object> receiver, Object element,
                                          @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3007,12 +3295,23 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Deque.addFirst}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.addFirst}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     */
     public static void dequeAddFirst(Deque<Object> receiver, Object element) {
         dequeAddFirst(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.addFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.addFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequeAddFirst(Deque<Object> receiver, Object element,
                                      @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3032,12 +3331,23 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.addLast}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.addLast}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     */
     public static void dequeAddLast(Deque<Object> receiver, Object element) {
         dequeAddLast(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.addLast}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.addLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequeAddLast(Deque<Object> receiver, Object element,
                                     @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3057,12 +3367,23 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.push}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.push}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     */
     public static void dequePush(Deque<Object> receiver, Object element) {
         dequePush(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.push}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.push}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequePush(Deque<Object> receiver, Object element,
                                  @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3082,12 +3403,23 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePollFirst(Deque<Object> receiver) {
         return dequePollFirst(receiver, null);
     }
 
-    /** Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePollFirst(Deque<Object> receiver,
                                                   @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3098,12 +3430,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.pollLast}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pollLast}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePollLast(Deque<Object> receiver) {
         return dequePollLast(receiver, null);
     }
 
-    /** Weaves {@code Deque.pollLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pollLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePollLast(Deque<Object> receiver,
                                                  @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3114,12 +3457,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveFirst(Deque<Object> receiver) {
         return dequeRemoveFirst(receiver, null);
     }
 
-    /** Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveFirst(Deque<Object> receiver,
                                                     @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3130,12 +3484,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.removeLast}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.removeLast}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveLast(Deque<Object> receiver) {
         return dequeRemoveLast(receiver, null);
     }
 
-    /** Weaves {@code Deque.removeLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.removeLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveLast(Deque<Object> receiver,
                                                    @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3146,12 +3511,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.pop}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pop}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePop(Deque<Object> receiver) {
         return dequePop(receiver, null);
     }
 
-    /** Weaves {@code Deque.pop}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pop}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePop(Deque<Object> receiver,
                                             @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3162,12 +3538,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Queue.remove}, a take like {@code poll} (#692). @param receiver the queue @return the element taken */
+    /**
+     * Weaves {@code Queue.remove}, a take like {@code poll} (#692).
+     *
+     * @param receiver the queue
+     * @return the element taken
+     */
     public static @Nullable Object queueRemove(Queue<Object> receiver) {
         return queueRemove(receiver, null);
     }
 
-    /** Weaves {@code Queue.remove}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the queue @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Queue.remove}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object queueRemove(Queue<Object> receiver,
                                                @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -3190,7 +3577,13 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.putFirst}, a blocking offer at one end (#692). @param receiver the deque @param element the element @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.putFirst}, a blocking offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void blockingDequePutFirst(BlockingDeque<Object> receiver, Object element)
             throws InterruptedException {
         ControlledSchedule.point();
@@ -3208,7 +3601,13 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code BlockingDeque.putLast}, a blocking offer at one end (#692). @param receiver the deque @param element the element @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.putLast}, a blocking offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void blockingDequePutLast(BlockingDeque<Object> receiver, Object element)
             throws InterruptedException {
         ControlledSchedule.point();
@@ -3226,7 +3625,16 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code BlockingDeque.offerFirst(E, long, TimeUnit)}, a timed offer at one end (#692). @param receiver the deque @param element the element @param timeout how long to wait @param unit the unit of {@code timeout} @return whether it was accepted @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.offerFirst(E, long, TimeUnit)}, a timed offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return whether it was accepted
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean blockingDequeOfferFirst(BlockingDeque<Object> receiver, Object element, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
@@ -3244,7 +3652,16 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code BlockingDeque.offerLast(E, long, TimeUnit)}, a timed offer at one end (#692). @param receiver the deque @param element the element @param timeout how long to wait @param unit the unit of {@code timeout} @return whether it was accepted @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.offerLast(E, long, TimeUnit)}, a timed offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return whether it was accepted
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean blockingDequeOfferLast(BlockingDeque<Object> receiver, Object element, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
@@ -3262,7 +3679,13 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code BlockingDeque.takeFirst}, a blocking take at one end (#692). @param receiver the deque @return the element taken @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.takeFirst}, a blocking take at one end (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static Object blockingDequeTakeFirst(BlockingDeque<Object> receiver) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "takeFirst", true);
@@ -3271,7 +3694,13 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.takeLast}, a blocking take at one end (#692). @param receiver the deque @return the element taken @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.takeLast}, a blocking take at one end (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static Object blockingDequeTakeLast(BlockingDeque<Object> receiver) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "takeLast", true);
@@ -3280,7 +3709,15 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.pollFirst(long, TimeUnit)}, a timed take at one end (#692). @param receiver the deque @param timeout how long to wait @param unit the unit of {@code timeout} @return the element taken, or null @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.pollFirst(long, TimeUnit)}, a timed take at one end (#692).
+     *
+     * @param receiver the deque
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return the element taken, or null
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static @Nullable Object blockingDequePollFirst(BlockingDeque<Object> receiver, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
@@ -3290,7 +3727,15 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.pollLast(long, TimeUnit)}, a timed take at one end (#692). @param receiver the deque @param timeout how long to wait @param unit the unit of {@code timeout} @return the element taken, or null @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.pollLast(long, TimeUnit)}, a timed take at one end (#692).
+     *
+     * @param receiver the deque
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return the element taken, or null
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static @Nullable Object blockingDequePollLast(BlockingDeque<Object> receiver, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
