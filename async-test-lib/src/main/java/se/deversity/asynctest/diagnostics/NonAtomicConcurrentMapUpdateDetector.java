@@ -1129,7 +1129,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         return type == java.util.HashMap.class || type == java.util.EnumMap.class
                 || type == java.util.Hashtable.class
                 || (type == java.util.LinkedHashMap.class
-                        && SelfGuard.LinkedHashMapOrder.of(backing) == SelfGuard.LinkedHashMapOrder.INSERTION)
+                        && SelfGuard.LinkedHashMapOrder.ofOpened(backing) == SelfGuard.LinkedHashMapOrder.INSERTION)
                 || (type == java.util.TreeMap.class && backing instanceof java.util.SortedMap<?, ?> sorted
                         && sorted.comparator() == null);
     }

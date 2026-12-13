@@ -182,8 +182,8 @@ public final class SelfGuard {
 
         /**
          * The package-private {@code accessOrder} field, or {@code null} on a JDK without it. It is
-         * made accessible on the first ask after {@code java.util} opened to this library, since the
-         * agent may attach after this class was first asked (#2103 review).
+         * made accessible by the first {@link #ofOpened} after {@code java.util} opened to this
+         * library, since the agent may attach after this class was first asked (#2103 review).
          */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
 
@@ -212,11 +212,26 @@ public final class SelfGuard {
          * @param map the object whose order is asked for
          */
         static int of(@Nullable Object map) {
+            return of(map, false);
+        }
+
+        /**
+         * {@return the order of {@code map}, as {@link #of}, first asking again whether the field
+         * can be read} For a path only the agent reaches after opening {@code java.util}; record
+         * paths call {@link #of}, which never pays for the access check while the package is closed.
+         *
+         * @param map the object whose order is asked for
+         */
+        static int ofOpened(@Nullable Object map) {
+            return of(map, true);
+        }
+
+        private static int of(@Nullable Object map, boolean retryAccess) {
             if (!(map instanceof java.util.LinkedHashMap)) {
                 return UNKNOWN;
             }
             Field field = ACCESS_ORDER;
-            if (field != null && readable(field)) {
+            if (field != null && (accessOrderReadable || (retryAccess && readable(field)))) {
                 try {
                     return field.getBoolean(map) ? ACCESS : INSERTION;
                 } catch (IllegalAccessException e) { // NOPMD - unreadable here, the agent may know it

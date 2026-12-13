@@ -21,9 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by that add (a call that throws answers nothing, for a fallback `execute`), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
-  in the drain's class after the scheduling thread took from that gate) keeps that gate from being
-  judged until the delay (at most 10 minutes) and the 2 s stall have passed; sibling drains of the
-  same class stay judged. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  in the drain's class right after the scheduling thread took from that gate, with no add or
+  schedule between) keeps that gate from being judged until the delay (at most 10 minutes) and the
+  2 s stall have passed; sibling drains of the same class stay judged. A task an executor runs
+  inline during such a call cannot take the add before it. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
   publisher through each call, red before the change, the fixed twins silent;
   `MissedSignalDrainTest` pins the delay rule.
 
