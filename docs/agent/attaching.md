@@ -510,7 +510,11 @@ stack, which reads as a lost one. It, and a `Callable` submit or schedule, a per
 `runAsync`, `supplyAsync`, every `*Async` stage method (`thenApplyAsync`, `whenCompleteAsync` and
 the rest, on a `CompletableFuture` or another `CompletionStage`), `invokeAll` and `invokeAny`,
 answer the add before them once the call returned, without opening, judging or withdrawing any
-gate; a call that throws answers nothing, so a fallback `execute` in its catch is still gated. A delayed
+gate. A call that throws answers nothing, so a fallback `execute` in its catch is still gated; for
+`invokeAll` and `invokeAny` that holds only for a refusal (a `RejectedExecutionException` or
+`NullPointerException`), since a failure, timeout or interrupt comes after the tasks ran. A stage
+method whose executor refuses does not throw: the JDK completes the returned stage exceptionally,
+so the call answers the add and a later `execute` is not gated by it. A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or

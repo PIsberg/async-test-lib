@@ -216,22 +216,6 @@ class MissedSignalDrainTest {
             forms.put("a supplyAsync", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null));
             forms.put("a delayed schedule with no unit", () -> AgentConcurrencyUtilHooks.schedule(queuesNothing,
                     () -> { }, 1, null));
-            java.util.concurrent.CompletableFuture<Object> done = java.util.concurrent.CompletableFuture.completedFuture(null);
-            forms.put("a thenApplyAsync", () -> AgentConcurrencyUtilHooks.thenApplyAsync(done, x -> x));
-            forms.put("a thenApplyAsync on an executor", () -> AgentConcurrencyUtilHooks.thenApplyAsync(done, x -> x, LOOP));
-            forms.put("a thenRunAsync on an executor", () -> AgentConcurrencyUtilHooks.thenRunAsync(done, () -> { }, LOOP));
-            forms.put("a whenCompleteAsync on an executor", () -> AgentConcurrencyUtilHooks.whenCompleteAsync(done, (v, e) -> { }, LOOP));
-            forms.put("a handleAsync on an executor", () -> AgentConcurrencyUtilHooks.handleAsync(done, (v, e) -> v, LOOP));
-            forms.put("a thenComposeAsync on an executor", () -> AgentConcurrencyUtilHooks.thenComposeAsync(done, v -> done, LOOP));
-            forms.put("a CompletionStage thenApplyAsync on an executor", () -> AgentConcurrencyUtilHooks.thenApplyAsync(
-                    (java.util.concurrent.CompletionStage<Object>) done, x -> x, LOOP));
-            java.util.concurrent.ExecutorService inline = inlineExecutor();
-            forms.put("an invokeAll", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(() -> null))));
-            forms.put("a timed invokeAll", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAll(inline,
-                    List.of(() -> null), 1, TimeUnit.HOURS)));
-            forms.put("an invokeAny", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAny(inline, List.of(() -> null))));
-            forms.put("a timed invokeAny", () -> invokeQuietly(() -> AgentConcurrencyUtilHooks.invokeAny(inline,
-                    List.of(() -> null), 1, TimeUnit.HOURS)));
             forms.forEach((form, call) -> {
                 AtomicInteger counter = new AtomicInteger();
                 add(counter, 1, null);
@@ -244,25 +228,156 @@ class MissedSignalDrainTest {
         }
     }
 
-    /** {@return an executor service that runs each task on the calling thread} */
-    private static java.util.concurrent.ExecutorService inlineExecutor() {
+    /**
+     * Every woven stage {@code *Async} method and every {@code invokeAll}/{@code invokeAny} hook gates
+     * no drain (#2105 review), found by reflection so a hook added or left unwrapped fails here. Each
+     * form sets the add before it aside during the call (a task its executor runs inline cannot take
+     * it), answers it once the call returned, and puts it back when the call is refused, for a
+     * fallback execute.
+     */
+    @Test
+    void everyStageAndInvokeFormSetsTheAddAsideAndAnswersIt() throws Exception {
+        run();
+        ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
+        shutDown.shutdownNow();
+        int forms = 0;
+        for (java.lang.reflect.Method hook : AgentConcurrencyUtilHooks.class.getMethods()) {
+            String name = hook.getName();
+            boolean invoke = name.equals("invokeAll") || name.equals("invokeAny");
+            if (!java.lang.reflect.Modifier.isStatic(hook.getModifiers()) || !(invoke || name.endsWith("Async"))) {
+                continue;
+            }
+            forms++;
+            String form = name + java.util.Arrays.toString(hook.getParameterTypes());
+            AtomicInteger counter = new AtomicInteger();
+            AtomicReference<AtomicInteger> gatedInline = new AtomicReference<>();
+            Executor inline = task -> {
+                AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+                if (gated != null) {
+                    gatedInline.set(gated);
+                    MissedSignalDetector.agentScheduleRefused(gated);
+                }
+                task.run();
+            };
+            add(counter, 1, null);
+            callHook(hook, inline, false);
+            assertNull(gatedInline.get(), form + ": a task run inline took the add before the call");
+            assertGated(null, counter, form + " left the add for a later execute");
+
+            boolean refusable = invoke || java.util.Arrays.asList(hook.getParameterTypes()).contains(Executor.class);
+            if (refusable) {
+                AtomicInteger fresh = new AtomicInteger();
+                add(fresh, 1, null);
+                Executor refusing = invoke ? shutDown : null;
+                assertThrows(RuntimeException.class, () -> callHook(hook, refusing, true), form);
+                assertGated(fresh, fresh, form + ": a refused call leaves the add for a fallback execute");
+            }
+        }
+        assertTrue(forms >= 60, "56 stage forms, runAsync and supplyAsync, and 4 invoke forms; found " + forms);
+    }
+
+    /** An invokeAny whose tasks all failed ran them: the add before it is answered, not put back (#2105 review). */
+    @Test
+    void anInvokeAnyThatFailsAfterRunningItsTasksAnswersTheAdd() {
+        run();
+        AtomicInteger counter = new AtomicInteger();
+        java.util.concurrent.ExecutorService inline = inlineService(Runnable::run);
+        add(counter, 1, null);
+        assertThrows(java.util.concurrent.ExecutionException.class, () -> AgentConcurrencyUtilHooks.invokeAny(inline,
+                List.of(() -> {
+                    throw new IllegalStateException("fails");
+                })));
+        assertGated(null, counter, "an invokeAny that ran its tasks left the add for a later execute");
+    }
+
+    /** Asserts which counter an execute of a drain on {@code counter} is gated by now, and withdraws that gate. */
+    private static void assertGated(AtomicInteger expected, AtomicInteger counter, String message) {
+        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+        try {
+            assertEquals(expected, gated, message);
+        } finally {
+            if (gated != null) {
+                MissedSignalDetector.agentScheduleRefused(gated);
+            }
+        }
+    }
+
+    /**
+     * Calls a stage or invoke hook with harmless arguments: a completed stage (a proxy that is no
+     * {@code CompletableFuture} for a {@code CompletionStage} receiver, so the stage path runs) and
+     * {@code executor} wherever an executor goes. A throw from inside comes out unwrapped.
+     */
+    private static void callHook(java.lang.reflect.Method hook, Executor executor, boolean refused) throws Exception {
+        java.util.concurrent.CompletableFuture<Object> done = java.util.concurrent.CompletableFuture.completedFuture("v");
+        Class<?>[] types = hook.getParameterTypes();
+        Object[] args = new Object[types.length];
+        for (int i = 0; i < types.length; i++) {
+            Class<?> type = types[i];
+            if (type == java.util.concurrent.CompletableFuture.class) {
+                args[i] = done;
+            } else if (type == java.util.concurrent.CompletionStage.class) {
+                args[i] = i == 0 ? stageThatIsNoFuture(done) : done;
+            } else if (type == java.util.function.Function.class) {
+                args[i] = (java.util.function.Function<Object, Object>) x -> done;
+            } else if (type == java.util.function.BiFunction.class) {
+                args[i] = (java.util.function.BiFunction<Object, Object, Object>) (x, y) -> done;
+            } else if (type == java.util.function.Consumer.class) {
+                args[i] = (java.util.function.Consumer<Object>) x -> { };
+            } else if (type == java.util.function.BiConsumer.class) {
+                args[i] = (java.util.function.BiConsumer<Object, Object>) (x, y) -> { };
+            } else if (type == Runnable.class) {
+                args[i] = (Runnable) () -> { };
+            } else if (type == java.util.function.Supplier.class) {
+                args[i] = (java.util.function.Supplier<Object>) () -> "v";
+            } else if (type == Executor.class) {
+                args[i] = executor;
+            } else if (type == java.util.concurrent.ExecutorService.class) {
+                args[i] = refused ? executor : inlineService(executor);
+            } else if (type == java.util.Collection.class) {
+                args[i] = List.of((java.util.concurrent.Callable<Object>) () -> "v");
+            } else if (type == long.class) {
+                args[i] = 1L;
+            } else if (type == TimeUnit.class) {
+                args[i] = TimeUnit.HOURS;
+            } else {
+                throw new AssertionError(hook + ": no harmless argument for " + type);
+            }
+        }
+        try {
+            hook.invoke(null, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            throw e;
+        }
+    }
+
+    /** {@return a CompletionStage that delegates to {@code future} but is no CompletableFuture} */
+    @SuppressWarnings("unchecked")
+    private static java.util.concurrent.CompletionStage<Object> stageThatIsNoFuture(java.util.concurrent.CompletableFuture<Object> future) {
+        return (java.util.concurrent.CompletionStage<Object>) java.lang.reflect.Proxy.newProxyInstance(
+                MissedSignalDrainTest.class.getClassLoader(),
+                new Class<?>[] {java.util.concurrent.CompletionStage.class},
+                (proxy, method, methodArgs) -> {
+                    try {
+                        return method.invoke(future, methodArgs);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    /** {@return an executor service whose execute hands each task to {@code executor}} */
+    private static java.util.concurrent.ExecutorService inlineService(Executor executor) {
         return new java.util.concurrent.AbstractExecutorService() {
-            @Override public void execute(Runnable command) { command.run(); }
+            @Override public void execute(Runnable command) { executor.execute(command); }
             @Override public void shutdown() { }
             @Override public List<Runnable> shutdownNow() { return List.of(); }
             @Override public boolean isShutdown() { return false; }
             @Override public boolean isTerminated() { return false; }
             @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
         };
-    }
-
-    /** Runs an invoke form, turning its checked exceptions into a test failure. */
-    private static void invokeQuietly(java.util.concurrent.Callable<?> invoke) {
-        try {
-            invoke.call();
-        } catch (Exception e) {
-            throw new AssertionError(e);
-        }
     }
 
     /**

@@ -1227,7 +1227,9 @@ public class MissedSignalDetector implements RoundScoped {
      * or a delayed schedule whose task or unit was {@code null}. It answers the
      * calling thread's last add, so a later {@code execute} on this thread with no add between does
      * not take that add for its own, and opens, judges and withdraws no gate. A call that throws
-     * answers nothing: a fallback {@code execute} in its catch is still gated by the add.
+     * answers nothing: a fallback {@code execute} in its catch is still gated by the add. An
+     * {@code invokeAll} or {@code invokeAny} that throws after its tasks ran answers it, and a stage
+     * method whose executor refuses returns a stage completed exceptionally, so it answers too.
      */
     public static void agentScheduleAnswered() {
         if (drainsFollowed) {

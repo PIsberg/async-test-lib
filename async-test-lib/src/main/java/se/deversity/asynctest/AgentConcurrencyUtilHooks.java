@@ -2441,7 +2441,13 @@ public final class AgentConcurrencyUtilHooks {
             Runnable action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.runAfterBothAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterBothAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2462,7 +2468,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.runAfterBothAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterBothAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2501,7 +2513,13 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), null, null);
-        return Submissions.remember(receiver.applyToEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.applyToEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2522,7 +2540,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), null, null);
-        return Submissions.remember(receiver.applyToEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.applyToEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2561,7 +2585,13 @@ public final class AgentConcurrencyUtilHooks {
             Consumer<Object> action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.acceptEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.acceptEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2582,7 +2612,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.acceptEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.acceptEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2621,7 +2657,13 @@ public final class AgentConcurrencyUtilHooks {
             Runnable action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.runAfterEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2642,7 +2684,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.runAfterEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2945,8 +2993,14 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(
-                receiver.exceptionallyComposeAsync(stage.recoveringBy()), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(
+                    receiver.exceptionallyComposeAsync(stage.recoveringBy()), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2965,8 +3019,14 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(
-                receiver.exceptionallyComposeAsync(stage.recoveringBy(), executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(
+                    receiver.exceptionallyComposeAsync(stage.recoveringBy(), executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3398,7 +3458,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterBothAsync(future, other, action);
         }
-        return receiver.runAfterBothAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterBothAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3423,7 +3489,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterBothAsync(future, other, action, executor);
         }
-        return receiver.runAfterBothAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterBothAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3468,7 +3540,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return applyToEitherAsync(future, other, function);
         }
-        return receiver.applyToEitherAsync(other, function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.applyToEitherAsync(other, function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3493,7 +3571,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return applyToEitherAsync(future, other, function, executor);
         }
-        return receiver.applyToEitherAsync(other, function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.applyToEitherAsync(other, function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3538,7 +3622,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return acceptEitherAsync(future, other, action);
         }
-        return receiver.acceptEitherAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.acceptEitherAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3563,7 +3653,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return acceptEitherAsync(future, other, action, executor);
         }
-        return receiver.acceptEitherAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.acceptEitherAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3608,7 +3704,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterEitherAsync(future, other, action);
         }
-        return receiver.runAfterEitherAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterEitherAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3633,7 +3735,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterEitherAsync(future, other, action, executor);
         }
-        return receiver.runAfterEitherAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterEitherAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3989,8 +4097,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyComposeAsync(future, function);
         }
-        return receiver.exceptionallyComposeAsync(
-                (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyComposeAsync(
+                    (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -4014,8 +4128,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyComposeAsync(future, function, executor);
         }
-        return receiver.exceptionallyComposeAsync(
-                (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyComposeAsync(
+                    (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -8885,14 +9005,19 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
-        boolean returned = false;
+        boolean refused = false;
         try {
-            var result = receiver.invokeAll(tasks);
-            returned = true;
-            return answered(result);
+            return receiver.invokeAll(tasks);
+        } catch (RejectedExecutionException | NullPointerException e) {
+            // Refused before a task ran: the add is the caller's again, for a fallback execute.
+            refused = true;
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
         } finally {
-            if (!returned) {
-                MissedSignalDetector.agentScheduleThrew();
+            // Returned, or threw after the tasks were accepted (a failure, a timeout, an interrupt):
+            // the add is answered.
+            if (!refused) {
+                MissedSignalDetector.agentScheduleAnswered();
             }
             siblingWaitEnds(pool);
         }
@@ -8915,14 +9040,19 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
-        boolean returned = false;
+        boolean refused = false;
         try {
-            var result = receiver.invokeAny(tasks);
-            returned = true;
-            return answered(result);
+            return receiver.invokeAny(tasks);
+        } catch (RejectedExecutionException | NullPointerException e) {
+            // Refused before a task ran: the add is the caller's again, for a fallback execute.
+            refused = true;
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
         } finally {
-            if (!returned) {
-                MissedSignalDetector.agentScheduleThrew();
+            // Returned, or threw after the tasks were accepted (a failure, a timeout, an interrupt):
+            // the add is answered.
+            if (!refused) {
+                MissedSignalDetector.agentScheduleAnswered();
             }
             siblingWaitEnds(pool);
         }
@@ -8949,14 +9079,19 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
-        boolean returned = false;
+        boolean refused = false;
         try {
-            var result = receiver.invokeAny(tasks, timeout, unit);
-            returned = true;
-            return answered(result);
+            return receiver.invokeAny(tasks, timeout, unit);
+        } catch (RejectedExecutionException | NullPointerException e) {
+            // Refused before a task ran: the add is the caller's again, for a fallback execute.
+            refused = true;
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
         } finally {
-            if (!returned) {
-                MissedSignalDetector.agentScheduleThrew();
+            // Returned, or threw after the tasks were accepted (a failure, a timeout, an interrupt):
+            // the add is answered.
+            if (!refused) {
+                MissedSignalDetector.agentScheduleAnswered();
             }
             siblingWaitEnds(pool);
         }
@@ -8981,14 +9116,19 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
-        boolean returned = false;
+        boolean refused = false;
         try {
-            var result = receiver.invokeAll(tasks, timeout, unit);
-            returned = true;
-            return answered(result);
+            return receiver.invokeAll(tasks, timeout, unit);
+        } catch (RejectedExecutionException | NullPointerException e) {
+            // Refused before a task ran: the add is the caller's again, for a fallback execute.
+            refused = true;
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
         } finally {
-            if (!returned) {
-                MissedSignalDetector.agentScheduleThrew();
+            // Returned, or threw after the tasks were accepted (a failure, a timeout, an interrupt):
+            // the add is answered.
+            if (!refused) {
+                MissedSignalDetector.agentScheduleAnswered();
             }
             siblingWaitEnds(pool);
         }
