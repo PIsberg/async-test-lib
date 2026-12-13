@@ -4504,8 +4504,8 @@ public final class AgentConcurrencyUtilHooks {
         AtomicInteger gated = null;
         if (delay <= 0) {
             gated = drainScheduled(receiver, task);
-        } else if (task != null) {
-            scheduleRefused(MissedSignalDetector.agentTaskScheduled(receiver, task));
+        } else {
+            delayedScheduleAnswered(receiver, task);
         }
         ControlledSchedule.point();
         try {
@@ -9075,6 +9075,16 @@ public final class AgentConcurrencyUtilHooks {
             watchDrain(gated);
         }
         return gated;
+    }
+
+    /**
+     * A delayed schedule answers the add before it without gating a drain (#2105): the gate
+     * {@link MissedSignalDetector#agentTaskScheduled} opens is withdrawn at once.
+     */
+    private static void delayedScheduleAnswered(Executor receiver, @Nullable Runnable task) {
+        if (task != null) {
+            scheduleRefused(MissedSignalDetector.agentTaskScheduled(receiver, task));
+        }
     }
 
     /** Withdraws the gate {@link #drainScheduled} opened for a schedule whose call threw. */
