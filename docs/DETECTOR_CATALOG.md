@@ -600,8 +600,9 @@ finding then says such a call may be the loop's own shutdown. A subclass's stati
 `Thread.currentThread()` or `Thread.interrupted()` are not taken for them, and of the JDK's own
 subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference is not
 seen. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
-`self.interrupt()` on a local every store to which is `Thread.currentThread()` (#2118), not a
-parameter or a field. A loop stopped from outside, a stop in a `run()` included, stays silent.
+`self.interrupt()` on a local slot every store to which is `Thread.currentThread()` (#2118), not a
+parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
+counted. A loop stopped from outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

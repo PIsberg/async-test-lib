@@ -317,6 +317,14 @@ class InterruptHandlerWeaverTest {
         assertTrue(RETRYING.isEmpty(), "the local holds the peer: " + RETRYING);
         sample.getClass().getMethod("interruptALocalSometimesAPeerAndRetry", boolean.class).invoke(sample, false);
         assertTrue(RETRYING.isEmpty(), "one store to the local is the peer: " + RETRYING);
+        sample.getClass().getMethod("interruptATernaryLocalAndRetry", boolean.class).invoke(sample, false);
+        assertTrue(RETRYING.isEmpty(), "the one store is reached from a ternary's two arms: " + RETRYING);
+        sample.getClass().getMethod("interruptAParameterAndRetry", long.class, Thread.class,
+                java.util.concurrent.Semaphore.class).invoke(null, 0L, null, new java.util.concurrent.Semaphore(1));
+        assertTrue(RETRYING.isEmpty(), "a static method's parameter may be any thread: " + RETRYING);
+        sample.getClass().getMethod("interruptAParameterOfAnInstanceAndRetry", long.class, Thread.class)
+                .invoke(sample, 0L, null);
+        assertTrue(RETRYING.isEmpty(), "an instance method's parameter may be any thread: " + RETRYING);
     }
 
     @Test

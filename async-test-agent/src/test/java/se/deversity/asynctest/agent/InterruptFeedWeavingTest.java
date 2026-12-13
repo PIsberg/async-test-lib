@@ -62,6 +62,13 @@ class InterruptFeedWeavingTest {
         } finally {
             Thread.interrupted();
         }
+        // The same retry through a stored reference to this thread (#2118).
+        Thread.currentThread().interrupt();
+        try {
+            SHAPES.restoreThroughAStoredSelfAndRetry();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     private static boolean named(String detector, String method) {
@@ -92,6 +99,14 @@ class InterruptFeedWeavingTest {
                             + "throws at once, so with an interrupt delivered its handler restores "
                             + "three times in one call: INTERRUPT_MISHANDLING must report that as a "
                             + "fact, not only the shape (#2009). Findings were: " + findings.violations());
+            assertTrue(findings.violationsFrom("InterruptMonitor").stream().anyMatch(v -> {
+                        String text = v.message() + String.valueOf(v.attributes().get("report"));
+                        return text.contains(InterruptHandlingShapes.class.getName()
+                                + ".restoreThroughAStoredSelfAndRetry:")
+                                && text.contains("restored it again in the same call");
+                    }),
+                    "restoreThroughAStoredSelfAndRetry is the same retry through Thread self = "
+                            + "Thread.currentThread() (#2118). Findings were: " + findings.violations());
             assertFalse(named("InterruptMonitor", "restoreAndBreakOutOfTheLoop"),
                     "restoreAndBreakOutOfTheLoop leaves the loop after restoring. Findings were: "
                             + findings.violations());

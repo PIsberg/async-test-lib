@@ -109,8 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
   class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
   `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
-  `self::interrupt` method reference and a restore through a stored reference on the #2009 retry
-  walk are still not seen.
+  `self::interrupt` method reference is still not seen.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
@@ -161,8 +160,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a
   catch goes round its loop into the call again, so `Thread self = Thread.currentThread(); ...
   catch (InterruptedException e) { self.interrupt(); }` in a retry loop was not named. An
-  `interrupt()` on a local counts now when the local is not a parameter and every store to it in
-  the method is `Thread.currentThread()`, none of them reached from two places.
+  `interrupt()` on a local counts now when its slot is not a parameter's and every store to that
+  slot in the method is `Thread.currentThread()`, none of them reached from two places. The rule
+  is per slot, so a slot javac reused for another variable, a cast or a chained assignment is not
+  counted, which errs toward silence.
   `InterruptHandlerWeaverTest` pins the stored self, red before the change, and two twins: a local
   holding a peer, and one moved to a peer on a branch. A `self::interrupt` method reference is
   still not seen.

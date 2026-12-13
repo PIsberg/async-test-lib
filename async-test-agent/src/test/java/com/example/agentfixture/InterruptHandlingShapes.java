@@ -340,6 +340,78 @@ public class InterruptHandlingShapes {
     }
 
     /**
+     * Handled, and not known to retry: the local is this thread or the peer, chosen by a ternary,
+     * so its one store is reached from two places (#2118 review).
+     *
+     * @param toPeer whether the local holds the peer
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptATernaryLocalAndRetry(boolean toPeer) {
+        Thread target = toPeer ? peer : Thread.currentThread();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                target.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and not known to retry: the thread interrupted is a parameter, replaced by this
+     * thread only when null (#2118 review). Static, after a wide parameter, to pin the slot count.
+     *
+     * @param pad     a long, which takes two slots
+     * @param t       the thread to interrupt, this one when null
+     * @param permits the permits to take
+     * @return how many of the 3 permits it took and gave back
+     */
+    public static int interruptAParameterAndRetry(long pad, Thread t, java.util.concurrent.Semaphore permits) {
+        if (t == null) {
+            t = Thread.currentThread();
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                t.interrupt();
+            }
+        }
+        return got + (int) (pad - pad);
+    }
+
+    /**
+     * {@link #interruptAParameterAndRetry} as an instance method, so {@code this} takes slot 0.
+     *
+     * @param pad a long, which takes two slots
+     * @param t   the thread to interrupt, this one when null
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptAParameterOfAnInstanceAndRetry(long pad, Thread t) {
+        if (t == null) {
+            t = Thread.currentThread();
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                t.interrupt();
+            }
+        }
+        return got + (int) (pad - pad);
+    }
+
+    /**
      * Not a restore: interrupts another thread, not this one, then the loop goes round (#2009
      * review).
      *

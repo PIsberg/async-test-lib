@@ -69,8 +69,9 @@ import java.util.function.Consumer;
  * the range it protects, with no throw, return or read of the flag on the way (#2009). With the
  * flag set the blocking call there throws at once, so the loop skips what is left of it. Such a
  * method's code starts with an {@code LDC} of those handlers' locations and a call of
- * {@value #RETRYING_HOOK}. Each {@code Thread.currentThread().interrupt()} on such a path is
- * followed by an {@code LDC} of the same locations, an {@code LDC} of its handler's location and a
+ * {@value #RETRYING_HOOK}. Each {@code Thread.currentThread().interrupt()} on such a path, or
+ * {@code interrupt()} on a non-parameter local slot every store to which is
+ * {@code Thread.currentThread()} (#2118), is followed by an {@code LDC} of the same locations, an {@code LDC} of its handler's location and a
  * call of {@value #RETRIED_HOOK}, so a handler that restores the flag twice in one call is seen to:
  * the retried call threw at once. A catch shared with other exceptions counts only the runs that
  * restored, and the walk ends at a local the loop condition reads, as {@link #HOOK}'s walk does.
@@ -289,6 +290,12 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /** The locals the caller fills, {@code this} and the parameters: what they hold is not known. */
         private final int parameterSlots;
 
+        /** Whether the method carries stack map frames, without which no join is marked (class version 49 and older). */
+        private boolean framed;
+
+        /** {@link #holdsOnlyThisThread}'s answer per local, worked out once per method. */
+        private final Map<Integer, Boolean> selfLocals = new HashMap<>();
+
         HandlerReadingVisitor(MethodVisitor target, String hookOwner, String methodName,
                               boolean threadRun, TypePool typePool, Map<String, Boolean> threadOwners,
                               int parameterSlots) {
@@ -468,6 +475,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             afterCurrentThread = false;
             if (buffering) {
                 joinAt.set(insns.size());
+                framed = true;
             }
             if (!buffering) {
                 target.visitFrame(type, numLocal, local, numStack, stack);
@@ -709,7 +717,7 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     actions.get(i).accept(target);
                     String restored = restoreAtAction.get(i);
                     if (restored != null) {
-                        // Right after Thread.currentThread().interrupt(), which returns nothing;
+                        // Right after the restoring interrupt(), which returns nothing;
                         // two values pushed and taken by the call leave the stack as it was.
                         target.visitLdcInsn(retryingLocations);
                         target.visitLdcInsn(restored);
@@ -996,14 +1004,20 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         }
 
         /**
-         * {@return whether every store to {@code local} in the method is {@code Thread.currentThread()},
-         * with at least one} A parameter, a store of anything else, or a store reached from two
-         * places, where the value may come from either, leaves the local unknown.
+         * {@return whether every store to the slot {@code local} in the method is
+         * {@code Thread.currentThread()}, with at least one} A parameter, a store of anything else
+         * (a cast, a copy, a slot javac reused for another variable), a store reached from two places,
+         * where the value may come from either, or a method with no frames to mark such places,
+         * leaves the slot unknown.
          */
         private boolean holdsOnlyThisThread(int local) {
-            if (local < parameterSlots) {
+            if (local < parameterSlots || !framed) {
                 return false;
             }
+            return selfLocals.computeIfAbsent(local, this::storesOnlyThisThread);
+        }
+
+        private boolean storesOnlyThisThread(int local) {
             boolean stored = false;
             for (int i = 0; i < insns.size(); i++) {
                 Insn insn = insns.get(i);
