@@ -869,11 +869,11 @@ public final class AgentThreadHooks {
             @Override
             protected Boolean computeValue(Class<?> type) {
                 for (Class<?> c = type; c != null && c != Thread.class && c.getClassLoader() != null; c = c.getSuperclass()) {
-                    try {
+                    for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
                         // A no-argument interrupt() declared here can only be the override.
-                        return c.getDeclaredMethod("interrupt").getReturnType() == void.class;
-                    } catch (NoSuchMethodException e) {
-                        // not here; its superclass may
+                        if ("interrupt".equals(method.getName()) && method.getParameterCount() == 0) {
+                            return true;
+                        }
                     }
                 }
                 return false;
