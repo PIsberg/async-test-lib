@@ -612,9 +612,12 @@ untimed one that hangs among them, is judged then. It is graded PROMPT at HIGH s
 blocked thread was the one that would have signalled is not observed. The waiter is any thread the run owns,
 a worker or one its code started; the blocked thread may belong to no run at all, as sshj's
 transport reader, started by `connect()` before the first round, does not. The kept locks are
-the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms; the blocked side is
-`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen,
-and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
+the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms, and the monitors
+`Thread.holdsLock` confirms other than the one an `Object.wait` lets go; the blocked side is
+`Lock.lock` and `lockInterruptibly`, and with `fields=true` also a `synchronized` block entered
+behind a waiter that holds its monitor (#2099), confirmed when the wait ends by the thread's state
+and the lock its `ThreadInfo` names. Entering a `synchronized` method has no hook before it and is
+not seen, nor is a custom `Lock`, and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
 not in the lock's queue, so two workers are not judged there (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop

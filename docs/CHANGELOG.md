@@ -157,6 +157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A thread blocked entering a monitor a waiter holds through its wait is reported** (#2099).
+  `LOCK_ORDER`'s lock-held-through-a-wait finding (#1972) kept only `ReentrantLock` and
+  `ReentrantReadWriteLock` holds, so a waiter inside `synchronized (outer)` whose signaller blocks
+  entering `outer` was silent. With `fields=true,collections=true` the waiter's monitors are kept
+  (other than the one its `Object.wait` lets go), the hook the agent weaves before every
+  `MONITORENTER` registers a thread about to enter one, and at the end of the wait the finding
+  stands only when that thread is `BLOCKED` and its `ThreadInfo` names the monitor, by class and
+  identity hash. Entering a `synchronized` method is still not seen. `WaitHoldingMonitorTest` pins
+  the report, red before the change, and a twin that leaves the monitor before waiting.
+
 - **A cache filled with new instances on a miss is a prompt, not a verdict** (#1693).
   `NonAtomicConcurrentMapUpdateDetector` graded a round of fills after a miss `VERDICT` whenever
   the values were unequal, and a class with no `equals` of its own is always unequal: Avro's

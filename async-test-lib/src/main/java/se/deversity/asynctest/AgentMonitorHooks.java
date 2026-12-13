@@ -527,13 +527,17 @@ public final class AgentMonitorHooks {
      * (#1243). Called from {@code TelemetryRegistry.monitorEntered}, which the weaver emits before
      * every {@code MONITORENTER}: entering a monitor can block, so it is nested by every lock the
      * thread already holds, and a lock-order inversion on two {@code synchronized} blocks is the
-     * same deadlock as one on two {@code ReentrantLock}s.
+     * same deadlock as one on two {@code ReentrantLock}s. It is also the point a thread about to
+     * block on a monitor a waiter holds through its wait is seen (#2099), on any thread.
      *
      * @param monitor the monitor about to be entered, {@code null} when the
      *                {@code MONITORENTER} is about to throw
      * @since 1.14.3
      */
     public static void lockOrderMonitorEntered(@Nullable Object monitor) {
+        if (monitor != null) {
+            LockOrderValidator.blockingOn(monitor);
+        }
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         if (order != null && monitor != null) {
             order.recordLockAcquisition(monitor);
