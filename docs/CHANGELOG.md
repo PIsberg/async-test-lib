@@ -22,14 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   override reaching `super.interrupt()` through a helper or a lambda is told apart at run time
   (#2150): a thread interrupting itself records no own set while its own class's `interrupt()`
   override is on its stack. Another thread's override does not count, so a worker that
-  interrupts itself inside its supervisor's `interrupt()` still made that set. Two threads of one
-  subclass interrupting each other inside the override are still taken for one. A thread whose
+  interrupts itself inside its supervisor's `interrupt()` still made that set. Any override frame of a
+  class the calling thread is an instance of still counts, so two threads of one overriding class,
+  or of a class and its subclass, interrupting each other inside the override are taken for one. A thread whose
   class declares no override is answered without a walk. A reference to such an
   override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
   `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
-  `super::interrupt`, a direct `super.interrupt()`, a reference to an override and an override with
-  a helper, and stays silent for an unbound reference, `super.interrupt()` and an override, direct,
-  through a helper or through a lambda, run from another thread.
+  `super::interrupt`, a direct `super.interrupt()`, a reference to an override, an override with
+  a helper or a lambda, and a worker, of a plain or an overriding class, whose task interrupts its
+  supervisor's override, and stays silent for an unbound reference, `super.interrupt()` and an override, direct,
+  through a helper, a lambda or `super::interrupt`, run from another thread.
   An `altMetafactory` link (a serializable or marker-interface reference) is still left alone.
 
 - **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE
@@ -380,28 +382,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupt a catch outside the run took still records, and still pays for the walk.
   `AgentInterruptHooksTest.anIgnoredSelfInterruptThroughAReferenceAllocatesNothing` measures
   100,000 such calls on a warmed thread: 93 MB before, 7.6 MB with only the concatenation moved back
-  ahead of the checks, and under one byte a call after. That bound, not zero, is also what
-  `aClosedGateProbeAllocatesNothing` now asserts: a thread that asks for a method to be compiled
-  resolves that class's string constants itself, once, when the JIT gets to it, so a constant
-  added anywhere in `AgentThreadHooks` showed up in its window as 48 or 80 bytes (a 3- and a
-  36-character string) depending on compile timing. That was the unexplained 80 bytes that stopped
-  the first attempt at this change.
+  ahead of the checks, and under one byte a call after. `aClosedGateProbeAllocatesNothing` now
+  asserts under 136 bytes instead of zero: the thread that first asks for a method to be compiled
+  has the JIT resolve constants on it, once, a few dozen bytes that move with whatever
+  `AgentThreadHooks` holds (48 here, 80 in the first attempt at this change, which is what stopped
+  it), while the thread-local map a probe past the gate makes is 136 bytes (184 measured with the
+  gate removed).
 
-- **A restored Maven cache no longer carries this library's build of the version being built**
-  (#2151). Every cache path listed `!~/.m2/repository/se/deversity` to keep a cached build of the
-  library from standing in for the one built from the commit (#890), and the test pinned that line,
-  but it excluded nothing: actions/cache globs with `implicitDescendants: false`, so
-  `~/.m2/repository` is one match archived whole, and a negation removes only matches the glob
-  itself yielded (reproduced with `@actions/cache`'s own `resolvePaths`; the 6.1.0 the workflows pin
-  carries the same code as the 6.3.0 probed). The step after each of the 25 restores now runs
-  `.github/scripts/drop-restored-library.sh` in bash, which deletes every artifact of the group at
-  the root pom's version. Older versions stay cached, japicmp's baseline among them, so no leg
-  fetches it from Central. The paths stay as they are, since they are part of every entry's cache
-  version and a change would make every job miss at once. `WorkflowMavenCacheTest` replaces the
-  check on the inert line: `aRestoredCacheLosesTheLibrary` (red on the workflows before the change,
-  and red on a step with an `if:` or without `shell: bash`) and
-  `theRootPomsFirstVersionIsTheReactors`. `docs/DISTRIBUTION.md`'s cache-clearing command named a
-  directory that does not exist (`se/deversity/asynctest`); it now names the group's.
+- **A restored Maven cache no longer carries a locally built copy of this library** (#2151). Every
+  cache path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from
+  standing in for the one built from the commit (#890), and the test pinned that line, but it
+  excluded nothing: actions/cache globs with `implicitDescendants: false`, so `~/.m2/repository` is
+  one match archived whole, and a negation removes only matches the glob itself yielded (reproduced
+  with `@actions/cache`'s own `resolvePaths`; the 6.1.0 the workflows pin carries the same code as
+  the 6.3.0 probed). Main's saved entries therefore held main's own build of the released version
+  number, which after the next bump would have been japicmp's baseline. The step after each of the
+  25 restores now runs `.github/scripts/drop-restored-library.sh` in bash, which deletes every
+  version directory of the group whose `_remote.repositories` records a local install (`>=`), or
+  that has no record; versions Maven downloaded stay cached. The paths stay as they are, since they
+  are part of every entry's cache version and a change would make every job miss at once.
+  `WorkflowMavenCacheTest` replaces the check on the inert line: `aRestoredCacheLosesTheLibrary`
+  (red on the workflows before the change, and red on a step with an `if:` or without
+  `shell: bash`) and `theDropScriptDeletesWhatABuildInstalled`. `docs/DISTRIBUTION.md`'s
+  cache-clearing command named a directory that does not exist (`se/deversity/asynctest`); it now
+  names the group's.
 
 - **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
   drawn delay lands in the body's last moments can end before the injector finds the worker

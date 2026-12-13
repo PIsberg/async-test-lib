@@ -847,8 +847,9 @@ public final class AgentThreadHooks {
 
     /**
      * {@return whether {@link #interruptSetOnThisThread} would record a set this thread made now}
-     * Its early returns, taken first, so a self-interrupt it would ignore (outside a run, or with
-     * the flag already set) neither walks the stack nor builds the marked location (#2152).
+     * Its early returns, taken first, so a self-interrupt it would ignore (outside a run with
+     * nothing owed, or with the flag already set) neither walks the stack nor builds the marked
+     * location (#2152).
      */
     private static boolean aSetWouldCount() {
         return !Thread.currentThread().isInterrupted()
@@ -868,15 +869,21 @@ public final class AgentThreadHooks {
         static final ClassValue<Boolean> CACHE = new ClassValue<>() {
             @Override
             protected Boolean computeValue(Class<?> type) {
-                for (Class<?> c = type; c != null && c != Thread.class && c.getClassLoader() != null; c = c.getSuperclass()) {
-                    for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
-                        // A no-argument interrupt() declared here can only be the override.
-                        if ("interrupt".equals(method.getName()) && method.getParameterCount() == 0) {
-                            return true;
+                try {
+                    for (Class<?> c = type; c != null && c != Thread.class && c.getClassLoader() != null;
+                            c = c.getSuperclass()) {
+                        for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
+                            // A no-argument interrupt() declared here can only be the override.
+                            if ("interrupt".equals(method.getName()) && method.getParameterCount() == 0) {
+                                return true;
+                            }
                         }
                     }
+                    return false;
+                } catch (RuntimeException | LinkageError e) {
+                    // A signature naming a class that is absent: the walk decides, as it did before.
+                    return true;
                 }
-                return false;
             }
         };
     }
@@ -889,8 +896,9 @@ public final class AgentThreadHooks {
      * and record a restore that dispatched to the override as the thread's own set (#2146 review,
      * #2150). Only an override of the calling thread's class counts: a worker that interrupts itself
      * inside another thread's override, a supervisor interrupting its workers, made that set itself.
-     * Two threads of one subclass, each interrupting the other inside its override, are still taken
-     * for one. A thread whose class declares no override is answered without a walk; a failure, a
+     * Any override frame of a class the calling thread is an instance of still counts, so two
+     * threads of one overriding class, or of a class and its subclass, interrupting each other
+     * inside the override are taken for one. A thread whose class declares no override is answered without a walk; a failure, a
      * security manager refusing the walker for one, answers no.
      */
     private static boolean insideAnInterruptOverride() {
@@ -907,6 +915,7 @@ public final class AgentThreadHooks {
             return walker.walk(frames -> frames.anyMatch(frame -> "interrupt".equals(frame.getMethodName())
                     && "()V".equals(frame.getDescriptor())
                     && frame.getDeclaringClass() != Thread.class
+                    && Thread.class.isAssignableFrom(frame.getDeclaringClass()) // not an interface's default
                     && frame.getDeclaringClass().isInstance(self)));
         } catch (RuntimeException | LinkageError e) {
             return false;

@@ -64,7 +64,7 @@ jobs:
       # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): the
       # shared maven-<os>-shared- entry is saved by whichever light job finishes first, so a plugin only this job runs
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
-      # Shared with the Dependabot regeneration, which runs the same clean test-compile. The restored build of this version of the library is deleted right after the restore (#2151).
+      # Shared with the Dependabot regeneration, which runs the same clean test-compile. Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -75,7 +75,7 @@ jobs:
           key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-guardrails-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -137,7 +137,7 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -186,7 +186,7 @@ jobs:
       # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): the
       # shared maven-<os>-shared- entry is saved by whichever light job finishes first, so a plugin only this job runs
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
-      # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). The restored build of this version of the library is deleted right after the restore (#2151).
+      # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -197,7 +197,7 @@ jobs:
           key: maven-${{ runner.os }}-diagrams-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-diagrams-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 

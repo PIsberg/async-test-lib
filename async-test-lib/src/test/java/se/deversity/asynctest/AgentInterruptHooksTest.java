@@ -259,7 +259,7 @@ class AgentInterruptHooksTest {
         assertEquals(0, AgentThreadHooks.pendingSelfSets(), "no thread in this JVM holds a record");
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
-        long[] allocated = new long[1];
+        long[] allocated = {-1};                        // a poller that died leaves this, and fails
         // A fresh thread has no thread-local map: a ThreadLocal.get() on it makes one, which a
         // virtual thread reaching a probe in a polling loop would pay for once per thread.
         Thread poller = new Thread(() -> {
@@ -273,12 +273,14 @@ class AgentInterruptHooksTest {
         poller.join();
         assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
                 "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
-        // Under one byte a probe, not zero: a thread that asks for a method to be compiled resolves that
-        // class's string constants itself, once, when the JIT gets to it, which under parallel forks
-        // can fall inside the window (48 or 80 bytes after an unrelated constant was added, #2152).
-        assertTrue(allocated[0] >= 0 && allocated[0] < 100_000, "100,000 probes with no record pending in the "
-                + "JVM read one volatile each and touch no thread-local, so they allocate nothing per call: "
-                + allocated[0] + " bytes");
+        // Under 136 bytes, not zero: the thread that first asks for a method to be compiled has the JIT
+        // resolve constants on it, once, a few dozen bytes that move with whatever AgentThreadHooks
+        // holds (48 on JDK 27 at #2152; 80 in #2152's first attempt). The thread-local map a probe
+        // reading INTERRUPT_ORIGIN makes is 136 bytes on its own, so a gate that let probes through
+        // reads at least that (184 measured with the gate removed).
+        assertTrue(allocated[0] >= 0 && allocated[0] < 136, "100,000 probes with no record pending in the "
+                + "JVM read one volatile each and touch no thread-local: " + allocated[0] + " bytes (-1: the "
+                + "poller died)");
     }
 
     @Test

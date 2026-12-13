@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
-# Run right after every Maven cache restore (#890, #2151). Deletes this library's own artifacts of
-# the version the checkout builds, so a restored build of that version cannot stand in for the one
-# built from this commit if its install is skipped or fails part way. Older versions stay cached:
-# japicmp's baseline, the previous release, is among them, and a per-leg fetch from Central is what
-# Central answered with 429 (#1570).
+# Run right after every Maven cache restore (#890, #2151). Deletes every version of this library's
+# artifacts that a build installed rather than downloaded, so a restored build cannot stand in for
+# the one built from this commit if its install is skipped or fails part way, nor be compared
+# against as japicmp's baseline once the pom moves past it. Main keeps building the released
+# version number after a release (#2130), so a cached copy of a version number is not necessarily
+# the release. A version Maven fetched from Central stays cached.
+#
+# Maven records where each file came from in _remote.repositories: "<file>>central=" for a download,
+# "<file>>=" for a local install. A directory with an install line, or with no record at all, goes.
 #
 # A '!~/.m2/repository/se/deversity' line in the cache paths does not do this: actions/cache globs
 # with implicitDescendants: false, so ~/.m2/repository is one match archived whole (#2151).
 set -euo pipefail
 
-# The root pom's first <version> is the reactor's (WorkflowMavenCacheTest pins that).
-version=$(awk -F'[<>]' '/<version>/ { print $3; exit }' pom.xml)
-if [ -z "$version" ]; then
-  echo "drop-restored-library: no <version> in pom.xml" >&2
-  exit 1
-fi
-rm -rf "$HOME"/.m2/repository/se/deversity/async-test-lib/*/"$version"
-echo "drop-restored-library: dropped se.deversity.async-test-lib:*:$version from the restored cache"
+group="$HOME/.m2/repository/se/deversity/async-test-lib"
+dropped=0
+for dir in "$group"/*/*/; do
+  [ -d "$dir" ] || continue
+  marker="$dir/_remote.repositories"
+  if [ ! -f "$marker" ] || grep -Eq '>=[[:space:]]*$' "$marker"; then
+    rm -rf "$dir"
+    dropped=$((dropped + 1))
+  fi
+done
+echo "drop-restored-library: dropped $dropped locally built version director(ies) of se.deversity.async-test-lib"

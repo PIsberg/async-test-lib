@@ -107,7 +107,7 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 

@@ -118,7 +118,7 @@ jobs:
 
       # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so the four language fixtures' compilers came from Central on
-      # every run (#890). The restored build of this version of the library is deleted right after the restore (#2151): each run installs it from source, and
+      # every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run installs it from source, and
       # a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
         id: maven-cache
@@ -130,7 +130,7 @@ jobs:
           key: maven-${{ runner.os }}-consumer-fixture-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-consumer-fixture-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -228,7 +228,7 @@ jobs:
       # fetched its build plugins from Central on every run, and two runs in a row failed on
       # "429 Too Many Requests" for maven-source-plugin (#1405). One key for all seven cells, since
       # the plugins they need are the same; each cell's Jupiter jars are small, and seven entries
-      # would crowd the repository's cache quota. The library itself is deleted from the restored cache right after the restore, this version only (#2151).
+      # would crowd the repository's cache quota. The library itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -239,7 +239,7 @@ jobs:
           key: maven-${{ runner.os }}-junit-compat-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-junit-compat-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -435,7 +435,7 @@ jobs:
 
       # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so the examples' dependencies (the Kotlin compiler among
-      # them) came from Central on every run (#890). The restored build of this version of the library is deleted right after the restore (#2151): each run
+      # them) came from Central on every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run
       # installs it from source, and a cached build of the same version must not stand in for it.
       # Restore only: a pull request builds just the examples it changed, so what it resolved is no
       # fit to save; examples-all fills the shard entries, and any of them holds the dependencies
@@ -449,7 +449,7 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -522,7 +522,7 @@ jobs:
 
       # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so this shard's examples (the Kotlin compiler among them)
-      # came from Central on every run (#890). The restored build of this version of the library is deleted right after the restore (#2151): each run installs
+      # came from Central on every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run installs
       # it from source, and a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
         id: maven-cache
@@ -534,7 +534,7 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -609,7 +609,7 @@ jobs:
           distribution: 'temurin'
 
       # Its own key, as for examples-all (#890): only this job resolves on JDK 25, and the library
-      # itself is deleted from the restored cache right after the restore, this version only (#2151).
+      # itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -620,7 +620,7 @@ jobs:
           key: maven-${{ runner.os }}-examples-jdk25-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-jdk25-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 

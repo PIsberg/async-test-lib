@@ -835,6 +835,67 @@ public final class Dispatchers {
         }
     }
 
+    private static int ownTaskOfAnOverridingWorkerThroughASupervisor() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        List<Thread> workers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Supervisor supervisor = new Supervisor(workers, false);
+        Thread worker = new OverridingWorker(tasks);
+        workers.add(worker);
+        tasks.add(() -> supervisor.interrupt());
+        tasks.add(() -> ran[0]++);
+        worker.start();
+        worker.join(10_000);
+        return ran[0];
+    }
+
+    /**
+     * A worker whose own class overrides {@code interrupt()}, so a check of its stack is not skipped:
+     * the supervisor's override frame on it is another class's, which the worker is no instance of.
+     */
+    static final class OverridingWorker extends Thread {
+        private final BlockingQueue<Runnable> tasks;
+        volatile boolean closed;
+
+        OverridingWorker(BlockingQueue<Runnable> tasks) {
+            super("dispatcher-supervised-overriding");
+            setDaemon(true);
+            this.tasks = tasks;
+        }
+
+        @Override
+        public void interrupt() {
+            closed = true;
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            stopsWhenItsSupervisorInterruptsAnOverridingWorker(tasks);
+        }
+    }
+
+    private static void stopsWhenItsSupervisorInterruptsAnOverridingWorker(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughASupervisor}, with a
+     * worker whose own class overrides {@code interrupt()} (#2150 review 2).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughASupervisorOfAnOverridingWorker() throws InterruptedException {
+        return ownTaskOfAnOverridingWorkerThroughASupervisor();
+    }
+
     /**
      * {@return how many of the two queued tasks ran} A plain dispatcher's own task interrupts its
      * supervisor, whose override interrupts the dispatcher among its workers: the dispatcher's flag

@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -148,12 +147,13 @@ class WorkflowMavenCacheTest {
      * (reproduced with the toolkit's own {@code resolvePaths}, #2151). They stay only because the
      * paths are part of every entry's cache version, and changing them would make every job miss
      * at once and fetch from Central, which answers with 429 (#2124). So the step right after each
-     * restore runs a script that deletes the library's artifacts of the version the checkout builds,
-     * in bash on every OS, unconditionally; older versions, japicmp's baseline among them, stay
-     * cached (#2151 review).
+     * restore runs a script, in bash on every OS and unconditionally, that deletes every version of
+     * the library a build installed rather than downloaded: main keeps building the released version
+     * number after a release (#2130), so a cached copy of a version number is not the release, and
+     * japicmp would compare against it once the pom moved on (#2151 review).
      */
     @Test
-    @DisplayName("#890, #2151: the step after every cache restore deletes this library's restored artifacts")
+    @DisplayName("#890, #2151: the step after every cache restore deletes the locally built versions of this library")
     void aRestoredCacheLosesTheLibrary() {
         List<String> carrying = new ArrayList<>();
         int restores = 0;
@@ -233,33 +233,28 @@ class WorkflowMavenCacheTest {
     }
 
     /**
-     * The script's version is the root pom's first {@code <version>}, which must be the reactor's:
-     * a {@code <parent>} block or a property before it would make the script delete another
-     * version and leave this one restored.
+     * The script tells an install from a download by Maven's own record: {@code _remote.repositories}
+     * lists {@code <file>>=} for a local install and {@code <file>>central-<id>=} for a download. A
+     * script that deleted by version number instead would keep a main build of the released number
+     * (#2151 review); one that deleted the whole group would make every leg fetch japicmp's
+     * baseline from Central. Probed on a fake repository: install-marked and unmarked version
+     * directories go, downloaded ones and other groups stay.
      */
     @Test
-    @DisplayName("#2151: the root pom's first <version> is the reactor's, which the cache script reads")
-    void theRootPomsFirstVersionIsTheReactors() {
-        List<String> pom = readLines(repoRoot().resolve("pom.xml"));
-        String first = null;
-        String reactor = null;
-        for (int i = 0; i < pom.size(); i++) {
-            java.util.regex.Matcher version = Pattern.compile("<version>([^<]+)</version>").matcher(pom.get(i));
-            if (first == null && version.find()) {
-                first = version.group(1);
-            }
-            if (pom.get(i).contains("<artifactId>async-test-parent</artifactId>") && i + 1 < pom.size()) {
-                java.util.regex.Matcher next = Pattern.compile("<version>([^<]+)</version>").matcher(pom.get(i + 1));
-                if (next.find()) {
-                    reactor = next.group(1);
-                }
+    @DisplayName("#2151: the cache script deletes by Maven's install record, not by version number")
+    void theDropScriptDeletesWhatABuildInstalled() {
+        List<String> code = new ArrayList<>();
+        for (String line : readLines(repoRoot().resolve(".github/scripts/drop-restored-library.sh"))) {
+            if (!line.strip().startsWith("#")) {
+                code.add(line);
             }
         }
-        assertTrue(reactor != null, "found no <version> right after <artifactId>async-test-parent</artifactId> in pom.xml");
-        assertEquals(reactor, first, "drop-restored-library.sh reads the root pom's first <version>");
-        String script = String.join("\n", readLines(repoRoot().resolve(".github/scripts/drop-restored-library.sh")));
-        assertTrue(script.contains("/<version>/") && script.contains("async-test-lib/*/\"$version\""),
-                "the script reads the first <version> and deletes that version of every artifact in the group:\n" + script);
+        String script = String.join("\n", code);
+        assertTrue(script.contains("_remote.repositories") && script.contains("'>=[[:space:]]*$'")
+                        && script.contains("\"$group\"/*/*/") && script.contains("rm -rf \"$dir\""),
+                "the script deletes each version directory of the group whose _remote.repositories records "
+                        + "a local install, or that has none:\n" + script);
+        assertFalse(script.contains("pom.xml"), "the script decides by Maven's record, not by the pom's version:\n" + script);
     }
 
     /**

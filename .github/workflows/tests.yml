@@ -120,7 +120,7 @@ jobs:
 
       # The library's full lifecycle, so its own entries rather than the maven-<os>-shared- one (#1570);
       # the coverage shards run JaCoCo and the others skip it, so they keep an entry each. The
-      # library itself is deleted from the restored cache right after the restore, this version only (#2151).
+      # library itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -131,7 +131,7 @@ jobs:
           key: maven-${{ runner.os }}-tests-${{ env.UPLOADS_COVERAGE == 'true' && 'coverage' || 'plain' }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -320,7 +320,7 @@ jobs:
           key: maven-${{ runner.os }}-tests-coverage-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -491,7 +491,7 @@ jobs:
       # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: the shared entry
       # (setup-java's then, maven-<os>-shared- since #2128) was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
       # from Central on every leg at once and Central answered 429 (#1570). The coverage leg runs
-      # JaCoCo and the others skip it, so it keeps an entry of its own. The restored build of this version of the library is deleted right after the restore (#2151).
+      # JaCoCo and the others skip it, so it keeps an entry of its own. Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -502,7 +502,7 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -583,7 +583,7 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -687,7 +687,7 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
@@ -750,7 +750,7 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 

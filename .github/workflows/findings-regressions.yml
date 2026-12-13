@@ -211,7 +211,7 @@ jobs:
       # (max-parallel above). The legs used to save one cache each, 200 to 590 MB apiece, and about
       # 50 of those cannot fit the repository's 10 GB cache quota: they evicted main's entries, so
       # the next pull request restored nothing anywhere and drew 429s from Central
-      # (WorkflowMavenCacheTest.onlyMainSavesACache). The library itself is deleted from the restored cache right after the restore, this version only (#2151).
+      # (WorkflowMavenCacheTest.onlyMainSavesACache). The library itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Restore the Test Suite's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -222,7 +222,7 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-plain-
-      - name: "Drop this library's restored build of this version (#890, #2151)"
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 

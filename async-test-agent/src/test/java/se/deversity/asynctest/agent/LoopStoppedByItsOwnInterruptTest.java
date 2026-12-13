@@ -159,6 +159,11 @@ class LoopStoppedByItsOwnInterruptTest {
     }
 
     @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void anOverridingWorkersTaskInterruptsItsSupervisor() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughASupervisorOfAnOverridingWorker(), "the worker ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
     void aTaskInterruptsItsSupervisorThroughAReference() throws InterruptedException {
         assertEquals(0, Dispatchers.ownTaskThroughASupervisor(true), "the dispatcher ended before the second task");
     }
@@ -230,6 +235,10 @@ class LoopStoppedByItsOwnInterruptTest {
             assertTrue(loopExitReportedOn("stopsWhenItsSupervisorInterruptsIt"),
                     "the dispatcher's own task interrupted it inside its supervisor's interrupt(), an "
                             + "override of another thread (#2150 review); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsWhenItsSupervisorInterruptsAnOverridingWorker"),
+                    "a worker whose class overrides interrupt() was interrupted by its own task inside its "
+                            + "supervisor's override, another class's (#2150 review 2); findings were: "
+                            + findings.violations());
             assertTrue(loopExitReportedOn("stopsWhenItsSupervisorInterruptsThroughAReference"),
                     "the dispatcher's own task interrupted it through Thread::interrupt inside its "
                             + "supervisor's override (#2150 review); findings were: " + findings.violations());
