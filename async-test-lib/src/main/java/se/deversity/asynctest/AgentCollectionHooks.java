@@ -322,17 +322,17 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Tells the check-then-act detector which collection the calling thread read out of a JDK
-     * concurrent map (#1955), so an add to it and a later conditional removal of its entry can be
+     * Tells the check-then-act detector which collection the calling thread read out of a followed
+     * map (#1955, #2103), so an add to it and a later conditional removal of its entry can be
      * judged.
      */
     private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
-        if (!(value instanceof Collection<?>) || !followsValues(receiver)) {
+        if (!(value instanceof Collection<?>)) {
             return;
         }
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null) {
+        if (detector != null && followsValues(receiver)) {
             detector.agentValueSeen(receiver, key, value);
         }
     }
@@ -2427,8 +2427,11 @@ public final class AgentCollectionHooks {
         // a member added to it after the map compared it can be told apart (#1955). Numbered before
         // the read, so the detector counts only adds that came after: an entry swapped in between
         // the read and the removal holds none of the members of the one read.
-        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?> && followsValues(receiver)
+        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?>
                 ? AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() : null;
+        if (detector != null && !followsValues(receiver)) {
+            detector = null;
+        }
         long started = detector != null ? detector.agentRemovalStarts() : -1;
         Object monitor = started >= 0 ? NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(receiver) : null;
         Object live;

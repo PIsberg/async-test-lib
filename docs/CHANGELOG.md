@@ -171,13 +171,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#2103). The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) followed collection
   values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional
   `remove(key, value)`, and a `get` on other maps can reorder or refresh. It now also follows the
-  JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, `TreeMap`,
-  `IdentityHashMap`, `EnumMap` or `Hashtable` of the exact class, whose `get` only reads, and
-  takes that read under the map's monitor together with the removal. There a joiner's read-back
-  waits for the removal, so only a join that never rechecks loses its member (#2101).
+  JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, a `TreeMap`
+  in natural order, an `EnumMap` or a `Hashtable` of the exact class, whose `get` only reads and
+  whose keys `equals` tells apart, and takes that read under the map's monitor together with the
+  removal. Against a removal that compares with an empty collection, a joiner's read-back there
+  waits for the removal, so only a join that never rechecks loses its member (#2101); a removal
+  after the remover's own emptiness check (#2115) loses a confirmed member as on a `ConcurrentMap`.
   `SynchronizedRoomMapHooksTest` (agent-attached, since the wrapper's backing map is a private
-  field) and `AgentMapCheckThenActHooksTest` pin both maps, red before the change, and that an
-  access-ordered `LinkedHashMap` under a wrapper and a `Hashtable` subclass get no extra `get`.
+  field) and `AgentMapCheckThenActHooksTest` pin both maps, red before the change, that the read
+  is made under the map's monitor, and that an access-ordered `LinkedHashMap` under a wrapper keeps
+  its order and a `Hashtable` subclass gets no extra `get`.
   User `ConcurrentMap` classes and caches stay unfollowed.
 
 - **A thread blocked entering a monitor a waiter holds through its wait is reported** (#2099).

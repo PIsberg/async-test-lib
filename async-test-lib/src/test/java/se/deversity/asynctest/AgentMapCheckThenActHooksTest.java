@@ -22,6 +22,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -1553,6 +1554,73 @@ class AgentMapCheckThenActHooksTest {
         var report = lostJoinWithoutRecheck(new java.util.Hashtable<>());
         assertTrue(report.toString().contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
                 report::toString);
+    }
+
+    /** A key whose hashCode notes whether a {@code mapRemove} frame holds {@code monitor} when a map hashes it. */
+    private static final class ProbingKey {
+        private final Object monitor;
+        volatile boolean heldByTheHook;
+
+        ProbingKey(Object monitor) {
+            this.monitor = monitor;
+        }
+
+        @Override
+        public int hashCode() {
+            java.lang.management.ThreadInfo info = java.lang.management.ManagementFactory.getThreadMXBean()
+                    .getThreadInfo(new long[] {Thread.currentThread().threadId()}, true, false)[0];
+            for (java.lang.management.MonitorInfo locked : info.getLockedMonitors()) {
+                if (locked.getIdentityHashCode() == System.identityHashCode(monitor)
+                        && "mapRemove".equals(locked.getLockedStackFrame().getMethodName())) {
+                    heldByTheHook = true;
+                }
+            }
+            return 7;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return this == o;
+        }
+    }
+
+    @Test
+    @DisplayName("the read before a conditional removal on a Hashtable is made under its monitor (#2103 review)")
+    void theReadBeforeARemovalFromAHashtableHoldsItsMonitor() {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> followed = new ConcurrentHashMap<>();
+            followed.put("seen", ConcurrentHashMap.newKeySet());
+            AgentCollectionHooks.mapGet(followed, "seen"); // the detector follows a collection now
+            java.util.Hashtable<Object, Object> table = new java.util.Hashtable<>();
+            ProbingKey key = new ProbingKey(table);
+            table.put(key, ConcurrentHashMap.newKeySet());
+            assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
+            assertTrue(AgentCollectionHooks.mapRemove(table, key, Collections.emptySet()));
+            assertTrue(key.heldByTheHook, "the hook holds the table across its read and the removal");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an offer between a woven isEmpty() and remove(key, sameQueue) on a Hashtable is reported (#2103 review)")
+    @SuppressWarnings("unchecked")
+    void anOfferBetweenIsEmptyAndRemoveOnAHashtableIsReported() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new java.util.Hashtable<>();
+        java.util.Queue<Object> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue)));
+        }
+        String report = reportOf(context).toString();
+        assertTrue(report.contains("key 'k': 1 member(s) lost ("),
+                "the producer read the queue back still mapped, and the drop still lost its job: " + report);
     }
 
     /** A Hashtable of the user's, whose get may do anything. */

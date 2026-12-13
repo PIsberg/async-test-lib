@@ -114,7 +114,9 @@ import org.jspecify.annotations.Nullable;
  * collection gone and retries would, it is lost unless the code rechecks some other way, a
  * {@code MEDIUM} {@code PROMPT}. A {@code Hashtable} or a {@code synchronizedMap} over a JDK map
  * whose {@code get} has no effect is followed too (#2103, {@link #followsValuesOf}); it removes
- * under its own monitor, so there a read-back waits for the removal and only that shape loses.
+ * under its own monitor, so against a removal that compares with an empty collection a read-back
+ * waits for it and only a join with no recheck loses. One that follows its own emptiness check
+ * (#2115) loses a confirmed member there as on a {@code ConcurrentMap}.
  *
  * <p>Usage:
  * <pre>{@code
@@ -1001,7 +1003,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
 
     /**
      * The adds under each key a followed collection was read under (#2101), per map then key, up to
-     * {@link #MAX_HELD_VALUES} keys. Keys of a JDK concurrent map are never null; a map that orders
+     * {@link #MAX_HELD_VALUES} keys. A null key is not followed; a map that orders
      * its keys with a comparator is left out, since {@code equals} does not say which keys it holds
      * as one.
      */
@@ -1072,8 +1074,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      *
      * <p>The check reads the entry once before the removal, so only a map whose {@code get} has no
      * effect qualifies: a JDK {@code ConcurrentMap}, the JDK's own {@code Hashtable}, and a
-     * {@code Collections.synchronizedMap} wrapper over a {@code HashMap}, {@code TreeMap},
-     * {@code IdentityHashMap}, {@code EnumMap} or {@code Hashtable}, each of the exact class. A
+     * {@code Collections.synchronizedMap} wrapper over a {@code HashMap}, a {@code TreeMap} in
+     * natural order, an {@code EnumMap} or a {@code Hashtable}, each of the exact class. A
      * {@code LinkedHashMap} may be access-ordered, where a {@code get} reorders; a cache refreshes
      * its entry; a subclass's {@code get} may do anything. A wrapper is recognised only once the
      * agent has opened {@code java.util} to this library. Called by the agent's map hooks.
@@ -1089,8 +1091,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         if (type == java.util.Hashtable.class) {
             return true;
         }
+        if (!SynchronizedMutexes.isMapWrapper(map)) {
+            return false;
+        }
         Map<?, ?> backing = SynchronizedMutexes.backingMapOf(map);
-        return backing != null && getHasNoEffect(backing.getClass());
+        return backing != null && getHasNoEffect(backing);
     }
 
     /**
@@ -1112,15 +1117,20 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         return map.getClass() == java.util.Hashtable.class ? map : SynchronizedMutexes.mapMutexOf(map);
     }
 
-    /** {@return whether a {@code get} on a map of exactly {@code type} only reads} */
-    private static boolean getHasNoEffect(Class<?> type) {
-        return type == java.util.HashMap.class || type == java.util.TreeMap.class
-                || type == java.util.IdentityHashMap.class || type == java.util.EnumMap.class
-                || type == java.util.Hashtable.class;
+    /**
+     * {@return whether a {@code get} on {@code backing} only reads, and its keys are told apart by
+     * {@code equals}, as the adds under a key are kept} A {@code TreeMap} with a comparator and an
+     * {@code IdentityHashMap} hold as one key what {@code equals} does not.
+     */
+    private static boolean getHasNoEffect(Map<?, ?> backing) {
+        Class<?> type = backing.getClass();
+        return type == java.util.HashMap.class || type == java.util.EnumMap.class
+                || type == java.util.Hashtable.class
+                || (type == java.util.TreeMap.class && ((java.util.TreeMap<?, ?>) backing).comparator() == null);
     }
 
     /**
-     * Records a collection the calling thread read out of a JDK concurrent map (#1955). A thread that
+     * Records a collection the calling thread read out of a followed map (#1955, #2103). A thread that
      * adds a member and then reads the same collection back has confirmed it is still mapped, which
      * is how netty-socketio's {@code join} checks for a concurrent {@code leave}.
      *

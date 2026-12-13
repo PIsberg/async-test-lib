@@ -36,6 +36,9 @@ final class SynchronizedMutexes {
     /** Its field holding the backing map. */
     static final String BACKING_MAP_FIELD = "m";
 
+    /** The map wrapper class, which needs no opened package to load and test against. */
+    private static final @Nullable Class<?> MAP_WRAPPER = loadOrNull(MAP_WRAPPER_CLASS);
+
     private static volatile @Nullable Field mutex;
     private static volatile @Nullable Field mapMutex;
     private static volatile @Nullable Field backingMap;
@@ -51,6 +54,24 @@ final class SynchronizedMutexes {
      */
     static @Nullable Object mutexOf(Object collection) {
         return read(field(), collection);
+    }
+
+    /**
+     * {@return whether {@code map} is a {@code Collections.synchronizedMap} wrapper} A class test,
+     * so a map that is not one never reaches the reflective reads.
+     *
+     * @param map any map
+     */
+    static boolean isMapWrapper(Map<?, ?> map) {
+        return MAP_WRAPPER != null && MAP_WRAPPER.isInstance(map);
+    }
+
+    private static @Nullable Class<?> loadOrNull(String name) {
+        try {
+            return Class.forName(name);
+        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - a JDK without it follows no wrapper
+            return null;
+        }
     }
 
     /**

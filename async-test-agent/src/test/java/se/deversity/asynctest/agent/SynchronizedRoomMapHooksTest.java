@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -164,6 +165,65 @@ class SynchronizedRoomMapHooksTest {
         assertTrue(report.toString().contains(LOST), report::toString);
     }
 
+    /** A key whose hashCode notes whether a {@code mapRemove} frame holds {@code monitor} when a map hashes it. */
+    private static final class ProbingKey {
+        private final Object monitor;
+        volatile boolean heldByTheHook;
+
+        ProbingKey(Object monitor) {
+            this.monitor = monitor;
+        }
+
+        @Override
+        public int hashCode() {
+            java.lang.management.ThreadInfo info = java.lang.management.ManagementFactory.getThreadMXBean()
+                    .getThreadInfo(new long[] {Thread.currentThread().threadId()}, true, false)[0];
+            for (java.lang.management.MonitorInfo locked : info.getLockedMonitors()) {
+                if (locked.getIdentityHashCode() == System.identityHashCode(monitor)
+                        && "mapRemove".equals(locked.getLockedStackFrame().getMethodName())) {
+                    heldByTheHook = true;
+                }
+            }
+            return 7;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return this == o;
+        }
+    }
+
+    @Test
+    @DisplayName("the read before a conditional removal through the wrapper is made under its mutex (#2103 review)")
+    void theReadBeforeARemovalHoldsTheWrappersMutex() {
+        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> followed = new ConcurrentHashMap<>();
+            followed.put("seen", ConcurrentHashMap.newKeySet());
+            AgentCollectionHooks.mapGet(followed, "seen"); // the detector follows a collection now
+            Map<Object, Object> rooms = Collections.synchronizedMap(new HashMap<>());
+            assertSame(rooms, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(rooms),
+                    "a plain synchronizedMap locks on itself");
+            ProbingKey key = new ProbingKey(rooms);
+            rooms.put(key, ConcurrentHashMap.newKeySet());
+            assertTrue(AgentCollectionHooks.mapRemove(rooms, key, Collections.emptySet()));
+            assertTrue(key.heldByTheHook, "the hook holds the wrapper's mutex across its read and the removal");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a wrapper over a map whose keys equals does not tell apart is not followed (#2103 review)")
+    void aWrapperOverAMapOfOtherKeyIdentityIsNotFollowed() {
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(Collections.synchronizedMap(new TreeMap<>())));
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(
+                Collections.synchronizedMap(new TreeMap<>(String.CASE_INSENSITIVE_ORDER))));
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(
+                Collections.synchronizedMap(new java.util.IdentityHashMap<>())));
+    }
+
     /** An access-ordered map that counts its gets, each of which moves the entry to the end. */
     private static final class CountingAccessOrderedMap extends LinkedHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
@@ -204,7 +264,10 @@ class SynchronizedRoomMapHooksTest {
                 backing.put("lobby", ConcurrentHashMap.newKeySet());
                 backing.put("other", ConcurrentHashMap.newKeySet());
                 Map<Object, Object> rooms = Collections.synchronizedMap(backing);
-                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", Collections.emptySet()));
+                // A compare that fails removes nothing, so a get before it would show as a reorder.
+                assertFalse(AgentCollectionHooks.mapRemove(rooms, "lobby", java.util.Set.of("x")));
+                assertEquals(java.util.List.of("lobby", "other"), new java.util.ArrayList<>(backing.keySet()),
+                        "no read reordered the access-ordered map");
                 if (backing instanceof CountingAccessOrderedMap counting) {
                     assertEquals(0, counting.gets.get(), "a map class of the user's is never read first");
                 }
