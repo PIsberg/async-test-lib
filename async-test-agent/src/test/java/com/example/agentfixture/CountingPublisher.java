@@ -9,9 +9,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * {@link WindowedPublisher} with the work-in-progress counter as the class itself (#2105), the way
- * RxJava's {@code QueueDrainObserver} and Reactor's drain operators extend {@code AtomicInteger}:
- * every add is {@code this.getAndIncrement()} or {@code this.addAndGet(n)}, a call javac names by
+ * {@link WindowedPublisher} with the work-in-progress counter as the class itself (#2105), as
+ * RxJava's {@code BasicIntQueueDisposable} extends {@code AtomicInteger}: every add is {@code this.getAndIncrement()} or {@code this.addAndGet(n)}, a call javac names by
  * this class, not by {@code AtomicInteger}. The drain logic, the window and the fix are
  * {@link WindowedPublisher}'s.
  */

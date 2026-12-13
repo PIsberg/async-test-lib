@@ -514,10 +514,11 @@ and, at analysis, it is above 0, nothing has taken from it and no add has found 
 and no thread's stack is inside the task (`AbandonedDrainWeavingTest`, whose twin reschedules on
 acknowledgement). The first take must be made inside the task, and the same task scheduled again
 after an add that found the counter above 0 makes it a count of tasks in flight; either way the
-counter is no gate. A counter class that extends `AtomicInteger`, as RxJava's and Reactor's drain
-operators do, is followed too (#2105): the weaver resolves a call's owner through the type pool and
-substitutes it when the class inherits the form from `AtomicInteger`, leaving an override alone
-(`AbandonedDrainSubclassWeavingTest`). Not followed: `AtomicLong` and field-updater counters, `compareAndSet`, the update and
+counter is no gate. A counter class that extends `AtomicInteger` (RxJava's `BasicIntQueueDisposable`, for example) is
+followed too (#2105): the weaver resolves a call's owner through the type pool and substitutes the
+`final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
+are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
+is not followed, so its own operators still draw no finding. Not followed: `AtomicLong` and field-updater counters, `compareAndSet`, the update and
 accumulate forms, `getAndSet` and `set`, a `Callable` or a scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not

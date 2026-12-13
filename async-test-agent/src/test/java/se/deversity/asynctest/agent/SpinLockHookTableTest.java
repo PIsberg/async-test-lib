@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -78,6 +79,32 @@ class SpinLockHookTableTest {
             assertTrue(substituted.contains(form), form + " is a release the weaver observes since #667; "
                     + "substituted: " + substituted);
         }
+    }
+
+    /**
+     * A call made through a subclass of {@code AtomicInteger} is substituted too (#2105), which is
+     * sound only for a form no subclass can override: the hook runs {@code AtomicInteger}'s own
+     * method, and an override in a subclass of the call's owner cannot be seen at the call site.
+     */
+    @Test
+    @DisplayName("every AtomicInteger form substituted through a subclass is final")
+    void everyAtomicIntegerFormSubstitutedThroughASubclassIsFinal() {
+        int onSubclasses = 0;
+        for (Method method : AtomicInteger.class.getMethods()) {
+            String descriptor = Type.getMethodDescriptor(method);
+            if (Modifier.isStatic(method.getModifiers())
+                    || !FieldAccessWeaver.substitutedOnSubclasses(method.getName(), descriptor)) {
+                continue;
+            }
+            onSubclasses++;
+            assertTrue(Modifier.isFinal(method.getModifiers()), "AtomicInteger." + method.getName()
+                    + " is substituted through a subclass, so it must be final");
+        }
+        assertTrue(onSubclasses > 10, "only " + onSubclasses + " forms are substituted through a subclass");
+        assertTrue(FieldAccessWeaver.spinLockSubstitution(Type.getInternalName(AtomicInteger.class),
+                "intValue", "()I") != null, "intValue is substituted on an AtomicInteger");
+        assertFalse(FieldAccessWeaver.substitutedOnSubclasses("intValue", "()I"),
+                "but not through a subclass, which may override it");
     }
 
     @Test

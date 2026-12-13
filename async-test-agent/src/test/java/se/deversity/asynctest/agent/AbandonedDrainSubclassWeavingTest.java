@@ -80,17 +80,16 @@ class AbandonedDrainSubclassWeavingTest {
     }
 
     /**
-     * A subclass's override is its own code, so a call that would reach it is never substituted:
-     * the hook would run {@code AtomicInteger}'s method and skip it.
+     * A subclass's override is its own code, so a call that may reach one is never substituted: the
+     * hook would run {@code AtomicInteger}'s method and skip it, even where the override is declared
+     * below the call's owner.
      */
     @Test
     void aSubclassOverrideStillRuns() {
-        OverridingCounter counter = new OverridingCounter();
-        assertEquals(0, counter.read());
-        OverridingCounter.Sub sub = new OverridingCounter.Sub();
-        assertEquals(0, OverridingCounter.Sub.readThrough(sub));
-        assertEquals(1, counter.overridden.get(), "a call named by the class declaring the override");
-        assertEquals(1, sub.overridden.get(), "a call named by a subclass that inherits the override");
+        OverridingCounter.Scaled scaled = new OverridingCounter.Scaled();
+        scaled.set(3);
+        assertEquals(6, scaled.read(), "a call named by a superclass of the override");
+        assertEquals(6, scaled.readHere(), "a call named by the class declaring the override");
     }
 
     /** {@return the abandoned-drain findings that name {@code CountingPublisher}} */
@@ -115,6 +114,15 @@ class AbandonedDrainSubclassWeavingTest {
                             + "is a false positive. Findings were: " + findings.violations());
             assertTrue(stalledFindings.get(0).contains(" holds 6,"),
                     "eight publishes, two sent by the only window: " + stalledFindings.get(0));
+            // The subclass's calls now reach every rule the AtomicInteger hooks feed; none but the
+            // drain rule and the stalled publishes' futures may name the publisher (#2105 review).
+            List<String> others = findings.violations().stream()
+                    .filter(v -> !v.detector().startsWith("MissedSignal")
+                            && !v.detector().startsWith("CompletableFutureCompletionLeak"))
+                    .map(v -> v.detector() + ": " + v.message() + " " + v.attributes().get("report"))
+                    .filter(text -> text.contains("CountingPublisher"))
+                    .toList();
+            assertEquals(List.of(), others, "another rule reported the publisher");
         } finally {
             findings.close();
             loop.shutdownNow();

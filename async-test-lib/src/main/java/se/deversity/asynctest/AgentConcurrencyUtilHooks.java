@@ -4499,7 +4499,14 @@ public final class AgentConcurrencyUtilHooks {
             long delay, TimeUnit unit) {
         // Only an immediate schedule gates a drain (#2105): a delayed drain waits out its delay
         // with nothing on any stack, which the stall rule cannot tell from a drain that was lost.
-        AtomicInteger gated = delay <= 0 ? drainScheduled(receiver, task) : null;
+        // A delayed one still answers the add before it, so no later execute on this thread takes
+        // that add for its own, and the gate it would open is withdrawn at once.
+        AtomicInteger gated = null;
+        if (delay <= 0) {
+            gated = drainScheduled(receiver, task);
+        } else if (task != null) {
+            scheduleRefused(MissedSignalDetector.agentTaskScheduled(receiver, task));
+        }
         ControlledSchedule.point();
         try {
             return receiver.schedule(task, delay, unit);

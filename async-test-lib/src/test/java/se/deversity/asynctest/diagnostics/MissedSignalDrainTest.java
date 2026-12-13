@@ -155,6 +155,31 @@ class MissedSignalDrainTest {
         }
     }
 
+    /**
+     * A delayed schedule answers the add before it (#2105): an {@code execute} that follows on the
+     * same thread, with no add between, is not taken as gated by that add.
+     */
+    @Test
+    void aDelayedScheduleLeavesNoAddForALaterExecute() {
+        ScheduledThreadPoolExecutor queuesNothing = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+                return null;
+            }
+        };
+        try {
+            run();
+            AtomicInteger counter = new AtomicInteger();
+            add(counter, 1, null);
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, new Drain(counter, 1, new CountDownLatch(0)),
+                    1, TimeUnit.HOURS);
+            assertEquals(null, MissedSignalDetector.agentTaskScheduled(LOOP,
+                    new Drain(counter, 1, new CountDownLatch(0))));
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
     /** {@return the findings of a drain scheduled through the hook that takes 2 of 3 and returns} */
     private static List<String> stalledAfterSchedule(ScheduledExecutorService on, long delayMillis)
             throws InterruptedException {
