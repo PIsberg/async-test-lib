@@ -891,10 +891,11 @@ public class MissedSignalDetector implements RoundScoped {
             ThreadLocal.withInitial(() -> new AtomicInteger[4]);
 
     /**
-     * Per thread, the weak reference of the gate it took from since it last added to a gated counter
-     * or scheduled a gated task, which a delayed re-arm of the drain defers (#2105 review). Weak, as
-     * the gate holds it, so a pooled thread does not keep a counter, and the class loader of a
-     * counter subclass, alive.
+     * Per thread, the weak reference of the gate it took from since it last added to a gated
+     * counter, scheduled a gated task or made a delayed schedule; a delayed re-arm of the drain
+     * defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
+     * counter, or the class loader of a counter subclass, alive; {@link #LAST_ADD} still holds the
+     * counter of an add until the thread's next add or schedule.
      */
     private static final ThreadLocal<Object[]> TAKEN_FROM = ThreadLocal.withInitial(() -> new Object[1]);
 
@@ -1277,12 +1278,13 @@ public class MissedSignalDetector implements RoundScoped {
      * since a drain waiting out its delay is on no stack and the stall rule would read it as lost.
      * When the drain is re-arming itself, its gate is not judged stalled until the delay and
      * {@link #DRAIN_STALLED_AFTER} have passed: the gate whose task is this very object, and the gate
-     * the calling thread took from since it last added to a gated counter or scheduled a gated task,
-     * when {@code task} is declared in
-     * that gate's task class (a fresh lambda, method reference or task object made for the re-arm).
+     * the calling thread took from since it last added to a gated counter, scheduled a gated task or
+     * made a delayed schedule, when {@code task} is declared in that gate's task class (a fresh
+     * lambda, method reference or task object made for the re-arm).
      * Any other gate of the same class, a sibling drain, stays judged. A pass that re-arms with a
      * fresh object before it took anything is not matched, and a delayed schedule of another task of
-     * the drain's class after a take, with no add between, is taken for a re-arm.
+     * the drain's class after a take, with no add to a gated counter, gated schedule or other delayed
+     * schedule between, is taken for a re-arm. Every delayed schedule ends the window.
      *
      * @param task       the task scheduled
      * @param delayNanos the delay before it runs

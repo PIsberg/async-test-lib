@@ -385,6 +385,24 @@ class MissedSignalDrainTest {
         }
     }
 
+    /** A take remembers its gate weakly: the thread keeps no counter alive by it (#2105 review). */
+    @Test
+    void aTakeKeepsNoCounterAlive() throws InterruptedException {
+        run();
+        AtomicInteger counter = new AtomicInteger();
+        java.lang.ref.WeakReference<AtomicInteger> probe = new java.lang.ref.WeakReference<>(counter);
+        MissedSignalDetector.agentCounterAdded(counter, counter.getAndIncrement(), 1); // from 0
+        assertEquals(counter, MissedSignalDetector.agentTaskScheduled(LOOP, unrelatedTask()));
+        MissedSignalDetector.agentCounterAdded(counter, counter.getAndDecrement(), -1); // the take, on this thread
+        counter = null; // NOPMD NullAssignment - the counter must become unreachable
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (probe.get() != null && System.nanoTime() < deadline) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertNull(probe.get(), "the thread's taken slot kept the counter alive");
+    }
+
     /** {@return a no-op task written in this class, so it is declared where the lambda drains are} */
     private static Runnable unrelatedTask() {
         return () -> { };

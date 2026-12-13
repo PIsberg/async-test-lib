@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
   in the drain's class after the scheduling thread took from that gate, with no add to a gated
-  counter or gated schedule between) keeps that gate from being judged until the delay (at most 10 minutes) and the
+  counter, gated schedule or other delayed schedule between) keeps that gate from being judged until the delay (at most 10 minutes) and the
   2 s stall have passed; sibling drains of the same class stay judged. A task an executor runs
   inline during any schedule that gates no drain cannot take the add before that schedule. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
   publisher through each call, red before the change, the fixed twins silent;
