@@ -1,7 +1,9 @@
 package se.deversity.asynctest.architecture;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -234,27 +237,87 @@ class WorkflowMavenCacheTest {
 
     /**
      * The script tells an install from a download by Maven's own record: {@code _remote.repositories}
-     * lists {@code <file>>=} for a local install and {@code <file>>central-<id>=} for a download. A
-     * script that deleted by version number instead would keep a main build of the released number
-     * (#2151 review); one that deleted the whole group would make every leg fetch japicmp's
-     * baseline from Central. Probed on a fake repository: install-marked and unmarked version
-     * directories go, downloaded ones and other groups stay.
+     * lists {@code <file>><repository id>=} for a download and {@code <file>>=}, an empty id, for a
+     * local install. Deleting by version number instead kept a main build of the released number
+     * (#2151 review); deleting the whole group would make every leg fetch japicmp's baseline from
+     * Central. This runs the script on a repository under a temporary home.
      */
     @Test
-    @DisplayName("#2151: the cache script deletes by Maven's install record, not by version number")
-    void theDropScriptDeletesWhatABuildInstalled() {
-        List<String> code = new ArrayList<>();
-        for (String line : readLines(repoRoot().resolve(".github/scripts/drop-restored-library.sh"))) {
-            if (!line.strip().startsWith("#")) {
-                code.add(line);
+    @DisplayName("#2151: the cache script deletes what a build installed and keeps what Maven downloaded")
+    void theDropScriptDeletesWhatABuildInstalled(@TempDir Path home) throws IOException, InterruptedException {
+        String bash = bash();
+        Assumptions.assumeTrue(bash != null, "no bash on this machine to run the script with (Git Bash on Windows)");
+        Path group = home.resolve(".m2/repository/se/deversity/async-test-lib");
+        java.util.Map<String, String> markers = new java.util.LinkedHashMap<>();
+        markers.put("async-test-lib/1.0-installed", "a.jar>=\n");
+        markers.put("async-test-lib/1.0-installed-crlf", "a.jar>=\r\n");
+        markers.put("async-test-lib/1.0-downloaded", "a.jar>central=\n");
+        markers.put("async-test-lib/1.0-downloaded-hashed", "a.jar>central-8fac3ebd=\n");
+        markers.put("async-test-agent/1.0-mixed", "a.jar>central=\nb.jar>=\n");
+        markers.put("async-test-agent/1.0-unmarked", null);
+        for (java.util.Map.Entry<String, String> version : markers.entrySet()) {
+            Path dir = Files.createDirectories(group.resolve(version.getKey()));
+            Files.writeString(dir.resolve("a.jar"), "jar");
+            if (version.getValue() != null) {
+                Files.writeString(dir.resolve("_remote.repositories"), "#NOTE: a header\n" + version.getValue());
             }
         }
-        String script = String.join("\n", code);
-        assertTrue(script.contains("_remote.repositories") && script.contains("'>=[[:space:]]*$'")
-                        && script.contains("\"$group\"/*/*/") && script.contains("rm -rf \"$dir\""),
-                "the script deletes each version directory of the group whose _remote.repositories records "
-                        + "a local install, or that has none:\n" + script);
-        assertFalse(script.contains("pom.xml"), "the script decides by Maven's record, not by the pom's version:\n" + script);
+        Path otherGroup = Files.createDirectories(home.resolve(".m2/repository/se/deversity/vibetags/x/1.0"));
+        Files.writeString(otherGroup.resolve("_remote.repositories"), "x.jar>=\n");
+
+        ProcessBuilder run = new ProcessBuilder(bash,
+                repoRoot().resolve(".github/scripts/drop-restored-library.sh").toString().replace('\\', '/'))
+                .redirectErrorStream(true);
+        run.environment().put("HOME", home.toString().replace('\\', '/'));
+        Process process = run.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), output);
+
+        List<String> kept = new ArrayList<>();
+        for (String version : markers.keySet()) {
+            if (Files.exists(group.resolve(version))) {
+                kept.add(version);
+            }
+        }
+        assertEquals(List.of("async-test-lib/1.0-downloaded", "async-test-lib/1.0-downloaded-hashed"), kept,
+                "only the versions Maven downloaded stay; installed, mixed and unrecorded ones go: " + output);
+        assertTrue(Files.exists(otherGroup), "another group under se/deversity is not touched: " + output);
+    }
+
+    /**
+     * Gradle's {@code publishToMavenLocal} writes no {@code _remote.repositories}, so a jar it put
+     * over a downloaded one keeps the download's record and the cache script keeps it (#2151 review).
+     */
+    @Test
+    @DisplayName("#2151: no job that restores a Maven cache publishes to it with Gradle")
+    void noCachedJobPublishesToMavenLocalWithGradle() {
+        List<String> publishing = new ArrayList<>();
+        for (Path file : yamlFiles(repoRoot().resolve(".github/workflows"))) {
+            for (List<String> job : jobsOf(readLines(file))) {
+                String body = String.join("\n", job);
+                if (body.contains("uses: actions/cache/restore@") && body.contains("publishToMavenLocal")) {
+                    publishing.add(repoRoot().relativize(file) + ": " + job.get(0).strip());
+                }
+            }
+        }
+        assertTrue(publishing.isEmpty(), "These jobs restore a Maven cache and run publishToMavenLocal, whose jars "
+                + "the cache script cannot tell from downloads: " + publishing);
+    }
+
+    /** {@return a bash to run the cache script with, or null} On Windows, Git Bash: {@code bash} there is WSL's. */
+    private static String bash() {
+        if (!System.getProperty("os.name", "").startsWith("Windows")) {
+            return "bash";
+        }
+        for (String root : new String[] {System.getenv("ProgramW6432"), System.getenv("ProgramFiles"), "C:\\Program Files"}) {
+            if (root != null) {
+                Path candidate = Path.of(root, "Git", "bin", "bash.exe");
+                if (Files.isExecutable(candidate)) {
+                    return candidate.toString();
+                }
+            }
+        }
+        return null;
     }
 
     /**

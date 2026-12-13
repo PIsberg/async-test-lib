@@ -12,6 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -264,23 +265,139 @@ class AgentInterruptHooksTest {
         // virtual thread reaching a probe in a polling loop would pay for once per thread.
         Thread poller = new Thread(() -> {
             long start = threads.getCurrentThreadAllocatedBytes(); // -1 when measuring is off
-            for (int i = 0; i < 100_000; i++) {
-                AgentThreadHooks.interruptCallProtected();
-            }
+            Probes.callProtected(100_000);
             allocated[0] = threads.getCurrentThreadAllocatedBytes() - start;
         }, "poller");
         poller.start();
         poller.join();
         assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
                 "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
-        // Under 136 bytes, not zero: the thread that first asks for a method to be compiled has the JIT
-        // resolve constants on it, once, a few dozen bytes that move with whatever AgentThreadHooks
-        // holds (48 on JDK 27 at #2152; 80 in #2152's first attempt). The thread-local map a probe
-        // reading INTERRUPT_ORIGIN makes is 136 bytes on its own, so a gate that let probes through
-        // reads at least that (184 measured with the gate removed).
+        // Under 136 bytes, not zero: a thread whose loop the JIT compiles has constants resolved on it,
+        // once, a few dozen bytes that moved with unrelated edits (48 bytes at #2152; 80 in #2152's
+        // first attempt). The loop sits in Probes, which holds no string constant, so an OSR request
+        // for it charges none. The thread-local map a probe reading INTERRUPT_ORIGIN makes is 136
+        // bytes on its own, so a gate that let probes through reads at least that.
         assertTrue(allocated[0] >= 0 && allocated[0] < 136, "100,000 probes with no record pending in the "
                 + "JVM read one volatile each and touch no thread-local: " + allocated[0] + " bytes (-1: the "
                 + "poller died)");
+    }
+
+    /** The measured probe loop, in a class with no string constant an OSR compile could resolve. */
+    static final class Probes {
+        private Probes() {
+        }
+
+        static void callProtected(int times) {
+            for (int i = 0; i < times; i++) {
+                AgentThreadHooks.interruptCallProtected();
+            }
+        }
+    }
+
+    /** An interface with a default {@code interrupt()}, which is no thread's override (#2150 review 3). */
+    interface Stoppable {
+        default void interrupt() {
+            AgentThreadHooks.interruptSetOnThread(Thread.currentThread(), TASK); // a woven self.interrupt() in it
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** A thread whose class overrides {@code interrupt()} and implements {@link Stoppable}. */
+    static final class StoppableThread extends Thread implements Stoppable {
+        StoppableThread(Runnable body) {
+            super(body, "stoppable");
+        }
+
+        @Override
+        public void interrupt() {
+            super.interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("another object's default interrupt() on the stack is not the thread's own override (#2150 review 3)")
+    void anInterfaceDefaultInterruptIsNotTheThreadsOverride() throws InterruptedException {
+        int[] exits = {-1};
+        Thread thread = new StoppableThread(() -> inARun(() -> {
+            new Stoppable() { }.interrupt();             // a task's own set, inside an interface's default
+            caught(new InterruptedException(), LOOP);    // and the loop leaves on it
+            exits[0] = loopExits().size();
+        }));
+        thread.start();
+        thread.join();
+        assertEquals(1, exits[0], "the set made in another object's default interrupt() is the thread's own, "
+                + "though the thread's class, which overrides interrupt(), implements that interface");
+    }
+
+    /** Named in {@link NeedsAbsentClass}'s signature, and hidden from the loader that defines it. */
+    static final class AbsentClass {
+        private AbsentClass() {
+        }
+    }
+
+    /**
+     * A thread whose class overrides {@code interrupt()} and declares a method naming a class its
+     * loader cannot find, so {@code getDeclaredMethods()} on it throws (#2150 review 3). Public, with
+     * a public constructor: it is defined again by another loader and made through reflection.
+     */
+    public static final class NeedsAbsentClass extends Thread {
+        public NeedsAbsentClass(Runnable body) {
+            super(body, "needs-absent-class");
+        }
+
+        @Override
+        public void interrupt() {
+            AgentThreadHooks.interruptSetOnThread(this, TASK); // the woven super.interrupt() of a helper
+            super.interrupt();
+        }
+
+        public void use(AbsentClass absent) {
+            // only its signature matters
+        }
+    }
+
+    @Test
+    @DisplayName("an override check that cannot read the thread's class still walks the stack (#2150 review 3)")
+    void anUnreadableThreadClassStillHasItsOverrideFound() throws Exception {
+        String needs = NeedsAbsentClass.class.getName();
+        String absent = AbsentClass.class.getName();
+        ClassLoader hiding = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                synchronized (getClassLoadingLock(name)) {
+                    if (name.equals(absent)) {
+                        throw new ClassNotFoundException(name);
+                    }
+                    if (name.equals(needs)) {
+                        Class<?> loaded = findLoadedClass(name);
+                        if (loaded == null) {
+                            try (java.io.InputStream in = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                                byte[] bytes = in.readAllBytes();
+                                loaded = defineClass(name, bytes, 0, bytes.length);
+                            } catch (java.io.IOException e) {
+                                throw new ClassNotFoundException(name, e);
+                            }
+                        }
+                        return loaded;
+                    }
+                    return super.loadClass(name, resolve);
+                }
+            }
+        };
+        Class<?> type = hiding.loadClass(needs);
+        assertThrows(LinkageError.class, type::getDeclaredMethods, "the fixture's class cannot be read");
+        int[] exits = {-1};
+        Thread[] self = new Thread[1];
+        Runnable body = () -> inARun(() -> {
+            self[0].interrupt();                          // its override: a hook, then super.interrupt()
+            caught(new InterruptedException(), LOOP);    // the loop leaves on it
+            exits[0] = loopExits().size();
+        });
+        self[0] = (Thread) type.getConstructor(Runnable.class).newInstance(body);
+        self[0].start();
+        self[0].join();
+        assertEquals(0, exits[0], "the hook inside the thread's own override is the override's caller's, even "
+                + "when the class's methods cannot be listed");
     }
 
     @Test

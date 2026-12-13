@@ -860,10 +860,11 @@ public final class AgentThreadHooks {
     private static volatile @Nullable StackWalker classFrames;
 
     /**
-     * Whether a class, or one of its superclasses below {@code Thread}, declares {@code interrupt()}; held
-     * apart, so it is made only when a thread interrupting itself is first checked.
-     * A JDK class (one the bootstrap loader defined, {@code VirtualThread} for one) counts as not
-     * declaring it: no woven code runs under its override.
+     * Whether a class, or one of its superclasses below {@code Thread}, may declare {@code interrupt()};
+     * held apart, so it is made only when a thread interrupting itself is first checked. A JDK class
+     * (one the bootstrap loader defined, {@code VirtualThread} for one) counts as not declaring it: no
+     * woven code runs under its override. A class whose methods cannot be listed, one naming a class
+     * that is absent, counts as declaring it, so the walk decides.
      */
     private static final class OverridesInterrupt {
         static final ClassValue<Boolean> CACHE = new ClassValue<>() {
@@ -898,8 +899,9 @@ public final class AgentThreadHooks {
      * inside another thread's override, a supervisor interrupting its workers, made that set itself.
      * Any override frame of a class the calling thread is an instance of still counts, so two
      * threads of one overriding class, or of a class and its subclass, interrupting each other
-     * inside the override are taken for one. A thread whose class declares no override is answered without a walk; a failure, a
-     * security manager refusing the walker for one, answers no.
+     * inside the override are taken for one. An interface's default {@code interrupt()} does not count
+     * either, though the thread may implement it. A thread whose class declares no override is answered
+     * without a walk; a walk that fails, a security manager refusing the walker for one, answers no.
      */
     private static boolean insideAnInterruptOverride() {
         try {

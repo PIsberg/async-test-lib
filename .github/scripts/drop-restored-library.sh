@@ -6,14 +6,20 @@
 # version number after a release (#2130), so a cached copy of a version number is not necessarily
 # the release. A version Maven fetched from Central stays cached.
 #
-# Maven records where each file came from in _remote.repositories: "<file>>central=" for a download,
-# "<file>>=" for a local install. A directory with an install line, or with no record at all, goes.
+# Maven records where each file came from in _remote.repositories: "<file>><repository id>=" for a
+# download (central, or central-<hash>), "<file>>=" with an empty id for a local install. A directory
+# with an install line, or with no record at all, goes. Gradle's publishToMavenLocal writes no record
+# of its own, so no job that restores this cache may run it (WorkflowMavenCacheTest).
 #
 # A '!~/.m2/repository/se/deversity' line in the cache paths does not do this: actions/cache globs
 # with implicitDescendants: false, so ~/.m2/repository is one match archived whole (#2151).
 set -euo pipefail
 
 group="$HOME/.m2/repository/se/deversity/async-test-lib"
+if [ ! -d "$group" ]; then
+  echo "drop-restored-library: the restored cache holds no se.deversity.async-test-lib"
+  exit 0
+fi
 dropped=0
 for dir in "$group"/*/*/; do
   [ -d "$dir" ] || continue

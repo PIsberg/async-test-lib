@@ -403,7 +403,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are part of every entry's cache version and a change would make every job miss at once.
   `WorkflowMavenCacheTest` replaces the check on the inert line: `aRestoredCacheLosesTheLibrary`
   (red on the workflows before the change, and red on a step with an `if:` or without
-  `shell: bash`) and `theDropScriptDeletesWhatABuildInstalled`. `docs/DISTRIBUTION.md`'s
+  `shell: bash`), `theDropScriptDeletesWhatABuildInstalled`, which runs the script in bash on a
+  temporary repository (red with its condition inverted), and
+  `noCachedJobPublishesToMavenLocalWithGradle`, since Gradle's `publishToMavenLocal` writes no
+  install record. `docs/DISTRIBUTION.md`'s
   cache-clearing command named a directory that does not exist (`se/deversity/asynctest`); it now
   names the group's.
 
