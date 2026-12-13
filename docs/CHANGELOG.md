@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A work-in-progress counter that extends `AtomicInteger` is followed** (#2105). RxJava's
+  `QueueDrainObserver` and Reactor's drain operators are their own counter: the class extends
+  `AtomicInteger` and calls `getAndIncrement()` on itself, a call javac names by the subclass.
+  The field weaver matched only the exact owner `AtomicInteger`, so such a drain's adds reached no
+  hook and `MISSED_SIGNAL` stayed silent on a stalled drain, as did every other rule fed by the
+  `AtomicInteger` hooks. The weaver now resolves the owner through the type pool and substitutes
+  the call when the class inherits the form; a form a class on the way overrides (`intValue` is
+  a substituted form that is not `final`) is left to the override.
+  `AbandonedDrainSubclassWeavingTest` runs the HiveMQ-shaped publisher with the counter as the
+  class itself: red before the change, the fixed twin silent, and an `intValue` override still runs.
+
 - **A pooled object borrowed through the `ObjectPool` interface hands off as the pool does** (#2121).
   commons-dbcp2's `PoolingDataSource` borrows and its `PoolableConnection` returns a connection
   through commons-pool2's `ObjectPool` interface, and Tomcat's copy does the same, an

@@ -3,6 +3,7 @@ package se.deversity.asynctest.agent;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.description.field.FieldDescription;
 import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.method.MethodList;
 import net.bytebuddy.description.type.TypeDefinition;
 import net.bytebuddy.description.type.TypeDescription;
@@ -923,6 +924,52 @@ final class FieldAccessWeaver {
             });
         }
 
+        /** {@link #atomicIntegerOwner} answers already given in this method, keyed by owner and call. */
+        private final Map<String, String> atomicIntegerOwners = new java.util.HashMap<>();
+
+        /**
+         * {@return {@code AtomicInteger} when this call is one of its substituted forms made through
+         * a subclass that inherits the method, else {@code owner}}
+         *
+         * <p>javac names a call by the static type of its receiver, so {@code this.getAndIncrement()}
+         * in a class that extends {@code AtomicInteger}, the work-in-progress counter RxJava's
+         * {@code QueueDrainObserver} and Reactor's drain operators are, carries the subclass as its
+         * owner, and the exact-owner tables left it alone (#2105). The subclass is resolved through the
+         * type pool at weave time, as {@link #declaringOwner} resolves a field, and the call is
+         * substituted only when no class from the owner up to {@code AtomicInteger} declares the same
+         * method: an override is the subclass's own code, and the hook would skip it. Most forms are
+         * {@code final} there; {@code intValue} is one that is not. A JDK owner and
+         * an owner the pool cannot resolve keep the instruction's owner, which leaves the call alone.
+         * The receiver is a subclass instance, so the hook's {@code AtomicInteger} parameter takes it
+         * as it is. {@link AtomicStoreTaintAnalysis} still counts stores by the instruction's owner,
+         * so such a store keeps the derived hook rather than its unrelated twin.
+         */
+        private String atomicIntegerOwner(int opcode, String owner, String name, String descriptor) {
+            if (opcode != Opcodes.INVOKEVIRTUAL || ATOMIC_INTEGER.equals(owner) || owner.startsWith("java/")
+                    || owner.startsWith("[") || atomicHook(ATOMIC_INTEGER_FORMS, name, descriptor, "") == null) {
+                return owner;
+            }
+            return atomicIntegerOwners.computeIfAbsent(owner + '.' + name + descriptor, key -> {
+                try {
+                    TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
+                    for (TypeDefinition current = type; current != null; current = current.getSuperClass()) {
+                        TypeDescription erased = current.asErasure();
+                        if (ATOMIC_INTEGER.equals(erased.getInternalName())) {
+                            return ATOMIC_INTEGER;
+                        }
+                        for (MethodDescription.InDefinedShape method : erased.getDeclaredMethods()) {
+                            if (method.getInternalName().equals(name) && method.getDescriptor().equals(descriptor)) {
+                                return owner;
+                            }
+                        }
+                    }
+                } catch (RuntimeException e) { // NOPMD - an unresolvable type keeps the instruction's owner
+                    return owner;
+                }
+                return owner;
+            });
+        }
+
         /** {@link #staticOwner} answers already given in this method, keyed by owner and name. */
         private final Map<String, String> staticOwners = new java.util.HashMap<>();
 
@@ -1180,7 +1227,9 @@ final class FieldAccessWeaver {
                 lockMayBeHeld = true;
             }
             String boundField = noteAtomicBinding(name);
-            String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
+            String atomicOwner = weaveFieldInstructions
+                    ? atomicIntegerOwner(opcode, owner, name, descriptor) : owner;
+            String hook = weaveFieldInstructions ? spinLockHook(opcode, atomicOwner, name, descriptor)
                     : null;
             boolean unrelatedTwin = false;
             if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
@@ -1237,8 +1286,8 @@ final class FieldAccessWeaver {
                 // The twin takes the hook's own descriptor, which is derived from the hook's name.
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
                         unrelatedTwin ? hook + "Unrelated" : hook,
-                        spinLockHookDescriptor(owner, hook, descriptor), false);
-                dropResultOfVoidCallSite(owner, hook, descriptor);
+                        spinLockHookDescriptor(atomicOwner, hook, descriptor), false);
+                dropResultOfVoidCallSite(atomicOwner, hook, descriptor);
             } else if (slotHook != null) {
                 // The same substitution for a reference slot (#664): the hook publishes the offer or
                 // the take with the slot in hand, and returns what the call returned.
