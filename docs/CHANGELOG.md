@@ -47,10 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `Thread` subclass's own `interrupt()` and `interrupted()` are followed** (#2118). javac
   compiles `interrupt()` written inside `class W extends Thread`, or `w.interrupt()` on one, as
   a call owned by `W`, and the interrupt weaver matched only calls owned by `Thread`, so such a
-  dispatcher set its own flag unseen. A call named `interrupt`, `interrupted` or
-  `currentThread` whose owner resolves, through the type pool and once per owner, to a subclass
-  of `Thread` now takes the same hooks. A `self::interrupt` method reference and a restore through
-  a stored reference on the #2009 retry walk are still not seen.
+  dispatcher set its own flag unseen. An `interrupt()`, `interrupted()` or `currentThread()`
+  call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
+  class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
+  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
+  `self::interrupt` method reference and a restore through a stored reference on the #2009 retry
+  walk are still not seen.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
@@ -58,8 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GenericObjectPool` (javac names the subclass as the owner) still reported a pooled object as
   raced. All three are now woven in every mode: the keyed forms `borrowObject(K)`,
   `(K, Duration)`, `(K, long)` and `returnObject(K, V)` with their own stack copies, a subclass
-  owner resolved through the type pool, and `HappensBefore.publishesElements` accepting the keyed
-  and soft reference pools. A call typed by the `ObjectPool` or `KeyedObjectPool` interface is
+  owner resolved through the type pool unless the subclass declares the called method itself (an
+  override may lend without the pool's lock), and `HappensBefore.publishesElements` accepting the
+  keyed and soft reference pools. Tomcat's repackaged `org.apache.tomcat.dbcp.pool2` has no
+  `commons` in its name and is not matched (#2140). A call typed by the `ObjectPool` or `KeyedObjectPool` interface is
   still not seen: it may reach a pool that orders nothing, and the take would be recorded before
   the library could check.
 - **A class JaCoCo already rewrote with a wrapped type annotation range is woven** (#2120). #2024
@@ -67,18 +71,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads a class, but a class another ASM-based agent had already written that way (JaCoCo
   0.8.16's `-javaagent` ahead of this one, on Calcite 1.42.0's `SqlFunctions`) carries the range
   wrapped to end at 65536, and Byte Buddy's own first read failed with "Index 65536 out of bounds"
-  before any visitor ran, leaving the class unwoven. The agent's class readers now cut such an
-  annotation out of the bytes first. A class whose constant pool names no type annotation
-  attribute is handed on as it is, after one constant pool walk; the cost of that walk on a large
-  build was not measured.
+  before any visitor ran, leaving the class unwoven. The agent's class readers now cut such a
+  local or resource variable annotation out of the bytes first, and so does the read of a
+  supertype's class file for its waiting methods (#1607). A class whose constant pool names no type
+  annotation attribute is handed on as it is after one constant pool walk; one that names one is
+  walked once more without copying, and copied only when a range has to go. The cost of those walks
+  on a large build was not measured.
 - **A task's interrupt cleared in unwoven code no longer makes a later stop look like the loop's own**
   (#2117). `INTERRUPT_MISHANDLING` follows where a thread's interrupt flag came from only through
   woven code, so when a task set the flag and a library outside `includes=` cleared it, the
   record still said the flag was the thread's own, and a later stop from outside was reported as
   the loop stopping itself. The agent now inserts a probe before each call inside a range that a
   loop-leaving catch of `InterruptedException` protects. When the thread's own flag is no longer
-  set there, the probe drops the stale record. Until some thread sets its own flag the probe costs
-  one volatile read per protected call; the cost on a polling loop was not measured.
+  set there, the probe drops the stale record. A `finally` now takes an interrupt passing through it
+  as a catch does, so a probe before the `unlock()` in `lock(); try { take(); } finally {
+  unlock(); }` no longer drops the record the throw left; and the field and collection weavers step
+  over the probe, so a predicate read through a call such as `isDone()` keeps its loop mark. Until
+  some thread sets its own flag the probe costs one volatile read per protected call; the cost on a
+  polling loop was not measured (#2139).
 - **Threads a test body starts are retired from the happens-before clocks once they end**
   (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
   started a new thread each time and passed a shared field or lock through it still made every

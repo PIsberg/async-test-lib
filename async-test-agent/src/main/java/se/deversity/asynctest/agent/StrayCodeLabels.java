@@ -26,6 +26,10 @@ import java.util.Set;
  * every other mode handed on a class no ASM reader after it could read. No reflection API returns a
  * local variable's type annotations, so dropping a malformed one changes nothing at run time. A
  * LocalVariableTable entry in the same state needs no filter: HotSpot refuses the class.
+ *
+ * <p>A class an earlier ASM-based agent already wrote carries such a range wrapped, ending past its
+ * code, and fails in the reader itself, before any visitor; {@link #withoutStrayRanges} cuts those
+ * out of the bytes first (#2120).
  */
 final class StrayCodeLabels extends ClassVisitor {
 
@@ -94,45 +98,50 @@ final class StrayCodeLabels extends ClassVisitor {
     }
 
     /**
-     * {@return {@code classFile} without the local variable type annotations whose range runs past
-     * the end of their method's code, or {@code classFile} itself when it has none} (#2120)
+     * {@return {@code classFile} without the local or resource variable type annotations whose range
+     * runs past the end of their method's code, or {@code classFile} itself when it has none} (#2120)
      *
      * <p>A class another ASM-based agent already rewrote, JaCoCo's {@code Instrumenter} among them,
      * carries a stray range already wrapped: the end it never placed went out as offset 0, so
      * {@code start + length} is 65536. ASM's {@code ClassReader} fails on that while reading the
-     * annotation, before any visitor can drop it, so it is cut out of the bytes here. Only a class
-     * whose constant pool names a type annotation attribute is walked further than its constant pool;
-     * a class file this cannot read is handed on as it is, for the reader to judge.
+     * annotation, before any visitor can drop it, so it is cut out of the bytes here. A class whose
+     * constant pool names no type annotation attribute costs one constant pool walk; one that names
+     * one is walked once more, looking and copying nothing, and copied only when a range has to go.
+     * A class file this cannot read is handed on as it is, for the reader to judge.
      *
      * @param classFile the class as the JVM or the previous agent handed it over
      */
     static byte[] withoutStrayRanges(byte[] classFile) {
         try {
-            byte[] repaired = new ClassFileRepair(classFile).repair();
-            return repaired == null ? classFile : repaired;
+            return new ClassFileRepair(classFile).repair();
         } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - ASM judges a class this cannot walk
             return classFile;
         }
     }
 
     /**
-     * Walks a class file far enough to copy it with each local variable type annotation of a method's
-     * code dropped when its range runs past the code (#2120). Everything else is copied byte for byte.
+     * Walks a class file far enough to copy it with each local or resource variable type annotation
+     * of a method's code dropped when its range runs past the code (#2120). A first walk only looks;
+     * a class with nothing to drop is handed back as it came, with no copy made, and only one with
+     * something to drop is walked again to copy it, everything but the dropped annotations byte for
+     * byte. Every length is checked against the file before it is used, so a malformed class ends
+     * the walk with an exception rather than an allocation of whatever size it declares.
      */
     private static final class ClassFileRepair {
         private static final int LOCAL_VARIABLE = 0x40;
         private static final int RESOURCE_VARIABLE = 0x41;
+        private static final byte[] NONE = new byte[0];
 
         private final byte[] in;
-        private final java.io.ByteArrayOutputStream out;
-        private int code = -1;
-        private int visibleTypeAnnotations = -1;
-        private int invisibleTypeAnnotations = -1;
+        /** The constant pool indices naming {@code Code} and the two type annotation attributes; two each, for a pool that repeats one. */
+        private final int[] code = {-1, -1};
+        private final int[] typeAnnotations = {-1, -1, -1, -1};
+        /** Where the copy goes, or {@code null} while the first walk only looks. */
+        private java.io.@Nullable ByteArrayOutputStream out;
         private boolean changed;
 
         ClassFileRepair(byte[] in) {
             this.in = in;
-            this.out = new java.io.ByteArrayOutputStream(in.length);
         }
 
         private int u1(int at) {
@@ -147,40 +156,65 @@ final class StrayCodeLabels extends ClassVisitor {
             return (in[at] & 0xFF) << 24 | (in[at + 1] & 0xFF) << 16 | (in[at + 2] & 0xFF) << 8 | in[at + 3] & 0xFF;
         }
 
-        /** {@return the repaired class, or null when nothing needed dropping} */
-        byte @Nullable [] repair() {
+        /** {@return the length of the attribute at {@code at}}, checked to end inside {@code limit} */
+        private int attributeLength(int at, int limit) {
+            int length = u4(at + 2);
+            if (length < 0 || at + 6 + length > limit) {
+                throw new IllegalArgumentException("attribute at " + at + " runs past " + limit);
+            }
+            return length;
+        }
+
+        private void copy(int from, int length) {
+            if (out != null) {
+                out.write(in, from, length);
+            }
+        }
+
+        /** {@return the repaired class, or the class itself when nothing needed dropping} */
+        byte[] repair() {
             if (u4(0) != 0xCAFEBABE) {
-                return null;
+                return in;
             }
-            int at = constantPool(10, u2(8));
-            if (visibleTypeAnnotations < 0 && invisibleTypeAnnotations < 0 || code < 0) {
-                return null; // no type annotation anywhere: the common case, one constant pool walk
+            int afterPool = constantPool(10, u2(8));
+            if (code[0] < 0 || typeAnnotations[0] < 0) {
+                return in; // no type annotation in any code: the common case, one constant pool walk
             }
-            at += 6; // access, this, super
+            walk(afterPool);
+            if (!changed) {
+                return in;
+            }
+            out = new java.io.ByteArrayOutputStream(in.length);
+            walk(afterPool);
+            return out.toByteArray();
+        }
+
+        /** Walks the class from the end of its constant pool, copying when {@link #out} is set. */
+        private void walk(int afterPool) {
+            int at = afterPool + 6; // access, this, super
             at += 2 + 2 * u2(at); // interfaces
             at = skipMembers(at); // fields hold no code
-            out.write(in, 0, at);
+            copy(0, at);
             int methods = u2(at);
+            copy(at, 2);
             at += 2;
-            out.write(in, at - 2, 2);
             for (int m = 0; m < methods; m++) {
-                out.write(in, at, 6); // access, name, descriptor
+                copy(at, 6); // access, name, descriptor
                 at += 6;
                 int attributes = u2(at);
-                out.write(in, at, 2);
+                copy(at, 2);
                 at += 2;
                 for (int a = 0; a < attributes; a++) {
-                    int length = u4(at + 2);
-                    if (u2(at) == code) {
+                    int length = attributeLength(at, in.length);
+                    if (is(code, u2(at))) {
                         writeCode(at, length);
                     } else {
-                        out.write(in, at, 6 + length);
+                        copy(at, 6 + length);
                     }
                     at += 6 + length;
                 }
             }
-            out.write(in, at, in.length - at); // the class's own attributes
-            return changed ? out.toByteArray() : null;
+            copy(at, in.length - at); // the class's own attributes
         }
 
         /** {@return where the entry after the constant pool starts}, noting the attribute names this repair needs */
@@ -194,11 +228,10 @@ final class StrayCodeLabels extends ClassVisitor {
                     case 1 -> {
                         int length = u2(at + 1);
                         if (isUtf8(at + 3, length, "Code")) {
-                            code = index;
-                        } else if (isUtf8(at + 3, length, "RuntimeVisibleTypeAnnotations")) {
-                            visibleTypeAnnotations = index;
-                        } else if (isUtf8(at + 3, length, "RuntimeInvisibleTypeAnnotations")) {
-                            invisibleTypeAnnotations = index;
+                            note(code, index);
+                        } else if (isUtf8(at + 3, length, "RuntimeVisibleTypeAnnotations")
+                                || isUtf8(at + 3, length, "RuntimeInvisibleTypeAnnotations")) {
+                            note(typeAnnotations, index);
                         }
                         at += 3 + length;
                     }
@@ -210,6 +243,25 @@ final class StrayCodeLabels extends ClassVisitor {
                 }
             }
             return at;
+        }
+
+        /** Notes {@code index} in the first free slot of {@code indices}; a third repeat of a name is not followed. */
+        private static void note(int[] indices, int index) {
+            for (int i = 0; i < indices.length; i++) {
+                if (indices[i] < 0) {
+                    indices[i] = index;
+                    return;
+                }
+            }
+        }
+
+        private static boolean is(int[] indices, int index) {
+            for (int noted : indices) {
+                if (noted == index) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private boolean isUtf8(int at, int length, String ascii) {
@@ -233,45 +285,59 @@ final class StrayCodeLabels extends ClassVisitor {
                 int attributes = u2(at);
                 at += 2;
                 for (int a = 0; a < attributes; a++) {
-                    at += 6 + u4(at + 2);
+                    at += 6 + attributeLength(at, in.length);
                 }
             }
             return at;
         }
 
-        /** Writes the Code attribute at {@code at}, its type annotation attributes repaired. */
+        /** Walks the Code attribute at {@code at}, copying it with its type annotation attributes repaired. */
         private void writeCode(int at, int length) {
             int body = at + 6;
+            int end = body + length;
             int codeLength = u4(body + 4);
+            if (codeLength < 0 || body + 8 + codeLength > end) {
+                throw new IllegalArgumentException("code at " + body + " runs past its attribute");
+            }
             int afterCode = body + 8 + codeLength;
             int afterExceptions = afterCode + 2 + 8 * u2(afterCode);
-            java.io.ByteArrayOutputStream rewritten = new java.io.ByteArrayOutputStream(length);
-            rewritten.write(in, body, afterExceptions - body);
+            java.io.ByteArrayOutputStream rewritten = out == null ? null : new java.io.ByteArrayOutputStream(length);
+            if (rewritten != null) {
+                rewritten.write(in, body, afterExceptions + 2 - body);
+            }
             int attributes = u2(afterExceptions);
-            rewritten.write(in, afterExceptions, 2);
             int next = afterExceptions + 2;
             for (int a = 0; a < attributes; a++) {
-                int name = u2(next);
-                int attributeLength = u4(next + 2);
-                if (name == visibleTypeAnnotations || name == invisibleTypeAnnotations) {
-                    byte[] annotations = typeAnnotations(next + 6, attributeLength, codeLength);
-                    rewritten.write(in, next, 2);
-                    writeU4(rewritten, annotations.length);
-                    rewritten.writeBytes(annotations);
-                } else {
+                int attributeLength = attributeLength(next, end);
+                if (is(typeAnnotations, u2(next))) {
+                    byte[] kept = typeAnnotations(next + 6, attributeLength, codeLength);
+                    if (rewritten != null) {
+                        rewritten.write(in, next, 2);
+                        writeU4(rewritten, kept.length);
+                        rewritten.writeBytes(kept);
+                    }
+                } else if (rewritten != null) {
                     rewritten.write(in, next, 6 + attributeLength);
                 }
                 next += 6 + attributeLength;
             }
-            out.write(in, at, 2);
-            writeU4(out, rewritten.size());
-            rewritten.writeTo(out);
+            if (next != end) {
+                throw new IllegalArgumentException("code attributes end at " + next + ", not " + end);
+            }
+            if (out != null && rewritten != null) {
+                out.write(in, at, 2);
+                writeU4(out, rewritten.size());
+                out.writeBytes(rewritten.toByteArray());
+            }
         }
 
-        /** {@return the type annotations at {@code at}, without a local variable one whose range runs past the code} */
+        /**
+         * {@return the type annotations at {@code at} without a local or resource variable one whose
+         * range runs past the code, or an empty array while the first walk only looks}
+         */
         private byte[] typeAnnotations(int at, int length, int codeLength) {
             int count = u2(at);
-            java.io.ByteArrayOutputStream kept = new java.io.ByteArrayOutputStream(length);
+            java.io.ByteArrayOutputStream kept = out == null ? null : new java.io.ByteArrayOutputStream(length);
             int keptCount = 0;
             int next = at + 2;
             for (int i = 0; i < count; i++) {
@@ -283,9 +349,9 @@ final class StrayCodeLabels extends ClassVisitor {
                     int ranges = u2(next);
                     next += 2;
                     for (int r = 0; r < ranges; r++) {
-                        int from = u2(next);
-                        int to = from + u2(next + 2);
-                        stray |= from > codeLength || to > codeLength;
+                        // ASM makes a label for each end and has codeLength + 1 of them: an end past
+                        // the code is the read that fails, and an end at codeLength is fine.
+                        stray |= u2(next) + u2(next + 2) > codeLength;
                         next += 6;
                     }
                 } else {
@@ -295,7 +361,7 @@ final class StrayCodeLabels extends ClassVisitor {
                 next = skipAnnotation(next);
                 if (stray) {
                     changed = true;
-                } else {
+                } else if (kept != null) {
                     kept.write(in, start, next - start);
                     keptCount++;
                 }
@@ -303,10 +369,13 @@ final class StrayCodeLabels extends ClassVisitor {
             if (next != at + length) {
                 throw new IllegalArgumentException("type annotations end at " + next + ", not " + (at + length));
             }
+            if (kept == null) {
+                return NONE;
+            }
             java.io.ByteArrayOutputStream annotations = new java.io.ByteArrayOutputStream(kept.size() + 2);
             annotations.write(keptCount >>> 8);
             annotations.write(keptCount);
-            kept.writeTo(annotations);
+            annotations.writeBytes(kept.toByteArray());
             return annotations.toByteArray();
         }
 

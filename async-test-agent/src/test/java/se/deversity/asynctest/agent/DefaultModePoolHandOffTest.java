@@ -156,8 +156,8 @@ class DefaultModePoolHandOffTest {
 
         assertFalse(report.hasIssues(),
                 "a keyed pool lends through a LinkedBlockingDeque per key; borrowObject(K), (K, Duration), "
-                        + "(K, long) and returnObject(K, V) must each be woven, and a shuffle the verifier "
-                        + "refused would leave the class unwoven and every form firing (#2121). Findings: "
+                        + "(K, long) and returnObject(K, V) must each be woven; a shuffle the verifier "
+                        + "refused would fail the bean's load with a VerifyError (#2121). Findings: "
                         + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
     }
 
@@ -192,32 +192,66 @@ class DefaultModePoolHandOffTest {
                         + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
     }
 
-    @Test
-    @DisplayName("a connection written after it went back to a keyed pool still fires (#2121)")
-    void usingAKeyedConnectionAfterReturningItIsStillReported() throws Exception {
-        PooledAccessorBean bean = new PooledAccessorBean();
+    /**
+     * Worker 0 borrows and gives back; worker 1 borrows; then both write, worker 0 to a connection
+     * it no longer holds, through {@code borrow} and {@code giveBack}.
+     */
+    private static AtomicityValidator.AtomicityReport writeAfterGivingBack(
+            java.util.function.Supplier<PooledAccessorBean.Conn> borrow,
+            java.util.function.Consumer<PooledAccessorBean.Conn> giveBack) throws Exception {
         CyclicBarrier step = new CyclicBarrier(2);
-        AtomicityValidator.AtomicityReport report = drive(() -> {
+        return drive(() -> {
             boolean stale = Thread.currentThread().getName().endsWith("-0");
-            PooledAccessorBean.Conn conn = stale ? bean.borrowKeyed() : null;
+            PooledAccessorBean.Conn conn = stale ? borrow.get() : null;
             if (stale) {
-                bean.giveBackKeyed(conn);
+                giveBack.accept(conn);
             }
             await(step);
             if (!stale) {
-                conn = bean.borrowKeyed();
+                conn = borrow.get();
             }
             await(step);
             PooledAccessorBean.use(conn);
             if (!stale) {
-                bean.giveBackKeyed(conn);
+                giveBack.accept(conn);
             }
             await(step);
         });
+    }
 
-        assertTrue(report.hasIssues(),
+    @Test
+    @DisplayName("a connection written after it went back to a keyed pool still fires (#2121)")
+    void usingAKeyedConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowKeyed, bean::giveBackKeyed).hasIssues(),
                 "the write after a keyed returnObject races the next borrower's; the keyed hand-off "
                         + "must not have quietened it");
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a soft reference pool still fires (#2121 review)")
+    void usingASoftPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSoft, bean::giveBackSoft).hasIssues(),
+                "the soft pool's hand-off must not quieten a write after the return; also shows the "
+                        + "bean was woven, so the quiet soft pool case above is not quiet by default");
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a subclass-typed pool still fires (#2121 review)")
+    void usingASubclassedPoolConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowSubclassed, bean::giveBackSubclassed).hasIssues(),
+                "a subclass-typed hand-off must not quieten a write after the return");
+    }
+
+    @Test
+    @DisplayName("a subclass that overrides borrowObject() lends with no hand-off, and its writes fire (#2121 review)")
+    void anOverridingBorrowIsNoHandOff() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        assertTrue(writeAfterGivingBack(bean::borrowShared, bean::giveBackShared).hasIssues(),
+                "SharingPool's own borrowObject() hands out one object with no lock; taking its call "
+                        + "for the pool's would order two threads nothing orders");
     }
 
     @Test

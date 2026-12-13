@@ -73,6 +73,11 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(0, Dispatchers.ownTaskInTryWithResources(), "the dispatcher ended before the second task");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagUnderALockReleasedInAFinally() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskUnderALock(), "the dispatcher ended before the second task");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -94,6 +99,10 @@ class LoopStoppedByItsOwnInterruptTest {
             assertTrue(loopExitReportedOn("stopsInATryWithResources"),
                     "the resource's catch rethrew the same interrupt to the loop's; findings were: "
                             + findings.violations());
+            assertTrue(loopExitReportedOn("stopsUnderALock"),
+                    "the interrupt passed through the finally's unlock() to the loop's catch; the "
+                            + "probe before unlock() must not drop the task's flag (#2117 review); "
+                            + "findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsAfterARestoredShutdown"),
                     "the flag the task restored twice was the shutdown's; findings were: "
                             + findings.violations());

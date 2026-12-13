@@ -1,5 +1,6 @@
 package com.example.agentfixture;
 
+import com.example.unwoven.SharingPool;
 import com.example.unwoven.SubclassedPool;
 import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
@@ -33,12 +34,44 @@ public final class PooledAccessorBean {
     private final GenericKeyedObjectPool<String, Conn> keyedPool = new GenericKeyedObjectPool<>();
     private final SoftReferenceObjectPool<Conn> softPool = new SoftReferenceObjectPool<>();
     private final SubclassedPool<Conn> subclassedPool = new SubclassedPool<>();
+    private final SharingPool<Conn> sharingPool = new SharingPool<>();
 
     public PooledAccessorBean() {
         pool.addObject(new Conn());
         keyedPool.addObject("db", new Conn());
         softPool.addObject(new Conn());
         subclassedPool.addObject(new Conn());
+        sharingPool.addObject(new Conn());
+    }
+
+    /** @return the soft pool's connection, or {@code null} while another thread holds it */
+    public Conn borrowSoft() {
+        return softPool.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowSoft} lent, given back */
+    public void giveBackSoft(Conn conn) {
+        softPool.returnObject(conn);
+    }
+
+    /** @return the subclass-typed pool's connection, or {@code null} while another thread holds it */
+    public Conn borrowSubclassed() {
+        return subclassedPool.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowSubclassed} lent, given back */
+    public void giveBackSubclassed(Conn conn) {
+        subclassedPool.returnObject(conn);
+    }
+
+    /** @return the one connection the sharing pool hands every caller, with no lock (#2121 review) */
+    public Conn borrowShared() {
+        return sharingPool.borrowObject();
+    }
+
+    /** @param conn the connection {@link #borrowShared} lent, given back */
+    public void giveBackShared(Conn conn) {
+        sharingPool.returnObject(conn);
     }
 
     /** Borrows the connection from a keyed pool, uses it, returns it under its key (#2121). */

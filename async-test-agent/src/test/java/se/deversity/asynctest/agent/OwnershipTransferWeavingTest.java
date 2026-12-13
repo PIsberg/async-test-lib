@@ -218,6 +218,46 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a chunk borrowed from a soft reference pool is taken (#2121 review)")
+    void aSoftReferencePoolTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughSoftPool);
+
+        assertFalse(report.hasIssues(),
+                "SoftReferenceObjectPool lends under its own monitor; the field weaver must report the "
+                        + "return and the borrow (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a chunk written after it went back to a keyed pool still fires (#2121 review)")
+    void usingAKeyedChunkAfterReturningItIsStillReported() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledChunkBean.Chunk chunk = stale ? bean.borrowKeyed() : null;
+            if (stale) {
+                bean.giveBackKeyed(chunk);
+            }
+            await(step);
+            if (!stale) {
+                chunk = bean.borrowKeyed();
+            }
+            await(step);
+            PooledChunkBean.use(chunk);
+            if (!stale) {
+                bean.giveBackKeyed(chunk);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the write after a keyed returnObject races the next borrower's in the field weaver "
+                        + "too, which also shows the keyed calls were woven and the bean loaded");
+    }
+
+    @Test
     @DisplayName("a chunk written after it went back to the pool still fires")
     void usingAChunkAfterReturningItIsStillReported() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

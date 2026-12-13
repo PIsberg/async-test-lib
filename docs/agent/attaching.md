@@ -953,9 +953,10 @@ Three limits worth knowing before switching it on:
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
   `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
   `GenericObjectPool.borrowObject()` lends, or a timed `borrowObject(Duration)` or `borrowObject(long)`
-  (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms, or a
-  `SoftReferenceObjectPool` lends (#2121), including a shaded copy, a subclass's own `super` call
-  and a call site typed by a subclass (#2121), and its `returnObject` publishes what the returning
+  (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms (its `Duration`
+  one from commons-pool2 2.13.0), or a `SoftReferenceObjectPool` lends untimed (#2121), including a
+  shaded copy that keeps the `commons.pool2.impl` package tail, a subclass's own `super` call and a
+  call site typed by a subclass that does not declare the method itself (#2121), and its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). No mode sees an `ObjectPool` or

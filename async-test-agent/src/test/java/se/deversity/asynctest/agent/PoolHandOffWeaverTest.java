@@ -51,6 +51,29 @@ class PoolHandOffWeaverTest {
     }
 
     @Test
+    void aSubclassOwnerIsResolvedThroughTheTypePool() {
+        net.bytebuddy.pool.TypePool pool = net.bytebuddy.pool.TypePool.Default.ofSystemLoader();
+        String borrow = "()Ljava/lang/Object;";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubclassedPool",
+                "borrowObject", borrow, false, pool), "one level below the pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubSubclassedPool",
+                "returnObject", "(Ljava/lang/Object;)V", true, pool), "two levels below the pool");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/KeyedSubclassedPool",
+                "borrowObject", "(Ljava/lang/Object;J)Ljava/lang/Object;", false, pool), "a keyed subclass");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SharingPool",
+                "borrowObject", borrow, false, pool), "an override may lend without the pool's lock");
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SharingPool",
+                "returnObject", "(Ljava/lang/Object;)V", true, pool), "a method it does not override is the pool's");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/Missing",
+                "borrowObject", borrow, false, pool), "an owner the pool cannot read is no pool, and nothing throws");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/unwoven/SubclassedPool",
+                "borrowObject", borrow, false, null), "without a type pool only the name counts");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL,
+                "org/apache/commons/pool2/impl/SoftReferenceObjectPool", "borrowObject", "(J)Ljava/lang/Object;",
+                false), "the soft reference pool declares no timed borrow");
+    }
+
+    @Test
     void aBorrowFormWithNoCopyIsRefusedRatherThanWovenWrong() {
         String unknown = "(Ljava/lang/String;I)Ljava/lang/Object;";
         assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "borrowObject", unknown, false),

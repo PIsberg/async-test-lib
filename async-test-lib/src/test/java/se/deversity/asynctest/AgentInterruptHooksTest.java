@@ -184,7 +184,7 @@ class AgentInterruptHooksTest {
                             && text.contains(Thread.currentThread().getName()),
                     "the finding names the loop, the code that set the flag and the thread: " + text);
             assertEquals(List.of(TrustTier.PROMPT), tiers(report),
-                    "a clear in code the agent does not weave is not seen (#2117), so it is a prompt: " + report);
+                    "a clear in unwoven code inside the blocking call is not seen (#2117), so it is a prompt: " + report);
             assertEquals(1, report.structuredViolations.size(), report.structuredViolations.toString());
         } finally {
             Thread.interrupted();
@@ -202,6 +202,21 @@ class AgentInterruptHooksTest {
             Thread.currentThread().interrupt();          // a stop from outside, unseen
             caught(new InterruptedException(), LOOP);    // takes it and leaves the loop
             assertEquals(List.of(), loopExits(), "the task's flag was gone before the stop arrived");
+        });
+    }
+
+    @Test
+    @DisplayName("an interrupt taken at a finally keeps its origin through a probe in it (#2117 review)")
+    void aFinallyTakesTheInterruptBeforeItsProbe() {
+        inARun(() -> {
+            InterruptedException thrown = new InterruptedException();
+            set(TASK);                                   // the task sets the flag
+            Thread.interrupted();                        // take() throws, which clears it
+            caught(thrown, null);                        // the finally around the take takes it
+            AgentThreadHooks.interruptCallProtected();   // its unlock(), probed
+            caught(thrown, LOOP);                        // the loop's catch, the same exception
+            assertEquals(1, loopExits().size(), "the flag was taken at the finally, so the probe had "
+                    + "nothing stale to drop: " + loopExits());
         });
     }
 

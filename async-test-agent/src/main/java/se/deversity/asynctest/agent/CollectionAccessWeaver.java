@@ -2533,7 +2533,10 @@ final class CollectionAccessWeaver {
                 }
                 if (declaresMethod(declaring, signature)) {
                     if (READ_SUPERTYPES.add(internalName)) {
-                        registerWaitingMethods(internalName, locator.locate(declaring.getName()).resolve());
+                        // Through the same repair the agent's readers apply: an on-disk class JaCoCo
+                        // rewrote offline fails ASM's reader otherwise (#2120 review).
+                        registerWaitingMethods(internalName,
+                                StrayCodeLabels.withoutStrayRanges(locator.locate(declaring.getName()).resolve()));
                     }
                     return;
                 }
@@ -3289,6 +3292,13 @@ final class CollectionAccessWeaver {
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            if (InterruptHandlerWeaver.isProbe(opcode, owner, name, descriptor)) {
+                // The interrupt weaver's probe takes and leaves nothing and sits between a
+                // receiver's load and its call, so what was just read is still what the call reads
+                // (#2117 review): a predicate read through isDone() keeps its mark.
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             String receiver = nextInstruction();
             if (name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("acquire")) {
                 monitorEntersAt.add(position);

@@ -581,12 +581,17 @@ one exception caught twice keeps its origin. When such a catch takes an interrup
 set in this run, `INTERRUPT_MISHANDLING` names the catch, the thread and where the flag was set, as
 a prompt: a clear or a swallow in code the agent does not weave is not seen as it happens, but a
 probe before each call the loop's catch protects finds the flag gone and drops the record, so a
-stop from outside after one stays silent (#2117). A thread that interrupts itself through a stored
-`Thread` reference, `self.interrupt()` on a call owned by `Thread` or by a `Thread` subclass,
-which is how a subclass's own `interrupt()` compiles, sets the flag as its own too (#2098, #2118),
-and the finding then says such a call may be the loop's own shutdown. A `self::interrupt` method
-reference is not seen, and the retry walk of #2009 counts only `Thread.currentThread().interrupt()`
-as a restore (#2118). A loop stopped from outside, a stop in a `run()` included, stays silent.
+stop from outside after such a clear before the next protected call stays silent (#2117). A clear
+inside the blocking call itself, one below a woven callee that loops with no loop-leaving catch of
+its own, and a stop that lands between the unwoven clear and the next probe are still taken for
+the thread's own. A thread that interrupts itself through a stored `Thread` reference,
+`self.interrupt()` on a call owned by `Thread` or by a `Thread` subclass, which is how a
+subclass's own `interrupt()` compiles, sets the flag as its own too (#2098, #2118), and the
+finding then says such a call may be the loop's own shutdown. A subclass's statics that hide
+`Thread.currentThread()` or `Thread.interrupted()` are not taken for them, and of the JDK's own
+subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference is not
+seen, and the retry walk of #2009 counts only `Thread.currentThread().interrupt()` as a restore
+(#2118). A loop stopped from outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

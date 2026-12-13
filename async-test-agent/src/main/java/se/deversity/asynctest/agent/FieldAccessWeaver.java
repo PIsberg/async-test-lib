@@ -1168,6 +1168,12 @@ final class FieldAccessWeaver {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            if (InterruptHandlerWeaver.isProbe(opcode, owner, name, descriptor)) {
+                // The interrupt weaver's probe takes and leaves nothing: the constants and the
+                // field just read stay bound to the call after it (#2117 review).
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             monitorFieldStep = 0;
             noteConstant(null);
             if ("lock".equals(name) || "lockInterruptibly".equals(name) || "tryLock".equals(name)) {

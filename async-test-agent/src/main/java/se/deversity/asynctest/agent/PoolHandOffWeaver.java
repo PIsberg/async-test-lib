@@ -1,7 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.type.TypeDefinition;
+import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
@@ -10,8 +10,9 @@ import net.bytebuddy.pool.TypePool;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Tells the library when an object goes back into a commons-pool2 {@code GenericObjectPool} and
- * when one comes out, in the agent's default mode (#2057).
+ * Tells the library when an object goes back into a commons-pool2 {@code GenericObjectPool},
+ * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool} and when one comes out, in the
+ * agent's default mode (#2057, #2121).
  *
  * <p>{@link FieldAccessWeaver} weaves these two call sites whenever it runs, which is with
  * {@code fields=true}, {@code collections=true} or {@code arrays=true} (#1983). The default mode
@@ -57,13 +58,16 @@ final class PoolHandOffWeaver {
     private static final String BORROW_KEYED_MILLIS = "(Ljava/lang/Object;J)Ljava/lang/Object;";
     private static final String RETURN_KEYED = "(Ljava/lang/Object;Ljava/lang/Object;)V";
 
-    /** The tails of the pools that lend one object at a time, by name, as shaded copies keep them. */
-    private static final String GENERIC_POOL = "commons/pool2/impl/GenericObjectPool";
-    private static final String SOFT_POOL = "commons/pool2/impl/SoftReferenceObjectPool";
-    private static final String KEYED_POOL = "commons/pool2/impl/GenericKeyedObjectPool";
+    /** The tails of the pools' names, as shaded copies keep them, matching HappensBefore's class test. */
+    private static final String GENERIC_POOL = "/commons/pool2/impl/GenericObjectPool";
+    private static final String SOFT_POOL = "/commons/pool2/impl/SoftReferenceObjectPool";
+    private static final String KEYED_POOL = "/commons/pool2/impl/GenericKeyedObjectPool";
 
-    /** What {@link #poolKind} found: not a pool, a pool lending by itself, a pool lending by key. */
-    private enum Kind { NONE, SINGLE, KEYED }
+    /**
+     * What {@link #poolKind} found: not a pool, the generic pool (three borrow forms), the soft
+     * reference pool (an untimed borrow only), the keyed pool.
+     */
+    private enum Kind { NONE, GENERIC, SOFT, KEYED }
 
     /**
      * {@return whether this is a {@code returnObject} ({@code returning}) or a
@@ -81,9 +85,10 @@ final class PoolHandOffWeaver {
      * {@code borrowObject} on a commons-pool2 {@code GenericObjectPool},
      * {@code SoftReferenceObjectPool} or {@code GenericKeyedObjectPool}}
      *
-     * <p>A borrow is any of the three forms: no argument, a {@code Duration} wait, or a wait in
-     * milliseconds, after the key on a keyed pool. The two timed ones lend an object exactly as the
-     * untimed one does (#2058). An {@code ObjectPool} or {@code KeyedObjectPool} interface call is
+     * <p>A borrow on the generic pools is any of the three forms: no argument, a {@code Duration}
+     * wait, or a wait in milliseconds, after the key on the keyed pool (whose {@code Duration} form
+     * exists from commons-pool2 2.13.0). The two timed ones lend an object exactly as the untimed one
+     * does (#2058). The soft reference pool has the untimed borrow only. An {@code ObjectPool} or {@code KeyedObjectPool} interface call is
      * not recognised.
      *
      * <p>The generic pools keep idle objects in a {@code LinkedBlockingDeque}, one per key for the
@@ -92,9 +97,11 @@ final class PoolHandOffWeaver {
      * one else's hands (#1983, #2121). Jedis's {@code JedisPool} reaches it through a superclass
      * call, so {@code INVOKESPECIAL} counts as well as {@code INVOKEVIRTUAL}. Recognised by the tail
      * of the owner's name, as shaded copies keep it, or, with a {@code typePool}, by the tail of a
-     * superclass's: javac names a subclass as the owner of a call typed by it (#2121). Only for the
-     * concrete classes: a call typed by the {@code ObjectPool} interface may reach an implementation
-     * that orders nothing, and the library confirms the pool's class again before it orders anything.
+     * superclass's: javac names a subclass as the owner of a call typed by it (#2121), unless the
+     * subclass declares the method itself. Only for the concrete classes: a call typed by the
+     * {@code ObjectPool} interface may reach an implementation that orders nothing, and while the
+     * library confirms the pool's class again before it draws the happens-before edge, it records the
+     * take without asking.
      *
      * @param typePool the pool to resolve a subclass owner through, or {@code null} to match by name only
      */
@@ -104,43 +111,65 @@ final class PoolHandOffWeaver {
                 || !(returning ? "returnObject" : "borrowObject").equals(name)) {
             return false;
         }
-        Kind kind = poolKind(owner, typePool);
-        if (kind == Kind.KEYED) {
-            return returning
+        Kind kind = poolKind(owner, name, descriptor, typePool);
+        return switch (kind) {
+            case KEYED -> returning
                     ? RETURN_KEYED.equals(descriptor)
                     : BORROW_KEYED.equals(descriptor) || BORROW_KEYED_DURATION.equals(descriptor)
                             || BORROW_KEYED_MILLIS.equals(descriptor);
-        }
-        return kind == Kind.SINGLE && (returning
-                ? RETURN.equals(descriptor)
-                : BORROW.equals(descriptor) || BORROW_DURATION.equals(descriptor)
-                        || BORROW_MILLIS.equals(descriptor));
+            case GENERIC -> returning
+                    ? RETURN.equals(descriptor)
+                    : BORROW.equals(descriptor) || BORROW_DURATION.equals(descriptor)
+                            || BORROW_MILLIS.equals(descriptor);
+            case SOFT -> returning ? RETURN.equals(descriptor) : BORROW.equals(descriptor);
+            case NONE -> false;
+        };
     }
 
-    /** {@return the kind of pool {@code owner} is by its own name, or by a superclass's through {@code typePool}} */
-    private static Kind poolKind(String owner, @Nullable TypePool typePool) {
+    /**
+     * {@return the kind of pool {@code owner} is by its own name, or by a superclass's through
+     * {@code typePool}} A subclass that declares the called method itself, an override that may
+     * lend without the pool's lock, is no pool for that call (#2121 review). The walk follows
+     * erasures only, so a malformed generic signature in the hierarchy is never resolved, and stops
+     * at the first {@code java/} class, where no pool is.
+     */
+    private static Kind poolKind(String owner, String name, String descriptor, @Nullable TypePool typePool) {
         Kind kind = kindByName(owner);
         if (kind != Kind.NONE || typePool == null || owner.startsWith("java/") || owner.startsWith("[")) {
             return kind;
         }
         try {
-            TypeDefinition type = typePool.describe(owner.replace('/', '.')).resolve().getSuperClass();
-            for (int depth = 0; type != null && depth < 32; depth++) {
-                kind = kindByName(type.asErasure().getInternalName());
+            TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
+            for (int depth = 0; depth < 32; depth++) {
+                kind = kindByName(type.getInternalName());
                 if (kind != Kind.NONE) {
                     return kind;
                 }
-                type = type.getSuperClass();
+                if (!type.getDeclaredMethods().filter(ElementMatchers.named(name)
+                        .and(ElementMatchers.hasDescriptor(descriptor))).isEmpty()) {
+                    return Kind.NONE;
+                }
+                TypeDescription.Generic superClass = type.getSuperClass();
+                if (superClass == null) {
+                    return Kind.NONE;
+                }
+                type = superClass.asErasure();
+                if (type.getInternalName().startsWith("java/")) {
+                    return Kind.NONE;
+                }
             }
-        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - an owner the pool cannot read is not a pool
+        } catch (RuntimeException | LinkageError unreadable) { // NOPMD AvoidCatchingGenericException - an owner the pool cannot read is not a pool
             return Kind.NONE;
         }
         return Kind.NONE;
     }
 
     private static Kind kindByName(String owner) {
-        if (owner.endsWith(GENERIC_POOL) || owner.endsWith(SOFT_POOL)) {
-            return Kind.SINGLE;
+        if (owner.endsWith(GENERIC_POOL)) {
+            return Kind.GENERIC;
+        }
+        if (owner.endsWith(SOFT_POOL)) {
+            return Kind.SOFT;
         }
         return owner.endsWith(KEYED_POOL) ? Kind.KEYED : Kind.NONE;
     }

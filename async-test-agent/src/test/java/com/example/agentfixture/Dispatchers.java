@@ -266,6 +266,42 @@ public final class Dispatchers {
         }
     }
 
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTask}, with the take under a lock
+     * released in a finally: the interrupt the take throws passes through the finally, whose
+     * {@code unlock()} is a call the loop's catch protects (#2117 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskUnderALock() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        tasks.add(Dispatchers::interruptThisThread);
+        tasks.add(() -> ran[0]++);
+        Thread dispatcher = new Thread(() -> stopsUnderALock(tasks), "dispatcher-under-a-lock");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsUnderALock(BlockingQueue<Runnable> tasks) {
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        while (true) {
+            try {
+                lock.lock();
+                try {
+                    tasks.take().run();
+                } finally {
+                    lock.unlock();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     /** A resource whose close does nothing, so javac's try-with-resources catches and rethrows. */
     static final class Resource implements AutoCloseable {
         @Override

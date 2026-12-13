@@ -852,7 +852,8 @@ public final class AsyncTestAgent {
      * (#1985). Declared methods only describe nothing beyond the class itself.
      *
      * <p>Its class readers drop {@link StrayCodeLabels}, a type annotation range a writer could not
-     * write back (#2024), and its class writers take the raised {@link FrameComputeLimits}, so a
+     * write back (#2024), after cutting one an earlier agent already wrote wrapped out of the bytes
+     * (#2120), and its class writers take the raised {@link FrameComputeLimits}, so a
      * method weaving grows past 32 KB is woven rather than leaving its class unwoven (#1992).
      */
     static ByteBuddy byteBuddy() {
