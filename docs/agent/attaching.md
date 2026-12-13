@@ -512,7 +512,8 @@ the rest, on a `CompletableFuture` or another `CompletionStage`), `invokeAll` an
 answer the add before them once the call returned, without opening, judging or withdrawing any
 gate. A call that throws answers nothing, so a fallback `execute` in its catch is still gated,
 except that an `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
-`InterruptedException` had accepted its tasks (some may have been cancelled unrun) and answers it.
+`InterruptedException` had accepted its tasks (some may have been cancelled unrun) and answers it,
+and an `invokeAll` of no tasks, which accepted none, answers nothing.
 A stage method whose executor rejects the task does not throw: the JDK completes the returned
 stage exceptionally, so the call answers the add and a later `execute` is not gated by it. A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a

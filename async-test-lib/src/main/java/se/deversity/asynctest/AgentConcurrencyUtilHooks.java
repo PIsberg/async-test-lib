@@ -9008,7 +9008,7 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             var result = receiver.invokeAll(tasks);
-            accepted = true;
+            accepted = !result.isEmpty(); // no tasks accepted none: left for a fallback execute
             return result;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
@@ -9125,7 +9125,7 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             var result = receiver.invokeAll(tasks, timeout, unit);
-            accepted = true;
+            accepted = !result.isEmpty(); // no tasks accepted none: left for a fallback execute
             return result;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.

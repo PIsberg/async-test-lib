@@ -295,6 +295,58 @@ class MissedSignalDrainTest {
         assertGated(null, counter, "an invokeAny that ran its tasks left the set-aside add unanswered");
     }
 
+    /**
+     * Each invoke form answers the add before it only once it accepted tasks (#2105 review): no
+     * tasks leaves the add for a fallback execute; a failed task, a timeout and an interrupt come
+     * after the tasks were accepted and answer it, on every form that can throw them.
+     */
+    @Test
+    void everyInvokeFormAnswersOnlyOnceItAcceptedTasks() throws Exception {
+        run();
+        java.util.concurrent.ExecutorService inline = inlineService(Runnable::run);
+        java.util.concurrent.ExecutorService dropping = inlineService(task -> { });
+        List<java.util.concurrent.Callable<Object>> fails = List.of(() -> {
+            throw new IllegalStateException("fails");
+        });
+        List<java.util.concurrent.Callable<Object>> one = List.of(() -> "v");
+        Map<String, java.util.concurrent.Callable<?>> accepted = new LinkedHashMap<>();
+        accepted.put("invokeAny, a failed task", () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails));
+        accepted.put("timed invokeAny, a failed task", () -> AgentConcurrencyUtilHooks.invokeAny(inline, fails, 1, TimeUnit.HOURS));
+        accepted.put("timed invokeAny, a timeout", () -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.NANOSECONDS));
+        accepted.put("invokeAll, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one)));
+        accepted.put("timed invokeAll, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAll(dropping, one, 1, TimeUnit.HOURS)));
+        accepted.put("invokeAny, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one)));
+        accepted.put("timed invokeAny, an interrupt", interrupted(() -> AgentConcurrencyUtilHooks.invokeAny(dropping, one, 1, TimeUnit.HOURS)));
+        for (Map.Entry<String, java.util.concurrent.Callable<?>> form : accepted.entrySet()) {
+            AtomicInteger counter = new AtomicInteger();
+            add(counter, 1, null);
+            Exception thrown = assertThrows(Exception.class, form.getValue()::call, form.getKey());
+            Thread.interrupted();
+            assertTrue(thrown instanceof java.util.concurrent.ExecutionException || thrown instanceof InterruptedException
+                    || thrown instanceof java.util.concurrent.TimeoutException, form.getKey() + " threw " + thrown);
+            assertGated(null, counter, form.getKey() + " left the add for a later execute");
+            MissedSignalDetector.agentScheduleThrew();
+            assertGated(null, counter, form.getKey() + " left the set-aside add unanswered");
+        }
+        Map<String, java.util.concurrent.Callable<?>> none = new LinkedHashMap<>();
+        none.put("invokeAll", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of()));
+        none.put("timed invokeAll", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(), 1, TimeUnit.HOURS));
+        for (Map.Entry<String, java.util.concurrent.Callable<?>> form : none.entrySet()) {
+            AtomicInteger counter = new AtomicInteger();
+            add(counter, 1, null);
+            form.getValue().call();
+            assertGated(counter, counter, form.getKey() + " of no tasks: the fallback execute is gated by the add");
+        }
+    }
+
+    /** {@return {@code call} run with the calling thread's interrupt flag set first} */
+    private static java.util.concurrent.Callable<?> interrupted(java.util.concurrent.Callable<?> call) {
+        return () -> {
+            Thread.currentThread().interrupt();
+            return call.call();
+        };
+    }
+
     /** An invokeAny of no tasks accepted none: the add before it is left for a fallback execute (#2105 review). */
     @Test
     void anInvokeAnyOfNoTasksLeavesTheAddForAFallback() {
