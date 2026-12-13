@@ -25,7 +25,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Pins that the agent's default mode, with no option set, sees a commons-pool2 hand-off (#2057).
  *
  * <p>{@code OwnershipTransferWeavingTest} pins the same hand-off with {@code fields=true} and
- * {@code collections=true}, where {@code FieldAccessWeaver} weaves the call sites. The default
+ * {@code collections=true}, where {@code FieldAccessWeaver} weaves the call sites, for calls typed by
+ * the pool class; {@code PoolHookChoiceTest} pins that both weavers send an interface-typed call to
+ * the same confirming hooks (#2121). The default
  * mode weaves only accessors, so a {@code JedisPool} connection changing threads was reported as
  * written by several threads with no order. The twin writes a connection after giving it back,
  * which must still fire.
@@ -316,13 +318,14 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
-    @DisplayName("an ObjectPool call that reaches a pool overriding borrowObject() is no hand-off (#2121)")
-    void anInterfaceCallReachingAnOverridingPoolIsNoHandOff() throws Exception {
+    @DisplayName("an ObjectPool call that reaches a pool overriding borrowObject() still reports a write after the return (#2121)")
+    void anInterfaceCallReachingAnOverridingPoolStillReports() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();
         assertTrue(writeAfterGivingBack(bean::borrowSharedThroughInterface,
                         bean::giveBackSharedThroughInterface).hasIssues(),
                 "the interface may reach any implementation; SharingPool's own borrowObject() lends one "
-                        + "object with no lock, so the run-time check must refuse it");
+                        + "object with no lock. This scenario fires for a trusted pool too, so it does not pin "
+                        + "the refusal itself: HappensBeforeTest.onlyAPoolThatLendsAsThePoolIsConfirmed does");
     }
 
     @Test

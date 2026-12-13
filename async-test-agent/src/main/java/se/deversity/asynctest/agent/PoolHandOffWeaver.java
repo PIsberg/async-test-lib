@@ -129,11 +129,11 @@ final class PoolHandOffWeaver {
             return false;
         }
         Kind kind = poolKind(owner, name, descriptor, typePool);
-        if ((opcode == Opcodes.INVOKEINTERFACE) != isInterface(owner, kind)) {
+        boolean viaInterface = opcode == Opcodes.INVOKEINTERFACE;
+        if (viaInterface != isInterface(owner, kind)) {
             return false; // only the two interfaces are called through INVOKEINTERFACE
         }
         return switch (kind) {
-            case ANY -> returning ? RETURN.equals(descriptor) : BORROW.equals(descriptor);
             case ANY_KEYED -> returning ? RETURN_KEYED.equals(descriptor) : BORROW_KEYED.equals(descriptor);
             case KEYED -> returning
                     ? RETURN_KEYED.equals(descriptor)
@@ -143,7 +143,8 @@ final class PoolHandOffWeaver {
                     ? RETURN.equals(descriptor)
                     : BORROW.equals(descriptor) || BORROW_DURATION.equals(descriptor)
                             || BORROW_MILLIS.equals(descriptor);
-            case SOFT -> returning ? RETURN.equals(descriptor) : BORROW.equals(descriptor);
+            // The soft reference pool and the interface types declare the untimed borrow only.
+            case SOFT, ANY -> returning ? RETURN.equals(descriptor) : BORROW.equals(descriptor);
             case NONE -> false;
         };
     }

@@ -10,17 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A pooled object borrowed through the `ObjectPool` interface hands off as the pool does** (#2121).
-  Tomcat's and commons-dbcp2's `BasicDataSource` borrow and return a connection through
-  commons-pool2's `ObjectPool` interface, an `INVOKEINTERFACE` call the pool hand-off did not
-  weave, so a connection lent through either DataSource was reported as written by several threads
-  with no order. Calls typed by `ObjectPool`, `KeyedObjectPool` or `BaseObjectPool` are now woven
-  in every mode, to two new hooks, `ownershipOfferedToPool` and `ownershipTakenFromPool`: such a
-  call may reach any implementation, so they record the hand-off only when
+  commons-dbcp2's `PoolingDataSource` borrows and its `PoolableConnection` returns a connection
+  through commons-pool2's `ObjectPool` interface, and Tomcat's copy does the same, an
+  `INVOKEINTERFACE` call the pool hand-off did not weave. Calls typed by `ObjectPool`,
+  `KeyedObjectPool` or `BaseObjectPool` (or a subclass of it that declares neither method) are now
+  woven in every mode, to two new hooks, `ownershipOfferedToPool` and `ownershipTakenFromPool`:
+  such a call may reach any implementation, so they record the hand-off only when
   `HappensBefore.lendsAsAPool` finds that the pool's class is, or extends, one of the three pools
   and that no class on the way declares `borrowObject` or `returnObject`, an override that may
-  lend without the pool's lock. `DefaultModePoolHandOffTest` pins the quiet interface hand-off, red
-  before the change; a write after an interface return, and an interface call that reaches a pool
-  overriding `borrowObject`, still fire.
+  lend without the pool's lock. A connection a plain pool lends through the interface is now quiet.
+  A pool factory that writes the object in `activateObject` or `passivateObject`, as dbcp2's does,
+  still reports those writes, through the interface as through the class: they fall outside the
+  hand-off window (#2141). `DefaultModePoolHandOffTest` pins the quiet interface hand-off, red
+  before the change, and a write after an interface return that still fires; `PoolHookChoiceTest`
+  pins that both weavers pick the same hooks, which `FieldAccessWeaver` did not for a
+  `BaseObjectPool` subclass until the review.
 
 - **Retiring a round's threads no longer costs more the longer the run** (#2136). Since #1857 and
   #1861 the runner retires every ended virtual worker and every ended thread a body started, and
@@ -55,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, so Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no
   match in the agent or the library. Both now match the `pool2/impl` tail, so a call site typed by
   that class or a subclass of it is woven. Tomcat's own `BasicDataSource` and commons-dbcp2 call
-  the pool through the `ObjectPool` interface, which the entry for interface call sites below
+  the pool through the `ObjectPool` interface, which the entry for interface call sites above
   covers (#2121).
   `DefaultModePoolHandOffTest` pins the quiet hand-off and a write after the return that still fires.
 - **A lock-free stack's correct pushes and pops could be reported as unordered** (#2127, #1331).
@@ -117,7 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   owner resolved through the type pool unless the subclass declares the called method itself (an
   override may lend without the pool's lock), and `HappensBefore.publishesElements` accepting the
   keyed and soft reference pools. Tomcat's repackaged `org.apache.tomcat.dbcp.pool2` is matched
-  too (#2140), and so is a call typed by the `ObjectPool` or `KeyedObjectPool` interface (below).
+  too (#2140), and so is a call typed by the `ObjectPool` or `KeyedObjectPool` interface (above).
 - **A class JaCoCo already rewrote with a wrapped type annotation range is woven** (#2120). #2024
   dropped a local variable type annotation whose range ends inside an instruction as the agent
   reads a class, but a class another ASM-based agent had already written that way (JaCoCo

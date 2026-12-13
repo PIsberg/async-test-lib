@@ -961,10 +961,12 @@ Three limits worth knowing before switching it on:
   shaded copy that keeps the `pool2.impl` package tail, Tomcat's repackaged
   `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140), a subclass's own `super` call and a
   call site typed by a subclass that does not declare the method itself (#2121), and a call typed by
-  the `ObjectPool` or `KeyedObjectPool` interface or by `BaseObjectPool`, the way Tomcat's and
-  commons-dbcp2's `BasicDataSource` borrow (#2121). Those calls may reach any implementation, so
-  their hooks record the hand-off only when the pool's class at run time is one of the three pools,
-  or a subclass declaring neither `borrowObject` nor `returnObject`. Its `returnObject` publishes what the returning
+  the `ObjectPool` or `KeyedObjectPool` interface or by `BaseObjectPool`, the way commons-dbcp2's
+  `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
+  (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
+  the pool's class at run time is one of the three pools, or a subclass declaring neither
+  `borrowObject` nor `returnObject`. Writes a pool factory makes in `activateObject` or
+  `passivateObject` fall outside the hand-off and are still reported (#2141). Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

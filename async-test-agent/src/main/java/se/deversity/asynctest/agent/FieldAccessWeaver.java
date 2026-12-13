@@ -1208,7 +1208,7 @@ final class FieldAccessWeaver {
             boolean poolReturn = isPoolCall(opcode, owner, name, descriptor, true);
             boolean poolBorrow = !poolReturn && isPoolCall(opcode, owner, name, descriptor, false);
             boolean poolConfirm = (poolReturn || poolBorrow)
-                    && PoolHandOffWeaver.confirmsAtRun(owner, name, descriptor, null);
+                    && PoolHandOffWeaver.confirmsAtRun(owner, name, descriptor, typePool);
             if (messagePassingOffer) {
                 // [queue, element] -> DUP2 -> SWAP -> [queue, element, element, queue]: the offer is
                 // published with its container before the queue is asked to accept it (#630, #664),

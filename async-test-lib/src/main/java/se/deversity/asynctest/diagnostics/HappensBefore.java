@@ -1408,7 +1408,9 @@ public final class HappensBefore {
      * may reach any implementation (#2121). True only when the object's class is, or extends, one of
      * those pools and no class on the way declares a {@code borrowObject} or {@code returnObject}
      * of its own: an override may lend without the pool's lock, which is why the weaver refuses a
-     * call typed by such a subclass (#2121 review). Computed once per class.
+     * call typed by such a subclass (#2121 review). Stricter than the weaver, which looks for the
+     * called method's exact descriptor: an override of either method refuses both, which can only
+     * keep a finding. Computed once per class.
      *
      * @param pool the object the call was made on
      */

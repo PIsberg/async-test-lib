@@ -47,7 +47,7 @@ RunBlockingWeaver inserts, before a static call of kotlinx.coroutines.BuildersKt
 
 ## PoolHandOffWeaver (default mode)
 
-PoolHandOffWeaver, in the default mode only, where FieldAccessWeaver does not run, inserts the same copies and call before a commons-pool2 GenericObjectPool, SoftReferenceObjectPool or GenericKeyedObjectPool returnObject and the same copy of the pool before plus DUP_X1, SWAP and call after its borrowObject, untimed or timed (#2058), keyed or not, typed by the class or by an interface (#2121), the owner matched as FieldAccessWeaver matches it (#2121), and nothing else (#2057).
+PoolHandOffWeaver, in the default mode only, where FieldAccessWeaver does not run, inserts the same copies and call before a commons-pool2 GenericObjectPool, SoftReferenceObjectPool or GenericKeyedObjectPool returnObject and the same copy of the pool before plus DUP_X1, SWAP and call after its borrowObject, untimed or timed (#2058), keyed or not, typed by the class, or by the ObjectPool or KeyedObjectPool interface or BaseObjectPool, whose offer and take go to ownershipOfferedToPool and ownershipTakenFromPool instead (#2121), the owner matched and the hook chosen as FieldAccessWeaver does, through the same type pool (#2121), and nothing else (#2057).
 
 ## MonitorFieldWeaver (default mode)
 
