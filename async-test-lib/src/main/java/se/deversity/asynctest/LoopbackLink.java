@@ -204,7 +204,7 @@ public final class LoopbackLink implements AutoCloseable {
     }
 
     // open is a ConcurrentHashMap key set, whose iterator tolerates removal, and remove() returning
-    // true is what decides which caller closes a connection another may be cutting at the same time.
+    // true decides whether this call closes and counts a connection another cut may also be taking.
     @SuppressWarnings("ModifyCollectionInEnhancedForLoop")
     private int cutLocked() {
         int cut = takeUp(true);

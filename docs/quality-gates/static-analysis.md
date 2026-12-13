@@ -167,8 +167,8 @@ too; a ninth followed in 2026-12:
 - **Twenty checks from the #2142 triage** (2026-12): every warning Error Prone printed on main code,
   98 sites, each fixed or suppressed with its reason, then promoted, so main code compiles with no
   Error Prone warning at all. The first nine:
-  - `InvalidLink` (4): three links named a member that had been renamed (`#KEPT` for
-    `MAX_KEPT`, `#UNSET` for `NO_CONSTANT_YET`) or lives in a sibling class
+  - `InvalidLink` (4): two links named a member that had been renamed (`#KEPT` for
+    `MAX_KEPT`, `#UNSET` for `NO_CONSTANT_YET`) and two one that lives in a sibling class
     (`ConditionState#leftBehind`, `FieldIndex#FROM`), so the rendered javadoc linked nothing.
   - `InvalidParam` (6): every one was prose naming an API (`withThreadFactory`, `validate`)
     next to a parameter with a similar name; qualified (`StampedLock.validate`) rather than
@@ -186,7 +186,7 @@ too; a ninth followed in 2026-12:
     `FutureIgnoredDetector` looks a scheduled future up in a set, and such a future compares by
     identity.
 
-  - The other eleven, 64 sites. `OperatorPrecedence` (38): parentheses added by Error Prone's own
+  - The other eleven, 70 sites. `OperatorPrecedence` (38): parentheses added by Error Prone's own
     patch mode, no other change; with parentheses and whitespace removed, every one of the 42
     rewritten lines reads as it did. `IdentityHashMapUsage` (5): the five maps are declared as
     `IdentityHashMap`, so no reader takes them for an `equals` map. `EnumOrdinal` (2):
@@ -202,4 +202,6 @@ too; a ninth followed in 2026-12:
 A check outside these thirty (NullAway plus the twenty-nine above) that a future Error Prone release
 adds, or that new code trips, prints as a warning during `mvn compile` and does not fail the build:
 the badge measures the promoted set, not the tool's full catalog. Main code compiled with none on
-JDK 21 when #2142 closed.
+JDK 21 when #2142 closed; CI compiles the same sources on 25, 26 and 27 with the same flags. Maven is the gate for all thirty: the Gradle build promotes
+only NullAway (`build.gradle.kts`) and passes no `-Werror`, so there the other twenty-nine print
+as warnings.

@@ -197,6 +197,8 @@ public final class ControlledSchedule {
     /** The stack each monitor waiter was found blocked with, to tell its own entry call apart. */
     private @Nullable StackTraceElement[][] blockedFrames;
     /** Exclusive locks the round's workers hold: lock to {holding slot, hold count}. */
+    // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+    @SuppressWarnings("PMD.LooseCoupling")
     private final IdentityHashMap<Object, int[]> owners = new IdentityHashMap<>();
     private final long[] changePoints;
     private int nextChange;

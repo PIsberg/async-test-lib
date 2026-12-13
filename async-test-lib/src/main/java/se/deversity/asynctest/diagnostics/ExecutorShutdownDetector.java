@@ -292,6 +292,8 @@ public class ExecutorShutdownDetector {
          * Where each finding's executor was created, by the finding's text object (#1727). By
          * identity, so two executors with the same name and counts keep their own places.
          */
+        // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+        @SuppressWarnings("PMD.LooseCoupling")
         private final IdentityHashMap<String, SiteCapture.Site> createdAt = new IdentityHashMap<>();
 
         /** Adds {@code finding} to {@code kind}, and remembers where its executor was created. */

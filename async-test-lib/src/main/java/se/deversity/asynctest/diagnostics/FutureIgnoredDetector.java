@@ -191,8 +191,9 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     /**
      * {@return whether a periodic task's {@code future} was read}
      *
-     * <p>By {@code equals}, which a scheduled future does not override, so by identity: the
-     * one the executor returned is the one the caller read.
+     * <p>The probe is the scheduled future, so its {@code equals} decides, and a JDK scheduler's
+     * future compares by identity. A third-party scheduler whose future overrides {@code equals}
+     * could make an unread future look read, which hides a finding and never invents one.
      */
     @SuppressWarnings("UndefinedEquals")
     private boolean wasRead(Future<?> future) {
