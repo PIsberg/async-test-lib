@@ -124,11 +124,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Hook javadocs carry real `@param` and `@return` tags** (#2131). 124 one-line javadocs in
-  `AgentCollectionHooks`, `AgentLockHooks`, `AgentMonitorHooks` and `TelemetryRegistry` put the
-  tags mid-line, where javadoc renders them as text. They are multi-line comments now, and Error
-  Prone's `InvalidInlineTag` fails the build, so the form cannot come back. Comments only; no hook
-  signature changed.
+- **Hook javadocs carry real `@param` and `@return` tags** (#2131). 121 javadocs in
+  `AgentCollectionHooks`, `AgentLockHooks`, `AgentMonitorHooks` and `TelemetryRegistry`, 115 of
+  them one-line, put the tags mid-line, where javadoc renders them as text. They are multi-line
+  comments now, and the 53 `@param` descriptions that only restated the parameter's name, which the
+  one-line form had hidden from `JavadocDescribesRatherThanRestatesTest`, say what the value is for.
+  Error Prone's `InvalidInlineTag` now fails the build on a mid-line `@param`; it does not see a
+  mid-line `@return`, `@throws` or `@since`, so `JavadocDescribesRatherThanRestatesTest` also
+  refuses any block tag that is not at the start of its javadoc line in main sources (it found 21 in
+  the old `AgentLockHooks`). Comments only; no hook signature changed. The other Error Prone
+  warnings that still only print are #2142.
 - **More near-identical console lines are counted instead of repeated** (#1794). A list of two or
   more names that differ only in numbers is one part when two lines are compared, so a race
   reported once with two threads and once with three is one line with a count. Findings numbered

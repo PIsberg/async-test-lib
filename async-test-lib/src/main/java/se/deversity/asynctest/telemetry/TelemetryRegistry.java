@@ -892,9 +892,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code VarHandle.set} on an {@code int} field.
      *
-     * @param handle the handle
+     * @param handle the handle; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code handle}
      */
     public static void setInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
@@ -906,9 +906,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code VarHandle.setVolatile} on an {@code int} field.
      *
-     * @param handle the handle
+     * @param handle the handle; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code handle}
      */
     public static void setVolatileInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
@@ -921,9 +921,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code VarHandle.setRelease} on an {@code int} field.
      *
-     * @param handle the handle
+     * @param handle the handle; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code handle}
      */
     public static void setReleaseInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
@@ -936,9 +936,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code VarHandle.setOpaque} on an {@code int} field.
      *
-     * @param handle the handle
+     * @param handle the handle; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code handle}
      */
     public static void setOpaqueInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
@@ -1010,9 +1010,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code AtomicIntegerFieldUpdater.set}, a release when the holder stores its flag.
      *
-     * @param updater the updater
+     * @param updater the updater; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code updater}
      * @since 1.12.1
      */
     public static void setIntUpdater(AtomicIntegerFieldUpdater<?> updater, Object receiver,
@@ -1027,9 +1027,9 @@ public final class TelemetryRegistry {
     /**
      * Weaves {@code AtomicIntegerFieldUpdater.lazySet}, a release when the holder stores its flag.
      *
-     * @param updater the updater
+     * @param updater the updater; the field it addresses is the one recorded as written
      * @param receiver the owner
-     * @param value the value
+     * @param value the int stored through {@code updater}
      * @since 1.12.1
      */
     public static void lazySetIntUpdater(AtomicIntegerFieldUpdater<?> updater, Object receiver,
@@ -3061,7 +3061,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicBoolean.set}; storing {@code false} releases.
      *
      * @param flag the atomic
-     * @param value the value
+     * @param value the value stored; {@code false} releases a spin lock held on {@code flag}
      * @since 1.12.1
      */
     public static void setAtomicBoolean(AtomicBoolean flag, boolean value) {
@@ -3077,7 +3077,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicBoolean.lazySet}; storing {@code false} releases.
      *
      * @param flag the atomic
-     * @param value the value
+     * @param value the value stored; {@code false} releases a spin lock held on {@code flag}
      * @since 1.12.1
      */
     public static void lazySetAtomicBoolean(AtomicBoolean flag, boolean value) {
@@ -3341,7 +3341,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicLong.set}.
      *
      * @param count the atomic
-     * @param value the value
+     * @param value the value stored in {@code count}
      * @since 1.14.1
      */
     public static void setAtomicLong(AtomicLong count, long value) {
@@ -3427,7 +3427,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicLong.lazySet}.
      *
      * @param count the atomic
-     * @param value the value
+     * @param value the value stored in {@code count}
      * @since 1.14.1
      */
     public static void lazySetAtomicLong(AtomicLong count, long value) {
@@ -3441,7 +3441,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicLong.setRelease}.
      *
      * @param count the atomic
-     * @param value the value
+     * @param value the value stored in {@code count}
      * @since 1.14.1
      */
     public static void setReleaseAtomicLong(AtomicLong count, long value) {
@@ -3698,7 +3698,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicInteger.set}; storing 0 releases.
      *
      * @param count the atomic
-     * @param value the value
+     * @param value the value stored in {@code count}
      * @since 1.12.1
      */
     public static void setAtomicInteger(AtomicInteger count, int value) {
@@ -4192,7 +4192,7 @@ public final class TelemetryRegistry {
      * Weaves {@code AtomicInteger.lazySet}; storing 0 releases.
      *
      * @param count the atomic
-     * @param value the value
+     * @param value the value stored in {@code count}
      * @since 1.12.1
      */
     public static void lazySetAtomicInteger(AtomicInteger count, int value) {

@@ -787,7 +787,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Vector.elementAt}, a read of one element (#1294).
      *
      * @param receiver the vector
-     * @param index the index
+     * @param index the position read, handed on unchanged, so one out of range throws as the original call does
      * @return the element
      */
     public static @Nullable Object vectorElementAt(java.util.Vector<Object> receiver, int index) { // NOPMD LooseCoupling - the hook takes the class that declares the call
@@ -1796,8 +1796,8 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.put}.
      *
      * @param receiver the map
-     * @param key the key
-     * @param value the value
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param value the value stored; a concurrent map publishes it to whoever later reads it back
      * @return the previous value
      */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
@@ -1904,7 +1904,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.get}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @return the mapped value
      */
     public static @Nullable Object mapGet(Map<Object, Object> receiver, Object key) {
@@ -2123,7 +2123,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.remove}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @return the removed value
      */
     public static @Nullable Object mapRemove(Map<Object, Object> receiver, Object key) {
@@ -2448,7 +2448,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.containsKey}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @return whether the key is present
      */
     public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
@@ -2500,7 +2500,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.compute}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @param remapping the function
      * @return the new value
      */
@@ -2523,7 +2523,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.computeIfPresent}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @param remapping the function
      * @return the new value
      */
@@ -2545,7 +2545,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.computeIfAbsent}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @param mapping the function
      * @return the current or computed value
      */
@@ -2587,7 +2587,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Map.merge}.
      *
      * @param receiver the map
-     * @param key the key
+     * @param key the key the woven call names, handed to the original call unchanged
      * @param value the value to merge
      * @param remapping the function
      * @return the new value
@@ -2632,7 +2632,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Collection.add}.
      *
      * @param receiver the collection
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @return whether it changed
      */
     public static boolean collectionAdd(Collection<Object> receiver, Object element) {
@@ -2643,7 +2643,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Collection.add}, with the enclosing method's own monitor (#796).
      *
      * @param receiver the collection
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      * @return whether it changed
      */
@@ -2687,7 +2687,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Collection.remove}.
      *
      * @param receiver the collection
-     * @param element the element
+     * @param element the element looked for, matched by the receiver's own equality
      * @return whether it changed
      */
     public static boolean collectionRemove(Collection<Object> receiver, Object element) {
@@ -2698,7 +2698,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Collection.remove}, with the enclosing method's own monitor (#796).
      *
      * @param receiver the collection
-     * @param element the element
+     * @param element the element looked for, matched by the receiver's own equality
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      * @return whether it changed
      */
@@ -2923,7 +2923,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Collection.contains}.
      *
      * @param receiver the collection
-     * @param element the element
+     * @param element the element looked for, matched by the receiver's own equality
      * @return whether present
      */
     public static boolean collectionContains(Collection<Object> receiver, Object element) {
@@ -2949,7 +2949,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code List.get}.
      *
      * @param receiver the list
-     * @param index the index
+     * @param index the position read, handed on unchanged, so one out of range throws as the original call does
      * @return the element
      */
     public static @Nullable Object listGet(List<Object> receiver, int index) {
@@ -2962,8 +2962,8 @@ public final class AgentCollectionHooks {
      * Weaves {@code List.set}.
      *
      * @param receiver the list
-     * @param index the index
-     * @param element the element
+     * @param index the position written, handed on unchanged, so one out of range throws as the original call does
+     * @param element the element stored at {@code index}, handed on unchanged
      * @return the previous element
      */
     public static @Nullable Object listSet(List<Object> receiver, int index, Object element) {
@@ -3019,7 +3019,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Queue.offer}.
      *
      * @param receiver the queue
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @return whether it was accepted
      */
     public static boolean queueOffer(Queue<Object> receiver, Object element) {
@@ -3030,7 +3030,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Queue.offer}, with the enclosing method's own monitor (#796).
      *
      * @param receiver the queue
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      * @return whether it was accepted
      */
@@ -3223,7 +3223,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.offerFirst}, an offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @return whether it was accepted
      */
     public static boolean dequeOfferFirst(Deque<Object> receiver, Object element) {
@@ -3234,7 +3234,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.offerFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      * @return whether it was accepted
      */
@@ -3261,7 +3261,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.offerLast}, an offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @return whether it was accepted
      */
     public static boolean dequeOfferLast(Deque<Object> receiver, Object element) {
@@ -3272,7 +3272,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.offerLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      * @return whether it was accepted
      */
@@ -3299,7 +3299,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.addFirst}, an offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      */
     public static void dequeAddFirst(Deque<Object> receiver, Object element) {
         dequeAddFirst(receiver, element, null);
@@ -3309,7 +3309,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.addFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      */
     public static void dequeAddFirst(Deque<Object> receiver, Object element,
@@ -3335,7 +3335,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.addLast}, an offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      */
     public static void dequeAddLast(Deque<Object> receiver, Object element) {
         dequeAddLast(receiver, element, null);
@@ -3345,7 +3345,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.addLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      */
     public static void dequeAddLast(Deque<Object> receiver, Object element,
@@ -3371,7 +3371,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.push}, an offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      */
     public static void dequePush(Deque<Object> receiver, Object element) {
         dequePush(receiver, element, null);
@@ -3381,7 +3381,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code Deque.push}, an offer at one end (#692), with the enclosing method's own monitor (#796).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
      */
     public static void dequePush(Deque<Object> receiver, Object element,
@@ -3581,7 +3581,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code BlockingDeque.putFirst}, a blocking offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @throws InterruptedException if interrupted while waiting
      */
     public static void blockingDequePutFirst(BlockingDeque<Object> receiver, Object element)
@@ -3605,7 +3605,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code BlockingDeque.putLast}, a blocking offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @throws InterruptedException if interrupted while waiting
      */
     public static void blockingDequePutLast(BlockingDeque<Object> receiver, Object element)
@@ -3629,7 +3629,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code BlockingDeque.offerFirst(E, long, TimeUnit)}, a timed offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param timeout how long to wait
      * @param unit the unit of {@code timeout}
      * @return whether it was accepted
@@ -3656,7 +3656,7 @@ public final class AgentCollectionHooks {
      * Weaves {@code BlockingDeque.offerLast(E, long, TimeUnit)}, a timed offer at one end (#692).
      *
      * @param receiver the deque
-     * @param element the element
+     * @param element the element added, handed to the original call unchanged
      * @param timeout how long to wait
      * @param unit the unit of {@code timeout}
      * @return whether it was accepted

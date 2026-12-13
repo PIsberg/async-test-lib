@@ -130,7 +130,7 @@ The README's Error Prone badge used to describe a single check (NullAway), while
 checks Error Prone ships with ran at their default severity — mostly `WARNING`, which javac prints
 but does not fail the build on. A 2026-08 sweep found 65 live warnings across eight checks that had
 never been promoted, fixed each, and promoted the checks so the badge's "passing" claim covers them
-too:
+too; a ninth followed in 2026-12:
 
 - **`ReferenceEquality`** (7 sites) — every one was an already-intentional identity comparison
   (a sentinel object, an identity-keyed cache entry) that already carried a `PMD.CompareObjectsWithEquals`
@@ -154,13 +154,16 @@ too:
   **`StringSplitter`** (1 each) — mechanical modernizations or suppressions with the same "already
   intentional, just not annotated for this specific tool" shape as `ReferenceEquality` above.
 
-- **`InvalidInlineTag`** (124 sites, #2131) — one-line hook javadocs such as
+- **`InvalidInlineTag`** (124 flagged lines in 121 javadocs, #2131) — one-line hook javadocs such as
   `/** Weaves {@code Collection.contains}. @param receiver the collection @return whether present */`
   in `AgentCollectionHooks` (76), `AgentLockHooks` (21), `TelemetryRegistry` (22) and
   `AgentMonitorHooks` (5). A block tag is a tag only at the start of a line, so mid-line it rendered
   as text and the parameter documentation did not exist. Each became a multi-line comment with real
-  block tags; promoted so the one-line form fails the build instead of printing a warning nobody reads.
+  block tags; promoted so a mid-line `@param` fails the build instead of printing a warning nobody
+  reads. The check matches only `@param`: `/** Weaves X. @return y */` compiles clean, so
+  `JavadocDescribesRatherThanRestatesTest.blockTagsStartTheirLine` refuses any block tag mid-line in
+  main sources. The Gradle build promotes only NullAway, so Maven is the gate for these checks.
 
 Everything Error Prone finds outside these ten checks (NullAway plus the nine above) still prints
 as a warning during `mvn compile` and does not fail the build — the badge measures the promoted set,
-not the tool's full catalog.
+not the tool's full catalog. The warnings left on main code are triaged in #2142.
