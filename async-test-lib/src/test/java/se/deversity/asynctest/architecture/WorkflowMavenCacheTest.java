@@ -228,11 +228,12 @@ class WorkflowMavenCacheTest {
     void theCacheInputIsFoundHoweverItIsSpelled() {
         for (String input : List.of("          cache: maven\n", "          cache : maven\n", "          'cache': maven\n",
                 "          \"cache\": 'gradle'\n", "        with: { java-version: '21', cache: maven }\n",
-                "          cache:\n            maven\n")) {
+                "          cache:\n            maven\n", "          Cache: maven\n")) {
             assertTrue(SETUP_JAVA_CACHE.matcher(input).find(), "not found: " + input);
         }
         for (String input : List.of("          cache-dependency-path: '**/pom.xml'\n", "          cache-read-only: true\n",
-                "          java-version: '21'\n")) {
+                "          java-version: '21'\n", "          cache:\n          java-version: '21'\n",
+                "      - name: Set up JDK, cache: none\n")) {
             assertFalse(SETUP_JAVA_CACHE.matcher(input).find(), "not a cache: input: " + input);
         }
     }
@@ -245,7 +246,7 @@ class WorkflowMavenCacheTest {
 
     /** A {@code cache:} input, however its value is spelled (#2128 review). */
     private static final Pattern SETUP_JAVA_CACHE =
-            Pattern.compile("(?m)^\\s+[\"']?cache[\"']?[ \\t]*:\\s*\\S|[{,]\\s*[\"']?cache[\"']?\\s*:");
+            Pattern.compile("(?im)^([ \\t]+)[\"']?cache[\"']?[ \\t]*:(?:[ \\t]*[^\\s#]|[ \\t]*\\r?\\n\\1[ \\t]+\\S)|[{,][ \\t]*[\"']?cache[\"']?[ \\t]*:(?=[^{}\\n]*\\})");
 
     /** The steps of a job as text, each starting at its {@code - } line. */
     private static List<String> stepsOf(List<String> job) {

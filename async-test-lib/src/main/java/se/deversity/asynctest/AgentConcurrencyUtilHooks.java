@@ -8985,11 +8985,15 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * {@return whether {@code receiver}'s timed {@code invokeAll} is {@code AbstractExecutorService}'s
      * own}, which checks the timeout before it hands over the first task, so a timeout already
-     * elapsed hands over none (#2105 review). {@code ForkJoinPool} and the virtual-thread executor
-     * submit every task first. Read only for such a timeout, a rare call; an answer it cannot get is
+     * elapsed hands over none (#2105 review), and {@code newSingleThreadExecutor()}'s wrapper, which
+     * delegates to such a pool. {@code ForkJoinPool} and the virtual-thread executor submit every
+     * task first; another delegating wrapper counts as handing them over. Read only for such a timeout, a rare call; an answer it cannot get is
      * no, so the tasks count as handed over.
      */
     private static boolean handsOverNothingOnceElapsed(ExecutorService receiver) {
+        if (SINGLE_THREAD_WRAPPERS.contains(receiver.getClass().getName())) {
+            return true; // newSingleThreadExecutor() delegates to a ThreadPoolExecutor, which inherits the loop
+        }
         try {
             return java.util.concurrent.AbstractExecutorService.class.equals(receiver.getClass()
                     .getMethod("invokeAll", Collection.class, long.class, TimeUnit.class).getDeclaringClass());

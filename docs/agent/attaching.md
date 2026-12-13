@@ -514,7 +514,8 @@ gate. A call that throws answers nothing, so a fallback `execute` in its catch i
 except that an `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
 `InterruptedException` had accepted its tasks (some may have been cancelled unrun) and answers it,
 and an `invokeAll` of no tasks, or a timed one whose timeout had already elapsed on
-`AbstractExecutorService`'s own `invokeAll` (`ForkJoinPool` and the virtual-thread executor hand
+`AbstractExecutorService`'s own `invokeAll`, or on `newSingleThreadExecutor()`, which delegates to
+one (`ForkJoinPool`, the virtual-thread executor and other delegating wrappers count as handing
 every task over first), accepted none and answers nothing.
 A stage method whose executor rejects the task does not throw: the JDK completes the returned
 stage exceptionally, so the call answers the add and a later `execute` is not gated by it. A delayed

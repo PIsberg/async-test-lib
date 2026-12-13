@@ -366,6 +366,13 @@ class MissedSignalDrainTest {
             }
         }
 
+        try (java.util.concurrent.ExecutorService single = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            AtomicInteger counter = new AtomicInteger();
+            add(counter, 1, null);
+            AgentConcurrencyUtilHooks.invokeAll(single, one, 0, TimeUnit.NANOSECONDS);
+            assertGated(counter, counter, "newSingleThreadExecutor's pool hands nothing over once the timeout elapsed");
+        }
+
         Map<String, java.util.concurrent.Callable<?>> none = new LinkedHashMap<>();
         none.put("invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of()));
         none.put("timed invokeAll of no tasks", () -> AgentConcurrencyUtilHooks.invokeAll(inline, List.of(), 1, TimeUnit.HOURS));
