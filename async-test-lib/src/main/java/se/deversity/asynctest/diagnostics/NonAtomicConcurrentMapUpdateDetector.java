@@ -69,12 +69,14 @@ import org.jspecify.annotations.Nullable;
  * <p>A keyed pair the agent saw is graded by what its round's callers put after finding the key
  * absent (#1604, #1693). Equal values are a memoizing cache's race, a {@code PROMPT}. So are new
  * instances of a class with no {@code equals} of its own, such as Avro's {@code RecordReader} or a
- * statement cache's list of calls, as long as nothing changed them after the put: a cache built
- * one twice. Values that differ by their own {@code equals} (two session tokens for one user), a
- * {@code java.util.concurrent.atomic} value, and a collection or map whose size changed after the
- * put (the multimap whose loser added to a list the map dropped) lost an update: a
- * {@code VERDICT}. The price is a user class such as {@code Counter { int n; }}, whose later
- * changes the detector cannot read: its fill is a {@code PROMPT}.
+ * statement cache's list of calls compared by identity, when the detector saw no change after the
+ * put: a cache built one twice. Values that differ by their own {@code equals} or by an array's
+ * content (two session tokens for one user), a value used after the put (a bare {@code Object} or
+ * a lock, an atomic, a future, a synchronizer, an {@code Appendable}), and a JDK collection or map
+ * whose size changed after the put (the multimap whose loser added to a list the map dropped)
+ * lost an update: a {@code VERDICT}. The detector reads only a JDK collection's size, so a user
+ * class such as {@code Counter { int n; }} whose loser goes on counting is a {@code PROMPT}: the
+ * price of the rule.
  *
  * <p>With the agent attached, a check that names no key is paired too: {@code if (map.size() <
  * LIMIT) map.put(k, v)} overfills a bounded map, {@code if (map.isEmpty()) map.put(k, v)} seeds it
@@ -272,25 +274,35 @@ public final class NonAtomicConcurrentMapUpdateDetector {
 
         /** Records what kind of value a miss fill put, for {@link #fillGrade()} (#1693). */
         private void classifyFill(@Nullable Object value) {
-            if (value == null || isAtomic(value.getClass())) {
+            if (value == null) {
                 changingFill = true;
-            } else if (value instanceof java.util.Collection<?> || value instanceof Map<?, ?>) {
-                int size = sizeOf(value);
-                if (size < 0) {
-                    changingFill = true;
-                } else {
+                return;
+            }
+            switch (FILL_KINDS.get(value.getClass())) {
+                case CHANGING -> changingFill = true;
+                case VALUE -> valueEqualFill = true;
+                case SIZED -> {
+                    int size = sizeOf(value);
+                    if (size < 0) {
+                        changingFill = true;
+                        return;
+                    }
+                    if (holdsValues(value)) {
+                        valueEqualFill = true;
+                    }
                     noteSized(value, size);
                 }
-            } else if (OWN_EQUALS.get(value.getClass())) {
-                valueEqualFill = true;
+                case IDENTITY -> { }
             }
         }
 
+        /** Keeps a collection or map and its size; past {@link #MAX_SIZED_FILLS} the round keeps its verdict. */
         private void noteSized(Object value, int size) {
             while (true) {
                 SizedFill head = sizedFills;
                 int depth = head == null ? 0 : head.depth();
                 if (depth >= MAX_SIZED_FILLS) {
+                    changingFill = true; // a fill it cannot follow could be the one that changed
                     return;
                 }
                 if (SIZED_FILLS.compareAndSet(this, head, new SizedFill(value, size, head, depth + 1))) {
@@ -323,10 +335,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             }
         }
 
-        /** {@return whether two fills put equal values}; an {@code equals} that throws says no */
+        /** {@return whether two fills put equal values, arrays by content}; an {@code equals} that throws says no */
         private static boolean sameFill(Object a, Object b) {
             try {
-                return a.equals(b);
+                return Objects.deepEquals(a, b);
             } catch (RuntimeException unequal) {
                 return false;
             }
@@ -336,9 +348,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * {@return how this round's race reads}: a verdict unless every pair was a woven fill on a
          * miss. Fills that all put an equal value are a memoizing cache's race, which costs a
          * second computation, or work the check decided done twice, which the agent cannot see
-         * (#1604). Fills of new instances whose class has no equality of its own, nothing changed
-         * afterwards, read the same way, as a cache of built objects (#1693). A fill that was
-         * changed afterwards, or of values that differ by their own equality, is the verdict.
+         * (#1604). Fills of new instances whose class has no equality of its own, with no change
+         * afterwards the detector could see, read the same way, as a cache of built objects
+         * (#1693). A fill used or changed afterwards, or of values that differ by their own
+         * equality, is the verdict.
          */
         @SuppressWarnings("ReferenceEquality") // UNEQUAL is a sentinel
         FillGrade fillGrade() {
@@ -366,7 +379,11 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         VERDICT,
         /** Every caller found the key absent and put an equal value. */
         EQUAL_VALUES,
-        /** Every caller found the key absent and put a new instance of a class with no equality of its own, unchanged since. */
+        /**
+         * Every caller found the key absent and put a new instance of a class with no equality of
+         * its own, with no change since that the detector could see: it reads a JDK collection's
+         * size, never an object's fields.
+         */
         OWN_INSTANCES
     }
 
@@ -376,33 +393,109 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /** A collection or map put on a miss, and its size at the put (#1693). */
     private record SizedFill(Object value, int size, @Nullable SizedFill next, int depth) { }
 
-    /** Whether a class declares or inherits an {@code equals} other than {@link Object#equals}. */
-    private static final ClassValue<Boolean> OWN_EQUALS = new ClassValue<>() {
+    /** What a value put on a miss says about the race, by its class (#1693). */
+    private enum FillKind {
+        /**
+         * A value that exists to be used after the put: a lock or a bare {@code Object} sentinel,
+         * an atomic, a future, a synchronizer, an {@code Appendable}, or a collection whose size
+         * reading could run user code or block. Two callers holding two of them lost the update.
+         */
+        CHANGING,
+        /** A JDK collection or map, whose size the detector reads at the put and at analysis. */
+        SIZED,
+        /** A class with an {@code equals} of its own, or an array: unequal fills are different values. */
+        VALUE,
+        /** A class compared by identity only: unequal fills are two instances, maybe of one value. */
+        IDENTITY
+    }
+
+    /** Types whose instances are used after the put; a fill of one keeps the verdict. */
+    private static final List<Class<?>> USED_AFTER_THE_PUT = List.of(
+            java.util.concurrent.Future.class, java.util.concurrent.CompletionStage.class,
+            java.util.concurrent.locks.Lock.class, java.util.concurrent.locks.ReadWriteLock.class,
+            java.util.concurrent.locks.StampedLock.class, java.util.concurrent.locks.Condition.class,
+            java.util.concurrent.Semaphore.class, java.util.concurrent.CountDownLatch.class,
+            java.util.concurrent.CyclicBarrier.class, java.util.concurrent.Phaser.class,
+            java.util.concurrent.Exchanger.class, Appendable.class);
+
+    /** The {@link FillKind} of each class a miss fill put, read once per class. */
+    private static final ClassValue<FillKind> FILL_KINDS = new ClassValue<>() {
         @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                return type.getMethod("equals", Object.class).getDeclaringClass() != Object.class;
-            } catch (NoSuchMethodException | SecurityException unreadable) {
-                return Boolean.TRUE;
-            }
+        protected FillKind computeValue(Class<?> type) {
+            return fillKindOf(type);
         }
     };
 
-    /** {@return whether {@code type} or a superclass is in {@code java.util.concurrent.atomic}} */
-    private static boolean isAtomic(Class<?> type) {
+    private static FillKind fillKindOf(Class<?> type) {
+        if (type == Object.class) {
+            return FillKind.CHANGING;
+        }
+        if (type.isArray()) {
+            return FillKind.VALUE;
+        }
         for (Class<?> c = type; c != null; c = c.getSuperclass()) {
             if ("java.util.concurrent.atomic".equals(c.getPackageName())) {
-                return true;
+                return FillKind.CHANGING;
             }
         }
-        return false;
+        for (Class<?> used : USED_AFTER_THE_PUT) {
+            if (used.isAssignableFrom(type)) {
+                return FillKind.CHANGING;
+            }
+        }
+        if (java.util.Collection.class.isAssignableFrom(type) || Map.class.isAssignableFrom(type)) {
+            // A JDK collection's size() reads a field; another class's may load a lazy collection,
+            // and a synchronized wrapper's waits for a monitor a timed-out worker may still hold.
+            String name = type.getName();
+            return name.startsWith("java.") && !name.startsWith("java.util.Collections$Synchronized")
+                    ? FillKind.SIZED : FillKind.CHANGING;
+        }
+        try {
+            return type.getMethod("equals", Object.class).getDeclaringClass() == Object.class
+                    ? FillKind.IDENTITY : FillKind.VALUE;
+        } catch (NoSuchMethodException | SecurityException | LinkageError unreadable) {
+            // getMethod resolves every public signature, so a class naming an absent optional
+            // dependency throws NoClassDefFoundError here: on a user's put, which must not fail.
+            return FillKind.VALUE;
+        }
+    }
+
+    /** How many elements of a collection put on a miss are read to tell its kind of equality. */
+    private static final int ELEMENTS_SAMPLED = 4;
+
+    /**
+     * {@return whether a collection or map compares by what it holds}: a list of strings put by two
+     * callers is two values, a list of calls compared by identity is two instances (#1693). Reads at
+     * most {@link #ELEMENTS_SAMPLED} elements; one it cannot read says yes, which keeps the verdict.
+     */
+    private static boolean holdsValues(Object value) {
+        try {
+            Iterable<?> elements = value instanceof Map<?, ?> map ? map.entrySet() : (java.util.Collection<?>) value;
+            int read = 0;
+            for (Object element : elements) {
+                if (read++ == ELEMENTS_SAMPLED) {
+                    return false;
+                }
+                if (element instanceof Map.Entry<?, ?> entry
+                        ? isValue(entry.getKey()) || isValue(entry.getValue()) : isValue(element)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException | StackOverflowError unreadable) {
+            return true;
+        }
+    }
+
+    private static boolean isValue(@Nullable Object element) {
+        return element != null && FILL_KINDS.get(element.getClass()) != FillKind.IDENTITY;
     }
 
     /** {@return the size of a collection or map, or -1 when it cannot be read} */
     private static int sizeOf(Object value) {
         try {
             return value instanceof java.util.Collection<?> c ? c.size() : ((Map<?, ?>) value).size();
-        } catch (RuntimeException unreadable) {
+        } catch (RuntimeException | StackOverflowError unreadable) {
             return -1;
         }
     }
@@ -1315,8 +1408,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                             + SelfGuard.REPORT_NOTE + "."
                     : grade == FillGrade.OWN_INSTANCES
                     ? "Non-atomic '%s' on %s for key '%s' performed by %d threads (%s), each after "
-                            + "it found the key absent and each putting its own new instance, which nothing "
-                            + "changed afterwards — check-then-act on a ConcurrentMap is not atomic, so every "
+                            + "it found the key absent and each putting its own new instance, with no change "
+                            + "afterwards the detector could see (it reads a JDK collection's size, not an "
+                            + "object's fields) — check-then-act on a ConcurrentMap is not atomic, so every "
                             + "caller filled the entry and the last put won. A cache of objects built from the "
                             + "key only builds one twice; a caller that goes on using the instance it put, such "
                             + "as a session or a registration, holds one the map dropped. Use computeIfAbsent, "
@@ -1346,9 +1440,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             // Two threads were seen racing on one key, under no lock they shared: the lost update.
             // When every pair was a woven fill on a miss putting an equal value, whether anything
             // was lost depends on what the check decided, which the agent cannot see: a prompt
-            // (#1604). So are new instances with no equality of their own that nothing changed
-            // afterwards, a cache of built objects (#1693). Values that differ by their own
-            // equality, an atomic, or a collection changed after its put lost an update: the verdict.
+            // (#1604). So are new instances with no equality of their own and no change the
+            // detector saw afterwards, a cache of built objects (#1693). Values that differ by their
+            // own equality, a value used after the put (a lock, an atomic, a future), or a JDK
+            // collection whose size changed after its put lost an update: the verdict.
             r.grades.add(missOnly
                     ? new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
                             DetectorTrust.Evidence.HEURISTIC)

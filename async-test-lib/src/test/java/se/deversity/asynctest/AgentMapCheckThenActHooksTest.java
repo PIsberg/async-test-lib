@@ -540,9 +540,7 @@ class AgentMapCheckThenActHooksTest {
             boolean present = AgentCollectionHooks.mapContainsKey(cache, "user-1");
             meet.run();
             if (!present) {
-                // A value with its own equality that differs per caller, such as a session token:
-                // a new Object() is a cache's built instance, a prompt since #1693.
-                AgentCollectionHooks.mapPut(cache, "user-1", "session-" + Thread.currentThread().getName());
+                AgentCollectionHooks.mapPut(cache, "user-1", new Object());
             }
         });
 

@@ -227,9 +227,10 @@ and the row is `PROMPT`, its weaker path. Since #1604 a keyed round the agent sa
 after a check that found the key absent, every caller putting an equal value, is `PROMPT` on
 `HEURISTIC` too: a memoizing cache's race, which costs a second computation unless the check
 decided other work. Since #1693 so is a round of new instances of a class with no `equals` of
-its own that nothing changed after the put (a cache of built objects); values that differ by
-their own `equals`, a `java.util.concurrent.atomic` value, and a collection or map whose size
-changed after the put stay `VERDICT`.
+its own, with no change after the put that the detector could see (a cache of built objects);
+values that differ by their own `equals` or an array's content, a value used after the put (a
+bare `Object` or a lock, an atomic, a future, a synchronizer, an `Appendable`), and a JDK
+collection or map whose size changed after the put stay `VERDICT`.
 `FILE_CHANNEL_POSITION_RACE` used to be the third. It judged single accesses, so threads that each
 made one self-contained `read(buffer)` or `write(buffer)` drew the finding, and `FileChannel` runs
 one operation involving the position at a time, so those lose nothing (#755). Since #819 the

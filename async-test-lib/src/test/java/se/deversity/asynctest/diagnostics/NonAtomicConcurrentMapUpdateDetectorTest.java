@@ -516,7 +516,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         ConcurrentMap<String, Object> plans = new ConcurrentHashMap<>();
         byTwoThreads(() -> {
             d.agentCheck(plans, "select-1", true, true);
-            d.agentAct(plans, "select-1", new Object(), false);
+            d.agentAct(plans, "select-1", new Plan(), false);
         });
         var report = d.analyze();
         assertEquals(TrustTier.PROMPT, tierOf(report), report.toString());
@@ -539,6 +539,122 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var report = d.analyze();
         assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
         assertTrue(report.violations.get(0).contains("lose updates"), report.violations.get(0));
+    }
+
+    /** A built object compared by identity, as Ebean's CQueryPlan is. */
+    static final class Plan { }
+
+    @Test
+    void aWovenMissFillOfAPerKeyLockStaysAVerdict() throws Exception {
+        // if (locks.get(k) == null) locks.put(k, new ReentrantLock()), then lock it: two racers each
+        // hold their own lock and exclude nobody. A bare Object put there is a monitor the same way.
+        for (java.util.function.Supplier<Object> lock : List.<java.util.function.Supplier<Object>>of(
+                java.util.concurrent.locks.ReentrantLock::new, Object::new,
+                java.util.concurrent.CompletableFuture::new, StringBuilder::new)) {
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            ConcurrentMap<String, Object> locks = new ConcurrentHashMap<>();
+            byTwoThreads(() -> {
+                d.agentCheck(locks, "k", true, true);
+                d.agentAct(locks, "k", lock.get(), false);
+            });
+            assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), lock.get().getClass().getName());
+        }
+    }
+
+    @Test
+    void aWovenMissFillOfListsThatDifferByTheirElementsStaysAVerdict() throws Exception {
+        // roles.put(user, List.of(myRole)) on a miss: ["admin"] and ["guest"] are two values.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, List<String>> roles = new ConcurrentHashMap<>();
+        String[] role = {"admin", "guest"};
+        int[] next = {0};
+        byTwoThreads(() -> {
+            List<String> mine = List.of(role[next[0]++]);
+            d.agentCheck(roles, "user-1", true, true);
+            d.agentAct(roles, "user-1", mine, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aWovenMissFillOfArraysIsJudgedByContent() throws Exception {
+        // Two different session keys are two values; two equal ones are a recomputation.
+        byte[][][] puts = {{{1}, {2}}, {{1}, {1}}};
+        TrustTier[] expected = {TrustTier.VERDICT, TrustTier.PROMPT};
+        for (int i = 0; i < puts.length; i++) {
+            byte[][] keys = puts[i];
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            ConcurrentMap<String, byte[]> sessions = new ConcurrentHashMap<>();
+            int[] next = {0};
+            byTwoThreads(() -> {
+                byte[] key = keys[next[0]++].clone();
+                d.agentCheck(sessions, "user-1", true, true);
+                d.agentAct(sessions, "user-1", key, false);
+            });
+            assertEquals(expected[i], tierOf(d.analyze()), "case " + i);
+        }
+    }
+
+    @Test
+    void moreCollectionFillsThanItFollowsKeepTheVerdict() throws Exception {
+        // Past MAX_SIZED_FILLS a fill it cannot follow could be the one its caller went on to change.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, List<Plan>> calls = new ConcurrentHashMap<>();
+        for (int i = 0; i <= NonAtomicConcurrentMapUpdateDetector.MAX_SIZED_FILLS; i++) {
+            Thread th = new Thread(() -> {
+                d.agentCheck(calls, "update", true, true);
+                d.agentAct(calls, "update", new java.util.ArrayList<>(List.of(new Plan())), false);
+            });
+            th.start();
+            th.join();
+        }
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    /** Named only in a public signature, so reflecting on {@link NeedsDep} has to resolve it. */
+    public static final class Dep { }
+
+    /** A value class whose public method names a dependency its class loader cannot find. */
+    public static final class NeedsDep {
+        public void use(Dep dep) {
+            assertNotNull(dep);
+        }
+    }
+
+    @Test
+    void aValueWhoseClassNamesAMissingDependencyNeverFailsThePut() throws Exception {
+        // Class.getMethod resolves every public signature, so it throws NoClassDefFoundError for a
+        // class whose optional dependency is absent; the woven put that called in must not fail.
+        String name = NeedsDep.class.getName();
+        byte[] bytes;
+        try (var in = NeedsDep.class.getResourceAsStream("/" + name.replace('.', '/') + ".class")) {
+            bytes = java.util.Objects.requireNonNull(in).readAllBytes();
+        }
+        ClassLoader hiding = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String className) throws ClassNotFoundException {
+                if (className.equals(name)) {
+                    return defineClass(className, bytes, 0, bytes.length);
+                }
+                throw new ClassNotFoundException(className);
+            }
+        };
+        Class<?> loaded = hiding.loadClass(name);
+        assertThrows(NoClassDefFoundError.class, () -> loaded.getMethod("equals", Object.class),
+                "the premise: reflecting on the class fails");
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            Object value;
+            try {
+                value = loaded.getDeclaredConstructor().newInstance();
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            d.agentCheck(cache, "k", true, true);
+            d.agentAct(cache, "k", value, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), "unreadable equality keeps the verdict");
     }
 
     @Test
@@ -583,7 +699,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         ConcurrentMap<String, java.util.List<Object>> calls = new ConcurrentHashMap<>();
         byTwoThreads(() -> {
-            java.util.List<Object> built = new java.util.ArrayList<>(java.util.List.of(new Object()));
+            java.util.List<Object> built = new java.util.ArrayList<>(java.util.List.of(new Plan()));
             d.agentCheck(calls, "update", true, true);
             d.agentAct(calls, "update", built, false);
         });

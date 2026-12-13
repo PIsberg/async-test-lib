@@ -441,11 +441,13 @@ instance only because its value is (#996). A round whose every pair followed a c
 the key absent, and whose callers all put equal values, is graded `PROMPT`, not `VERDICT`
 (#1604): that is a memoizing cache filled on a miss, which only computes an equal value twice,
 unless the check also decided other work done once, which the agent cannot see. Callers that each
-put a new instance of a class with no `equals` of its own, which nothing changed afterwards, are
-`PROMPT` too (#1693): a cache of built objects, such as Avro's `RecordReader`. Values that
-differ by their own `equals`, a `java.util.concurrent.atomic` value, a collection or map whose
-size changed after the put (a multimap's list), and a `get` that found a value and put one
-derived from it, stay `VERDICT`. A `size` or `isEmpty` is a check that names no key
+put a new instance of a class with no `equals` of its own, with no change afterwards that the
+detector could see (it reads a JDK collection's size, never an object's fields), are `PROMPT` too
+(#1693): a cache of built objects, such as Avro's `RecordReader`. Values that differ by their own
+`equals` or an array's content, a value used after the put (a bare `Object` or a lock, an
+atomic, a future, a synchronizer, an `Appendable`), a JDK collection or map whose size changed
+after the put (a multimap's list), and a `get` that found a value and put one derived from it,
+stay `VERDICT`. A `size` or `isEmpty` is a check that names no key
 (#1249): `if (map.size() < LIMIT) map.put(k, v)` overfills a bounded map when two threads pass the
 check together. The thread's next `put` or `remove` on the same map in the same round completes it,
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
