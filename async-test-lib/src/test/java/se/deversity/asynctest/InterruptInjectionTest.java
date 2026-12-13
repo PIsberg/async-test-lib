@@ -56,7 +56,12 @@ class InterruptInjectionTest {
                 Thread.currentThread().interrupt();
             }
         });
-        assertEquals(ROUNDS, interrupted.get(), "one interrupt per round");
+        // At most one per round. A round can see none: its delay is drawn within the previous body's
+        // time, and when it lands in the body's last moments a loaded machine can end the sleep before
+        // the injector finds the worker waiting (3 of 4 in 1 of 25 runs under CPU load, #2149). Round
+        // one draws no delay, so its interrupt lands and the later rounds check that it did not leak.
+        assertTrue(interrupted.get() >= 1 && interrupted.get() <= ROUNDS,
+                "one interrupt per round at most, and at least one: " + interrupted.get());
     }
 
     @Test
