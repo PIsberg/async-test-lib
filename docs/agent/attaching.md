@@ -959,7 +959,8 @@ Three limits worth knowing before switching it on:
   (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms (its `Duration`
   one from commons-pool2 2.13.0), or a `SoftReferenceObjectPool` lends untimed (#2121), including a
   shaded copy that keeps the `pool2.impl` package tail, Tomcat's repackaged
-  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140), a subclass's own `super` call and a
+  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140; Tomcat's own DataSource calls it
+  through the interface, so only code typed by the class gains), a subclass's own `super` call and a
   call site typed by a subclass that does not declare the method itself (#2121), and its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in

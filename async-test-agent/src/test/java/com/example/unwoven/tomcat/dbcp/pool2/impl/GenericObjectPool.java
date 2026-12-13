@@ -5,8 +5,9 @@ import java.util.concurrent.LinkedBlockingDeque;
 /**
  * Stands in for Tomcat's repackaged copy of commons-pool2's {@code GenericObjectPool},
  * {@code org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool} (#2140): the same code under a name with
- * no {@code commons} segment, which the weaver recognises by its {@code pool2/impl} tail. Idle objects wait in a {@code LinkedBlockingDeque},
- * as in the real pool, so a return reaches the next borrower through the deque's lock.
+ * no {@code commons} segment, which the weaver recognises by its {@code pool2/impl} tail. Idle
+ * objects wait in a {@code LinkedBlockingDeque}; the real pool uses its own repackaged copy of that
+ * deque, lock-ordered the same way, so in both a return reaches the next borrower through a lock.
  *
  * <p>Outside {@code com.example.agentfixture} on purpose: the agent test weaves only that package,
  * so the deque calls in here are never seen, and only the woven {@code borrowObject} and

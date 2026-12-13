@@ -574,6 +574,8 @@ class HappensBeforeTest {
         assertTrue(HappensBefore.publishesElements(
                 new com.example.pool2fixture.shaded.org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool()),
                 "Tomcat's repackaged copy, org.apache.tomcat.dbcp.pool2, is the same pool (#2140)");
+        assertFalse(HappensBefore.publishesElements(new com.example.pool2fixture.mypool2.impl.GenericObjectPool()),
+                "a package that only ends in pool2 is no pool2 copy: the tail starts at a package boundary");
         assertFalse(HappensBefore.publishesElements(new Object()),
                 "a class that is no pool and no java.util.concurrent type orders nothing");
     }

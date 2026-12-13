@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Tomcat's built-in DBCP pool hands off as commons-pool2 does** (#2140). The pool hand-off
-  (#1983, #2121) recognised a pool by the `commons/pool2/impl` tail of its class name, so
-  Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no match in
-  the agent or the library, and a connection lent through Tomcat's DataSource was still reported
-  as raced between borrowers. Both now match the `pool2/impl` tail. `DefaultModePoolHandOffTest`
-  pins the quiet hand-off and a write after the return that still fires.
+- **A pool class named as Tomcat's DBCP copy names it hands off as commons-pool2 does** (#2140).
+  The pool hand-off (#1983, #2121) recognised a pool by the `commons/pool2/impl` tail of its class
+  name, so Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no
+  match in the agent or the library. Both now match the `pool2/impl` tail, so a call site typed by
+  that class or a subclass of it is woven. Tomcat's own `BasicDataSource` and commons-dbcp2 call
+  the pool through the `ObjectPool` interface, which is still not woven (#2121), so a connection
+  lent through either DataSource is still reported as raced between borrowers.
+  `DefaultModePoolHandOffTest` pins the quiet hand-off and a write after the return that still fires.
 - **A lock-free stack's correct pushes and pops could be reported as unordered** (#2127, #1331).
   A read of a swapped reference slot looks for the release that stored the object it returned,
   among the slot's last sixteen. A reader that lost its processor while more than sixteen other

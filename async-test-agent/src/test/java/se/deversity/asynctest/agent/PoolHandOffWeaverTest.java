@@ -95,5 +95,12 @@ class PoolHandOffWeaverTest {
                 "(Ljava/lang/Object;)V", true), "and of the soft reference pool");
         assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "com/example/MyGenericObjectPool", "borrowObject",
                 "()Ljava/lang/Object;", false), "a name that only ends like the class is no pool");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "x/mypool2/impl/GenericObjectPool", "borrowObject",
+                "()Ljava/lang/Object;", false), "the tail starts at a package boundary");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, "org/apache/commons/pool/impl/GenericObjectPool",
+                "borrowObject", "()Ljava/lang/Object;", false), "commons-pool 1.x is another pool");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEINTERFACE, "org/apache/tomcat/dbcp/pool2/ObjectPool",
+                "borrowObject", "()Ljava/lang/Object;", false), "Tomcat's DataSource calls through the interface, "
+                + "which stays unwoven (#2121)");
     }
 }
