@@ -29,12 +29,12 @@ import org.jspecify.annotations.Nullable;
  * {@value #TIMEOUT_SAMPLES} times, {@value #TIMEOUT_SAMPLE_GAP_MS} ms apart, through
  * {@link Thread#getState()}, which unlike a thread dump answers for a virtual thread too: RUNNABLE in
  * any sample is a livelock candidate (a spin, a retry that never succeeds, a long computation) unless
- * its CPU time stood still over the window and a native method other than {@code Thread.yield} was on
- * top of its stack in every RUNNABLE sample, which is a thread waiting in the kernel, such as a
- * {@code Selector.select()}, and is no progress (#1960). A still worker in Java code is looked at again
- * {@value #STILL_RECHECK_MS} ms later, since a coarse clock reads a spinner that got less than a tick
- * as still: a candidate if its CPU time moved by then, no progress if not (#2145). A virtual worker's
- * CPU time cannot be read, so it is never excused; every sample BLOCKED or WAITING is starvation, and anything else, such as a
+ * its CPU time stood still over the window and is still unmoved when it is looked at again
+ * {@value #STILL_RECHECK_MS} ms later: a thread waiting in the kernel, such as a
+ * {@code Selector.select()} (#1960), or for another thread's class initialisation, which is no
+ * progress. The second look is there because a coarse clock reads a spinner that got less than a
+ * tick as still (#2145). A virtual worker's CPU time cannot be read, so it is never excused. Every
+ * sample BLOCKED or WAITING is starvation, and anything else, such as a
  * retry loop asleep in TIMED_WAITING, is no progress. A round that finishes is never reported, and the
  * only threshold is the {@code timeoutMs} the test chose.
  *
@@ -69,9 +69,10 @@ public class LivelockDetector {
     private static final int TIMEOUT_SAMPLES = 5;
 
     /**
-     * CPU time below this over the sampling window reads as still: 2 ms of a 50 ms window. A coarse
-     * clock (Windows' 15.6 ms scheduler tick) can read a busy thread as still, so a still thread is
-     * excused only in a kernel wait, or after a second look {@value #STILL_RECHECK_MS} ms later (#2145).
+     * CPU time below this reads as still: 2 ms, over the 50 ms sampling window and again over the
+     * 250 ms to the second look. A coarse clock (Windows' 15.6 ms scheduler tick) can read a busy
+     * thread as still over the window, so a still thread is excused only after the second look
+     * (#2145); a spinner that got even one tick by then reads as moved.
      */
     private static final long IDLE_CPU_NANOS = 2_000_000L;
 
@@ -206,17 +207,9 @@ public class LivelockDetector {
         for (Thread worker : workersInBody) {
             cpuAtStart.put(worker, cpuTimeOf(worker));
         }
-        // Whether every RUNNABLE sample of a worker had a native method other than Thread.yield on
-        // top: a wait in the kernel.
-        Map<Thread, Boolean> inNativeCode = new HashMap<>();
         for (int sample = 0; sample < TIMEOUT_SAMPLES; sample++) {
             for (Thread worker : workersInBody) {
-                Thread.State state = worker.getState();
-                seen.computeIfAbsent(worker, k -> EnumSet.noneOf(Thread.State.class)).add(state);
-                // Only a worker whose CPU time can be read can be excused, so only its stack is read.
-                if (state == Thread.State.RUNNABLE && cpuAtStart.getOrDefault(worker, -1L) >= 0) {
-                    inNativeCode.merge(worker, waitsInTheKernel(worker), Boolean::logicalAnd);
-                }
+                seen.computeIfAbsent(worker, k -> EnumSet.noneOf(Thread.State.class)).add(worker.getState());
             }
             try {
                 Thread.sleep(TIMEOUT_SAMPLE_GAP_MS);
@@ -225,7 +218,7 @@ public class LivelockDetector {
                 break;
             }
         }
-        List<Thread> stillInJavaCode = new ArrayList<>();
+        List<Thread> still = new ArrayList<>();
         for (Map.Entry<Thread, Set<Thread.State>> entry : seen.entrySet()) {
             // Finished while it was being sampled: the deadline was close, and it was not stuck.
             if (!workersInBody.contains(entry.getKey())) {
@@ -234,17 +227,11 @@ public class LivelockDetector {
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
             if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
-                if (inNativeCode.getOrDefault(entry.getKey(), false)) {
-                    // RUNNABLE to Java, but it spent none of the window on a processor and sat in a
-                    // native method each time: it waits in the kernel (a Selector.select, a socket
-                    // read), which is no spin (#1960).
-                    timedOutElsewhere.add(name);
-                } else {
-                    // Still, but in Java code: a spinner a coarse clock read as still because it got
-                    // less than a tick on a loaded machine, or a thread idle without a native frame,
-                    // such as one waiting for another thread's class initialisation (#2145).
-                    stillInJavaCode.add(entry.getKey());
-                }
+                // RUNNABLE to Java but no CPU time over the window: a wait in the kernel (a
+                // Selector.select, a socket read, #1960), a wait for another thread's class
+                // initialisation, or a spinner a coarse clock read as still because it got less than a
+                // tick on a loaded machine (#2145). The second look tells them apart.
+                still.add(entry.getKey());
             } else if (states.contains(Thread.State.RUNNABLE)) {
                 timedOutRunning.add(name);
             } else if (BLOCKED_OR_WAITING.containsAll(states)) {
@@ -258,43 +245,36 @@ public class LivelockDetector {
                 timedOutElsewhere.add(name);
             }
         }
-        judgeOverALongerWindow(stillInJavaCode, cpuAtStart);
+        judgeOverALongerWindow(still, cpuAtStart);
     }
 
     /**
-     * Looks again, {@value #STILL_RECHECK_MS} ms later, at workers whose CPU time stood still over the
-     * sampling window in Java code (#2145): one whose time has moved since the window began was
-     * spinning on a coarse clock and is a livelock candidate; one still unmoved makes no progress.
-     * The wait is paid only when such a worker exists.
+     * Looks again, {@value #STILL_RECHECK_MS} ms later, at RUNNABLE workers whose CPU time stood still
+     * over the sampling window (#2145): one whose time has moved since the window began was spinning
+     * on a coarse clock and is a livelock candidate; one still unmoved makes no progress. The wait is
+     * paid only when such a worker exists. Cut short by an interrupt, it cannot tell, and a worker it
+     * cannot judge stays a candidate, as one whose CPU time cannot be read does.
      */
-    private void judgeOverALongerWindow(List<Thread> stillInJavaCode, Map<Thread, Long> cpuAtStart) {
-        if (stillInJavaCode.isEmpty()) {
+    private void judgeOverALongerWindow(List<Thread> still, Map<Thread, Long> cpuAtStart) {
+        if (still.isEmpty()) {
             return;
         }
-        try {
-            Thread.sleep(STILL_RECHECK_MS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        boolean lookedAgain = !Thread.currentThread().isInterrupted();
+        if (lookedAgain) {
+            try {
+                Thread.sleep(STILL_RECHECK_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                lookedAgain = false;
+            }
         }
-        for (Thread worker : stillInJavaCode) {
+        for (Thread worker : still) {
             if (!workersInBody.contains(worker)) {
                 continue;
             }
-            (usedCpuSince(worker, cpuAtStart) ? timedOutRunning : timedOutElsewhere).add(worker.getName());
+            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart);
+            (moved ? timedOutRunning : timedOutElsewhere).add(worker.getName());
         }
-    }
-    
-    /**
-     * {@return whether {@code thread}'s innermost frame is a native method other than
-     * {@code Thread.yield}}: a wait in the kernel. A spinner that backs off with {@code yield} sits in
-     * its native frame most of the time and is not waiting (#2145).
-     */
-    private static boolean waitsInTheKernel(Thread thread) {
-        StackTraceElement[] stack = thread.getStackTrace();
-        if (stack.length == 0 || !stack[0].isNativeMethod()) {
-            return false;
-        }
-        return !("java.lang.Thread".equals(stack[0].getClassName()) && stack[0].getMethodName().startsWith("yield"));
     }
 
     /** {@return the thread's CPU time in nanoseconds, or -1 when it cannot be read (a virtual thread, or no support)} */

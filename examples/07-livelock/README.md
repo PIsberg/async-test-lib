@@ -72,9 +72,8 @@ body, and when a round times out, before it interrupts anyone, it asks the detec
 workers still inside through `Thread.getState()`, on platform and virtual workers alike:
 
 1. **Livelock candidate**: `RUNNABLE` in any sample, which is a spin, a retry that never succeeds or a
-   long computation. A platform worker whose CPU time stood still while it sat in a native wait, such
-   as `Selector.select()`, is not one; nor is one whose CPU time stays still for a further 200 ms
-   in Java code (that is no progress)
+   long computation. A platform worker whose CPU time stood still over the samples and is still unmoved
+   200 ms later, such as one in `Selector.select()`, is not one: that is no progress
 2. **Starvation**: `BLOCKED` or `WAITING` in every sample
 3. **No progress**: anything else, such as a retry loop asleep in `TIMED_WAITING`
 

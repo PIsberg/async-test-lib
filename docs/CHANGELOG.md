@@ -14,15 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting in the kernel (#1960). A thread CPU clock that ticks coarsely, such as Windows' scheduler
   quantum, reads a spinner that got less than one tick as still, so a real livelock on a loaded
   machine could go unreported, and `LivelockDetectorTest.aSpinningWorkerIsStillALivelockCandidate`
-  flaked. A still clock now excuses a worker at once only when a native method other than
-  `Thread.yield` was on top of its stack in every RUNNABLE sample, as in a `Selector.select()`. A
-  worker still in Java code is looked at again 200 ms later: a candidate if its CPU time moved by
-  then, no progress if not (a thread waiting for another's class initialisation). The stack is read
-  only for platform workers, whose CPU time can be read. The spin test also waits until its worker
-  runs. `aSpinnerWhoseCpuClockStandsStillIsStillACandidate` and
-  `aYieldingSpinnerUnderAStillClockIsStillACandidate` pin the coarse clock;
-  `aSelectingWorkerIsExcusedUnderAStillClock` keeps the #1960 case silent and
-  `aWorkerWaitingForAClassInitialisationIsNoLivelockCandidate` the class-initialisation wait.
+  flaked. A still worker is now looked at again 200 ms later and excused only if its CPU time is
+  still unmoved then (a `Selector.select()`, a wait for another thread's class initialisation: no
+  progress); one whose time moved is a candidate, as is one whose second look an interrupt cut
+  short. The spin test also waits until its worker runs. The coarse clock is pinned for a plain,
+  a yielding and a native-polling spinner; `aSelectingWorkerIsExcusedUnderAStillClock` keeps the
+  #1960 case silent and `aWorkerWaitingForAClassInitialisationMakesNoProgress` the class-initialisation wait.
 
 - **A work-in-progress drain scheduled with `submit` or `schedule` is followed** (#2105). Only
   `Executor.execute` gated a drain, so the same stalled drain scheduled with
