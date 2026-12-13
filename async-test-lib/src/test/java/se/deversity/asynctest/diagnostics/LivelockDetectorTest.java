@@ -509,13 +509,83 @@ public class LivelockDetectorTest {
     }
 
     /**
-     * A spinner whose CPU clock reads still over the window, as a coarse clock does for a thread that
-     * got less than one tick on a loaded machine, is still spinning: it runs Java code, not a native
-     * wait (#2145).
+     * A spinner whose CPU clock reads still over the sampling window, as a coarse clock does for a
+     * thread that got less than one tick on a loaded machine, and has moved by the second look, is a
+     * candidate (#2145).
      */
     @Test
     void aSpinnerWhoseCpuClockStandsStillIsStillACandidate() throws Exception {
-        assertSpinIsACandidate(new LivelockDetector(thread -> 0L), "livelock-2145-coarse-clock");
+        assertSpinIsACandidate(new LivelockDetector(stillThenTicking()), "livelock-2145-coarse-clock", false);
+    }
+
+    /** A spinner that backs off with Thread.yield sits in a native frame, but is not waiting (#2145). */
+    @Test
+    void aYieldingSpinnerUnderAStillClockIsStillACandidate() throws Exception {
+        assertSpinIsACandidate(new LivelockDetector(stillThenTicking()), "livelock-2145-yield", true);
+    }
+
+    /**
+     * A worker waiting for another thread's class initialisation is RUNNABLE in Java code and uses no
+     * CPU: no progress, not a livelock (#2145 review).
+     */
+    @Test
+    void aWorkerWaitingForAClassInitialisationIsNoLivelockCandidate() throws Exception {
+        Thread initialiser = new Thread(() -> SlowInit.touch(), "livelock-2145-initialiser");
+        initialiser.setDaemon(true);
+        initialiser.start();
+        assertTrue(SLOW_INIT_STARTED.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        Thread waiter = new Thread(() -> SlowInit.touch(), "livelock-2145-init-waiter");
+        waiter.setDaemon(true);
+        waiter.start();
+        try {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (waiter.getState() == Thread.State.NEW && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            Thread.sleep(50); // into the class-initialisation wait
+            assertEquals(Thread.State.RUNNABLE, waiter.getState(), "a class-initialisation wait reads RUNNABLE");
+            LivelockDetector detector = new LivelockDetector();
+            detector.workerEnteredBody(waiter);
+
+            detector.roundTimedOut();
+
+            assertFalse(detector.analyze().livelockCandidates.contains("livelock-2145-init-waiter"),
+                    "a thread waiting for a class initialisation spends no CPU");
+        } finally {
+            SLOW_INIT_RELEASE.countDown();
+        }
+    }
+
+    // Outside SlowInit: reading them must not itself wait for its initialisation.
+    private static final java.util.concurrent.CountDownLatch SLOW_INIT_STARTED = new java.util.concurrent.CountDownLatch(1);
+    private static final java.util.concurrent.CountDownLatch SLOW_INIT_RELEASE = new java.util.concurrent.CountDownLatch(1);
+
+    /** A class whose initialisation waits until the test releases it. */
+    private static final class SlowInit {
+        static final boolean READY;
+
+        static {
+            SLOW_INIT_STARTED.countDown();
+            try {
+                SLOW_INIT_RELEASE.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            READY = true;
+        }
+
+        static boolean touch() {
+            return READY;
+        }
+    }
+
+    /**
+     * {@return a CPU clock that reads 0 for the first two reads, the window's start and end, and a
+     * second after}: a coarse clock whose tick lands after the sampling window.
+     */
+    private static java.util.function.ToLongFunction<Thread> stillThenTicking() {
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        return thread -> reads.incrementAndGet() <= 2 ? 0L : 1_000_000_000L;
     }
 
     /** A thread waiting in the kernel is excused under a still clock too: its top frame is native (#1960, #2145). */
@@ -554,6 +624,11 @@ public class LivelockDetectorTest {
 
     /** Starts a spinner, waits until it is spinning, times a round out and asserts it is a candidate. */
     private static void assertSpinIsACandidate(LivelockDetector detector, String name) throws InterruptedException {
+        assertSpinIsACandidate(detector, name, false);
+    }
+
+    private static void assertSpinIsACandidate(LivelockDetector detector, String name, boolean yielding)
+            throws InterruptedException {
         java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.CountDownLatch spinning = new java.util.concurrent.CountDownLatch(1);
         Thread worker = new Thread(() -> {
@@ -561,6 +636,9 @@ public class LivelockDetectorTest {
             long x = 0;
             while (!stop.get()) {
                 x++;
+                if (yielding) {
+                    Thread.yield();
+                }
             }
             if (x == 42) {
                 System.out.print("");
