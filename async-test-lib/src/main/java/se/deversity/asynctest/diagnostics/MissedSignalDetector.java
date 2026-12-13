@@ -103,8 +103,8 @@ import org.jspecify.annotations.Nullable;
  * <p><strong>A drain with work still counted (#1950).</strong> The agent also feeds a lost wakeup
  * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
  * schedules the drain, and every other add trusts the running drain to come back for its work. An
- * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute} makes
- * the counter that task's gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative
+ * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute}, a
+ * {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative
  * add on it is the drain taking work off, from whatever thread. A run whose threads added to the
  * counter reports it at analysis when the counter is above 0, nothing has taken from it and no add
  * has found it at 0 for {@link #DRAIN_STALLED_AFTER}, and no other thread is inside the task. A
@@ -872,6 +872,8 @@ public class MissedSignalDetector implements RoundScoped {
     static final Duration DRAIN_STALLED_AFTER = Duration.ofSeconds(2);
     /** At most this many counters are followed at once; past it the least recently active is let go. */
     static final int MAX_DRAIN_GATES = 64;
+    /** The longest delay a re-arming drain is trusted to wait out (#2105), so no sum overflows. */
+    static final long MAX_DEFERRAL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
     /** The counters whose add from 0 was followed by a schedule; replaced whole, read lock-free. */
     private static volatile List<DrainGate> drainGates = List.of();
     private static final Object DRAIN_GATES_LOCK = new Object();
@@ -902,6 +904,8 @@ public class MissedSignalDetector implements RoundScoped {
         final WeakReference<AtomicInteger> counter;
         final String task;
         final String taskClass;
+        /** The scheduled task's own class, a lambda's hidden class included: a re-arm matches it exactly. */
+        final String taskType;
         final boolean lambda;
         final String executor;
         final SiteCapture.@Nullable Site scheduledAt;
@@ -915,9 +919,12 @@ public class MissedSignalDetector implements RoundScoped {
         volatile int lastTakeLeft;
         volatile long openedNanos;
         volatile long activeNanos;
+        /** Until when the drain waits out a delayed schedule of its own task (#2105): no stall before. */
+        volatile long deferredUntilNanos;
 
         DrainGate(AtomicInteger counter, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
+            this.taskType = task.getClass().getName();
             this.taskClass = taskClass(task);
             this.lambda = !taskClass.equals(task.getClass().getName());
             String simple = taskClass.substring(taskClass.lastIndexOf('.') + 1);
@@ -927,6 +934,15 @@ public class MissedSignalDetector implements RoundScoped {
             this.scheduledAt = SiteCapture.capture().orElse(null);
             this.openedNanos = System.nanoTime();
             this.activeNanos = openedNanos;
+            this.deferredUntilNanos = openedNanos;
+        }
+
+        /** The drain's own task was scheduled to run {@code delayNanos} from now (#2105). */
+        void deferred(long delayNanos) {
+            long until = System.nanoTime() + Math.min(delayNanos, MAX_DEFERRAL_NANOS);
+            if (until - deferredUntilNanos > 0) {
+                deferredUntilNanos = until;
+            }
         }
 
         /** An add that found the counter at 0: the drain is owed from now. */
@@ -973,7 +989,7 @@ public class MissedSignalDetector implements RoundScoped {
                 return null;
             }
             int counted = live.get();
-            long idle = now - Math.max(lastTakeNanos, openedNanos);
+            long idle = now - Math.max(Math.max(lastTakeNanos, openedNanos), deferredUntilNanos);
             if (counted <= 0 || idle < stalledAfterNanos) {
                 return null;
             }
@@ -1072,7 +1088,8 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A woven {@code Executor.execute} (#1950): right after the calling thread's add found a
+     * A woven {@code Executor.execute}, {@code submit(Runnable)} or immediate {@code schedule}
+     * (#1950, #2105): right after the calling thread's add found a
      * counter at 0, the counter gates this task, the work-in-progress drain. Right after an add
      * that found it above 0, a schedule of the same task means the counter counts tasks in flight,
      * not work a drain owes, and the counter is no gate.
@@ -1165,9 +1182,56 @@ public class MissedSignalDetector implements RoundScoped {
         }
     }
 
+    /**
+     * A woven schedule that gates no drain (#2105): a {@code Callable} submit or schedule, a
+     * periodic schedule or a {@code runAsync}. It answers the calling thread's last add, so a later
+     * {@code execute} on this thread with no add between does not take that add for its own, and
+     * opens, judges and withdraws no gate.
+     */
+    public static void agentScheduleAnswered() {
+        if (drainsFollowed) {
+            AtomicInteger[] last = LAST_ADD.get();
+            last[0] = null;
+            last[1] = null;
+        }
+    }
+
+    /**
+     * A woven one-shot schedule of {@code task} with a positive delay (#2105). It answers the
+     * calling thread's last add as {@link #agentScheduleAnswered} does, since a drain waiting out its
+     * delay is on no stack and the stall rule would read it as lost. When {@code task} is the very
+     * task a gate drains (the same class, a lambda's hidden class included), the drain is re-arming
+     * itself: that gate is not judged stalled until the delay has passed.
+     *
+     * @param task       the task scheduled
+     * @param delayNanos the delay before it runs
+     */
+    public static void agentScheduleDeferred(Runnable task, long delayNanos) {
+        if (!drainsFollowed) {
+            return;
+        }
+        agentScheduleAnswered();
+        List<DrainGate> gates = drainGates;
+        if (gates.isEmpty()) {
+            return;
+        }
+        String type = task.getClass().getName();
+        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
+            DrainGate gate = gates.get(i);
+            if (gate.taskType.equals(type)) {
+                gate.deferred(delayNanos);
+            }
+        }
+    }
+
     /** {@return how many counters are followed}; for the memory-bound test. */
     static int drainGates() {
         return drainGates.size();
+    }
+
+    /** {@return whether {@code counter} gates a drain}; for tests that must not depend on other gates. */
+    static boolean gates(AtomicInteger counter) {
+        return drainGate(drainGates, counter) != null;
     }
 
     // ---- Analysis ----------------------------------------------------------

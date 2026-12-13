@@ -30,6 +30,20 @@ class AbandonedDrainSubmitWeavingTest {
 
     private static final int THREADS = 4;
 
+    /** The stalled submit publisher's loop: a finding names its executor's class, so each run's is told apart. */
+    static final class SubmitLoop extends java.util.concurrent.ScheduledThreadPoolExecutor {
+        SubmitLoop() {
+            super(1);
+        }
+    }
+
+    /** The stalled schedule publisher's loop, named for the same reason. */
+    static final class ScheduleLoop extends java.util.concurrent.ScheduledThreadPoolExecutor {
+        ScheduleLoop() {
+            super(1);
+        }
+    }
+
     private static AsyncFindings findings;
     private static ExecutorService acks;
     private static ScheduledExecutorService submitLoop;
@@ -57,8 +71,8 @@ class AbandonedDrainSubmitWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         acks = Executors.newSingleThreadExecutor();
-        submitLoop = Executors.newSingleThreadScheduledExecutor();
-        scheduleLoop = Executors.newSingleThreadScheduledExecutor();
+        submitLoop = new SubmitLoop();
+        scheduleLoop = new ScheduleLoop();
         fixedLoop = Executors.newSingleThreadScheduledExecutor();
         submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, acks, 2, false);
         scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, acks, 2, false);
@@ -110,10 +124,15 @@ class AbandonedDrainSubmitWeavingTest {
             assertEquals(12, TIMED_OUT.get(), "two publishes fit each first window and the other six "
                     + "of each stalled publisher wait forever, or the fixture no longer reproduces the stall");
             assertEquals(THREADS * 4, FIXED_ACKED.get(), "the fix completes every publish");
-            assertEquals(2, drainFindings().size(),
+            List<String> drains = drainFindings();
+            assertEquals(2, drains.size(),
                     "each stalled publisher's run must name its drain once. A missing finding means the "
                             + "woven submit or schedule did not gate the drain; a third is a finding from "
                             + "a fixed run, which is a false positive. Findings were: " + findings.violations());
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on SubmitLoop ")).count(),
+                    "the submitted drain is named once: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on ScheduleLoop ")).count(),
+                    "the scheduled drain is named once: " + drains);
         } finally {
             findings.close();
             acks.shutdownNow();

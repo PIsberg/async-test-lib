@@ -15,8 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MISSED_SIGNAL` finding. Both `submit(Runnable)` forms and a `schedule(Runnable, delay, unit)`
   with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
   throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
-  no stack and would read as lost. It still answers the add before it, so a later `execute` on the
-  same thread is not taken as gated by that add. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  no stack and would read as lost. It, a `Callable` submit or schedule, a periodic schedule and a
+  `runAsync` answer the add before them without opening, judging or withdrawing any gate, so a
+  later `execute` on the same thread is not taken as gated by that add, and a timeout scheduled
+  after a publish neither evicts nor disqualifies the real drain's gate. A delayed `schedule` of a
+  gate's own task, a drain re-arming itself, keeps that gate from being judged until the delay (at
+  most 10 minutes) has ended. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
   publisher through each call, red before the change, the fixed twins silent;
   `MissedSignalDrainTest` pins the delay rule.
 

@@ -403,6 +403,7 @@ thread by a schedule marks the counter as that task's gate, and a negative add o
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
 is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and no thread is inside
 the task: the drain returned with work counted and nothing scheduled it again before the analysis.
+A delayed `schedule` of the drain's own task defers that judgement until the delay has ended.
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
 rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
