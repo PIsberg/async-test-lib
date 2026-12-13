@@ -273,8 +273,29 @@ class AgentInterruptHooksTest {
         poller.join();
         assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
                 "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
-        assertEquals(0, allocated[0], "100,000 probes with no record pending in the JVM read one volatile "
-                + "each and touch no thread-local");
+        // Under one byte a probe, not zero: a thread that asks for a method to be compiled resolves that
+        // class's string constants itself, once, when the JIT gets to it, which under parallel forks
+        // can fall inside the window (48 or 80 bytes after an unrelated constant was added, #2152).
+        assertTrue(allocated[0] >= 0 && allocated[0] < 100_000, "100,000 probes with no record pending in the "
+                + "JVM read one volatile each and touch no thread-local, so they allocate nothing per call: "
+                + allocated[0] + " bytes");
+    }
+
+    @Test
+    @DisplayName("a restore through a reference outside a run still pays back what a catch there took (#2152 review)")
+    void aRestoreThroughAReferenceOutsideARunPaysBackTheTakenInterrupt() {
+        try {
+            caught(new InterruptedException(), null);            // outside a run, a catch takes one
+            AgentThreadHooks.interruptSetOnThread(Thread.currentThread(), TASK); // and restores it, self.interrupt()
+        } finally {
+            Thread.interrupted();
+        }
+        inARun(() -> {
+            set(TASK);                                   // the task sets the flag
+            caught(new InterruptedException(), LOOP);    // and the loop leaves on it
+            assertEquals(1, loopExits().size(), "the restore outside the run paid back what it owed, so the "
+                    + "task's set in the run is its own: " + loopExits());
+        });
     }
 
     @Test
@@ -283,11 +304,11 @@ class AgentInterruptHooksTest {
         AllocationBudgets.assumeMeasurable();           // PIT's shared JVM measures no budget (#951)
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
-        long[] allocated = new long[2];
+        long[] allocated = {-1, -1};                     // a caller that died leaves these, and fails
         Thread caller = new Thread(() -> {
             Thread self = Thread.currentThread();
             for (int i = 0; i < 100_000; i++) {
-                AgentThreadHooks.interruptSetOnThread(self, TASK); // warm: the thread-local map, compiled code
+                AgentThreadHooks.interruptSetOnThread(self, TASK); // warm: the thread-local map, the JIT
             }
             long start = threads.getCurrentThreadAllocatedBytes();
             for (int i = 0; i < 100_000; i++) {
@@ -314,10 +335,13 @@ class AgentInterruptHooksTest {
         caller.join();
         assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
                 "this JVM does not measure allocation, so the assertions below would pass by measuring nothing");
-        assertEquals(0, allocated[0], "100,000 self-interrupts outside a run are ignored, so none builds "
-                + "the marked location or walks the stack");
-        assertEquals(0, allocated[1], "100,000 self-interrupts with the flag already set are ignored, so "
-                + "none builds the marked location or walks the stack");
+        // Under one byte a call, not zero: see aClosedGateProbeAllocatesNothing. One marked location is
+        // 80 bytes and one walk about a kilobyte, so either, per call, is megabytes here.
+        assertTrue(allocated[0] >= 0 && allocated[0] < 100_000, "100,000 self-interrupts outside a run, with "
+                + "nothing owed, are ignored, so none builds the marked location or walks the stack: "
+                + allocated[0] + " bytes");
+        assertTrue(allocated[1] >= 0 && allocated[1] < 100_000, "100,000 self-interrupts with the flag already "
+                + "set are ignored, so none builds the marked location or walks the stack: " + allocated[1] + " bytes");
     }
 
     @Test

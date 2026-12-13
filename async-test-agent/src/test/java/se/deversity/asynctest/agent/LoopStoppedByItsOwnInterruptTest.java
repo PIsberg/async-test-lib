@@ -143,6 +143,26 @@ class LoopStoppedByItsOwnInterruptTest {
         assertEquals(0, Dispatchers.ownTaskThroughAHelperOverride(), "the dispatcher ended before the second task");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughASuperReferenceOverride() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAnIndirectOverride(4), "the override closed and stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughALambdaOverride() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughALambdaOverride(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskInterruptsItsSupervisor() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughASupervisor(false), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskInterruptsItsSupervisorThroughAReference() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughASupervisor(true), "the dispatcher ended before the second task");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -201,6 +221,18 @@ class LoopStoppedByItsOwnInterruptTest {
             assertTrue(loopExitReportedOn("stopsOnAHelperOverridingReference"),
                     "the dispatcher ended on a flag its task set through an override with a helper (#2150); "
                             + "findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownThroughASuperReferenceOverride"),
+                    "an override's super::interrupt during a shutdown from another thread is the stop "
+                            + "signal, not a second set (#2150 review); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnALambdaOverridingReference"),
+                    "the dispatcher ended on a flag its task set through an override with a lambda (#2150 "
+                            + "review); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsWhenItsSupervisorInterruptsIt"),
+                    "the dispatcher's own task interrupted it inside its supervisor's interrupt(), an "
+                            + "override of another thread (#2150 review); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsWhenItsSupervisorInterruptsThroughAReference"),
+                    "the dispatcher's own task interrupted it through Thread::interrupt inside its "
+                            + "supervisor's override (#2150 review); findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDownBySuper"),
                     "super.interrupt() called on another thread is the stop signal (#2146); findings were: "
                             + findings.violations());

@@ -20,8 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose caller is followed at its site when that site is woven: hooking it again took a restore
   that dispatched to an override ending in `super.interrupt()` for the thread's own set. An
   override reaching `super.interrupt()` through a helper or a lambda is told apart at run time
-  (#2150): a thread interrupting itself records no own set while a `Thread` subclass's
-  `interrupt()` override is on its stack. A reference to such an
+  (#2150): a thread interrupting itself records no own set while its own class's `interrupt()`
+  override is on its stack. Another thread's override does not count, so a worker that
+  interrupts itself inside its supervisor's `interrupt()` still made that set. Two threads of one
+  subclass interrupting each other inside the override are still taken for one. A thread whose
+  class declares no override is answered without a walk. A reference to such an
   override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
   `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
   `super::interrupt`, a direct `super.interrupt()`, a reference to an override and an override with
@@ -371,13 +374,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A thread interrupting itself through a reference allocates nothing when the interrupt is
   ignored** (#2152). `interruptSetOnThread`, which runs before every woven `self.interrupt()`,
   `self::interrupt`, unbound `Thread::interrupt` and `super.interrupt()`, built its marked location
-  before `interruptSetOnThisThread` returned early outside a run or with the flag already set, and
-  #2150's stack walk would have run there too. Those checks now come first.
+  before `interruptSetOnThisThread` returned early outside a run with nothing owed, or with the flag
+  already set, and #2150's stack walk would have run there too. Those checks now come first, so
+  after a thread's first call such a self-interrupt allocates nothing; one that pays back an
+  interrupt a catch outside the run took still records, and still pays for the walk.
   `AgentInterruptHooksTest.anIgnoredSelfInterruptThroughAReferenceAllocatesNothing` measures
-  100,000 such calls on a warmed thread: 93 MB before, 0 after, and 7.6 MB with only the
-  concatenation moved back ahead of the checks. Unwarmed, the same loop reads about 2 KB once,
-  which is a one-time warm-up cost rather than a per-call allocation; the 80 bytes that stopped the
-  first attempt are likely the same.
+  100,000 such calls on a warmed thread: 93 MB before, 7.6 MB with only the concatenation moved back
+  ahead of the checks, and under one byte a call after. That bound, not zero, is also what
+  `aClosedGateProbeAllocatesNothing` now asserts: a thread that asks for a method to be compiled
+  resolves that class's string constants itself, once, when the JIT gets to it, so a constant
+  added anywhere in `AgentThreadHooks` showed up in its window as 48 or 80 bytes (a 3- and a
+  36-character string) depending on compile timing. That was the unexplained 80 bytes that stopped
+  the first attempt at this change.
 
 - **A restored Maven cache no longer carries this library's own artifacts** (#2151). Every cache
   path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from standing

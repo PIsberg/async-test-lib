@@ -828,8 +828,9 @@ public final class AgentThreadHooks {
      * receiver is the calling thread, as {@code self.interrupt()} on a {@code Thread} stored earlier
      * is, this is that thread setting its own flag, and {@link #interruptSetOnThisThread} takes it;
      * an interrupt of any other thread costs one comparison. A self-interrupt that would be ignored
-     * (outside a run, or with the flag already set) allocates nothing (#2152), and one made inside a
-     * {@code Thread} subclass's {@code interrupt()} override is the override's caller's (#2150).
+     * (outside a run with nothing owed, or with the flag already set) allocates nothing after the
+     * thread's first call (#2152), and one made inside the
+     * calling thread's own {@code interrupt()} override is the override's caller's (#2150).
      * Replaces nothing and must not throw.
      *
      * @param target   the thread about to be interrupted; {@code null} makes the call throw, not this
@@ -854,25 +855,60 @@ public final class AgentThreadHooks {
                 && (AsyncTestContext.currentInterruptMonitor() != null || INTERRUPT_ORIGIN.get() != null);
     }
 
-    /** Keeps classes, so a frame can be told to be a {@code Thread} subclass's own {@code interrupt()}. */
-    private static final StackWalker CLASS_FRAMES =
-            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+    /** Kept classes let a frame be told to be the calling thread's own override; made on first use (#2150 review). */
+    private static volatile @Nullable StackWalker classFrames;
 
     /**
-     * {@return whether a {@code Thread} subclass's {@code interrupt()} override is on this thread's
-     * stack} A {@code super.interrupt()} it reaches, directly or through a helper or a lambda, is
-     * the same interrupt the call into the override already stands for, followed at that call when
-     * it was woven; taken again here, it would see the flag still clear and record a restore that
-     * dispatched to the override as the thread's own set (#2146 review, #2150). Walked only for a
-     * thread interrupting itself, a rare call; a walk that fails answers no.
+     * Whether a class, or one of its superclasses below {@code Thread}, declares {@code interrupt()}; held
+     * apart, so it is made only when a thread interrupting itself is first checked.
+     * A JDK class (one the bootstrap loader defined, {@code VirtualThread} for one) counts as not
+     * declaring it: no woven code runs under its override.
+     */
+    private static final class OverridesInterrupt {
+        static final ClassValue<Boolean> CACHE = new ClassValue<>() {
+            @Override
+            protected Boolean computeValue(Class<?> type) {
+                for (Class<?> c = type; c != null && c != Thread.class && c.getClassLoader() != null; c = c.getSuperclass()) {
+                    try {
+                        // A no-argument interrupt() declared here can only be the override.
+                        return c.getDeclaredMethod("interrupt").getReturnType() == void.class;
+                    } catch (NoSuchMethodException e) {
+                        // not here; its superclass may
+                    }
+                }
+                return false;
+            }
+        };
+    }
+
+    /**
+     * {@return whether the calling thread's own {@code interrupt()} override, one its class or a
+     * superclass of it declares, is on its stack} A {@code super.interrupt()} it reaches, directly
+     * or through a helper or a lambda, is the interrupt the call into the override stands for,
+     * followed at that call when it was woven; taken again here, it would see the flag still clear
+     * and record a restore that dispatched to the override as the thread's own set (#2146 review,
+     * #2150). Only an override of the calling thread's class counts: a worker that interrupts itself
+     * inside another thread's override, a supervisor interrupting its workers, made that set itself.
+     * Two threads of one subclass, each interrupting the other inside its override, are still taken
+     * for one. A thread whose class declares no override is answered without a walk; a failure, a
+     * security manager refusing the walker for one, answers no.
      */
     private static boolean insideAnInterruptOverride() {
         try {
-            return CLASS_FRAMES.walk(frames -> frames.anyMatch(frame -> "interrupt".equals(frame.getMethodName())
+            Thread self = Thread.currentThread();
+            if (!OverridesInterrupt.CACHE.get(self.getClass())) {
+                return false;
+            }
+            StackWalker walker = classFrames;
+            if (walker == null) {
+                walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+                classFrames = walker;
+            }
+            return walker.walk(frames -> frames.anyMatch(frame -> "interrupt".equals(frame.getMethodName())
                     && "()V".equals(frame.getDescriptor())
                     && frame.getDeclaringClass() != Thread.class
-                    && Thread.class.isAssignableFrom(frame.getDeclaringClass())));
-        } catch (RuntimeException e) {
+                    && frame.getDeclaringClass().isInstance(self)));
+        } catch (RuntimeException | LinkageError e) {
             return false;
         }
     }

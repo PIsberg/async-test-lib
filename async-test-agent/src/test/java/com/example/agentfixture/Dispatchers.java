@@ -1,5 +1,6 @@
 package com.example.agentfixture;
 
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -695,6 +696,10 @@ public final class Dispatchers {
         static final int LAMBDA = 1;
         /** Stops itself through its own task {@code this::interrupt}; the override calls a helper. */
         static final int HELPER_OWN = 2;
+        /** Stops itself through its own task {@code this::interrupt}; the override runs a lambda. */
+        static final int LAMBDA_OWN = 3;
+        /** Shut down from another thread; the override runs {@code super::interrupt}. */
+        static final int SUPER_REFERENCE = 4;
 
         private final BlockingQueue<Runnable> tasks;
         private final int mode;
@@ -702,11 +707,12 @@ public final class Dispatchers {
 
         IndirectOverridingDispatcher(BlockingQueue<Runnable> tasks, int mode) {
             super(mode == HELPER ? "dispatcher-helper-override" : mode == LAMBDA ? "dispatcher-lambda-override"
-                    : "dispatcher-helper-override-own");
+                    : mode == HELPER_OWN ? "dispatcher-helper-override-own"
+                    : mode == LAMBDA_OWN ? "dispatcher-lambda-override-own" : "dispatcher-super-reference-override");
             setDaemon(true);
             this.tasks = tasks;
             this.mode = mode;
-            if (mode == HELPER_OWN) {
+            if (mode == HELPER_OWN || mode == LAMBDA_OWN) {
                 tasks.add(this::interrupt);
             }
         }
@@ -714,8 +720,11 @@ public final class Dispatchers {
         @Override
         public void interrupt() {
             closed = true;
-            if (mode == LAMBDA) {
+            if (mode == LAMBDA || mode == LAMBDA_OWN) {
                 Runnable stop = () -> super.interrupt();
+                stop.run();
+            } else if (mode == SUPER_REFERENCE) {
+                Runnable stop = super::interrupt;
                 stop.run();
             } else {
                 closeAndInterrupt();
@@ -732,8 +741,12 @@ public final class Dispatchers {
                 stopsWhenShutDownThroughAHelperOverride(tasks);
             } else if (mode == LAMBDA) {
                 stopsWhenShutDownThroughALambdaOverride(tasks);
-            } else {
+            } else if (mode == HELPER_OWN) {
                 stopsOnAHelperOverridingReference(tasks);
+            } else if (mode == LAMBDA_OWN) {
+                stopsOnALambdaOverridingReference(tasks);
+            } else {
+                stopsWhenShutDownThroughASuperReferenceOverride(tasks);
             }
         }
     }
@@ -742,7 +755,7 @@ public final class Dispatchers {
      * {@return whether the dispatcher stopped and closed} As {@link #shutDownThroughAnOverride},
      * with an override that reaches {@code super.interrupt()} through a helper or a lambda (#2150).
      *
-     * @param mode {@code IndirectOverridingDispatcher.HELPER} or {@code LAMBDA}
+     * @param mode {@code IndirectOverridingDispatcher.HELPER}, {@code LAMBDA} or {@code SUPER_REFERENCE}
      * @throws InterruptedException when the join is interrupted
      */
     public static boolean shutDownThroughAnIndirectOverride(int mode) throws InterruptedException {
@@ -771,14 +784,124 @@ public final class Dispatchers {
      * @throws InterruptedException when the join is interrupted
      */
     public static int ownTaskThroughAHelperOverride() throws InterruptedException {
+        return ownTaskThroughAnIndirectOverride(IndirectOverridingDispatcher.HELPER_OWN);
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughAHelperOverride}, with
+     * the override's {@code super.interrupt()} in a lambda (#2150 review).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughALambdaOverride() throws InterruptedException {
+        return ownTaskThroughAnIndirectOverride(IndirectOverridingDispatcher.LAMBDA_OWN);
+    }
+
+    private static int ownTaskThroughAnIndirectOverride(int mode) throws InterruptedException {
         BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
         int[] ran = new int[1];
-        IndirectOverridingDispatcher dispatcher =
-                new IndirectOverridingDispatcher(tasks, IndirectOverridingDispatcher.HELPER_OWN);
+        IndirectOverridingDispatcher dispatcher = new IndirectOverridingDispatcher(tasks, mode);
         tasks.add(() -> ran[0]++);
         dispatcher.start();
         dispatcher.join(10_000);
         return ran[0];
+    }
+
+    /**
+     * A thread whose {@code interrupt()} override interrupts the workers it supervises before
+     * itself, directly or through {@code Thread::interrupt}: a worker that calls it interrupts
+     * itself from inside another thread's override (#2150 review).
+     */
+    static final class Supervisor extends Thread {
+        private final List<Thread> workers;
+        private final boolean throughAReference;
+
+        Supervisor(List<Thread> workers, boolean throughAReference) {
+            super("supervisor");
+            this.workers = workers;
+            this.throughAReference = throughAReference;
+        }
+
+        @Override
+        public void interrupt() {
+            if (throughAReference) {
+                workers.forEach(Thread::interrupt);
+            } else {
+                for (Thread worker : workers) {
+                    worker.interrupt();
+                }
+            }
+            super.interrupt();
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} A plain dispatcher's own task interrupts its
+     * supervisor, whose override interrupts the dispatcher among its workers: the dispatcher's flag
+     * is its own task's, though another thread's {@code interrupt()} override is on its stack.
+     *
+     * @param throughAReference whether the override interrupts its workers through {@code Thread::interrupt}
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughASupervisor(boolean throughAReference) throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        List<Thread> workers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Supervisor supervisor = new Supervisor(workers, throughAReference);
+        Thread dispatcher = new Thread(throughAReference
+                ? () -> stopsWhenItsSupervisorInterruptsThroughAReference(tasks)
+                : () -> stopsWhenItsSupervisorInterruptsIt(tasks), "dispatcher-supervised");
+        dispatcher.setDaemon(true);
+        workers.add(dispatcher);
+        tasks.add(() -> supervisor.interrupt());
+        tasks.add(() -> ran[0]++);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsOnALambdaOverridingReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsWhenShutDownThroughASuperReferenceOverride(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsWhenItsSupervisorInterruptsIt(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void stopsWhenItsSupervisorInterruptsThroughAReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private static void stopsWhenShutDownThroughAHelperOverride(BlockingQueue<Runnable> tasks) {
