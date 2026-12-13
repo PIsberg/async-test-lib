@@ -964,6 +964,19 @@ public class InterruptHandlingShapes {
         self.interrupt();
     }
 
+    /** Sets this thread's flag through a method reference bound to it, {@code self::interrupt} (#2118). */
+    public void interruptThroughABoundReference() {
+        Thread self = Thread.currentThread();
+        Runnable restore = self::interrupt;
+        restore.run();
+    }
+
+    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118). */
+    public void interruptThroughAnUnboundReference() {
+        java.util.function.Consumer<Thread> restore = Thread::interrupt;
+        restore.accept(Thread.currentThread());
+    }
+
     /** Interrupts a thread that is not this one (#2098). */
     public void interruptAnotherThread() {
         Thread other = new Thread(() -> { });

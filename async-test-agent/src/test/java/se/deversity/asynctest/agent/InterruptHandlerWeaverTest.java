@@ -53,6 +53,9 @@ class InterruptHandlerWeaverTest {
     /** How often a {@code Thread.interrupted()} ran (#1964). */
     static final java.util.concurrent.atomic.AtomicInteger CLEARED = new java.util.concurrent.atomic.AtomicInteger();
 
+    /** What a woven {@code self::interrupt} was bound to and where it was made (#2118). */
+    static final ConcurrentLinkedQueue<String> REFERENCED = new ConcurrentLinkedQueue<>();
+
     /** Stands in for {@link AgentThreadHooks}, with the methods the weaver resolves. */
     public static class StubHooks {
         public static void interruptSwallowingMethodEntered(String locations) {
@@ -84,6 +87,11 @@ class InterruptHandlerWeaverTest {
             SET_ON.add((target == Thread.currentThread() ? "self|" : "other|") + location);
         }
 
+        public static void interruptThroughAMethodReference(Thread target, String location) {
+            REFERENCED.add((target == Thread.currentThread() ? "self|" : "other|") + location);
+            target.interrupt();
+        }
+
         public static void interruptCallProtected() {
             PROBED.incrementAndGet();
         }
@@ -98,6 +106,7 @@ class InterruptHandlerWeaverTest {
         CAUGHT.clear();
         SET.clear();
         SET_ON.clear();
+        REFERENCED.clear();
         CLEARED.set(0);
         PROBED.set(0);
     }
@@ -401,6 +410,24 @@ class InterruptHandlerWeaverTest {
         invokeAndClearTheFlag(sample, "catchAnExceptionAroundASleep");
         assertTrue(SET_ON.isEmpty(), "Thread.currentThread().interrupt() goes to its own hook only, once: " + SET_ON);
         assertFalse(SET.isEmpty(), SET.toString());
+    }
+
+    @Test
+    @DisplayName("a self::interrupt method reference runs through the hook, which still interrupts; an unbound Thread::interrupt is left alone (#2118)")
+    void aBoundInterruptReferenceIsNamed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+
+        sample.getClass().getMethod("interruptThroughABoundReference").invoke(sample);
+        assertTrue(Thread.interrupted(), "the hook interrupts the thread the reference was bound to");
+        assertEquals(1, REFERENCED.size(), REFERENCED.toString());
+        assertTrue(REFERENCED.peek().startsWith("self|" + owner + ".interruptThroughABoundReference:"),
+                "the reference is bound to this thread and names where it was made: " + REFERENCED);
+
+        REFERENCED.clear();
+        sample.getClass().getMethod("interruptThroughAnUnboundReference").invoke(sample);
+        assertTrue(Thread.interrupted(), "the unbound reference still interrupts");
+        assertTrue(REFERENCED.isEmpty(), "an unbound Thread::interrupt captures no receiver to hand on: " + REFERENCED);
     }
 
     @Test

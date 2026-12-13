@@ -132,8 +132,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dispatcher set its own flag unseen. An `interrupt()`, `interrupted()` or `currentThread()`
   call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
   class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
-  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
-  `self::interrupt` method reference is still not seen.
+  `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched.
+- **A thread that sets its own flag through `self::interrupt` is followed** (#2118). A method
+  reference compiles to an `invokedynamic`, not a call, so the interrupt weaver never saw it, and a
+  dispatcher that queued `self::interrupt` as a task and then stopped on its own flag drew no
+  finding. A `LambdaMetafactory.metafactory` link whose target is `interrupt()` on `Thread` or a
+  subclass, with the thread as its one captured value, now targets
+  `AgentThreadHooks.interruptThroughAMethodReference` with the location captured beside it; the
+  hook does the bookkeeping of a `self.interrupt()` and then interrupts the thread. A reference run
+  on another thread, `dispatcher::interrupt` as a shutdown, stays the stop signal
+  (`LoopStoppedByItsOwnInterruptTest`, `InterruptHandlerWeaverTest`). An unbound
+  `Thread::interrupt` and a serializable reference (`altMetafactory`) are left alone.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
