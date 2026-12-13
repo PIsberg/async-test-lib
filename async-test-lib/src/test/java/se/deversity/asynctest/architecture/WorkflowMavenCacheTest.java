@@ -269,9 +269,7 @@ class WorkflowMavenCacheTest {
                 repoRoot().resolve(".github/scripts/drop-restored-library.sh").toString().replace('\\', '/'))
                 .redirectErrorStream(true);
         run.environment().put("HOME", home.toString().replace('\\', '/'));
-        Process process = run.start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertEquals(0, process.waitFor(), output);
+        String output = runToEnd(run);
 
         List<String> kept = new ArrayList<>();
         for (String version : markers.keySet()) {
@@ -282,6 +280,29 @@ class WorkflowMavenCacheTest {
         assertEquals(List.of("async-test-lib/1.0-downloaded", "async-test-lib/1.0-downloaded-hashed"), kept,
                 "only the versions Maven downloaded stay; installed, mixed and unrecorded ones go: " + output);
         assertTrue(Files.exists(otherGroup), "another group under se/deversity is not touched: " + output);
+
+        Path empty = Files.createDirectories(home.resolve("empty-home"));
+        run.environment().put("HOME", empty.toString().replace('\\', '/'));
+        runToEnd(run); // a cache miss restores no group, and the step must not fail on it
+    }
+
+    /** {@return the script's output} Fails on a non-zero exit, and kills a script that hangs. */
+    private static String runToEnd(ProcessBuilder run) throws IOException, InterruptedException {
+        Process process = run.redirectOutput(ProcessBuilder.Redirect.PIPE).start();
+        java.util.concurrent.CompletableFuture<byte[]> read = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return process.getInputStream().readAllBytes();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        if (!process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("the cache script did not finish in 60 s");
+        }
+        String output = new String(read.join(), StandardCharsets.UTF_8);
+        assertEquals(0, process.exitValue(), output);
+        return output;
     }
 
     /**
@@ -292,16 +313,25 @@ class WorkflowMavenCacheTest {
     @DisplayName("#2151: no job that restores a Maven cache publishes to it with Gradle")
     void noCachedJobPublishesToMavenLocalWithGradle() {
         List<String> publishing = new ArrayList<>();
+        int restoring = 0;
+        int publishers = 0;
         for (Path file : yamlFiles(repoRoot().resolve(".github/workflows"))) {
             for (List<String> job : jobsOf(readLines(file))) {
                 String body = String.join("\n", job);
-                if (body.contains("uses: actions/cache/restore@") && body.contains("publishToMavenLocal")) {
+                boolean restores = body.contains("uses: actions/cache/restore@");
+                // Every task Gradle names for it ends so: publishToMavenLocal, publish<Name>PublicationToMavenLocal.
+                boolean publishes = body.contains("ToMavenLocal");
+                restoring += restores ? 1 : 0;
+                publishers += publishes ? 1 : 0;
+                if (restores && publishes) {
                     publishing.add(repoRoot().relativize(file) + ": " + job.get(0).strip());
                 }
             }
         }
-        assertTrue(publishing.isEmpty(), "These jobs restore a Maven cache and run publishToMavenLocal, whose jars "
-                + "the cache script cannot tell from downloads: " + publishing);
+        assertTrue(publishing.isEmpty(), "These jobs restore a Maven cache and publish to the local repository "
+                + "with Gradle, whose jars the cache script cannot tell from downloads: " + publishing);
+        assertTrue(restoring >= 20 && publishers >= 1, "matched " + restoring + " jobs restoring a Maven cache and "
+                + publishers + " publishing with Gradle; fewer means the scan stopped matching");
     }
 
     /** {@return a bash to run the cache script with, or null} On Windows, Git Bash: {@code bash} there is WSL's. */

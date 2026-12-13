@@ -263,6 +263,9 @@ class AgentInterruptHooksTest {
         long[] allocated = {-1};                        // a poller that died leaves this, and fails
         // A fresh thread has no thread-local map: a ThreadLocal.get() on it makes one, which a
         // virtual thread reaching a probe in a polling loop would pay for once per thread.
+        Thread priming = new Thread(() -> Probes.callProtected(100_000), "priming-poller"); // loads Probes, compiles
+        priming.start();
+        priming.join();
         Thread poller = new Thread(() -> {
             long start = threads.getCurrentThreadAllocatedBytes(); // -1 when measuring is off
             Probes.callProtected(100_000);
@@ -272,11 +275,12 @@ class AgentInterruptHooksTest {
         poller.join();
         assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
                 "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
-        // Under 136 bytes, not zero: a thread whose loop the JIT compiles has constants resolved on it,
-        // once, a few dozen bytes that moved with unrelated edits (48 bytes at #2152; 80 in #2152's
-        // first attempt). The loop sits in Probes, which holds no string constant, so an OSR request
-        // for it charges none. The thread-local map a probe reading INTERRUPT_ORIGIN makes is 136
-        // bytes on its own, so a gate that let probes through reads at least that.
+        // Under 136 bytes, not zero: a thread the JIT compiles for has constants resolved on it, once,
+        // a few dozen bytes from the hook class's own string constants that moved with unrelated edits
+        // (48 bytes at #2152; 80 in #2152's first attempt). The loop sits in Probes, which holds no
+        // string constant, and a priming thread loads and compiles it first, so neither is charged
+        // here. The thread-local map a probe reading INTERRUPT_ORIGIN makes is 136 bytes on its own,
+        // so a gate that let probes through reads at least that.
         assertTrue(allocated[0] >= 0 && allocated[0] < 136, "100,000 probes with no record pending in the "
                 + "JVM read one volatile each and touch no thread-local: " + allocated[0] + " bytes (-1: the "
                 + "poller died)");

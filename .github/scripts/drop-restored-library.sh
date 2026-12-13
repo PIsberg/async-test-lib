@@ -17,7 +17,7 @@ set -euo pipefail
 
 group="$HOME/.m2/repository/se/deversity/async-test-lib"
 if [ ! -d "$group" ]; then
-  echo "drop-restored-library: the restored cache holds no se.deversity.async-test-lib"
+  echo "drop-restored-library: no se.deversity.async-test-lib in the local repository (a cache miss restores none)"
   exit 0
 fi
 dropped=0
