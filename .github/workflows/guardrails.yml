@@ -66,7 +66,8 @@ jobs:
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
       # Shared with the Dependabot regeneration, which runs the same clean test-compile. The library is never cached.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -80,6 +81,16 @@ jobs:
       # No options here: CI is byte-exact.
       - name: Regenerate the guardrail files and fail if they differ from the committed ones
         run: sh tools/guardrail-drift.sh
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   locked-files:
     name: Locked Files Guard
@@ -159,7 +170,8 @@ jobs:
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
       # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). The library is never cached.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -195,3 +207,13 @@ jobs:
           name: regenerated-diagrams
           path: docs/diagrams/codekarta/
           if-no-files-found: ignore
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}

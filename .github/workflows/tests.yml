@@ -139,7 +139,8 @@ jobs:
       # from Central on every leg at once and Central answered 429 (#1570). The coverage leg runs
       # JaCoCo and the others skip it, so it keeps an entry of its own. The library is never cached.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -257,6 +258,16 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: mvn -B sonar:sonar "-Djacoco.skip=true"
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   os-sensitive:
     name: OS-Sensitive Tests
@@ -363,10 +374,12 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # The entry a plain Test Suite leg saved after its full install, which runs first (needs: test), so
-      # this job's plugins are restored rather than fetched from Central (#1570).
+      # The entry a plain Test Suite leg saves on main after its full install, so this job's plugins are
+      # restored rather than fetched from Central (#1570). Restore only: this job runs package alone,
+      # and an entry it saved would lack the plugins the test legs need.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
