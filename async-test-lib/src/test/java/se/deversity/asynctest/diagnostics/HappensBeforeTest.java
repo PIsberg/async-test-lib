@@ -984,6 +984,73 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("retiring a round's threads costs the same however many the run retired before (#2136)")
+    void retiringCostsTheSameLateInALongRun() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 50; // far above any real thread id, so no stamp in this JVM holds one
+        long[] earlier = new long[20_000];
+        for (int i = 0; i < earlier.length; i++) {
+            earlier[i] = base + i;
+        }
+        long[][] rounds = new long[1_000][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + earlier.length + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        HappensBefore.retire(earlier);
+        try {
+            long start = threads.getCurrentThreadAllocatedBytes();
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perRound = (threads.getCurrentThreadAllocatedBytes() - start) / rounds.length;
+            // A copy of the whole set per round cost 8 bytes per id ever retired: about 176,000 here,
+            // and past invariant 15's 80,000-byte budget near round 2,500 of a virtual-thread run.
+            assertTrue(perRound < 512, "retiring 4 threads after 20,000 allocated " + perRound + " bytes");
+        } finally {
+            HappensBefore.unretire(earlier);
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("unretire forgets the threads it names and keeps every other retirement (#2136)")
+    void unretireForgetsOnlyWhatItNames() throws InterruptedException {
+        Object hub = new Object();
+        AtomicReference<Thread> first = new AtomicReference<>();
+        onNewThread(() -> first.set(Thread.currentThread()), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        long retired = first.get().threadId();
+        long[] others = new long[5_000];
+        for (int i = 0; i < others.length; i++) {
+            others[i] = (1L << 51) + i;
+        }
+        java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+        HappensBefore.retire(others);
+        HappensBefore.retire(retired);
+        try {
+            HappensBefore.unretire(others);
+            onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                    () -> size.set(HappensBefore.current().size()));
+            assertEquals(2, size.get(), "the first writer is still retired after 5,000 other ids came and went");
+        } finally {
+            HappensBefore.unretire(retired);
+        }
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                () -> size.set(HappensBefore.current().size()));
+        assertEquals(3, size.get(), "once unretired, the first writer's entry is merged in again");
+    }
+
+    @Test
     @DisplayName("two names of one field share the simple-name hash a lock's field list rejects by (#2056)")
     void namesOfOneFieldShareTheirSimpleNameHash() {
         String[][] sameField = {

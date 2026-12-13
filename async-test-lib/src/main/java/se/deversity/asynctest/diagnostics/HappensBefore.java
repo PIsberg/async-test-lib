@@ -263,19 +263,110 @@ public final class HappensBefore {
 
     /**
      * Workers of rounds that have finished, and threads the bodies started that had ended before a
-     * later round opened (#1861), by id, ascending, whose entries no stamp built since needs (#1857). An array replaced whole on each change, so a lookup is a binary search that
+     * later round opened (#1861), by id, whose entries no stamp built since needs (#1857). A lookup
      * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
-     * past its allocation budget on JDK 21 and 25.
+     * past its allocation budget on JDK 21 and 25. A retirement allocates only when the set
+     * doubles: a sorted copy of every id per round cost 8 bytes per id the run had retired, which
+     * passed invariant 15's budget near round 2,500 of a virtual-thread run (#2136).
      * A detector pairs only accesses of the same round, and stamps never change once built, so a
      * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
      * and without this a clock passed through one shared field gained an entry per body ever run.
      */
-    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_REFERENCE_TO_ARRAY",
-            justification = "copy on write: an array is never changed once published, only replaced")
-    private static volatile long[] retired = new long[0];
+    private static volatile RetiredIds retired = RetiredIds.holding(0);
 
-    /** Guards changes to {@link #retired}; readers take the array as it is, without it. */
+    /** Guards changes to {@link #retired}; readers take the set as it is, without it. */
     private static final Object RETIRING = new Object();
+
+    /**
+     * An insert-only open-addressing set of thread ids (#2136), at most half full, where 0 marks an
+     * empty slot and is no thread's id. Inserts happen in place under {@link #RETIRING}; a lookup
+     * reads without it. A slot only ever goes from empty to an id, so a lookup racing an insert
+     * either finds the id or stops at an empty slot, as it would have just before the insert:
+     * missing a retirement only keeps an entry. It never finds an id nobody retired, which would
+     * drop an entry a stamp needs. Growing and forgetting build a new set and publish it whole.
+     */
+    private static final class RetiredIds {
+
+        private static final long[] NOTHING = {};
+
+        private final java.util.concurrent.atomic.AtomicLongArray slots;
+        private final int mask;
+        private final java.util.concurrent.atomic.AtomicInteger count =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        private RetiredIds(int capacity) {
+            slots = new java.util.concurrent.atomic.AtomicLongArray(capacity);
+            mask = capacity - 1;
+        }
+
+        /** {@return an empty set with room for {@code ids} ids} */
+        static RetiredIds holding(int ids) {
+            int capacity = 16;
+            while (capacity < 2L * ids) {
+                capacity <<= 1;
+            }
+            return new RetiredIds(capacity);
+        }
+
+        int size() {
+            return count.get();
+        }
+
+        /** {@return whether {@code more} ids can be added without passing half full} */
+        boolean fits(int more) {
+            return 2L * (count.get() + more) <= slots.length();
+        }
+
+        boolean contains(long id) {
+            int at = slotOf(id);
+            while (true) {
+                long held = slots.getOpaque(at);
+                if (held == id) {
+                    return true;
+                }
+                if (held == 0) {
+                    return false;
+                }
+                at = (at + 1) & mask;
+            }
+        }
+
+        /** Adds {@code id}, ignoring 0; the caller holds {@link #RETIRING} and has made room. */
+        void add(long id) {
+            if (id == 0) {
+                return;
+            }
+            int at = slotOf(id);
+            while (true) {
+                long held = slots.get(at);
+                if (held == id) {
+                    return;
+                }
+                if (held == 0) {
+                    slots.set(at, id);
+                    count.incrementAndGet();
+                    return;
+                }
+                at = (at + 1) & mask;
+            }
+        }
+
+        /** {@return a new set of these ids but those in {@code gone}, ascending, with room for {@code more}} */
+        RetiredIds rebuilt(long[] gone, int more) {
+            RetiredIds next = holding(count.get() + more);
+            for (int i = 0; i < slots.length(); i++) {
+                long id = slots.get(i);
+                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
+                    next.add(id);
+                }
+            }
+            return next;
+        }
+
+        private int slotOf(long id) {
+            return Long.hashCode(id * 0x9E3779B97F4A7C15L) & mask;
+        }
+    }
 
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
@@ -1154,10 +1245,14 @@ public final class HappensBefore {
     @API(status = Status.INTERNAL)
     public static void retire(long... threads) {
         synchronized (RETIRING) {
-            long[] next = Arrays.copyOf(retired, retired.length + threads.length);
-            System.arraycopy(threads, 0, next, retired.length, threads.length);
-            Arrays.sort(next);
-            retired = next;
+            RetiredIds ids = retired;
+            if (!ids.fits(threads.length)) {
+                ids = ids.rebuilt(RetiredIds.NOTHING, threads.length);
+            }
+            for (long thread : threads) {
+                ids.add(thread);
+            }
+            retired = ids;
         }
     }
 
@@ -1171,22 +1266,14 @@ public final class HappensBefore {
         synchronized (RETIRING) {
             long[] gone = threads.clone();
             Arrays.sort(gone);
-            long[] kept = new long[retired.length];
-            int size = 0;
-            for (long thread : retired) {
-                if (Arrays.binarySearch(gone, thread) < 0) {
-                    kept[size] = thread;
-                    size++;
-                }
-            }
-            retired = Arrays.copyOf(kept, size);
+            retired = retired.rebuilt(gone, 0);
         }
     }
 
     /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
     private static boolean retired(long thread, long keep) {
-        long[] ids = retired;
-        return thread != keep && ids.length > 0 && Arrays.binarySearch(ids, thread) >= 0;
+        RetiredIds ids = retired;
+        return thread != keep && ids.size() > 0 && ids.contains(thread);
     }
 
     /**
@@ -2395,7 +2482,7 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            boolean anyRetired = retired.length > 0;
+            boolean anyRetired = retired.size() > 0;
             if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
@@ -2439,7 +2526,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
-            boolean anyRetired = retired.length > 0;
+            boolean anyRetired = retired.size() > 0;
             int size = 0;
             int left = 0;
             int right = 0;

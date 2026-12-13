@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Retiring a round's threads no longer costs more the longer the run** (#2136). Since #1857 and
+  #1861 the runner retires every ended virtual worker and every ended thread a body started, and
+  each retirement copied and re-sorted every id the run had retired so far: 8 bytes per id per
+  round, about 32 bytes per round per body execution with a helper per body, which passed
+  invariant 15's 80,000-byte budget near round 2,500. The retired ids are now an insert-only
+  open-addressing set that allocates only when it doubles, and a lookup is one probe rather than a
+  binary search. Measured in `HappensBeforeTest`: retiring 4 threads after 20,000 allocated
+  176,032 bytes per round before, and under 512 now.
+
 - **The interrupt probe's gate closes again** (#2139). The gate in front of the #2117 probe was a
   flag set by the first thread that set its own interrupt flag and never cleared, so from then on
   every probe of every polling loop in the build read a thread-local, and a virtual thread
