@@ -19,11 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to, take the receiver path a `self.interrupt()` takes, except inside an `interrupt()` override,
   whose caller is followed at its site when that site is woven: hooking it again took a restore
   that dispatched to an override ending in `super.interrupt()` for the thread's own set. An
-  override reaching `super.interrupt()` through a helper or a lambda is still followed twice. A reference to such an
+  override reaching `super.interrupt()` through a helper or a lambda is told apart at run time
+  (#2150): a thread interrupting itself records no own set while a `Thread` subclass's
+  `interrupt()` override is on its stack. A reference to such an
   override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
   `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
-  `super::interrupt`, a direct `super.interrupt()` and a reference to an override, and stays
-  silent for an unbound reference, `super.interrupt()` and an override run from another thread.
+  `super::interrupt`, a direct `super.interrupt()`, a reference to an override and an override with
+  a helper, and stays silent for an unbound reference, `super.interrupt()` and an override, direct,
+  through a helper or through a lambda, run from another thread.
   An `altMetafactory` link (a serializable or marker-interface reference) is still left alone.
 
 - **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE

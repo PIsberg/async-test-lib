@@ -835,9 +835,32 @@ public final class AgentThreadHooks {
      */
     @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the calling thread itself
     public static void interruptSetOnThread(@Nullable Thread target, String location) {
-        if (target == Thread.currentThread()) {
+        if (target == Thread.currentThread() && !insideAnInterruptOverride()) {
             // Marked, since a call through a reference is often a shutdown() of the loop's own.
             interruptSetOnThisThread(location + InterruptMonitor.THROUGH_A_REFERENCE);
+        }
+    }
+
+    /** Keeps classes, so a frame can be told to be a {@code Thread} subclass's own {@code interrupt()}. */
+    private static final StackWalker CLASS_FRAMES =
+            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    /**
+     * {@return whether a {@code Thread} subclass's {@code interrupt()} override is on this thread's
+     * stack} A {@code super.interrupt()} it reaches, directly or through a helper or a lambda, is
+     * the same interrupt the call into the override already stands for, followed at that call when
+     * it was woven; taken again here, it would see the flag still clear and record a restore that
+     * dispatched to the override as the thread's own set (#2146 review, #2150). Walked only for a
+     * thread interrupting itself, a rare call; a walk that fails answers no.
+     */
+    private static boolean insideAnInterruptOverride() {
+        try {
+            return CLASS_FRAMES.walk(frames -> frames.anyMatch(frame -> "interrupt".equals(frame.getMethodName())
+                    && "()V".equals(frame.getDescriptor())
+                    && frame.getDeclaringClass() != Thread.class
+                    && Thread.class.isAssignableFrom(frame.getDeclaringClass())));
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

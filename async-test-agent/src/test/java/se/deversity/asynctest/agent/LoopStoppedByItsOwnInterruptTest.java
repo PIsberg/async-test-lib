@@ -128,6 +128,21 @@ class LoopStoppedByItsOwnInterruptTest {
         assertTrue(Dispatchers.shutDownThroughAReferenceToAnOverride(), "the override closed and stopped the dispatcher");
     }
 
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughAHelperOverride() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAnIndirectOverride(0), "the override closed and stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughALambdaOverride() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAnIndirectOverride(1), "the override closed and stopped the dispatcher");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughAHelperOverride() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughAHelperOverride(), "the dispatcher ended before the second task");
+    }
+
     /** Clears the calling thread's flag in this class, which the agent does not weave (#2117). */
     private static void clearUnwoven() {
         boolean wasSet = Thread.interrupted();
@@ -176,6 +191,15 @@ class LoopStoppedByItsOwnInterruptTest {
                             + "not a second set (#2146 review); findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDownByAReferenceToAnOverride"),
                     "a reference to an override run on another thread is the stop signal (#2146 review); "
+                            + "findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownThroughAHelperOverride"),
+                    "an override's helper calling super.interrupt() during a shutdown from another thread is "
+                            + "the stop signal, not a second set (#2150); findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownThroughALambdaOverride"),
+                    "an override's lambda calling super.interrupt() during a shutdown from another thread is "
+                            + "the stop signal, not a second set (#2150); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnAHelperOverridingReference"),
+                    "the dispatcher ended on a flag its task set through an override with a helper (#2150); "
                             + "findings were: " + findings.violations());
             assertFalse(loopExitReportedOn("stopsWhenShutDownBySuper"),
                     "super.interrupt() called on another thread is the stop signal (#2146); findings were: "
