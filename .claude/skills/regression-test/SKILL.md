@@ -93,21 +93,31 @@ a green run that proves nothing.
 
 | Repo | Declares it in | Build command | Async classes |
 |---|---|---|---|
-| `blindbean` | `blindbean-tests/pom.xml` (bare `<version>`) | `./mvnw -B -pl blindbean-tests -am test` | 7 (29 methods) |
-| `vibetags` | `vibetags-parent/pom.xml` (property) **only** | see below | 9 |
-| `skill3` | `build.gradle` (literal) | `./gradlew --no-daemon test` | 1 (8 methods) |
+| `blindbean` | `blindbean-tests/pom.xml` (bare `<version>`) | `./mvnw -B -pl blindbean-tests -am test` (JDK 26 or later: it compiles with `release` 26) | 7 (25 methods) |
+| `vibetags` | `vibetags-parent/pom.xml` (property) **only** | see below (JDK 25, not 21) | 9 |
+| `skill3` | `build.gradle` (literal) | `./gradlew --no-daemon test` (JDK 21, not 27) | 1 (8 methods) |
 | `nanometer` | `pom.xml` (`asynctest.version` property, consumed via `dependencyManagement`) **and** `nanometer-api/build.gradle.kts` **and** `nanometer-example/build.gradle.kts` (literals) | `mvn -B -U -pl nanometer-api -am test` | 1 (2 methods) |
 
-Measured 2026-10-24 on main before 1.14.0. Whole-suite totals from that sweep, for spotting a run
-that quietly shrank: blindbean 234, vibetags 3505 + 9 (Maven) and 3514 (Gradle), skill3 225 (8 of
-them in `ConcurrencySafetyTest`), nanometer-api 11.
+Whole-suite totals from the 1.15.2 sweep (2026-12-12, all green), for spotting a run that quietly
+shrank: blindbean 270, vibetags 5405 + 9 (Maven) and 5414 (Gradle), skill3 225 (8 of them in
+`ConcurrencySafetyTest`), nanometer-api 11. The method counts in the table were taken from
+`origin/main` on 2026-12-13.
+
+**Set `JAVA_HOME` per consumer.** This machine's default `JAVA_HOME` is JDK 27, and two consumers
+fail on the wrong JDK before a test runs: skill3's Gradle build script dies on 27 with "Unsupported
+class file major version 71" from Groovy, so run it on 21; vibetags' NullAway in JSpecify mode
+refuses Oracle JDK 21 (`-XDaddTypeAnnotationsToSymbol` unsupported), so both vibetags tiers fail to
+compile on 21 and run on 25. Each cost a rerun in the 1.15.2 sweep.
 
 **Count the async classes from the source, not from this table.** The table drifts: blindbean
 sat at 11 here for several releases while the source had 7, because the old count included
-FHE-named tests that carry no `@AsyncTest`. Before treating a lower count as a regression:
+FHE-named tests that carry no `@AsyncTest`. Match the annotation at the start of a line: a plain
+`grep -l "@AsyncTest"` also lists blindbean's `FheContextCloseRaceTest`, whose javadoc only explains
+why it uses plain threads. Before treating a lower count as a regression:
 
 ```bash
-git -C <repo> grep -l "@AsyncTest" origin/main -- '*src/test*'
+git -C <repo> grep -lE "^\s*@AsyncTest\b" origin/main -- '*src/test*'   # classes
+git -C <repo> grep -E "^\s*@AsyncTest\b" origin/main -- '*src/test*' | wc -l   # methods
 ```
 
 `codekarta` is **not** a consumer — checked 2026-08-08, no dependency and no `@AsyncTest`, only
@@ -117,8 +127,25 @@ a passing mention in a `vibetags-usage` skill doc. Do not go looking again unles
 ### blindbean
 
 A fresh worktree has no `build-native/Release`, and every FHE test then errors with "Cannot
-load blindbean_fhe native library" (52 errors on 2026-08-17). Point the run at the main checkout's
-DLL if its native source is at the same commit: `-Dblindbean.native.path=C:/dev/private/blindbean/build-native/Release`.
+load blindbean_fhe native library" (52 errors on 2026-08-17). Point the run at a DLL built from
+native source at least as new as the commit under test, with
+`-Dblindbean.native.path=<dir>/build-native/Release`. A DLL built before the last native change fails
+at class load instead: the main checkout's DLL dated from 2026-10-09, and blindbean #221
+(2026-11-15) renamed the decrypt symbols, so in the 1.15.2 sweep it was unusable, and a DLL built
+after #221 sat in `C:/dev/tmp/sw1144-blindbean/build-native/Release`. Compare before using one:
+
+```bash
+git -C <worktree> log -1 --format=%cd -- blindbean-fhe/src/main/native   # last native change
+ls -l --time-style=long-iso <dir>/build-native/Release/*.dll             # must be newer
+```
+
+When none is new enough, build it in the worktree as blindbean's README says (CMake 3.16+ and
+vcpkg's SEAL), then point `blindbean.native.path` at it:
+
+```bash
+cmake -S blindbean-fhe/src/main/native -B build-native -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build-native --config Release
+```
 Run blindbean alone: `FheAsyncConcurrencyTest` has a 60 s per-test budget. On 2026-10-24 the class
 took 37 to 55 s for 4 tests on a quiet machine, and 113.6 s, with one test timing out at 61.3 s,
 while another session's vibetags `mvn clean install` ran beside it. Other sessions build on this
@@ -158,8 +185,8 @@ Build order, and the tier that matters:
 
 ```bash
 cd vibetags-annotations && "$M39" -B -q install -DskipTests   # published to ~/.m2 for both builds
-cd ../vibetags          && "$M39" -B test -Pe2e               # 3505 + 9 tests (2026-10-24)
-cd ../vibetags          && ./gradlew --no-daemon test -Pe2e   # 3514 tests (2026-10-24)
+cd ../vibetags          && "$M39" -B test -Pe2e               # 5405 + 9 tests (2026-12-12), JDK 25
+cd ../vibetags          && ./gradlew --no-daemon test -Pe2e   # 5414 tests (2026-12-12), JDK 25
 ```
 
 **Check what the annotations install would overwrite first.** vibetags' `main` builds as its last
