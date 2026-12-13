@@ -469,11 +469,14 @@ collection read under a second map or key, `List.addAll(int, c)`, and a `remove(
 value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
 member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
 removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is not
-counted, unless the removing thread found that queue empty through a woven `Queue.isEmpty()`
-after its last read of the entry (#2115): the `isEmpty()`-then-`remove(key, sameQueue)` idiom
-meant to drop an empty queue, so each member added after the check is counted as if the removal
-had compared with an empty one. A `size() == 0` check, or an `isEmpty()` on a set or a list, is
-not seen, so those idioms still count nothing. A join that never reads the collection
+counted, unless the removing thread found that queue empty through a woven `isEmpty()` called on
+`Queue`, `Deque` or a queue class, after its last read of the entry, in the same round, and with
+no `poll` or `peek` that returned an element and no add of its own since (#2115): the
+`isEmpty()`-then-`remove(key, sameQueue)` idiom meant to drop an empty queue, so each member added
+after the check is counted as if the removal had compared with an empty one, and only when it is
+still in the queue at analysis, so a drainer that runs what is left in the queue it dropped loses
+nothing. Not seen as an emptiness check: `size() == 0`, `poll() == null`, `peek() == null`, and
+`isEmpty()` called on `Collection`, a set or a list; with those the removal counts nothing. A join that never reads the collection
 back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
 its thread never added under the same key again after the add. A join that finds its collection
 gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns

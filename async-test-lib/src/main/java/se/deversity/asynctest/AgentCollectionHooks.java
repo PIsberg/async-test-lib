@@ -351,14 +351,15 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Tells the check-then-act detector what an {@code isEmpty} on a collection answered (#2115), so a
-     * {@code remove(key, sameQueue)} the answer decided can be told from a discard on purpose.
+     * Tells the check-then-act detector that a {@code poll} or {@code peek} found {@code head} in a
+     * queue (#2115): an earlier emptiness check of this thread's no longer decides a removal.
      */
-    private static void emptinessSeen(Collection<Object> receiver, boolean empty) {
+    private static void headSeen(Collection<Object> receiver, @Nullable Object head) {
+        if (head == null) return;
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
-            detector.agentEmptinessSeen(receiver, empty);
+            detector.agentEmptinessSeen(receiver, false, -1);
         }
     }
 
@@ -2828,6 +2829,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "poll", true);
         Object taken = receiver.poll();
+        headSeen(receiver, taken);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentPolled(receiver);
@@ -2866,6 +2868,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "poll", true);
         Object taken = receiver.poll();
+        headSeen(receiver, taken);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentUncheckedPoll(receiver, taken);
@@ -2879,8 +2882,14 @@ public final class AgentCollectionHooks {
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "isEmpty", false);
+        // A queue held as a map's value, about to be dropped (#2115): numbered before the call, so
+        // an add numbered after it and found in the queue was stored after the call read it.
+        NonAtomicConcurrentMapUpdateDetector values = AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long checkedAt = values != null ? values.agentEmptinessChecking(receiver) : -1;
         boolean empty = receiver.isEmpty();
-        emptinessSeen(receiver, empty); // a queue held as a map's value, about to be dropped (#2115)
+        if (values != null && checkedAt >= 0) {
+            values.agentEmptinessSeen(receiver, empty, checkedAt);
+        }
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which
@@ -2937,6 +2946,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "peek", false);
         Object head = receiver.peek();
+        headSeen(receiver, head);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentHeadCheck(receiver, head, true);

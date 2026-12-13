@@ -90,7 +90,12 @@ import org.jspecify.annotations.Nullable;
  * it back from the map, still mapped, and a conditional {@code remove(key, value)} then unlinks that
  * collection with the member still in it. netty-socketio's room {@code join} against a
  * {@code leave} that drops the room with {@code remove(room, Collections.emptySet())} loses members
- * this way. A member the compared value holds was discarded on purpose and is not counted. Graded
+ * this way. A member the compared value holds was discarded on purpose and is not counted, and so is
+ * a member of a collection a removal compared with itself, unless the removing thread found it empty
+ * through a woven {@code Queue.isEmpty} after its last read of the entry (#2115): a JDK queue
+ * compares by identity, so {@code if (q.isEmpty()) map.remove(key, q)} is how an empty queue is
+ * dropped, and an offer landing after the check is counted when it is still in the queue at
+ * analysis, since a drainer that rechecks the queue it dropped takes it out. Graded
  * {@code PROMPT} at {@code HIGH}, one finding per map and key. See {@link #agentValueUnlinked}.
  * A member whose adder had not read the collection back when it was unlinked is judged at analysis
  * (#2101): if that thread never added under the key again after the add, as a join that finds its
@@ -652,10 +657,14 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         volatile @Nullable Object added;
         volatile long readOrder;
         /**
-         * When this thread last found the collection empty through a woven {@code isEmpty} (#2115),
-         * or 0 once it found it holding something since.
+         * The number this thread's last woven {@code isEmpty} that found the collection empty took
+         * before it asked (#2115), or 0 once the thread found it holding something since, through a
+         * later {@code isEmpty}, a {@code poll} or {@code peek} that returned an element, or an add of
+         * its own.
          */
         volatile long emptyOrder;
+        /** The round {@link #emptyOrder} was taken in: a check from an earlier round decides nothing. */
+        volatile int emptyRound;
         /** This thread's last add under the key the collection was read under (#2101), once it added. */
         volatile java.util.concurrent.atomic.@Nullable AtomicLong keyAdds;
 
@@ -744,7 +753,17 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * under the key again after its add retried, as a join that rechecks does.
      */
     private record Unchecked(Site site, String mapLabel, java.util.concurrent.atomic.AtomicLong adderLastAdd,
-                             long addedAt, Object member, String adder, String remover) {
+                             long addedAt, Object member, String adder, String remover,
+                             java.util.@Nullable Collection<?> kept) {
+    }
+
+    /**
+     * A member a removal decided on an emptiness check left in the queue it unlinked (#2115), with
+     * that queue: it is lost only if it is still there at analysis, since a drainer that rechecks
+     * the queue it dropped takes it out. Holds the queue until then, up to {@link #MAX_UNCHECKED}.
+     */
+    private record Deferred(Site site, String mapLabel, java.util.Collection<?> queue, Object member,
+                            String adder, String remover) {
     }
 
     /** How many unchecked members one run keeps for analysis. */
@@ -760,6 +779,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     private final AtomicInteger keysFollowed = new AtomicInteger();
     private final java.util.Queue<Unchecked> unchecked = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final AtomicInteger uncheckedCount = new AtomicInteger();
+    private final java.util.Queue<Deferred> deferred = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicInteger deferredCount = new AtomicInteger();
 
     /**
      * {@return the adds under {@code key} in {@code map}, made on first use, or {@code null} for a
@@ -792,6 +813,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         final String key;
         final AtomicInteger count = new AtomicInteger();
         final List<String> shown = new java.util.concurrent.CopyOnWriteArrayList<>();
+        /** Lost to a removal that compared the collection without the member. */
+        boolean compared;
+        /** Lost to a removal of the same queue after an emptiness check (#2115). */
+        boolean emptied;
 
         LostSite(String mapLabel, String key) {
             this.mapLabel = mapLabel;
@@ -873,6 +898,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             mark.keyAdds = cell;
         }
         long order = valueOrder.incrementAndGet();
+        mark.emptyOrder = 0; // its own add after its emptiness check: the check no longer holds (#2115)
         mark.added = element;
         mark.addOrder = order;
         if (cell != null) cell.set(order); // an add under the key again excuses this thread's earlier unread ones (#2101)
@@ -897,22 +923,49 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
-     * Records what a woven {@code isEmpty} on a collection answered (#2115); only one held as a
-     * concurrent map's value is followed. A thread that finds its queue empty and then drops it with
-     * {@code remove(key, queue)} meant to drop an empty queue, as {@code remove(key, emptySet())}
-     * does for a set: the queue compares by identity, so the removal cannot say so itself.
+     * {@return a number for a woven {@code isEmpty} about to ask {@code collection}, ordered with every
+     * add and read, or {@code -1} when the collection is not one held as a concurrent map's value}
+     * Taken before the call (#2115): an add numbered after it that is in the collection when a
+     * removal unlinks it was stored after the call read the collection, since the call found it empty.
      *
-     * @param collection the collection asked
-     * @param empty      what it answered
+     * @param collection the collection about to be asked
      * @since 1.15.3
      */
-    public void agentEmptinessSeen(java.util.Collection<?> collection, boolean empty) {
-        if (!valuesWatched || collection == null) return;
+    public long agentEmptinessChecking(java.util.Collection<?> collection) {
+        if (!valuesWatched || collection == null || heldValues.get(IdentityKey.lookup(collection)) == null) {
+            return -1;
+        }
+        return valueOrder.incrementAndGet();
+    }
+
+    /**
+     * Records what the calling thread learned about whether a collection is empty (#2115); only one
+     * held as a concurrent map's value is followed. A thread that finds its queue empty and then
+     * drops it with {@code remove(key, queue)} meant to drop an empty queue, as
+     * {@code remove(key, emptySet())} does for a set: the queue compares by identity, so the
+     * removal cannot say so itself. An answer that it holds something, from {@code isEmpty}, or a
+     * {@code poll} or {@code peek} that returned an element, withdraws the thread's earlier check.
+     *
+     * @param collection the collection asked
+     * @param empty      whether it was found empty
+     * @param checkedAt  the number {@link #agentEmptinessChecking} gave before an {@code isEmpty};
+     *                   ignored when {@code empty} is false
+     * @since 1.15.3
+     */
+    public void agentEmptinessSeen(java.util.Collection<?> collection, boolean empty, long checkedAt) {
+        if (!valuesWatched || collection == null || empty && checkedAt < 0) return;
         Held held = heldValues.get(IdentityKey.lookup(collection));
         if (held == null) return;
-        Mark mark = held.markOf(Thread.currentThread());
+        Thread me = Thread.currentThread();
+        if (!empty) {
+            Mark mark = held.marks.get(me); // a false answer starts nothing, so it makes no mark
+            if (mark != null) mark.emptyOrder = 0;
+            return;
+        }
+        Mark mark = held.markOf(me);
         if (mark != null) {
-            mark.emptyOrder = empty ? valueOrder.incrementAndGet() : 0;
+            mark.emptyRound = SelfGuard.RoundThreads.roundNow();
+            mark.emptyOrder = checkedAt;
         }
     }
 
@@ -968,8 +1021,10 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * counted: {@code remove(key, liveSet)} discards its members on purpose, while
      * {@code remove(key, Collections.emptySet())} meant to drop an empty collection. The exception is
      * a thread that found the live collection empty through {@link #agentEmptinessSeen} after its
-     * last read of the entry (#2115): its {@code remove(key, liveQueue)} meant to drop an empty
-     * queue, so each member added after that check is counted as if it compared with an empty one. And only one
+     * last read of the entry, in the same round and with no {@code poll}, {@code peek} or add of its
+     * own since (#2115): its {@code remove(key, liveQueue)} meant to drop an empty queue, so each
+     * member added after that check is judged as if the removal compared with an empty one, and is
+     * counted at {@link #analyze} only while it is still in the queue. And only one
      * added after the removal started: an earlier add was in the collection when the map compared
      * it, so the removal would have refused, unless the add's mark is stale or another collection
      * was swapped in under the key between the hook's read of the entry and the removal. A member
@@ -1001,14 +1056,14 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             Mark mine = held.marks.get(Thread.currentThread());
             if (mine == null) return;
             long empty = mine.emptyOrder;
-            if (empty == 0 || empty < mine.readOrder) return;
+            if (empty == 0 || empty < mine.readOrder || mine.emptyRound != SelfGuard.RoundThreads.roundNow()) return;
             since = empty;
             against = java.util.Collections.emptySet();
         }
         if (!held.judged.compareAndSet(false, true)) return;
         try {
             if (!held.aliased && held.at(map, key)) {
-                judgeUnlinked(held, collection, against, since);
+                judgeUnlinked(held, collection, against, since, against != compared); // NOPMD CompareObjectsWithEquals - which rule chose it
             }
         } finally {
             heldValues.remove(new IdentityKey(removed), held);
@@ -1018,10 +1073,13 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /**
      * Counts each member of an unlinked collection whose adder confirmed it mapped (#1955), then
      * keeps each other member added after the removal began for analysis (#2101). Confirmed marks go
-     * first, so an unread add of an equal member never hides a confirmed one.
+     * first, so an unread add of an equal member never hides a confirmed one. After an emptiness
+     * check ({@code emptied}, #2115) the confirmed members are kept for analysis too, with the
+     * collection: a drainer that rechecks the queue it dropped takes them out, so only a member still
+     * in it once the run is over is lost.
      */
     private void judgeUnlinked(Held held, java.util.Collection<?> collection, java.util.Collection<?> compared,
-                               long startedAt) {
+                               long startedAt, boolean emptied) {
         String remover = Thread.currentThread().getName();
         List<Object> counted = new ArrayList<>(2);
         List<Mark> unread = null;
@@ -1042,6 +1100,12 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             }
             if (holdsEqual(counted, member)) continue;
             counted.add(member);
+            if (emptied) {
+                if (deferredCount.getAndIncrement() < MAX_UNCHECKED) {
+                    deferred.add(new Deferred(held.site, held.mapLabel, collection, member, mark.threadName, remover));
+                }
+                continue;
+            }
             LostSite site = lostSites.get(held.site);
             if (site == null) {
                 site = lostSites.computeIfAbsent(held.site,
@@ -1062,7 +1126,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             counted.add(member);
             if (uncheckedCount.getAndIncrement() < MAX_UNCHECKED) {
                 unchecked.add(new Unchecked(held.site, held.mapLabel, cell, mark.addOrder, member,
-                        mark.threadName, remover));
+                        mark.threadName, remover, emptied ? collection : null));
             }
         }
     }
@@ -1206,21 +1270,65 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
-    /** One finding per map and key that lost a member (#1955), the first lost members named. */
+    /**
+     * {@return what removed the members of {@code site}, for its finding: the comparison (#1955),
+     * the emptiness check before a removal of the same queue (#2115), or both}
+     */
+    private static String unlinkedBy(LostSite site) {
+        String emptyCheck = "a remove(key, sameQueue) made after the removing thread found the collection empty "
+                + "with isEmpty()";
+        String comparison = "a conditional remove(key, value) that had compared the collection without it";
+        if (site.compared && site.emptied) return comparison + ", or " + emptyCheck + ",";
+        return site.emptied ? emptyCheck : comparison;
+    }
+
+    /** {@return the line naming one lost member} */
+    private String lostLine(Object member, String adder, String remover) {
+        return "'" + unnamedLabels.textOf(member) + "' added by thread '" + adder + "', unlinked by thread '"
+                + remover + "'";
+    }
+
+    /** Counts one lost member on {@code site}, made in {@code sites} on first use. */
+    private LostSite countLost(Map<Site, LostSite> sites, Site at, String mapLabel, String line) {
+        LostSite site = sites.computeIfAbsent(at, s -> new LostSite(mapLabel, unnamedLabels.textOf(s.key())));
+        site.count.incrementAndGet();
+        if (site.shown.size() < MAX_LOST_SHOWN) site.shown.add(line);
+        return site;
+    }
+
+    /**
+     * One finding per map and key that lost a member (#1955), the first lost members named. A member
+     * a removal decided on an emptiness check left behind (#2115) is counted only while it is still
+     * in the queue it was unlinked with: analysis runs after the run, so a drainer that rechecked the
+     * queue it dropped has taken it out by then.
+     */
     private void addLostMembers(Report r) {
         int dropped = heldDropped.get();
-        for (LostSite site : lostSites.values()) {
+        Map<Site, LostSite> sites = new java.util.LinkedHashMap<>();
+        for (Map.Entry<Site, LostSite> e : lostSites.entrySet()) {
+            LostSite seen = e.getValue();
+            LostSite site = new LostSite(seen.mapLabel, seen.key);
+            site.count.set(seen.count.get());
+            site.shown.addAll(seen.shown);
+            site.compared = true;
+            sites.put(e.getKey(), site);
+        }
+        for (Deferred left : deferred) {
+            if (!holds(left.queue(), left.member(), false)) continue; // taken out after the removal: not lost
+            countLost(sites, left.site(), left.mapLabel(), lostLine(left.member(), left.adder(), left.remover()))
+                    .emptied = true;
+        }
+        for (LostSite site : sites.values()) {
             int lost = site.count.get();
             String msg = String.format("Collection held by %s under key '%s': %d member(s) lost (%s%s). Each "
                             + "adder read the same collection back from the map after adding to it, so it took "
-                            + "the member as mapped, and a conditional remove(key, value) that had compared the "
-                            + "collection without it then unlinked it with the member still in it: the map no "
-                            + "longer holds it. A check of the collection then a removal of the entry is not "
+                            + "the member as mapped, and %s then unlinked it with the member still in it: the map "
+                            + "no longer holds it. A check of the collection then a removal of the entry is not "
                             + "atomic; drop the entry inside computeIfPresent, and add inside compute, so both "
                             + "run under the entry's lock%s"
                             + SelfGuard.REPORT_NOTE + ".",
                     site.mapLabel, site.key, lost, String.join(", ", site.shown),
-                    lost > site.shown.size() ? " and others" : "",
+                    lost > site.shown.size() ? " and others" : "", unlinkedBy(site),
                     dropped > 0 ? "; " + dropped + " collection(s) were not followed, past the "
                             + MAX_HELD_VALUES + " one run follows" : "");
             r.violations.add(msg);
@@ -1241,33 +1349,36 @@ public final class NonAtomicConcurrentMapUpdateDetector {
 
     /**
      * One finding per map and key that lost a member its adder never read back (#2101): the add
-     * landed after the removal compared the collection, the collection left the map with it, and
-     * its thread never added under the key again. Without a read-back nothing says the adder took the member
-     * as mapped, so it ranks below a confirmed loss.
+     * landed after the removal compared the collection, or after the removing thread found it empty
+     * (#2115, counted only while the member is still in it), the collection left the map with it,
+     * and its thread never added under the key again. Without a read-back nothing says the adder
+     * took the member as mapped, so it ranks below a confirmed loss.
      */
     private void addUncheckedLostMembers(Report r) {
         Map<Site, LostSite> sites = new java.util.LinkedHashMap<>();
         for (Unchecked u : unchecked) {
             if (u.adderLastAdd().get() > u.addedAt()) continue; // added under the key again: it retried
-            LostSite site = sites.computeIfAbsent(u.site(), s -> new LostSite(u.mapLabel(), unnamedLabels.textOf(s.key())));
-            site.count.incrementAndGet();
-            if (site.shown.size() < MAX_LOST_SHOWN) {
-                site.shown.add("'" + unnamedLabels.textOf(u.member()) + "' added by thread '" + u.adder()
-                        + "', unlinked by thread '" + u.remover() + "'");
+            java.util.Collection<?> kept = u.kept();
+            if (kept != null && !holds(kept, u.member(), false)) continue; // drained after the removal
+            LostSite site = countLost(sites, u.site(), u.mapLabel(), lostLine(u.member(), u.adder(), u.remover()));
+            if (kept != null) {
+                site.emptied = true;
+            } else {
+                site.compared = true;
             }
         }
         int over = uncheckedCount.get() - MAX_UNCHECKED;
         for (LostSite site : sites.values()) {
             int lost = site.count.get();
             String msg = String.format("Collection held by %s under key '%s': %d member(s) lost unless rechecked "
-                            + "(%s%s). Each was added after a conditional remove(key, value) had compared the "
-                            + "collection without it, and the collection then left the map with the member in it. "
-                            + "Its adder never added under the key again, as a join that rechecks and retries would, "
-                            + "so whether it took the member as mapped is not seen; if it did, the member is lost. A check of the collection then a removal of the "
+                            + "(%s%s). Each was added after %s, and the collection then left the map with the "
+                            + "member in it. Its adder never added under the key again, as a join that rechecks "
+                            + "and retries would, so whether it took the member as mapped is not seen; if it did, "
+                            + "the member is lost. A check of the collection then a removal of the "
                             + "entry is not atomic; drop the entry inside computeIfPresent, and add inside compute, "
                             + "so both run under the entry's lock%s" + SelfGuard.REPORT_NOTE + ".",
                     site.mapLabel, site.key, lost, String.join(", ", site.shown),
-                    lost > site.shown.size() ? " and others" : "",
+                    lost > site.shown.size() ? " and others" : "", checkedBy(site),
                     over > 0 ? "; " + over + " more were not kept, past the " + MAX_UNCHECKED + " one run keeps" : "");
             r.violations.add(msg);
             r.structuredViolations.add(new Violation(
@@ -1282,6 +1393,15 @@ public final class NonAtomicConcurrentMapUpdateDetector {
             r.grades.add(new GradedFindings.Grade(IssueSeverity.MEDIUM, TrustTier.PROMPT, msg,
                     DetectorTrust.Evidence.HEURISTIC));
         }
+    }
+
+    /** {@return the check an unread member was added after, for its finding (#2101, #2115)} */
+    private static String checkedBy(LostSite site) {
+        String comparison = "a conditional remove(key, value) had compared the collection without it";
+        String emptyCheck = "the removing thread found the collection empty with isEmpty(), before a "
+                + "remove(key, sameQueue)";
+        if (site.compared && site.emptied) return comparison + ", or " + emptyCheck;
+        return site.emptied ? emptyCheck : comparison;
     }
 
     public static final class Report implements GradedFindings {

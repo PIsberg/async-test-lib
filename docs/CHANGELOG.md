@@ -38,12 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rule (#1955) excused every `remove(key, liveCollection)` as a discard on purpose, but a JDK
   queue other than `LinkedList` compares by identity, so that same-instance removal is the only
   way to drop an empty queue, and an offer landing between the check and the removal left the
-  map with the queue. With the agent, a woven `Queue.isEmpty()` that answered true, made by the
-  removing thread after its last read of the entry, now marks the removal as one that meant to
-  drop an empty queue, and each member added after the check is counted as lost. A queue dropped
-  without that check, or kept with `compute` and `computeIfPresent`, stays silent
-  (`LostQueuedJobWeavingTest`). A `size() == 0` check, or an `isEmpty()` on a set or a list, is
-  still not seen.
+  map with the queue. With the agent, a woven `isEmpty()` on `Queue`, `Deque` or a queue class
+  that answered true, made by the removing thread after its last read of the entry, in the same
+  round and with no `poll` or `peek` that returned an element and no add of its own since, now
+  marks the removal as one that meant to drop an empty queue. A member added after the check is
+  counted when it is still in the queue at analysis: at `HIGH` when its adder read the queue back,
+  at `MEDIUM` ("lost unless rechecked", #2101) when it never did and never added under the key
+  again. A drainer that runs what is left in the queue it dropped, a queue dropped without the
+  check, and queues kept with `compute` and `computeIfPresent` stay silent
+  (`LostQueuedJobWeavingTest`, `AgentMapCheckThenActHooksTest`). A `size() == 0`,
+  `poll() == null` or `peek() == null` check, or an `isEmpty()` called on `Collection`, a set
+  or a list, is still not seen.
 - **A `Thread` subclass's own `interrupt()` and `interrupted()` are followed** (#2118). javac
   compiles `interrupt()` written inside `class W extends Thread`, or `w.interrupt()` on one, as
   a call owned by `W`, and the interrupt weaver matched only calls owned by `Thread`, so such a

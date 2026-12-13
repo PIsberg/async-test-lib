@@ -1039,10 +1039,11 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         return queue;
     }
 
-    /** A woven {@code isEmpty}: asked, then recorded with its answer. */
+    /** A woven {@code isEmpty}: numbered, asked, then recorded with its answer. */
     private static boolean isEmpty(NonAtomicConcurrentMapUpdateDetector d, java.util.Queue<String> queue) {
+        long checkedAt = d.agentEmptinessChecking(queue);
         boolean empty = queue.isEmpty();
-        d.agentEmptinessSeen(queue, empty);
+        d.agentEmptinessSeen(queue, empty, checkedAt);
         return empty;
     }
 
@@ -1122,12 +1123,129 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
             offerAndReadBack(d, jobs, "job-1");
             drainer.run(() -> {
                 readQueue(d, jobs);
-                queue.poll(); // drained, so the check below finds it empty
-                assertTrue(isEmpty(d, queue));
+                // Stands for a check that read the queue before job-1 stored, so it found it empty
+                // although job-1 is in it now: only the add's number, older than the check's,
+                // keeps job-1 out of the count.
+                d.agentEmptinessSeen(queue, true, d.agentEmptinessChecking(queue));
             });
             drainer.run(() -> removeSame(d, jobs, queue));
         }
-        assertFalse(d.analyze().hasIssues(), "the only offer came before the check and was taken");
+        assertEquals(List.of("job-1"), List.copyOf(queue), "job-1 left the map in the queue");
+        assertFalse(d.analyze().hasIssues(), "the only offer was numbered before the check");
+    }
+
+    @Test
+    void anAddNumberedWhileTheCheckRanIsCounted() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        long[] checkedAt = new long[1];
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> {
+                readQueue(d, jobs);
+                checkedAt[0] = d.agentEmptinessChecking(queue); // numbered, then the isEmpty call runs
+            });
+            offerAndReadBack(d, jobs, "job-1"); // numbered after the check began, stored after it read
+            drainer.run(() -> {
+                d.agentEmptinessSeen(queue, true, checkedAt[0]);
+                removeSame(d, jobs, queue);
+            });
+        }
+        String text = d.analyze().toString();
+        assertTrue(text.contains("key 'jobs': 1 member(s) lost ("), "the check is numbered before it asks, so "
+                + "an add numbered while it ran is after it (#2115 review): " + text);
+    }
+
+    @Test
+    void aDrainerThatRechecksTheQueueItDroppedLosesNothing() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs))));
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> {
+                removeSame(d, jobs, queue);
+                assertEquals("job-1", queue.poll(), "the drainer runs what landed after its check");
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the job was taken out of the dropped queue and run, so nothing "
+                + "was lost; a finding here is the false HIGH the #2115 review found");
+    }
+
+    @Test
+    void theDrainersOwnAddAfterItsCheckDecidesNothing() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs))));
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(() -> {
+                d.agentElementAdding(queue, "own");
+                queue.offer("own");
+                removeSame(d, jobs, queue);
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the drainer added to the queue after finding it empty, so its "
+                + "removal is not one the check decided");
+    }
+
+    @Test
+    void aCheckFromAnEarlierRoundDecidesNothing() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var scope = new SelfGuard.Scope();
+        scope.markInvocationStart();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(boundTo(scope, () -> assertTrue(isEmpty(d, readQueue(d, jobs)))));
+            scope.markInvocationStart();
+            offerAndReadBack(d, jobs, "job-1");
+            drainer.run(boundTo(scope, () -> removeSame(d, jobs, queue)));
+        }
+        assertFalse(d.analyze().hasIssues(), "the check was made in the round before: the removal holding the "
+                + "queue since is not one it decided");
+    }
+
+    @Test
+    void anUnreadOfferAfterTheCheckIsLostUnlessRechecked() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs))));
+            on("producer", () -> {
+                java.util.Queue<String> mapped = readQueue(d, jobs); // computeIfAbsent(k).offer(job): no read-back
+                d.agentElementAdding(mapped, "job-1");
+                mapped.offer("job-1");
+            });
+            drainer.run(() -> removeSame(d, jobs, queue));
+        }
+        String text = d.analyze().toString();
+        assertTrue(text.contains("key 'jobs': 1 member(s) lost unless rechecked")
+                && text.contains("found the collection empty with isEmpty()"), "an offer the producer never read "
+                + "back, left in the queue the drainer dropped after its check (#2101, #2115): " + text);
+    }
+
+    @Test
+    void anUnreadOfferTheDrainerTookOutIsSilent() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        java.util.Queue<String> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        var jobs = jobsWith(queue);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, readQueue(d, jobs))));
+            on("producer", () -> {
+                java.util.Queue<String> mapped = readQueue(d, jobs);
+                d.agentElementAdding(mapped, "job-1");
+                mapped.offer("job-1");
+            });
+            drainer.run(() -> {
+                removeSame(d, jobs, queue);
+                assertEquals("job-1", queue.poll());
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), "the drainer ran the job it found in the queue it dropped");
     }
 
     @Test
