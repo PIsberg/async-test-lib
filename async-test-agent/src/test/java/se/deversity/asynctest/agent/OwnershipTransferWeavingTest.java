@@ -194,6 +194,30 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a chunk borrowed from a keyed pool, in each borrow form, is taken (#2121)")
+    void aKeyedPoolTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughKeyedPool);
+
+        assertFalse(report.hasIssues(),
+                "borrowObject(K), (K, Duration), (K, long) and returnObject(K, V) on a keyed pool hand "
+                        + "the chunk on through the pool; the field weaver must report each (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a chunk borrowed through a call typed by a pool subclass is taken (#2121)")
+    void aSubclassedPoolTakesOwnership() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughSubclassedPool);
+
+        assertFalse(report.hasIssues(),
+                "javac names the subclass as the owner; the field weaver resolves its superclass "
+                        + "(#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a chunk written after it went back to the pool still fires")
     void usingAChunkAfterReturningItIsStillReported() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

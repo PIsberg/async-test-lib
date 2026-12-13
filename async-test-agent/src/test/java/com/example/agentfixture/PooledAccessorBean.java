@@ -1,6 +1,9 @@
 package com.example.agentfixture;
 
+import com.example.unwoven.SubclassedPool;
+import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
+import com.example.unwoven.commons.pool2.impl.SoftReferenceObjectPool;
 
 /**
  * A connection lent by a commons-pool2-shaped pool and reached only through its accessors, the way
@@ -27,8 +30,70 @@ public final class PooledAccessorBean {
 
     private final GenericObjectPool<Conn> pool = new GenericObjectPool<>();
 
+    private final GenericKeyedObjectPool<String, Conn> keyedPool = new GenericKeyedObjectPool<>();
+    private final SoftReferenceObjectPool<Conn> softPool = new SoftReferenceObjectPool<>();
+    private final SubclassedPool<Conn> subclassedPool = new SubclassedPool<>();
+
     public PooledAccessorBean() {
         pool.addObject(new Conn());
+        keyedPool.addObject("db", new Conn());
+        softPool.addObject(new Conn());
+        subclassedPool.addObject(new Conn());
+    }
+
+    /** Borrows the connection from a keyed pool, uses it, returns it under its key (#2121). */
+    public void useThroughKeyedPool() {
+        Conn conn = keyedPool.borrowObject("db");
+        if (conn != null) {
+            use(conn);
+            keyedPool.returnObject("db", conn);
+        }
+    }
+
+    /** {@link #useThroughKeyedPool} with a {@code Duration} wait after the key (#2121). */
+    public void useThroughKeyedTimedBorrow() {
+        Conn conn = keyedPool.borrowObject("db", java.time.Duration.ofMillis(5));
+        if (conn != null) {
+            use(conn);
+            keyedPool.returnObject("db", conn);
+        }
+    }
+
+    /** {@link #useThroughKeyedPool} with a wait in milliseconds after the key, two slots (#2121). */
+    public void useThroughKeyedMillisBorrow() {
+        Conn conn = keyedPool.borrowObject("db", 5L);
+        if (conn != null) {
+            use(conn);
+            keyedPool.returnObject("db", conn);
+        }
+    }
+
+    /** Borrows the connection from a soft reference pool, uses it, returns it (#2121). */
+    public void useThroughSoftPool() {
+        Conn conn = softPool.borrowObject();
+        if (conn != null) {
+            use(conn);
+            softPool.returnObject(conn);
+        }
+    }
+
+    /** Borrows through a call typed by a pool subclass, which javac names as the owner (#2121). */
+    public void useThroughSubclassedPool() {
+        Conn conn = subclassedPool.borrowObject();
+        if (conn != null) {
+            use(conn);
+            subclassedPool.returnObject(conn);
+        }
+    }
+
+    /** @return the keyed pool's connection, or {@code null} while another thread holds it */
+    public Conn borrowKeyed() {
+        return keyedPool.borrowObject("db", 5L);
+    }
+
+    /** @param conn the connection {@link #borrowKeyed} lent, given back under its key */
+    public void giveBackKeyed(Conn conn) {
+        keyedPool.returnObject("db", conn);
     }
 
     /** Borrows the connection, uses it, returns it. */

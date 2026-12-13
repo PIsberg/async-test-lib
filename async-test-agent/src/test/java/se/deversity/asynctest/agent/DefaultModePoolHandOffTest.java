@@ -141,6 +141,86 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a connection borrowed from a keyed pool, in each borrow form, is taken in the default mode (#2121)")
+    void aKeyedPoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughKeyedPool();
+            await(step);
+            bean.useThroughKeyedTimedBorrow();
+            await(step);
+            bean.useThroughKeyedMillisBorrow();
+        });
+
+        assertFalse(report.hasIssues(),
+                "a keyed pool lends through a LinkedBlockingDeque per key; borrowObject(K), (K, Duration), "
+                        + "(K, long) and returnObject(K, V) must each be woven, and a shuffle the verifier "
+                        + "refused would leave the class unwoven and every form firing (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection borrowed from a soft reference pool is taken in the default mode (#2121)")
+    void aSoftReferencePoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughSoftPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "SoftReferenceObjectPool lends under its own monitor (#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a borrow typed by a pool subclass is taken in the default mode (#2121)")
+    void aSubclassedPoolTakesOwnershipInTheDefaultMode() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughSubclassedPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "javac names the subclass as the owner of the call; the weaver resolves its superclass "
+                        + "(#2121). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a connection written after it went back to a keyed pool still fires (#2121)")
+    void usingAKeyedConnectionAfterReturningItIsStillReported() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean stale = Thread.currentThread().getName().endsWith("-0");
+            PooledAccessorBean.Conn conn = stale ? bean.borrowKeyed() : null;
+            if (stale) {
+                bean.giveBackKeyed(conn);
+            }
+            await(step);
+            if (!stale) {
+                conn = bean.borrowKeyed();
+            }
+            await(step);
+            PooledAccessorBean.use(conn);
+            if (!stale) {
+                bean.giveBackKeyed(conn);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the write after a keyed returnObject races the next borrower's; the keyed hand-off "
+                        + "must not have quietened it");
+    }
+
+    @Test
     @DisplayName("a connection written after it went back to the pool still fires in the default mode")
     void usingAConnectionAfterReturningItIsStillReported() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

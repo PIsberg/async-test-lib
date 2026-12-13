@@ -1200,7 +1200,7 @@ final class FieldAccessWeaver {
             // the pool's idle deque, in every mode: a pooled object's accessors are reported
             // without fields=true as well (#1983).
             boolean poolReturn = isPoolCall(opcode, owner, name, descriptor, true);
-            boolean poolBorrow = isPoolCall(opcode, owner, name, descriptor, false);
+            boolean poolBorrow = !poolReturn && isPoolCall(opcode, owner, name, descriptor, false);
             if (messagePassingOffer) {
                 // [queue, element] -> DUP2 -> SWAP -> [queue, element, element, queue]: the offer is
                 // published with its container before the queue is asked to accept it (#630, #664),
@@ -1215,12 +1215,9 @@ final class FieldAccessWeaver {
                 super.visitInsn(Opcodes.DUP);
             }
             if (poolReturn) {
-                // [pool, object] -> DUP2 -> SWAP -> [pool, object, object, pool]: the return is
-                // published before the pool can hand the object to anyone else (#1983).
-                super.visitInsn(Opcodes.DUP2);
-                super.visitInsn(Opcodes.SWAP);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownershipOffered",
-                        "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                // [pool, (key,) object] -> ownershipOffered(object, pool) -> as it was: the return
+                // is published before the pool can hand the object to anyone else (#1983, #2121).
+                PoolHandOffWeaver.offerReturned(getDelegate(), descriptor);
             }
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
@@ -1635,10 +1632,13 @@ final class FieldAccessWeaver {
                             && "()Ljava/lang/Object;".equals(descriptor);
         }
 
-        /** {@return whether this is a commons-pool2 hand-off call; see {@link PoolHandOffWeaver#isPoolCall}} */
-        private static boolean isPoolCall(int opcode, String owner, String name,
-                                          String descriptor, boolean returning) {
-            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning);
+        /**
+         * {@return whether this is a commons-pool2 hand-off call, a subclass owner resolved through
+         * the type pool (#2121); see {@link PoolHandOffWeaver#isPoolCall}}
+         */
+        private boolean isPoolCall(int opcode, String owner, String name,
+                                   String descriptor, boolean returning) {
+            return PoolHandOffWeaver.isPoolCall(opcode, owner, name, descriptor, returning, typePool);
         }
 
         /**

@@ -565,6 +565,12 @@ class HappensBeforeTest {
         assertTrue(HappensBefore.publishesElements(
                 new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
                 "JedisPool reaches GenericObjectPool through a superclass");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericKeyedObjectPool()),
+                "a keyed pool lends through a LinkedBlockingDeque per key (#2121)");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.SoftReferenceObjectPool()),
+                "a soft reference pool lends under its own monitor (#2121)");
         assertFalse(HappensBefore.publishesElements(new Object()),
                 "a class that is no pool and no java.util.concurrent type orders nothing");
     }

@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import com.example.unwoven.SubclassedPool;
+import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
 
 /**
@@ -28,8 +30,39 @@ public final class PooledChunkBean {
 
     private final GenericObjectPool<Chunk> pool = new GenericObjectPool<>();
 
+    private final GenericKeyedObjectPool<String, Chunk> keyedPool = new GenericKeyedObjectPool<>();
+    private final SubclassedPool<Chunk> subclassedPool = new SubclassedPool<>();
+
     public PooledChunkBean() {
         pool.addObject(new Chunk());
+        keyedPool.addObject("k", new Chunk());
+        subclassedPool.addObject(new Chunk());
+    }
+
+    /** Borrows from a keyed pool in each borrow form in turn, uses the chunk, returns it under its key (#2121). */
+    public void useThroughKeyedPool() {
+        for (int form = 0; form < 3; form++) {
+            Chunk chunk = form == 0 ? keyedPool.borrowObject("k")
+                    : form == 1 ? keyedPool.borrowObject("k", java.time.Duration.ofMillis(5))
+                    : keyedPool.borrowObject("k", 5L);
+            if (chunk != null) {
+                chunk.allocated = chunk.allocated + 1;
+                Part part = chunk.part;
+                part.written = part.written + 1;
+                keyedPool.returnObject("k", chunk);
+            }
+        }
+    }
+
+    /** Borrows through a call typed by a pool subclass, which javac names as the owner (#2121). */
+    public void useThroughSubclassedPool() {
+        Chunk chunk = subclassedPool.borrowObject();
+        if (chunk != null) {
+            chunk.allocated = chunk.allocated + 1;
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            subclassedPool.returnObject(chunk);
+        }
     }
 
     /** Borrows the chunk, uses it, returns it. */

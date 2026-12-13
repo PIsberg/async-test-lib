@@ -19,6 +19,26 @@ class PoolHandOffWeaverTest {
 
     private static final String POOL = "org/apache/commons/pool2/impl/GenericObjectPool";
 
+    private static final String KEYED = "org/apache/commons/pool2/impl/GenericKeyedObjectPool";
+
+    @Test
+    void everyRecognisedKeyedBorrowAndReturnHasACopy() {
+        for (String descriptor : List.of("(Ljava/lang/Object;)Ljava/lang/Object;",
+                "(Ljava/lang/Object;Ljava/time/Duration;)Ljava/lang/Object;", "(Ljava/lang/Object;J)Ljava/lang/Object;")) {
+            assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "borrowObject", descriptor, false),
+                    descriptor + " is a keyed borrow (#2121)");
+            assertDoesNotThrow(() -> PoolHandOffWeaver.copyPoolUnderBorrowArguments(
+                    new MethodVisitor(Opcodes.ASM9) { }, descriptor), descriptor);
+        }
+        String keyedReturn = "(Ljava/lang/Object;Ljava/lang/Object;)V";
+        assertTrue(PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "returnObject", keyedReturn, true));
+        assertDoesNotThrow(() -> PoolHandOffWeaver.offerReturned(new MethodVisitor(Opcodes.ASM9) { }, keyedReturn));
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, KEYED, "borrowObject", "()Ljava/lang/Object;",
+                false), "a keyed pool has no unkeyed borrow");
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "returnObject", keyedReturn, true),
+                "an unkeyed pool has no keyed return");
+    }
+
     @Test
     void everyRecognisedBorrowHasACopyUnderItsArguments() {
         for (String descriptor : List.of("()Ljava/lang/Object;", "(Ljava/time/Duration;)Ljava/lang/Object;",
@@ -32,10 +52,12 @@ class PoolHandOffWeaverTest {
 
     @Test
     void aBorrowFormWithNoCopyIsRefusedRatherThanWovenWrong() {
-        String keyed = "(Ljava/lang/Object;)Ljava/lang/Object;";
-        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "borrowObject", keyed, false),
-                "a keyed borrow is not recognised");
+        String unknown = "(Ljava/lang/String;I)Ljava/lang/Object;";
+        assertTrue(!PoolHandOffWeaver.isPoolCall(Opcodes.INVOKEVIRTUAL, POOL, "borrowObject", unknown, false),
+                "a borrow form the pool does not declare is not recognised");
         assertThrows(IllegalArgumentException.class, () -> PoolHandOffWeaver.copyPoolUnderBorrowArguments(
-                new MethodVisitor(Opcodes.ASM9) { }, keyed));
+                new MethodVisitor(Opcodes.ASM9) { }, unknown));
+        assertThrows(IllegalArgumentException.class, () -> PoolHandOffWeaver.offerReturned(
+                new MethodVisitor(Opcodes.ASM9) { }, unknown));
     }
 }

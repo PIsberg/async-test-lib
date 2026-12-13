@@ -1237,8 +1237,9 @@ public final class HappensBefore {
      * {@code ConcurrentMap}, whose interfaces promise the memory consistency effect, and the
      * synchronized wrappers and legacy synchronized collections. An {@code ArrayDeque} or a
      * {@code HashMap} promises nothing, and an element passed through one is not ordered. A
-     * commons-pool2 {@code GenericObjectPool}, or a subclass or shaded copy, hands a returned
-     * object to its next borrower through its idle {@code LinkedBlockingDeque} (#1983).
+     * commons-pool2 {@code GenericObjectPool}, {@code GenericKeyedObjectPool} or
+     * {@code SoftReferenceObjectPool}, or a subclass or shaded copy, hands a returned object to its
+     * next borrower through a lock (#1983, #2121).
      *
      * @param container the queue, map or slot the element went through
      */
@@ -1260,18 +1261,24 @@ public final class HappensBefore {
     }
 
     /**
-     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool}, matched by the
-     * tail of the name so a shaded copy counts (#1983).
+     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool},
+     * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool}, matched by the tail of the
+     * name so a shaded copy counts (#1983, #2121).
      *
-     * <p>The pool keeps its idle objects in a {@code LinkedBlockingDeque}, so a returned object
-     * reaches the next borrower through the deque's lock, which orders the hand-off. The answer is
+     * <p>The generic pools keep their idle objects in a {@code LinkedBlockingDeque}, one per key for
+     * the keyed pool, and the soft reference pool lends and takes back in {@code synchronized}
+     * methods, so a returned object reaches the next borrower through a lock, which orders the
+     * hand-off. The answer is
      * computed once per class; a lookup after that allocates nothing.
      */
     private static final ClassValue<Boolean> OBJECT_POOLS = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                if (c.getName().endsWith(".commons.pool2.impl.GenericObjectPool")) {
+                String name = c.getName();
+                if (name.endsWith(".commons.pool2.impl.GenericObjectPool")
+                        || name.endsWith(".commons.pool2.impl.GenericKeyedObjectPool")
+                        || name.endsWith(".commons.pool2.impl.SoftReferenceObjectPool")) {
                     return Boolean.TRUE;
                 }
             }
