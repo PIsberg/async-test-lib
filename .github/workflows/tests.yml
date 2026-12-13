@@ -131,6 +131,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-${{ env.UPLOADS_COVERAGE == 'true' && 'coverage' || 'plain' }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Run the suite
         id: run-suite
@@ -317,6 +320,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-coverage-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Merge the shards' coverage and check it
         # -P coverage-merge merges each module's target/jacoco-SUITE.exec into target/jacoco.exec
@@ -496,6 +502,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Run library tests and install artifact
         # Up to 30 minutes on Windows and macOS; a starved runner took 59 and
@@ -574,6 +583,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Run the OS-sensitive tests
         # Quoted for PowerShell, which runs this step on Windows (#899).
@@ -675,6 +687,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Build and run the static gates
         run: mvn -B clean install -DskipTests "-Djacoco.skip=true"
@@ -735,6 +750,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Generate Javadoc
         # `javadoc:javadoc` alone is a bare goal: it does not build the sibling modules, so

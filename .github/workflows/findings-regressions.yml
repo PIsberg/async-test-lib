@@ -222,6 +222,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-plain-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Check the usefulness-builds input
         # A misspelt name or a space would match no leg, and the dispatch would go green with no rows.

@@ -84,6 +84,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Resolve project version
         id: version

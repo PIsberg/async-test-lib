@@ -368,6 +368,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of setup-java, however spelled, and was red on the workflows before the change; the #890 check
   also fails a job with a dependency set of its own that restores the shared entry.
 
+- **A restored Maven cache no longer carries this library's own artifacts** (#2151). Every cache
+  path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from standing
+  in for the one built from the commit (#890), and the test pinned that line, but it excluded
+  nothing: actions/cache globs with `implicitDescendants: false`, so `~/.m2/repository` is one match
+  archived whole, and a negation removes only matches the glob itself yielded (reproduced with
+  `@actions/cache` 6.3.0's own `resolvePaths`). The step after each of the 25 restores now runs
+  `rm -rf ~/.m2/repository/se/deversity/async-test-lib`. The paths stay as they are, since they are
+  part of every entry's cache version and a change would make every job miss at once and fetch
+  from Central. `WorkflowMavenCacheTest.aRestoredCacheLosesTheLibrary` replaces the check on the
+  inert line and was red on the workflows before the change. `docs/DISTRIBUTION.md`'s cache-clearing
+  command named a directory that does not exist (`se/deversity/asynctest`); it now names the group's.
+
 - **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
   drawn delay lands in the body's last moments can end before the injector finds the worker
   waiting, as designed (1 run of 25 under CPU load). It asserts one per round at most, and at most

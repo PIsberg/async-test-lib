@@ -138,33 +138,78 @@ class WorkflowMavenCacheTest {
                         + "every leg and a 429 fails the job (#1570): " + missing);
     }
 
+    /**
+     * A restored build of the library's own version would satisfy a later step that expects the
+     * one built from this commit, if that install were ever skipped or failed part way (#890). The
+     * {@code !~/.m2/repository/se/deversity} lines in the cache paths do not prevent it:
+     * actions/cache globs with {@code implicitDescendants: false}, so {@code ~/.m2/repository} is
+     * one match archived whole and a negation removes only matches the glob itself produced
+     * (reproduced with the toolkit's own {@code resolvePaths}, #2151). They stay only because the
+     * paths are part of every entry's cache version, and changing them would make every job miss
+     * at once and fetch from Central, which answers with 429 (#2124). So the step right after each
+     * restore deletes the library's group directory instead.
+     */
     @Test
-    @DisplayName("#890: a cached Maven repository never carries this library's own artifacts")
-    void aCachedRepositoryExcludesTheLibrary() {
+    @DisplayName("#890, #2151: the step after every cache restore deletes this library's restored artifacts")
+    void aRestoredCacheLosesTheLibrary() {
         List<String> carrying = new ArrayList<>();
-        int caches = 0;
+        int restores = 0;
         for (Path file : yamlFiles(repoRoot().resolve(".github/workflows"))) {
             String relative = repoRoot().relativize(file).toString().replace('\\', '/');
-            for (List<String> job : jobsOf(readLines(file))) {
-                String body = String.join("\n", job);
-                if (!body.contains("uses: actions/cache")) {
+            List<String> lines = readLines(file);
+            for (int i = 0; i < lines.size(); i++) {
+                if (!lines.get(i).contains("uses: actions/cache/restore@")) {
                     continue;
                 }
-                caches++;
-                // A restored build of the same version would satisfy the examples before the
-                // source build replaced it, if that install were ever skipped or failed part way.
-                if (!body.contains("!~/.m2/repository/se/deversity")) {
-                    carrying.add(relative + ": " + job.get(0).strip());
+                restores++;
+                if (!nextStepDeletesTheLibrary(lines, i)) {
+                    carrying.add(relative + ":" + (i + 1));
                 }
             }
         }
         assertTrue(carrying.isEmpty(),
-                "These jobs cache ~/.m2/repository without excluding !~/.m2/repository/se/deversity, "
-                        + "so a cached build of the library could stand in for the one built from "
-                        + "this commit:\n  " + String.join("\n  ", carrying));
-        assertTrue(caches >= 4,
-                "Matched " + caches + " jobs with an actions/cache step; the jobs with a dependency "
-                        + "set of their own are at least four. Fewer means the scan stopped matching.");
+                "These cache restores are not followed by a step that runs '" + DROP_THE_LIBRARY
+                        + "', so a cached build of the library could stand in for the one built "
+                        + "from this commit (#890, #2151):\n  " + String.join("\n  ", carrying));
+        assertTrue(restores >= 20,
+                "Matched " + restores + " actions/cache/restore steps; there are at least 20. Fewer "
+                        + "means the scan stopped matching.");
+    }
+
+    private static final String DROP_THE_LIBRARY = "rm -rf ~/.m2/repository/se/deversity/async-test-lib";
+
+    /** {@return whether the step after the one holding line {@code at} runs {@link #DROP_THE_LIBRARY}} */
+    private static boolean nextStepDeletesTheLibrary(List<String> lines, int at) {
+        int stepIndent = -1;
+        for (int i = at; i >= 0; i--) {
+            String stripped = lines.get(i).stripLeading();
+            if (stripped.startsWith("- ")) {
+                stepIndent = lines.get(i).length() - stripped.length();
+                break;
+            }
+        }
+        boolean inNext = false;
+        for (int i = at + 1; i < lines.size(); i++) {
+            String line = lines.get(i);
+            String stripped = line.stripLeading();
+            int indent = line.length() - stripped.length();
+            if (stripped.isEmpty() || stripped.startsWith("#")) {
+                continue;
+            }
+            if (indent < stepIndent || indent == stepIndent && !stripped.startsWith("- ")) {
+                return false;
+            }
+            if (indent == stepIndent && stripped.startsWith("- ")) {
+                if (inNext) {
+                    return false;
+                }
+                inNext = true;
+            }
+            if (inNext && stripped.matches("(- )?run: " + java.util.regex.Pattern.quote(DROP_THE_LIBRARY))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

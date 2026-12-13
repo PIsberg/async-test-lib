@@ -130,6 +130,9 @@ jobs:
           key: maven-${{ runner.os }}-consumer-fixture-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-consumer-fixture-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -236,6 +239,9 @@ jobs:
           key: maven-${{ runner.os }}-junit-compat-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-junit-compat-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -443,6 +449,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -525,6 +534,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -608,6 +620,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-jdk25-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-jdk25-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Install library to local Maven repository
         run: mvn -B -DskipTests clean install

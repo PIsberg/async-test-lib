@@ -79,6 +79,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Generate SBOM with CycloneDX
         # skipNotDeployed=false is required because cyclonedx-maven-plugin 2.9+

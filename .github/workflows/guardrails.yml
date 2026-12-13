@@ -75,6 +75,9 @@ jobs:
           key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-guardrails-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       # The regeneration, the path list and the diff live in one script that the local
       # pre-commit hook runs too, so the two cannot disagree on which files count (#869).
@@ -134,6 +137,9 @@ jobs:
           key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-shared-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Note when the maintainer has approved a locked edit
         if: contains(github.event.pull_request.labels.*.name, 'lock-override')
@@ -191,6 +197,9 @@ jobs:
           key: maven-${{ runner.os }}-diagrams-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-diagrams-
+      - name: Drop this library's own artifacts from the restored cache (#890, #2151)
+        shell: bash
+        run: rm -rf ~/.m2/repository/se/deversity/async-test-lib
 
       - name: Snapshot the committed diagrams' structure
         run: sh tools/diagram-structure.sh docs/diagrams/codekarta > "$RUNNER_TEMP/diagram-structure-committed.txt"
