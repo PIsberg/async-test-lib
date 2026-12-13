@@ -504,11 +504,14 @@ A work-in-progress drain is followed when both options are on (#1950): `fields=t
 `getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`,
 both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
 (#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
-stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule and a
-`runAsync`, answer the add before them without opening, judging or withdrawing any gate. A delayed
-`schedule` of the very task a gate drains (the same class, a lambda's hidden class included) is the
-drain re-arming itself, and that gate is not judged stalled until the delay, at most 10 minutes, has
-ended; a re-arm through another lambda or method reference is not matched.
+stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
+`runAsync` and `supplyAsync`, answer the add before them without opening, judging or withdrawing
+any gate; the `then*Async` executor forms, `invokeAll` and `invokeAny` do not, so an `execute` that
+follows one of those on the same thread can still take its add. A delayed `schedule` the scheduler
+accepted of the very task a gate drains (the same object, or for a lambda the same hidden class,
+which every instance of one lambda expression shares) is the drain re-arming itself, and that gate
+is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed; a re-arm through
+another lambda or method reference is not matched, and one the scheduler refuses defers nothing.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

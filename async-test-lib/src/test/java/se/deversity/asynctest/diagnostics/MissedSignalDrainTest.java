@@ -206,6 +206,12 @@ class MissedSignalDrainTest {
             forms.put("a fixed-delay schedule", () -> AgentConcurrencyUtilHooks.scheduleWithFixedDelay(queuesNothing,
                     () -> { }, 1, 1, TimeUnit.HOURS));
             forms.put("a Callable submit", () -> AgentConcurrencyUtilHooks.submit(queuesNothing, () -> null));
+            forms.put("a runAsync on an executor", () -> AgentConcurrencyUtilHooks.runAsync(() -> { }, LOOP));
+            forms.put("a runAsync", () -> AgentConcurrencyUtilHooks.runAsync(() -> { }));
+            forms.put("a supplyAsync on an executor", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null, LOOP));
+            forms.put("a supplyAsync", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null));
+            forms.put("a delayed schedule with no unit", () -> AgentConcurrencyUtilHooks.schedule(queuesNothing,
+                    () -> { }, 1, null));
             forms.forEach((form, call) -> {
                 AtomicInteger counter = new AtomicInteger();
                 add(counter, 1, null);
@@ -246,6 +252,23 @@ class MissedSignalDrainTest {
         }
     }
 
+    /** A re-arm the scheduler refuses defers nothing: the drain is still judged (#2105 review). */
+    @Test
+    void aRefusedReArmDefersNothing() throws InterruptedException {
+        ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
+        shutDown.shutdownNow();
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        Drain drain = produce(counter, 3, 1, run);
+        onAnotherThread(() -> {
+            drain.run();
+            assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                    () -> AgentConcurrencyUtilHooks.schedule(shutDown, drain, 1, TimeUnit.HOURS));
+        });
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "nothing was queued, so nothing comes back: " + found);
+    }
+
     /** With every gate slot taken, an add from 0 and a delayed schedule evict no gate (#2105 review). */
     @Test
     void aDelayedScheduleAtCapacityEvictsNoGate() {
@@ -269,20 +292,35 @@ class MissedSignalDrainTest {
 
     /**
      * A drain that re-arms its own task with a delay, work still counted, is not judged stalled
-     * before the delay ends (#2105 review); once it has ended with nothing run, it is.
+     * before the delay ends (#2105 review); once it has ended with nothing run, it is. Another
+     * drain of the same class, stalled before the re-arm, is still reported: the re-arm defers only
+     * the gate of the very task scheduled.
      */
     @Test
     void aDrainReArmedWithADelayIsJudgedOnlyAfterTheDelay() throws InterruptedException {
         ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
         try {
             MissedSignalDetector run = run();
+            AtomicInteger abandonedCounter = new AtomicInteger();
+            onAnotherThread(produce(abandonedCounter, 5, 1, run)); // takes 1 of 5 and never comes back
             AtomicInteger counter = new AtomicInteger();
             Drain drain = produce(counter, 3, 1, run);
             onAnotherThread(() -> {
                 drain.run();                         // takes 1 of 3, the window is full
                 AgentConcurrencyUtilHooks.schedule(queuesNothing, drain, 1, TimeUnit.HOURS);
             });
-            assertEquals(List.of(), findings(run), "the drain comes back in an hour, by its own schedule");
+            List<String> before = findings(run);
+            assertEquals(1, before.size(), "only the other Drain, which is not coming back: " + before);
+            assertTrue(before.get(0).contains(" holds 4,"), before.get(0));
+
+            AtomicInteger never = new AtomicInteger();
+            Drain forever = produce(never, 3, 1, run);
+            onAnotherThread(() -> {
+                forever.run();
+                AgentConcurrencyUtilHooks.schedule(queuesNothing, forever, Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+            });
+            assertEquals(1, findings(run).size(), "a re-arm with the longest delay overflows no deadline: "
+                    + findings(run));
 
             AtomicInteger brief = new AtomicInteger();
             Drain shortly = produce(brief, 3, 1, run);
@@ -292,8 +330,8 @@ class MissedSignalDrainTest {
             });
             Thread.sleep(200);
             List<String> found = findings(run);
-            assertEquals(1, found.size(), "the 50 ms are over and nothing ran: " + found);
-            assertTrue(found.get(0).contains(" holds 2,"), found.get(0));
+            assertEquals(2, found.size(), "the 50 ms are over and nothing ran: " + found);
+            assertTrue(found.stream().anyMatch(f -> f.contains(" holds 2,")), found.toString());
         } finally {
             queuesNothing.shutdownNow();
         }
