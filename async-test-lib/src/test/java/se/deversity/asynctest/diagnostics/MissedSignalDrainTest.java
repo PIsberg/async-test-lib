@@ -232,8 +232,8 @@ class MissedSignalDrainTest {
      * Every woven stage {@code *Async} method and every {@code invokeAll}/{@code invokeAny} hook gates
      * no drain (#2105 review), found by reflection so a hook added or left unwrapped fails here. Each
      * form sets the add before it aside during the call (a task its executor runs inline cannot take
-     * it), answers it once the call returned, and puts it back when the call is refused, for a
-     * fallback execute.
+     * it), answers it once the call returned, and puts it back when the call is rejected (a null
+     * executor, a shut-down pool), for a fallback execute.
      */
     @Test
     void everyStageAndInvokeFormSetsTheAddAsideAndAnswersIt() throws Exception {
@@ -263,6 +263,9 @@ class MissedSignalDrainTest {
             callHook(hook, inline, false);
             assertNull(gatedInline.get(), form + ": a task run inline took the add before the call");
             assertGated(null, counter, form + " left the add for a later execute");
+            // The add set aside during the call was answered, not just moved: a put-back restores nothing.
+            MissedSignalDetector.agentScheduleThrew();
+            assertGated(null, counter, form + " left the set-aside add unanswered");
 
             boolean refusable = invoke || java.util.Arrays.asList(hook.getParameterTypes()).contains(Executor.class);
             if (refusable) {
@@ -273,7 +276,7 @@ class MissedSignalDrainTest {
                 assertGated(fresh, fresh, form + ": a refused call leaves the add for a fallback execute");
             }
         }
-        assertTrue(forms >= 60, "56 stage forms, runAsync and supplyAsync, and 4 invoke forms; found " + forms);
+        assertEquals(64, forms, "56 stage forms, 4 runAsync and supplyAsync forms and 4 invoke forms");
     }
 
     /** An invokeAny whose tasks all failed ran them: the add before it is answered, not put back (#2105 review). */
@@ -288,6 +291,19 @@ class MissedSignalDrainTest {
                     throw new IllegalStateException("fails");
                 })));
         assertGated(null, counter, "an invokeAny that ran its tasks left the add for a later execute");
+        MissedSignalDetector.agentScheduleThrew();
+        assertGated(null, counter, "an invokeAny that ran its tasks left the set-aside add unanswered");
+    }
+
+    /** An invokeAny of no tasks accepted none: the add before it is left for a fallback execute (#2105 review). */
+    @Test
+    void anInvokeAnyOfNoTasksLeavesTheAddForAFallback() {
+        run();
+        AtomicInteger counter = new AtomicInteger();
+        add(counter, 1, null);
+        assertThrows(IllegalArgumentException.class,
+                () -> AgentConcurrencyUtilHooks.invokeAny(inlineService(Runnable::run), List.of()));
+        assertGated(counter, counter, "the fallback execute is gated by the add");
     }
 
     /** Asserts which counter an execute of a drain on {@code counter} is gated by now, and withdraws that gate. */
@@ -309,14 +325,17 @@ class MissedSignalDrainTest {
      */
     private static void callHook(java.lang.reflect.Method hook, Executor executor, boolean refused) throws Exception {
         java.util.concurrent.CompletableFuture<Object> done = java.util.concurrent.CompletableFuture.completedFuture("v");
+        // An exceptionally form runs its function, on the executor, only after a failure.
+        java.util.concurrent.CompletableFuture<Object> receiver = hook.getName().startsWith("exceptionally")
+                ? java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("failed")) : done;
         Class<?>[] types = hook.getParameterTypes();
         Object[] args = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
             Class<?> type = types[i];
             if (type == java.util.concurrent.CompletableFuture.class) {
-                args[i] = done;
+                args[i] = i == 0 ? receiver : done;
             } else if (type == java.util.concurrent.CompletionStage.class) {
-                args[i] = i == 0 ? stageThatIsNoFuture(done) : done;
+                args[i] = i == 0 ? stageThatIsNoFuture(receiver) : done;
             } else if (type == java.util.function.Function.class) {
                 args[i] = (java.util.function.Function<Object, Object>) x -> done;
             } else if (type == java.util.function.BiFunction.class) {

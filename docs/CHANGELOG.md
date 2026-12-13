@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   add before them without opening, judging or withdrawing
   any gate once the call returned, so a later `execute` on the same thread is not taken as gated
   by that add (a call that throws answers nothing, for a fallback `execute`; an `invokeAll` or
-  `invokeAny` only when it was refused, and a stage method never throws on a refusal), and a timeout
+  `invokeAny` only when it threw before accepting its tasks, and a stage method does not throw
+  when its executor rejects the task), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
   in the drain's class after the scheduling thread took from that gate, with no add to a gated
