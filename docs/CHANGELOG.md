@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting in the kernel (#1960). A thread CPU clock that ticks coarsely, such as Windows' scheduler
   quantum, reads a spinner that got less than one tick as still, so a real livelock on a loaded
   machine could go unreported, and `LivelockDetectorTest.aSpinningWorkerIsStillALivelockCandidate`
-  flaked. A still worker is now looked at again 200 ms later and excused only if its CPU time is
-  still unmoved then (a `Selector.select()`, a wait for another thread's class initialisation: no
+  flaked. A still worker is now looked at again 200 ms later, which delays that timed-out round's
+  report by 200 ms, and excused only if its CPU time is still unmoved then (under 10 ms over the
+  250 ms) (a `Selector.select()`, a wait for another thread's class initialisation: no
   progress); one whose time moved is a candidate, as is one whose second look an interrupt cut
   short. The spin test also waits until its worker runs. The coarse clock is pinned for a plain,
   a yielding and a native-polling spinner; `aSelectingWorkerIsExcusedUnderAStillClock` keeps the

@@ -69,19 +69,26 @@ public class LivelockDetector {
     private static final int TIMEOUT_SAMPLES = 5;
 
     /**
-     * CPU time below this reads as still: 2 ms, over the 50 ms sampling window and again over the
-     * 250 ms to the second look. A coarse clock (Windows' 15.6 ms scheduler tick) can read a busy
-     * thread as still over the window, so a still thread is excused only after the second look
-     * (#2145); a spinner that got even one tick by then reads as moved.
+     * CPU time below this over the 50 ms sampling window reads as still: 2 ms, 4% of it. A coarse
+     * clock (Windows' 15.6 ms scheduler tick) can read a busy thread as still over the window, so a
+     * still thread is excused only after the second look (#2145).
      */
     private static final long IDLE_CPU_NANOS = 2_000_000L;
+
+    /**
+     * The same 4% over the 250 ms from the window's start to the second look: 10 ms, under one tick
+     * of the coarsest common clock, so a spinner that got even one tick by then reads as moved, and
+     * a mostly waiting thread charged a few milliseconds does not (#2145 review).
+     */
+    private static final long IDLE_CPU_NANOS_BY_THE_SECOND_LOOK = 10_000_000L;
 
     /** The gap between those samples, in milliseconds. */
     private static final long TIMEOUT_SAMPLE_GAP_MS = 10;
 
     /**
-     * How long, in milliseconds, after the sampling window a worker still in Java code is looked at
-     * again: with the window, 250 ms, sixteen ticks of the coarsest common CPU clock (#2145).
+     * How long, in milliseconds, after the sampling window a RUNNABLE worker whose CPU time stood
+     * still is looked at again: with the window, 250 ms, sixteen ticks of the coarsest common CPU
+     * clock (#2145).
      */
     private static final long STILL_RECHECK_MS = 200;
 
@@ -226,7 +233,7 @@ public class LivelockDetector {
             }
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
-            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
+            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart, IDLE_CPU_NANOS)) {
                 // RUNNABLE to Java but no CPU time over the window: a wait in the kernel (a
                 // Selector.select, a socket read, #1960), a wait for another thread's class
                 // initialisation, or a spinner a coarse clock read as still because it got less than a
@@ -259,20 +266,18 @@ public class LivelockDetector {
         if (still.isEmpty()) {
             return;
         }
-        boolean lookedAgain = !Thread.currentThread().isInterrupted();
-        if (lookedAgain) {
-            try {
-                Thread.sleep(STILL_RECHECK_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                lookedAgain = false;
-            }
+        boolean lookedAgain = true;
+        try {
+            Thread.sleep(STILL_RECHECK_MS); // throws at once when the flag is already set
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            lookedAgain = false;
         }
         for (Thread worker : still) {
             if (!workersInBody.contains(worker)) {
                 continue;
             }
-            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart);
+            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart, IDLE_CPU_NANOS_BY_THE_SECOND_LOOK);
             (moved ? timedOutRunning : timedOutElsewhere).add(worker.getName());
         }
     }
@@ -293,10 +298,10 @@ public class LivelockDetector {
      * true whenever that cannot be told (a virtual thread, no CPU-time support), so only a thread
      * whose CPU time provably stood still can be excused.
      */
-    private boolean usedCpuSince(Thread thread, Map<Thread, Long> before) {
+    private boolean usedCpuSince(Thread thread, Map<Thread, Long> before, long idleNanos) {
         long start = before.getOrDefault(thread, -1L);
         long now = cpuTimeOf(thread);
-        return start < 0 || now < 0 || now - start >= IDLE_CPU_NANOS;
+        return start < 0 || now < 0 || now - start >= idleNanos;
     }
 
     /**

@@ -496,8 +496,9 @@ public class LivelockDetectorTest {
         try {
             detector.roundTimedOut();
 
-            assertFalse(detector.analyze().livelockCandidates.contains("livelock-1960-select"),
-                    "the thread is RUNNABLE to Java but uses no CPU, so it is not spinning");
+            LivelockDetector.LivelockReport report = detector.analyze();
+            assertFalse(report.livelockCandidates.contains("livelock-1960-select"), "the thread is RUNNABLE to Java but uses no CPU, so it is not spinning");
+            assertTrue(report.noProgressThreads.contains("livelock-1960-select"), "still at the second look too: " + report);
         } finally {
             selector.close();
         }
@@ -555,8 +556,9 @@ public class LivelockDetectorTest {
     }
 
     /**
-     * A worker waiting for another thread's class initialisation is RUNNABLE in Java code and uses no
-     * CPU: no progress, not a livelock (#2145 review). The class is defined afresh for each run, so
+     * A worker waiting for another thread's class initialisation is RUNNABLE and uses no CPU: no
+     * progress, not a livelock (#2145 review). Reached through reflection, its top frame is
+     * {@code Unsafe.ensureClassInitialized0}; the rule reads no frames, so that does not matter. The class is defined afresh for each run, so
      * the test also holds where one JVM runs it twice (pitest).
      */
     @Test
@@ -567,7 +569,6 @@ public class LivelockDetectorTest {
         Thread initialiser = new Thread(() -> invoke(touch), "livelock-2145-initialiser");
         initialiser.setDaemon(true);
         initialiser.start();
-        assertTrue(slowInitStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
         java.util.concurrent.CountDownLatch touching = new java.util.concurrent.CountDownLatch(1);
         Thread waiter = new Thread(() -> {
             touching.countDown();
@@ -576,6 +577,7 @@ public class LivelockDetectorTest {
         waiter.setDaemon(true);
         waiter.start();
         try {
+            assertTrue(slowInitStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
             assertTrue(touching.await(10, java.util.concurrent.TimeUnit.SECONDS));
             Thread.sleep(50); // into the class-initialisation wait
             assertEquals(Thread.State.RUNNABLE, waiter.getState(), "a class-initialisation wait reads RUNNABLE");
@@ -666,8 +668,9 @@ public class LivelockDetectorTest {
         try {
             detector.roundTimedOut();
 
-            assertFalse(detector.analyze().livelockCandidates.contains("livelock-2145-select"),
-                    "the thread waits in the kernel, so it is not spinning");
+            LivelockDetector.LivelockReport report = detector.analyze();
+            assertFalse(report.livelockCandidates.contains("livelock-2145-select"), "the thread waits in the kernel, so it is not spinning");
+            assertTrue(report.noProgressThreads.contains("livelock-2145-select"), "still at the second look too: " + report);
         } finally {
             selector.close();
         }
