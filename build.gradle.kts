@@ -225,10 +225,9 @@ subprojects {
             null -> {}
             "core" -> {
                 if (project.name == "async-test-agent") enabled = false
-                filter {
-                    excludeTestsMatching("se.deversity.asynctest.diagnostics.*")
-                    excludeTestsMatching("se.deversity.asynctest.architecture.*")
-                }
+                // The task's class-file pattern, not filter.excludeTestsMatching: a filter is applied
+                // inside the test worker, so under forkEvery = 1 each excluded class still cost a JVM.
+                exclude("se/deversity/asynctest/diagnostics/**", "se/deversity/asynctest/architecture/**")
             }
             "detectors", "governance" -> {
                 if (project.name != "async-test-lib") enabled = false

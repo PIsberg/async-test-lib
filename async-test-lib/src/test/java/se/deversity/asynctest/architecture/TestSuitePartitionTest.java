@@ -88,10 +88,18 @@ class TestSuitePartitionTest {
             assertTrue(countTests(tests) > 0,
                     suite + " selects " + dir + ", which holds no *Test.java: the suite would run nothing and pass");
             String dotted = dir.replace('/', '.') + ".*";
-            assertTrue(gradle.contains("includeTestsMatching") && gradle.contains("\"" + dotted + "\"")
-                            && gradle.contains("excludeTestsMatching(\"" + dotted + "\")"),
-                    "build.gradle.kts must include " + dotted + " for " + suite + " and exclude it from core");
+            assertTrue(gradle.contains("includeTestsMatching") && gradle.contains("\"" + dotted + "\""),
+                    "build.gradle.kts must include " + dotted + " for " + suite);
+            // core drops the package with the task's class-file pattern, which Gradle applies while it
+            // scans for test classes. A filter's excludeTestsMatching is applied inside the test worker,
+            // and with forkEvery = 1 each excluded class still cost a JVM: the 300 classes of the two
+            // packages added about 390 s to CI's Gradle core shard (PR #2126).
+            assertTrue(gradle.contains("\"" + dir + "/**\""),
+                    "build.gradle.kts must exclude(\"" + dir + "/**\") from core, at class scan time");
         }
+        assertFalse(gradle.contains("excludeTestsMatching(\"se.deversity.asynctest."),
+                "core must not exclude a package with excludeTestsMatching: under forkEvery = 1 every excluded "
+                        + "class still starts a JVM");
     }
 
     @Test

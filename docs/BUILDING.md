@@ -224,7 +224,10 @@ A suite composes with the other switches. `-P e2e` still decides whether the `@T
 runs inside it, and `-Dtest=X` replaces the suite's selection. Every suite skips the JaCoCo
 check, because a partial run cannot meet the whole suite's 70%/65% ratios. Failsafe's
 `AgentJarPremainIT` runs in `agent` alone: the other three set `skipITs`, because Failsafe does not
-read the suite's includes, and without that it ran once per suite. A misspelt suite fails
+read the suite's includes, and without that it ran once per suite. Gradle's `core` drops the two
+packages with the test task's `exclude(...)`, which applies while Gradle scans for test classes; a
+`filter { excludeTestsMatching }` applies inside the worker, and under `forkEvery = 1` each of the
+about 300 excluded classes still started a JVM, about 390 s of CI's Gradle core shard. A misspelt suite fails
 the build: Maven's `suite-unknown` profile selects nothing and fails with "No tests were
 executed!", and Gradle names the four suites.
 
