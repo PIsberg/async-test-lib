@@ -672,6 +672,14 @@ final class FieldAccessWeaver {
     record Substitution(String hook, String descriptor) { }
 
     /**
+     * {@return whether a call of {@code AtomicInteger.name(descriptor)} through a subclass is
+     * substituted (#2105)}; for tests, which pin that every such form is {@code final}
+     */
+    static boolean substitutedOnSubclasses(String name, String descriptor) {
+        return FieldAccessMethodVisitor.substitutedOnSubclasses(name, descriptor);
+    }
+
+    /**
      * {@return the substitution the weaver makes for an {@code invokevirtual} of
      * {@code owner.name(descriptor)}, or {@code null} when the call is left alone}
      *
@@ -914,6 +922,44 @@ final class FieldAccessWeaver {
                             if (field.getName().equals(name)) {
                                 return current.asErasure().getInternalName();
                             }
+                        }
+                    }
+                } catch (RuntimeException e) { // NOPMD - an unresolvable type keeps the instruction's owner
+                    return owner;
+                }
+                return owner;
+            });
+        }
+
+        /** {@link #atomicIntegerOwner} answers already given in this method, keyed by owner and call. */
+        private final Map<String, String> atomicIntegerOwners = new java.util.HashMap<>();
+
+        /**
+         * {@return {@code AtomicInteger} when this call is one of its {@code final} substituted forms
+         * made through a subclass, else {@code owner}}
+         *
+         * <p>javac names a call by the static type of its receiver, so {@code this.getAndIncrement()}
+         * in a class that extends {@code AtomicInteger} (RxJava's {@code BasicIntQueueDisposable}, a
+         * work-in-progress counter of its own) carries the subclass as its owner, and the exact-owner
+         * tables left it alone (#2105). The subclass is resolved through the type pool at weave time,
+         * as {@link #declaringOwner} resolves a field. Only a form {@code AtomicInteger} declares
+         * {@code final} is substituted this way: no subclass can override it, so the hook runs exactly
+         * the code the call would have. {@code intValue} and {@code longValue} are not final, and an
+         * override in a subclass of the call's owner is invisible here, so those calls stay as they
+         * are ({@code SpinLockHookTableTest} pins the split). A JDK owner and an owner the pool cannot
+         * resolve keep the instruction's owner, which leaves the call alone.
+         */
+        private String atomicIntegerOwner(int opcode, String owner, String name, String descriptor) {
+            if (opcode != Opcodes.INVOKEVIRTUAL || ATOMIC_INTEGER.equals(owner) || owner.startsWith("java/")
+                    || owner.startsWith("[") || !substitutedOnSubclasses(name, descriptor)) {
+                return owner;
+            }
+            return atomicIntegerOwners.computeIfAbsent(owner, key -> {
+                try {
+                    TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
+                    for (TypeDefinition current = type; current != null; current = current.getSuperClass()) {
+                        if (ATOMIC_INTEGER.equals(current.asErasure().getInternalName())) {
+                            return ATOMIC_INTEGER;
                         }
                     }
                 } catch (RuntimeException e) { // NOPMD - an unresolvable type keeps the instruction's owner
@@ -1180,7 +1226,9 @@ final class FieldAccessWeaver {
                 lockMayBeHeld = true;
             }
             String boundField = noteAtomicBinding(name);
-            String hook = weaveFieldInstructions ? spinLockHook(opcode, owner, name, descriptor)
+            String atomicOwner = weaveFieldInstructions
+                    ? atomicIntegerOwner(opcode, owner, name, descriptor) : owner;
+            String hook = weaveFieldInstructions ? spinLockHook(opcode, atomicOwner, name, descriptor)
                     : null;
             boolean unrelatedTwin = false;
             if (AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor)) {
@@ -1195,6 +1243,13 @@ final class FieldAccessWeaver {
                 if (!derived && hook != null) {
                     unrelatedTwin = true;
                 }
+            }
+            if (hook != null && !atomicOwner.equals(owner)
+                    && AtomicStoreTaintAnalysis.isJudged(atomicOwner, name, descriptor)) {
+                // The taint analysis counts stores by the instruction's owner, so a store or update
+                // through a subclass has no verdict; it takes the twin, which makes no check-then-act
+                // claim, and keeps every rule but that one, MISSED_SIGNAL included (#2105 review).
+                unrelatedTwin = true;
             }
             String slotHook = weaveFieldInstructions && hook == null
                     ? referenceSlotHook(opcode, owner, name, descriptor) : null;
@@ -1237,8 +1292,8 @@ final class FieldAccessWeaver {
                 // The twin takes the hook's own descriptor, which is derived from the hook's name.
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
                         unrelatedTwin ? hook + "Unrelated" : hook,
-                        spinLockHookDescriptor(owner, hook, descriptor), false);
-                dropResultOfVoidCallSite(owner, hook, descriptor);
+                        spinLockHookDescriptor(atomicOwner, hook, descriptor), false);
+                dropResultOfVoidCallSite(atomicOwner, hook, descriptor);
             } else if (slotHook != null) {
                 // The same substitution for a reference slot (#664): the hook publishes the offer or
                 // the take with the slot in hand, and returns what the call returned.
@@ -1292,6 +1347,16 @@ final class FieldAccessWeaver {
                     thisIsUninitialised = false;
                 }
             }
+        }
+
+        /**
+         * {@return whether a call of {@code AtomicInteger.name(descriptor)} made through a subclass
+         * is substituted: a form the table lists that is not {@code intValue} or {@code longValue},
+         * the two it lists that a subclass may override (#2105)}
+         */
+        static boolean substitutedOnSubclasses(String name, String descriptor) {
+            return !"intValue".equals(name) && !"longValue".equals(name)
+                    && atomicHook(ATOMIC_INTEGER_FORMS, name, descriptor, "") != null;
         }
 
         /**

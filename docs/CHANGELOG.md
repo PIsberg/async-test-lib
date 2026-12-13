@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A work-in-progress drain scheduled with `submit` or `schedule` is followed** (#2105). Only
+  `Executor.execute` gated a drain, so the same stalled drain scheduled with
+  `ExecutorService.submit(Runnable)` or `ScheduledExecutorService.schedule` drew no
+  `MISSED_SIGNAL` finding. Both `submit(Runnable)` forms and a `schedule(Runnable, delay, unit)`
+  with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
+  throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
+  no stack and would read as lost. It still answers the add before it, so a later `execute` on the
+  same thread is not taken as gated by that add. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  publisher through each call, red before the change, the fixed twins silent;
+  `MissedSignalDrainTest` pins the delay rule.
+
+- **A work-in-progress counter that extends `AtomicInteger` is followed** (#2105). A class
+  that is its own counter (RxJava's `BasicIntQueueDisposable` and `BasicIntQueueSubscription` are)
+  calls `getAndIncrement()` on itself, a call javac names by the subclass. The field weaver matched
+  only the exact owner `AtomicInteger`, so such a drain's adds reached no hook and `MISSED_SIGNAL`
+  stayed silent on a stalled drain. The weaver now resolves the owner through the type pool and
+  substitutes the `final` forms the class inherits; `intValue` and `longValue`, which a subclass
+  may override, stay unsubstituted. A store or update made this way takes the hook that makes no
+  check-then-act claim, since the taint analysis has no verdict for it. RxJava's own operators
+  schedule with `Worker.schedule`, which is still not followed. `AbandonedDrainSubclassWeavingTest`
+  runs the HiveMQ-shaped publisher with the counter as the class itself: red before the change,
+  the fixed twin silent, no other rule naming it, and an `intValue` override declared below the
+  call's owner still runs.
+
 - **A pooled object borrowed through the `ObjectPool` interface hands off as the pool does** (#2121).
   commons-dbcp2's `PoolingDataSource` borrows and its `PoolableConnection` returns a connection
   through commons-pool2's `ObjectPool` interface, and Tomcat's copy does the same, an
