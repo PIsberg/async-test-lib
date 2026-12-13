@@ -883,11 +883,12 @@ public class MissedSignalDetector implements RoundScoped {
     private static volatile boolean drainsFollowed;
     /**
      * Per thread, the counter of its last add until its next add or schedule: slot 0 when that add
-     * found the counter at 0, slot 1 when it found more. A JDK array, so a long-lived thread does
-     * not keep this library's class loader alive.
+     * found the counter at 0, slot 1 when it found more; slot 2, the gated counter it last took from,
+     * which a delayed re-arm of the drain defers (#2105 review). A JDK array, so a long-lived thread
+     * does not keep this library's class loader alive.
      */
     private static final ThreadLocal<AtomicInteger[]> LAST_ADD =
-            ThreadLocal.withInitial(() -> new AtomicInteger[2]);
+            ThreadLocal.withInitial(() -> new AtomicInteger[3]);
 
     /** {@return the class whose frame runs {@code task}: the declaring class of a lambda or method reference} */
     private static String taskClass(Runnable task) {
@@ -906,8 +907,6 @@ public class MissedSignalDetector implements RoundScoped {
         final WeakReference<AtomicInteger> counter;
         final String task;
         final String taskClass;
-        /** A lambda's hidden class, which a re-arm of the same lambda expression matches (#2105). */
-        final String taskType;
         /** The task itself, which a re-arm of anything but a lambda must be (#2105 review). */
         final WeakReference<Runnable> taskRef;
         final boolean lambda;
@@ -930,7 +929,6 @@ public class MissedSignalDetector implements RoundScoped {
 
         DrainGate(AtomicInteger counter, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
-            this.taskType = task.getClass().getName();
             this.taskRef = new WeakReference<>(task);
             this.taskClass = taskClass(task);
             this.lambda = !taskClass.equals(task.getClass().getName());
@@ -956,13 +954,20 @@ public class MissedSignalDetector implements RoundScoped {
             } while (!DEFERRED_UNTIL.compareAndSet(this, was, until));
         }
 
-        /**
-         * {@return whether {@code task} is this gate's own task} The same object, or, for a lambda,
-         * the same hidden class, which every instance of one lambda expression shares.
-         */
+        /** {@return whether {@code task} is this gate's own task object} */
         @SuppressWarnings("ReferenceEquality") // the task's identity is the point
         boolean isOwn(Runnable task) {
-            return lambda ? taskType.equals(task.getClass().getName()) : taskRef.get() == task; // NOPMD CompareObjectsWithEquals
+            return taskRef.get() == task; // NOPMD CompareObjectsWithEquals - identity is the point
+        }
+
+        /**
+         * {@return whether {@code task} is declared in this gate's task class}: the class itself, or
+         * a lambda or method reference written in it. Compares without building a name.
+         */
+        boolean declares(Runnable task) {
+            String name = task.getClass().getName();
+            return name.startsWith(taskClass)
+                    && (name.length() == taskClass.length() || name.startsWith("$$Lambda", taskClass.length()));
         }
 
         /** An add that found the counter at 0: the drain is owed from now. */
@@ -1104,6 +1109,7 @@ public class MissedSignalDetector implements RoundScoped {
         }
         if (delta < 0) {
             gate.taken(previous + delta);
+            last[2] = counter;
         }
         return false;
     }
@@ -1204,10 +1210,12 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A woven schedule that gates no drain (#2105): a {@code Callable} submit or schedule, a
-     * periodic schedule or a {@code runAsync}. It answers the calling thread's last add, so a later
-     * {@code execute} on this thread with no add between does not take that add for its own, and
-     * opens, judges and withdraws no gate.
+     * A woven schedule that gates no drain and that the executor accepted (#2105): a
+     * {@code Callable} submit or schedule, a periodic schedule, a {@code runAsync} or
+     * {@code supplyAsync}, or a delayed schedule whose task or unit was {@code null}. It answers the
+     * calling thread's last add, so a later {@code execute} on this thread with no add between does
+     * not take that add for its own, and opens, judges and withdraws no gate. A call that throws
+     * answers nothing: a fallback {@code execute} in its catch is still gated by the add.
      */
     public static void agentScheduleAnswered() {
         if (drainsFollowed) {
@@ -1218,29 +1226,38 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A woven one-shot schedule of {@code task} with a positive delay (#2105). It answers the
-     * calling thread's last add as {@link #agentScheduleAnswered} does, since a drain waiting out its
-     * delay is on no stack and the stall rule would read it as lost. When {@code task} is the very
-     * task a gate drains (the same object, or for a lambda the same hidden class, which every
-     * instance of one lambda expression shares), the drain is re-arming itself: that gate is not
-     * judged stalled until the delay and {@link #DRAIN_STALLED_AFTER} have passed. Called only once
-     * the scheduler accepted the task.
+     * A woven one-shot schedule of {@code task} with a positive delay, which the scheduler accepted
+     * (#2105). It answers the calling thread's last add as {@link #agentScheduleAnswered} does,
+     * since a drain waiting out its delay is on no stack and the stall rule would read it as lost.
+     * When the drain is re-arming itself, its gate is not judged stalled until the delay and
+     * {@link #DRAIN_STALLED_AFTER} have passed: the gate whose task is this very object, and the gate
+     * the calling thread last took from when {@code task} is declared in that gate's task class (a
+     * fresh lambda, method reference or task object made for the re-arm). Any other gate of the same
+     * class, a sibling drain, stays judged.
      *
      * @param task       the task scheduled
      * @param delayNanos the delay before it runs
      */
+    @SuppressWarnings("ReferenceEquality") // a gate, by identity, deferred once
     public static void agentScheduleDeferred(Runnable task, long delayNanos) {
         if (!drainsFollowed) {
             return;
         }
-        agentScheduleAnswered();
+        AtomicInteger[] last = LAST_ADD.get();
+        last[0] = null;
+        last[1] = null;
         List<DrainGate> gates = drainGates;
         if (gates.isEmpty()) {
             return;
         }
+        AtomicInteger taken = last[2];
+        DrainGate takenFrom = taken == null ? null : drainGate(gates, taken);
+        if (takenFrom != null && takenFrom.declares(task)) {
+            takenFrom.deferred(delayNanos);
+        }
         for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
             DrainGate gate = gates.get(i);
-            if (gate.isOwn(task)) {
+            if (gate != takenFrom && gate.isOwn(task)) { // NOPMD CompareObjectsWithEquals - already deferred
                 gate.deferred(delayNanos);
             }
         }

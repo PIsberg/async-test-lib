@@ -172,7 +172,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync and supplyAsync only answer the add before them, opening, judging and withdrawing no gate, and a delayed schedule the scheduler accepted of a gate's own task defers that gate's judgement by its delay (#2105 review). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync and supplyAsync only answer the add before them, opening, judging and withdrawing no gate, answered only once the call returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -3812,11 +3812,10 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static CompletableFuture<Object> supplyAsync(Supplier<Object> supplier) {
-        MissedSignalDetector.agentScheduleAnswered(); // the JDK's own execute gates nothing (#2105)
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(supplier)).onTheCommonPool();
-        return Submissions.remember(CompletableFuture.supplyAsync(handed), handed);
+        return answered(Submissions.remember(CompletableFuture.supplyAsync(handed), handed)); // the JDK's own execute gates nothing (#2105)
     }
 
     /**
@@ -3831,7 +3830,6 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the common pool, by identity
     public static CompletableFuture<Object> supplyAsync(Supplier<Object> supplier,
                                                         Executor executor) {
-        MissedSignalDetector.agentScheduleAnswered(); // the JDK's own execute gates nothing (#2105)
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(supplier)).onExecutor(executor);
@@ -3839,7 +3837,7 @@ public final class AgentConcurrencyUtilHooks {
             handed.onTheCommonPool();
         }
         try {
-            return Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed);
+            return answered(Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed));
         } catch (RuntimeException | Error e) {
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
@@ -3918,11 +3916,10 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static CompletableFuture<Void> runAsync(Runnable task) {
-        MissedSignalDetector.agentScheduleAnswered(); // the JDK's own execute gates nothing (#2105)
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(task)).onTheCommonPool();
-        return Submissions.remember(CompletableFuture.runAsync(handed), handed);
+        return answered(Submissions.remember(CompletableFuture.runAsync(handed), handed)); // the JDK's own execute gates nothing (#2105)
     }
 
     /**
@@ -3937,7 +3934,6 @@ public final class AgentConcurrencyUtilHooks {
      */
     @SuppressWarnings("ReferenceEquality") // the common pool, by identity
     public static CompletableFuture<Void> runAsync(Runnable task, Executor executor) {
-        MissedSignalDetector.agentScheduleAnswered(); // the JDK's own execute gates nothing (#2105)
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(task)).onExecutor(executor);
@@ -3945,7 +3941,7 @@ public final class AgentConcurrencyUtilHooks {
             handed.onTheCommonPool();
         }
         try {
-            return Submissions.remember(CompletableFuture.runAsync(handed, executor), handed);
+            return answered(Submissions.remember(CompletableFuture.runAsync(handed, executor), handed));
         } catch (RuntimeException | Error e) {
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
@@ -4365,16 +4361,15 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static Future<Object> submit(ExecutorService receiver, Callable<Object> task) {
-        MissedSignalDetector.agentScheduleAnswered(); // a Callable is no drain (#2105)
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return receiver.submit(task);
+                return answered(receiver.submit(task)); // a Callable is no drain (#2105)
             }
             handed = new HandedTask(task).onExecutor(receiver);
-            return Submissions.remember(receiver.submit((Callable<Object>) handed), handed);
+            return answered(Submissions.remember(receiver.submit((Callable<Object>) handed), handed));
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
@@ -4510,12 +4505,7 @@ public final class AgentConcurrencyUtilHooks {
         // with nothing on any stack, which the stall rule cannot tell from a drain that was lost.
         // A delayed one still answers the add before it, so no later execute on this thread takes
         // that add for its own, and a drain re-arming itself is not judged before its delay ends.
-        AtomicInteger gated = null;
-        if (delay <= 0) {
-            gated = drainScheduled(receiver, task);
-        } else {
-            MissedSignalDetector.agentScheduleAnswered();
-        }
+        AtomicInteger gated = delay <= 0 ? drainScheduled(receiver, task) : null;
         ControlledSchedule.point();
         ScheduledFuture<?> future;
         try {
@@ -4525,7 +4515,7 @@ public final class AgentConcurrencyUtilHooks {
             throw e;
         }
         if (delay > 0) {
-            // Only once the scheduler took the task: a refused re-arm defers nothing.
+            // Only once the scheduler took the task: a refused one answers no add and defers nothing.
             drainDeferred(task, delay, unit);
         }
         return future;
@@ -4544,9 +4534,8 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<Object> schedule(ScheduledExecutorService receiver,
             Callable<Object> task, long delay, TimeUnit unit) {
-        MissedSignalDetector.agentScheduleAnswered(); // a Callable is no drain (#2105)
         ControlledSchedule.point();
-        return receiver.schedule(task, delay, unit);
+        return answered(receiver.schedule(task, delay, unit)); // a Callable is no drain (#2105)
     }
 
     /**
@@ -4578,11 +4567,10 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long period, TimeUnit unit) {
-        MissedSignalDetector.agentScheduleAnswered(); // a periodic task is no drain (#2105)
         ControlledSchedule.point();
         ScheduledFuture<?> future = receiver.scheduleAtFixedRate(task, initialDelay, period, unit);
         periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate");
-        return future;
+        return answered(future); // a periodic task is no drain (#2105)
     }
 
     /**
@@ -4599,11 +4587,10 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long delay, TimeUnit unit) {
-        MissedSignalDetector.agentScheduleAnswered(); // a periodic task is no drain (#2105)
         ControlledSchedule.point();
         ScheduledFuture<?> future = receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit);
         periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay");
-        return future;
+        return answered(future); // a periodic task is no drain (#2105)
     }
 
     /** Hands a periodic task's future to the ignored-future detector of the run, if any. */
@@ -9092,13 +9079,25 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * A delayed schedule the scheduler accepted defers the gate of a drain that re-arms its own task
-     * with it (#2105); the add before it was answered ahead of the call.
+     * A delayed schedule the scheduler accepted answers the add before it and defers the gate of a
+     * drain that re-arms itself with it (#2105).
      */
     private static void drainDeferred(@Nullable Runnable task, long delay, @Nullable TimeUnit unit) {
-        if (task != null && unit != null) {
+        if (task == null || unit == null) {
+            MissedSignalDetector.agentScheduleAnswered();
+        } else {
             MissedSignalDetector.agentScheduleDeferred(task, unit.toNanos(delay));
         }
+    }
+
+    /**
+     * {@return {@code accepted}, once a schedule that gates no drain has returned it} The add before
+     * the call is answered then (#2105), so a call that throws leaves the add for a fallback
+     * {@code execute} in its catch.
+     */
+    private static <T> T answered(T accepted) {
+        MissedSignalDetector.agentScheduleAnswered();
+        return accepted;
     }
 
     /**

@@ -17,11 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
   no stack and would read as lost. It, a `Callable` submit or schedule, a periodic schedule,
   `runAsync` and `supplyAsync` answer the add before them without opening, judging or withdrawing
-  any gate, so a later `execute` on the same thread is not taken as gated by that add, and a
-  timeout scheduled after a publish neither evicts nor disqualifies the real drain's gate. A
-  delayed `schedule` the scheduler accepted of a gate's own task (the same object, or the same
-  lambda expression), a drain re-arming itself, keeps that gate from being judged until the delay
-  (at most 10 minutes) and the 2 s stall have passed; other drains of the same class stay judged. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
+  any gate once the call returned, so a later `execute` on the same thread is not taken as gated
+  by that add (a call that throws answers nothing, for a fallback `execute`), and a timeout
+  scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
+  `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
+  in the drain's class after the scheduling thread took from that gate) keeps that gate from being
+  judged until the delay (at most 10 minutes) and the 2 s stall have passed; sibling drains of the
+  same class stay judged. `AbandonedDrainSubmitWeavingTest` runs the HiveMQ-shaped
   publisher through each call, red before the change, the fixed twins silent;
   `MissedSignalDrainTest` pins the delay rule.
 

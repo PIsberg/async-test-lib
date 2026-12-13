@@ -134,10 +134,11 @@ public final class SelfGuard {
      * {@link java.util.LinkedHashMap} in access order, the usual LRU cache, which relinks the entry
      * it returns (#807)}
      *
-     * <p>The order is a private field of {@code java.util}, read when that package is already open
-     * to this library, for example by {@code --add-opens java.base/java.util=ALL-UNNAMED}; the
-     * library never opens it. On a default JVM the agent supplies it instead, for a map built in a
-     * woven class by the three-argument constructor, the only one that can set access order.
+     * <p>The order is a package-private field of {@code java.util}, read once that package is open
+     * to this library: by {@code --add-opens java.base/java.util=ALL-UNNAMED}, or by the agent with
+     * {@code collections=true}, whenever it attached; the library itself never opens it. Otherwise
+     * the agent supplies it for a map built in a woven class by the three-argument constructor, the
+     * only one that can set access order.
      * Otherwise the order is unknown and this is {@code false}, so a read lock held over the
      * {@code get} still guards it, as it did before the order could be read.
      *
@@ -179,8 +180,15 @@ public final class SelfGuard {
         /** A {@code get} only reads. */
         static final int INSERTION = 2;
 
-        /** The private {@code accessOrder} field, or {@code null} when it cannot be read. */
+        /**
+         * The package-private {@code accessOrder} field, or {@code null} on a JDK without it. It is
+         * made accessible on the first ask after {@code java.util} opened to this library, since the
+         * agent may attach after this class was first asked (#2103 review).
+         */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
+
+        /** Whether {@link #ACCESS_ORDER} has been made accessible; once true it stays true. */
+        private static volatile boolean accessOrderReadable;
 
         /**
          * The order of each map the agent saw built, by identity; {@code true} for access order.
@@ -208,7 +216,7 @@ public final class SelfGuard {
                 return UNKNOWN;
             }
             Field field = ACCESS_ORDER;
-            if (field != null) {
+            if (field != null && readable(field)) {
                 try {
                     return field.getBoolean(map) ? ACCESS : INSERTION;
                 } catch (IllegalAccessException e) { // NOPMD - unreadable here, the agent may know it
@@ -237,12 +245,31 @@ public final class SelfGuard {
             BUILT.put(new IdentityKey.Weak(map, COLLECTED), accessOrder);
         }
 
+        /**
+         * {@return whether {@code field} can be read now} trySetAccessible answers false, and opens
+         * nothing, until {@code java.util} is open to this library's module; it is asked again until
+         * it answers true.
+         */
+        private static boolean readable(Field field) {
+            if (accessOrderReadable) {
+                return true;
+            }
+            boolean now;
+            try {
+                now = field.trySetAccessible();
+            } catch (RuntimeException e) { // NOPMD - a security manager's refusal reads as closed
+                now = false;
+            }
+            if (now) {
+                accessOrderReadable = true;
+            }
+            return now;
+        }
+
         private static @Nullable Field accessOrderField() {
             try {
                 Field field = java.util.LinkedHashMap.class.getDeclaredField("accessOrder");
-                // trySetAccessible answers false, and opens nothing, unless java.util is already
-                // open to this library's module.
-                return field.getType() == boolean.class && field.trySetAccessible() ? field : null;
+                return field.getType() == boolean.class ? field : null;
             } catch (NoSuchFieldException | RuntimeException e) { // NOPMD - unreadable is unknown
                 return null;
             }

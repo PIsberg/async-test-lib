@@ -458,9 +458,10 @@ A collection held as a map's value is followed through the same hooks (#1955), o
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`
 wrapper over a `HashMap`, a `TreeMap` in natural order, an `EnumMap`, a `Hashtable` or a
 `LinkedHashMap` in insertion order, each of the exact class (#2103; the wrapper's backing map and a
-`LinkedHashMap`'s order are private fields the agent opens). On the last two the read before a
-removal is taken under the map's own monitor, with the removal. A map class of your own, an
-access-ordered `LinkedHashMap` (it reorders on `get`) and a cache's `asMap()` view are not
+`LinkedHashMap`'s order are fields of `java.util`, which `collections=true` opens). On a
+`Hashtable` and a `synchronizedMap` wrapper the read before a removal is taken under the map's own
+monitor, with the removal. A map class of your own, an access-ordered `LinkedHashMap` (it reorders
+on `get`), a `LinkedHashMap` whose order cannot be read, and a cache's `asMap()` view are not
 followed. On those maps, a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
 notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
 `List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
@@ -506,13 +507,15 @@ A work-in-progress drain is followed when both options are on (#1950): `fields=t
 both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
 (#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
 stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
-`runAsync` and `supplyAsync`, answer the add before them without opening, judging or withdrawing
-any gate; the `then*Async` executor forms, `invokeAll` and `invokeAny` do not, so an `execute` that
-follows one of those on the same thread can still take its add. A delayed `schedule` the scheduler
-accepted of the very task a gate drains (the same object, or for a lambda the same hidden class,
-which every instance of one lambda expression shares) is the drain re-arming itself, and that gate
-is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed; a re-arm through
-another lambda or method reference is not matched, and one the scheduler refuses defers nothing.
+`runAsync` and `supplyAsync`, answer the add before them once the call returned, without opening,
+judging or withdrawing any gate; a call that throws answers nothing, so a fallback `execute` in its
+catch is still gated. The `then*Async` executor forms, `invokeAll` and `invokeAny` answer nothing,
+so an `execute` that follows one of those on the same thread can still take its add. A delayed
+`schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
+gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
+and the scheduling thread last took from that gate; that gate is not judged stalled until the
+delay, at most 10 minutes, and the 2 s have passed. Another drain of the same class, a sibling,
+stays judged, and a re-arm the scheduler refuses defers nothing.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

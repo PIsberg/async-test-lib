@@ -252,6 +252,87 @@ class MissedSignalDrainTest {
         }
     }
 
+    /** {@return a drain made by one lambda expression, so every drain it returns shares one hidden class} */
+    private static Runnable lambdaDrain(AtomicInteger counter) {
+        return () -> add(counter, -1, null);
+    }
+
+    /**
+     * A lambda drain re-arming itself with a delay defers its own gate only: a sibling of the same
+     * lambda expression that was abandoned is still reported (#2105 review).
+     */
+    @Test
+    void aSiblingLambdaDrainStaysJudgedWhenAnotherReArms() throws InterruptedException {
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger abandonedCounter = new AtomicInteger();
+            Runnable abandoned = lambdaDrain(abandonedCounter);
+            add(abandonedCounter, 1, run);
+            schedule(abandoned, run);
+            for (int i = 0; i < 3; i++) {
+                add(abandonedCounter, 1, run);
+            }
+            onAnotherThread(abandoned);              // takes 1 of 4 and never comes back
+            AtomicInteger backingOffCounter = new AtomicInteger();
+            Runnable backingOff = lambdaDrain(backingOffCounter);
+            add(backingOffCounter, 1, run);
+            schedule(backingOff, run);
+            add(backingOffCounter, 1, run);
+            add(backingOffCounter, 1, run);
+            onAnotherThread(() -> {
+                backingOff.run();                    // takes 1 of 3, then backs off for an hour
+                AgentConcurrencyUtilHooks.schedule(queuesNothing, backingOff, 1, TimeUnit.HOURS);
+            });
+
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "only the abandoned sibling: " + found);
+            assertTrue(found.get(0).contains(" holds 3,"), found.get(0));
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** A re-arm with a fresh task object of the drain's class defers the gate the thread took from (#2105 review). */
+    @Test
+    void aReArmWithAFreshTaskObjectIsDeferred() throws InterruptedException {
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            Drain drain = produce(counter, 3, 1, run);
+            onAnotherThread(() -> {
+                drain.run();
+                AgentConcurrencyUtilHooks.schedule(queuesNothing, new Drain(counter, 1, new CountDownLatch(0)),
+                        1, TimeUnit.HOURS);
+            });
+            assertEquals(List.of(), findings(run), "the drain re-armed itself through a new task object");
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** A delayed schedule the scheduler refuses leaves the add for a fallback execute (#2105 review). */
+    @Test
+    void aRefusedDelayedScheduleLeavesTheAddForAFallback() {
+        ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
+        shutDown.shutdownNow();
+        run();
+        AtomicInteger counter = new AtomicInteger();
+        Drain drain = new Drain(counter, 1, new CountDownLatch(0));
+        add(counter, 1, null);
+        assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                () -> AgentConcurrencyUtilHooks.schedule(shutDown, drain, 1, TimeUnit.MILLISECONDS));
+        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        try {
+            assertEquals(counter, gated, "the fallback execute in the catch is gated by the add");
+        } finally {
+            if (gated != null) {
+                MissedSignalDetector.agentScheduleRefused(gated);
+            }
+        }
+    }
+
     /** A re-arm the scheduler refuses defers nothing: the drain is still judged (#2105 review). */
     @Test
     void aRefusedReArmDefersNothing() throws InterruptedException {

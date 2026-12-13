@@ -1077,9 +1077,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * effect qualifies: a JDK {@code ConcurrentMap}, the JDK's own {@code Hashtable}, and a
      * {@code Collections.synchronizedMap} wrapper over a {@code HashMap}, a {@code TreeMap} in
      * natural order, an {@code EnumMap}, a {@code Hashtable} or a {@code LinkedHashMap} read to be in
-     * insertion order (#2103), each of the exact class. An access-ordered {@code LinkedHashMap}, or
-     * one whose order cannot be read, is left out, since there a {@code get} reorders; a cache refreshes
-     * its entry; a subclass's {@code get} may do anything. A wrapper is recognised only once the
+     * insertion order (#2103), each of the exact class. An access-ordered {@code LinkedHashMap} is
+     * left out, since there a {@code get} reorders, and so is one whose order cannot be read, where
+     * it may; a cache refreshes its entry; a subclass's {@code get} may do anything. A wrapper is recognised only once the
      * agent has opened {@code java.util} to this library. Called by the agent's map hooks.
      *
      * @param map the map a hook was handed

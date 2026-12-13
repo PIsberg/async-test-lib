@@ -7,27 +7,27 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-@Tag("e2e")
 /**
  * A lock held through a wait is still reported under {@code controlledSchedule = true} (#2099):
  * the signaller first waits for its turn inside the schedule, not in the lock's queue, and is then
  * handed the round (the waiter's timed await is an escape, or the held-lock fallback applies), so
- * it queues on the lock itself before the wait ends. Measured to settle the #2099 review comment
- * that a worker parked in the schedule would never be judged against the waiter.
+ * it queues on the lock itself before the wait ends. With two workers the waiter's await is an
+ * escape, so the signaller is never kept parked in the schedule; a third worker that stays
+ * runnable can keep it there past the wait, which is still open in #2099.
  */
+@Tag("e2e")
 class WaitHoldingLockControlledScheduleTest {
 
     private static AsyncFindings findings;
     private static final WaitHoldingLockBean BEAN = new WaitHoldingLockBean();
     private static final AtomicInteger ARRIVED = new AtomicInteger();
-    private static final AtomicReference<Thread> WAITER = new AtomicReference<>();
 
     @BeforeAll
     static void attach() {
@@ -46,12 +46,13 @@ class WaitHoldingLockControlledScheduleTest {
     @AsyncTest(threads = 2, invocations = 1, controlledSchedule = true, detectAll = true, timeoutMs = 30_000)
     void aLockHeldThroughAnAwaitUnderASchedule() throws InterruptedException {
         if (ARRIVED.getAndIncrement() % 2 == 0) {
-            WAITER.set(Thread.currentThread());
             BEAN.awaitHoldingOuter(3_000);
         } else {
+            // Not the waiter's thread state: a worker waiting for its turn in the schedule is
+            // TIMED_WAITING too. The wait is recorded only once it holds outer.
             long deadline = System.nanoTime() + 10_000_000_000L;
-            while ((WAITER.get() == null || WAITER.get().getState() != Thread.State.TIMED_WAITING)
-                    && System.nanoTime() < deadline) {
+            while (!LockOrderValidator.anyWaitHoldsALock()) {
+                assertTrue(System.nanoTime() < deadline, "the waiter never waited holding outer");
                 Thread.sleep(1);
             }
             BEAN.signalThroughOuter();
