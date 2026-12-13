@@ -1380,7 +1380,8 @@ public final class AgentSharedInstanceHooks {
     // hook replaces the invocation, it does not compose the string. SpotBugs sees a non-literal
     // format argument and cannot see that it is the same value the user already passed, so the
     // finding is true of every substitution hook and false of all of them.
-    @SuppressWarnings("AnnotateFormatMethod") // @FormatMethod would add a dependency (#2142)
+    // The hook forwards the caller's format string unchanged and composes none of its own.
+    @SuppressWarnings("AnnotateFormatMethod")
     public static Formatter format(Formatter receiver, String format, Object... args) {
         ControlledSchedule.point();
         recordFormatter(receiver);

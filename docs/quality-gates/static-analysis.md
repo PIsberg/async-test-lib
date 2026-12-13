@@ -194,7 +194,7 @@ too; a ninth followed in 2026-12:
     hooks stand in for one wait the user wrote, inside the user's loop), `JdkObsolete` (3, the
     hooks substitute `ConcurrentHashMap.elements()` and `keys()`), `ArrayRecordComponent` (6,
     carriers nothing compares), `ThreadLocalUsage` (3, a fresh one per detector or sink on
-    purpose), `AnnotateFormatMethod` (2, `@FormatMethod` would add a dependency), `NonApiType`
+    purpose), `AnnotateFormatMethod` (2, the hooks forward the caller's format string and compose none), `NonApiType`
     (1, a frozen hook signature), `RethrowReflectiveOperationExceptionAsLinkageError` (1, the
     `AssertionError` is what fails strict mode) and `ThreadPriorityCheck` (1, a bounded spin's
     back-off).

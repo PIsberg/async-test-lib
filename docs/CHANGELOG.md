@@ -145,8 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Error Prone printed 98 warnings over 20 checks on main code that no gate failed on, so the next
   one of each kind would have arrived unnoticed. Four javadoc links pointed at nothing (three at a
   renamed or moved member), five package-private overloads were dead, `JfrPinningStream` compared
-  code-source URLs with `URL.equals`, which can resolve a host name, and 38 mixed `&&`/`||` or
-  ternary conditions now carry the parentheses that say how they group. Every site was fixed, or
+  code-source URLs with `URL.equals`, which can resolve a host name, and 38 expressions mixing
+  `&&` with `||`, a ternary, or shifts with bitwise operators now carry the parentheses that say
+  how they group. Every site was fixed, or
   suppressed with its reason, and all twenty checks were promoted to `ERROR`. With the promotions
   and the source fixes stashed, the library failed to compile on each of the twenty checks.
 
