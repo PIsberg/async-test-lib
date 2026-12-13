@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.GradedFindings;
@@ -23,6 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the method runs.
  */
 class AgentInterruptHooksTest {
+
+    /**
+     * Every scenario here ends its run, which drops this thread's record, so the probe's gate is
+     * closed again after each (#2139): a set, take, restore or drop that miscounted would show here.
+     */
+    @AfterEach
+    void theGateIsClosedAfterEveryScenario() {
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a record of a self-set flag is still counted");
+    }
 
     private static AsyncTestContext installed() {
         AsyncTestContext context =
@@ -223,30 +233,29 @@ class AgentInterruptHooksTest {
     @Test
     @DisplayName("the probe's gate closes again once every record of a self-set flag is taken or dropped (#2139)")
     void theProbesGateClosesAgain() {
-        int before = AgentThreadHooks.pendingSelfSets();
         inARun(() -> {
             set(TASK);
-            assertEquals(before + 1, AgentThreadHooks.pendingSelfSets(), "this thread holds a record of its own flag");
+            assertEquals(1, AgentThreadHooks.pendingSelfSets(), "this thread holds a record of its own flag");
             caught(new InterruptedException(), LOOP);   // taken by the loop's catch
-            assertEquals(before, AgentThreadHooks.pendingSelfSets(), "a taken flag is no longer pending");
+            assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a taken flag is no longer pending");
             set(TASK);
             Thread.interrupted();                       // cleared where nothing is woven
             AgentThreadHooks.interruptCallProtected();  // the probe drops the stale record
-            assertEquals(before, AgentThreadHooks.pendingSelfSets(), "a dropped record is no longer pending");
+            assertEquals(0, AgentThreadHooks.pendingSelfSets(), "a dropped record is no longer pending");
+            set(TASK);                                  // set again, and left set when the run ends
+            assertEquals(1, AgentThreadHooks.pendingSelfSets(), "the run ends holding a record");
         });
-        assertEquals(before, AgentThreadHooks.pendingSelfSets(), "the run left no record behind");
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "the end of the run dropped the record it held");
     }
 
     @Test
     @DisplayName("with the gate closed, a probe on a thread with no thread-locals allocates nothing (#2139)")
     void aClosedGateProbeAllocatesNothing() throws InterruptedException {
+        AllocationBudgets.assumeMeasurable();           // PIT's shared JVM measures no budget (#951)
         inARun(() -> {
             set(TASK);                                  // opens the gate, as any self-interrupt did
             caught(new InterruptedException(), LOOP);   // and closes it
         });
-        // An earlier test of this class may have left this thread a record with the flag cleared;
-        // a probe drops it. No other thread in this class's JVM sets its own flag.
-        AgentThreadHooks.interruptCallProtected();
         assertEquals(0, AgentThreadHooks.pendingSelfSets(), "no thread in this JVM holds a record");
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
@@ -254,7 +263,7 @@ class AgentInterruptHooksTest {
         // A fresh thread has no thread-local map: a ThreadLocal.get() on it makes one, which a
         // virtual thread reaching a probe in a polling loop would pay for once per thread.
         Thread poller = new Thread(() -> {
-            long start = threads.getCurrentThreadAllocatedBytes();
+            long start = threads.getCurrentThreadAllocatedBytes(); // -1 when measuring is off
             for (int i = 0; i < 100_000; i++) {
                 AgentThreadHooks.interruptCallProtected();
             }
@@ -262,6 +271,8 @@ class AgentInterruptHooksTest {
         }, "poller");
         poller.start();
         poller.join();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
         assertEquals(0, allocated[0], "100,000 probes with no record pending in the JVM read one volatile "
                 + "each and touch no thread-local");
     }

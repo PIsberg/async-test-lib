@@ -1160,6 +1160,7 @@ public final class AsyncTestContext {
         WorkerSlot.clear();
         SelfGuard.Scope.unbind();
         BodyThreadFailures.exit();
+        AgentThreadHooks.interruptOriginDropped(); // names this run, so none is of use to the next (#2139)
         CURRENT.remove();
     }
 

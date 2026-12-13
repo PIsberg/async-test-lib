@@ -13,12 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flag set by the first thread that set its own interrupt flag and never cleared, so from then on
   every probe of every polling loop in the build read a thread-local, and a virtual thread
   reaching one was given a thread-local map. It is now a count of the threads holding a record of
-  a flag they set themselves, kept on every path that sets, takes or drops that record, so the
-  probe is back to one volatile read once each such flag was taken or cleared. Measured on JDK 21
-  around a `ConcurrentLinkedQueue.poll()` of an empty queue (1.7 ns): the probe adds about 2 ns
-  with the gate closed and 2.5 to 4 ns with it open. `AgentInterruptHooksTest` pins that the gate
-  closes after a take and after a drop, and that 100,000 probes on a fresh thread with it closed
-  allocate nothing; both went red with the count never decremented.
+  a flag they set themselves, kept on every path that sets, takes or drops that record, and the end
+  of each invocation drops the worker's record. The probe is back to one volatile read once every
+  such record was taken by a woven catch or `Thread.interrupted()`, dropped by a probe on its own
+  thread, or dropped when its invocation ended. Two records the count does not hear the end of keep
+  it up for the rest of the JVM, which costs the thread-local read, never a wrong answer: one made
+  outside a run on a thread that then ends, and one the JDK erases with a common-pool worker's
+  thread-locals between tasks (JDK 25 and later). Measured by hand, not with JMH and not woven: on
+  JDK 21 on one machine, a loop calling the probe through a `MethodHandle` beside a
+  `ConcurrentLinkedQueue.poll()` of an empty queue (1.7 ns) took about 2 ns more per poll with the
+  gate closed and 2.5 to 4 ns more with it open, an upper bound that includes the call overhead.
+  `AgentInterruptHooksTest` pins that the gate closes after a take, a probe's drop and the end of
+  a run, checks after every scenario that no record is still counted, and that 100,000 probes on a
+  fresh thread with the gate closed allocate nothing; each went red when its part of the fix was
+  broken (0 expected, 1 or 184 bytes found).
 - **A pool class named as Tomcat's DBCP copy names it hands off as commons-pool2 does** (#2140).
   The pool hand-off (#1983, #2121) recognised a pool by the `commons/pool2/impl` tail of its class
   name, so Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no
