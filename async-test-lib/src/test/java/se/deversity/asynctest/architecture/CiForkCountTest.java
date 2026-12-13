@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,11 +28,14 @@ class CiForkCountTest {
     private static final String WORKFLOW = ".github/workflows/tests.yml";
 
     @Test
-    @DisplayName("the Ubuntu legs pass -Dsurefire.forkCount=2 and the others keep the default")
+    @DisplayName("the Ubuntu shards pass -Dsurefire.forkCount=2 and the Windows and macOS legs keep the default")
     void ubuntuRunsTwoForks() {
-        String run = stepBody("Run library tests and install artifact");
-        assertTrue(run.contains("${{ matrix.os == 'ubuntu-latest' && '-Dsurefire.forkCount=2' || '' }}"),
-                "the build step must pass -Dsurefire.forkCount=2 on Ubuntu only (#898): " + run);
+        String shard = stepBody("Run the suite");
+        assertTrue(shard.contains("-Dsurefire.forkCount=2"),
+                "the Ubuntu test shards must pass -Dsurefire.forkCount=2 (#898): " + shard);
+        String other = stepBody("Run library tests and install artifact");
+        assertFalse(other.contains("forkCount"),
+                "the Windows and macOS legs keep one fork; the soak behind two ran on Ubuntu (#898): " + other);
     }
 
     @Test

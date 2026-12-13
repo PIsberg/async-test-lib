@@ -88,7 +88,10 @@ empty run must not read as a clean one. The baseline was measured from main's CI
 
 `SkippedTestsGateWiringTest` pins the wiring: the listed jobs in `tests.yml`, `corpus.yml`,
 `e2e-tests.yml`, `license-e2e.yml`, `gradle-tests.yml`, `load-tests.yml` and `findings-regressions.yml` must call the gate, and any other job
-whose commands run a suite must be listed as exempt with a reason. The examples reactors are
+whose commands run a suite must be listed as exempt with a reason. The test shards in `tests.yml`
+and `gradle-tests.yml` are exempt because they are parts of one run: `Test Suite` and
+`Gradle Test Suite` download every shard's reports and gate them together, since a gate that saw
+one suite's reports would read another suite's baselined skip as stale. The examples reactors are
 exempt because their skips are the `@Disabled` demonstrations, which
 [examples-and-demos.md](examples-and-demos.md) gates. `load-tests.yml` is gated with no line: nothing
 in `load-tests/` can skip, so any skip there is new (#908). The same holds for `findings-regressions.yml`: no test under `async-findings/regressions/` is conditional. The script's `--self-test` covers both directions on synthetic reports and

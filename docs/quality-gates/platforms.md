@@ -64,6 +64,11 @@ against a commit rather than a diff - took the median `Tests & Build` wall time 
 
 What this costs: an OS-specific break is now found after merge rather than before. That is
 the same exposure the `continue-on-error` flag already accepted, made explicit and cheaper.
+On Ubuntu the four JDKs run the suite split into its four suites (`core`, `detectors`, `agent`,
+`governance`; [BUILDING.md](../BUILDING.md#test-suites)), one `Test Shard` job each and
+`governance` on JDK 21 only, and the required `Test Suite (JDK, ubuntu-latest)` checks gather
+them. The Windows and macOS legs still run the whole suite in one job each.
+
 When a change is OS-sensitive, ask for the full matrix on the branch:
 `gh workflow run tests.yml --ref <branch>`. A dispatch is not a pull request, so it runs
 all twelve legs.

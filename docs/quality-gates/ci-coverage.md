@@ -58,10 +58,13 @@ required.
 
 ## How long a test job may run
 
-The `Test Suite` job in `tests.yml` stops after 90 minutes, and its "Run library tests and install
-artifact" step after 75 (#1516). Without a bound, a test that hangs holds the runner for GitHub's
+On Ubuntu each suite runs as a `Test Shard` job in `tests.yml`, which stops after 75 minutes, and
+its "Run the suite" step after 60; the Windows and macOS legs run the whole suite unsplit, and
+their `Test Suite` job stops after 90 minutes and its "Run library tests and install artifact" step
+after 75 (#1516). A shard is at most about a third of the whole suite, so it keeps the whole suite's
+margin. Without a bound, a test that hangs holds the runner for GitHub's
 default of 360 minutes, and its log cannot be read until then or until someone cancels the run.
 The step normally takes 11 to 21 minutes on Ubuntu and up to 30 on Windows and macOS (twelve green
 runs, 2026-11-28); a starved Ubuntu runner on PR #1515 took 59 minutes and passed, which the step
-bound still lets through. `TestSuiteTimeoutTest` fails if either bound is removed, drops below 60
-minutes, or reaches 360.
+bound still lets through. `TestSuiteTimeoutTest` fails if any of these bounds is removed, drops below
+60 minutes, or reaches 360.

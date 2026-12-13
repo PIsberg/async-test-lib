@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI runs the test suites side by side.** On PR #2122 the longest path through the checks was
+  about 40 minutes: `Gradle Test Suite (21)` ran the whole suite in one 26-minute step, each
+  `Test Suite` leg ran it in 15 to 22 minutes, and `Build Maven Project` waited for all four legs
+  before starting. `tests.yml` now runs one `Test Shard (JDK, suite)` job per JDK and suite,
+  `governance` on JDK 21 only, and the required `Test Suite (JDK, ubuntu-latest)` checks gather
+  them: every shard must report success, the skipped-tests gate reads all of their reports, and on
+  JDK 21 the shards' JaCoCo data is merged (`-P coverage-merge`) so the 70%/65% check still judges
+  the whole suite. `Build Maven Project` runs the static gate chain and no longer waits.
+  `gradle-tests.yml` splits the same way into four `Gradle Test Shard` jobs and `Gradle Build
+  Checks (21)`, gathered by `Gradle Test Suite (21)`. Every required check keeps its name. A
+  two-shard merge was run locally: each shard alone covered 5,342 and 2,374 lines, merged 5,824,
+  and the check failed on the merged ratio. `CiRunsEverySuiteTest` fails if a suite drops out of
+  a shard matrix or an aggregator stops waiting for one.
+
 ### Added
 
 - **Test suites: `-Dsuite=core|detectors|agent|governance` in Maven, `-Psuite=` in Gradle.** The

@@ -35,20 +35,23 @@ class TestSuiteTimeoutTest {
     private static final Pattern TIMEOUT = Pattern.compile("(?m)^\\s*timeout-minutes:\\s*(\\d+)\\s*$");
 
     @Test
-    @DisplayName("the library test step has a timeout between the slowest correct run and GitHub's default")
+    @DisplayName("the steps that run the library's tests have a timeout between the slowest correct run and GitHub's default")
     void theTestStepIsBounded() {
-        assertBounded(stepBody("Run library tests and install artifact"), "the test step");
+        assertBounded(stepBody("Run library tests and install artifact"), "the Windows and macOS test step");
+        assertBounded(stepBody("Run the suite"), "the shard's test step");
     }
 
     @Test
-    @DisplayName("the Test Suite job has a timeout of its own, covering set-up and the uploads too")
+    @DisplayName("the jobs that run the library's tests have a timeout of their own, covering set-up and the uploads too")
     void theJobIsBounded() {
         String workflow = read(repoRoot().resolve(WORKFLOW));
-        Matcher jobStart = Pattern.compile("(?m)^  test:\\s*$").matcher(workflow);
-        assertTrue(jobStart.find(), "no 'test' job in " + WORKFLOW);
-        int job = jobStart.start();
-        int steps = workflow.indexOf("\n    steps:", job);
-        assertBounded(workflow.substring(job, steps), "the test job");
+        for (String id : java.util.List.of("test-shard", "test-other-os")) {
+            Matcher jobStart = Pattern.compile("(?m)^  " + id + ":\\s*$").matcher(workflow);
+            assertTrue(jobStart.find(), "no '" + id + "' job in " + WORKFLOW);
+            int job = jobStart.start();
+            int steps = workflow.indexOf("\n    steps:", job);
+            assertBounded(workflow.substring(job, steps), "the " + id + " job");
+        }
     }
 
     private static void assertBounded(String block, String what) {
