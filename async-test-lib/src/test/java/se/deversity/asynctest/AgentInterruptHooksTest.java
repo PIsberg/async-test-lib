@@ -221,6 +221,52 @@ class AgentInterruptHooksTest {
     }
 
     @Test
+    @DisplayName("the probe's gate closes again once every record of a self-set flag is taken or dropped (#2139)")
+    void theProbesGateClosesAgain() {
+        int before = AgentThreadHooks.pendingSelfSets();
+        inARun(() -> {
+            set(TASK);
+            assertEquals(before + 1, AgentThreadHooks.pendingSelfSets(), "this thread holds a record of its own flag");
+            caught(new InterruptedException(), LOOP);   // taken by the loop's catch
+            assertEquals(before, AgentThreadHooks.pendingSelfSets(), "a taken flag is no longer pending");
+            set(TASK);
+            Thread.interrupted();                       // cleared where nothing is woven
+            AgentThreadHooks.interruptCallProtected();  // the probe drops the stale record
+            assertEquals(before, AgentThreadHooks.pendingSelfSets(), "a dropped record is no longer pending");
+        });
+        assertEquals(before, AgentThreadHooks.pendingSelfSets(), "the run left no record behind");
+    }
+
+    @Test
+    @DisplayName("with the gate closed, a probe on a thread with no thread-locals allocates nothing (#2139)")
+    void aClosedGateProbeAllocatesNothing() throws InterruptedException {
+        inARun(() -> {
+            set(TASK);                                  // opens the gate, as any self-interrupt did
+            caught(new InterruptedException(), LOOP);   // and closes it
+        });
+        // An earlier test of this class may have left this thread a record with the flag cleared;
+        // a probe drops it. No other thread in this class's JVM sets its own flag.
+        AgentThreadHooks.interruptCallProtected();
+        assertEquals(0, AgentThreadHooks.pendingSelfSets(), "no thread in this JVM holds a record");
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long[] allocated = new long[1];
+        // A fresh thread has no thread-local map: a ThreadLocal.get() on it makes one, which a
+        // virtual thread reaching a probe in a polling loop would pay for once per thread.
+        Thread poller = new Thread(() -> {
+            long start = threads.getCurrentThreadAllocatedBytes();
+            for (int i = 0; i < 100_000; i++) {
+                AgentThreadHooks.interruptCallProtected();
+            }
+            allocated[0] = threads.getCurrentThreadAllocatedBytes() - start;
+        }, "poller");
+        poller.start();
+        poller.join();
+        assertEquals(0, allocated[0], "100,000 probes with no record pending in the JVM read one volatile "
+                + "each and touch no thread-local");
+    }
+
+    @Test
     @DisplayName("a probe before the protected call keeps a flag its own task set while it is still set")
     void aProbeKeepsAFlagStillSet() {
         inARun(() -> {

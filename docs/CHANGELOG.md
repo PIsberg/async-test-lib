@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The interrupt probe's gate closes again** (#2139). The gate in front of the #2117 probe was a
+  flag set by the first thread that set its own interrupt flag and never cleared, so from then on
+  every probe of every polling loop in the build read a thread-local, and a virtual thread
+  reaching one was given a thread-local map. It is now a count of the threads holding a record of
+  a flag they set themselves, kept on every path that sets, takes or drops that record, so the
+  probe is back to one volatile read once each such flag was taken or cleared. Measured on JDK 21
+  around a `ConcurrentLinkedQueue.poll()` of an empty queue (1.7 ns): the probe adds about 2 ns
+  with the gate closed and 2.5 to 4 ns with it open. `AgentInterruptHooksTest` pins that the gate
+  closes after a take and after a drop, and that 100,000 probes on a fresh thread with it closed
+  allocate nothing; both went red with the count never decremented.
 - **A pool class named as Tomcat's DBCP copy names it hands off as commons-pool2 does** (#2140).
   The pool hand-off (#1983, #2121) recognised a pool by the `commons/pool2/impl` tail of its class
   name, so Tomcat's repackaged copy, `org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool`, had no
@@ -99,9 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set there, the probe drops the stale record. A `finally` now takes an interrupt passing through it
   as a catch does, so a probe before the `unlock()` in `lock(); try { take(); } finally {
   unlock(); }` no longer drops the record the throw left; and the field and collection weavers step
-  over the probe, so a predicate read through a call such as `isDone()` keeps its loop mark. Until
-  some thread sets its own flag the probe costs one volatile read per protected call; the cost on a
-  polling loop was not measured (#2139).
+  over the probe, so a predicate read through a call such as `isDone()` keeps its loop mark. While
+  no thread holds a record of a flag it set itself the probe costs one volatile read per protected
+  call (#2139).
 - **Threads a test body starts are retired from the happens-before clocks once they end**
   (#1861). Since #1857 the runner retires its own workers at the next round's start. A body that
   started a new thread each time and passed a shared field or lock through it still made every
