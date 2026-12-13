@@ -884,7 +884,7 @@ public class MissedSignalDetector implements RoundScoped {
     /**
      * Per thread, the counter of its last add until its next add or schedule: slot 0 when that add
      * found the counter at 0, slot 1 when it found more; slot 2, the gated counter it took from since
-     * its last add or schedule, which a delayed re-arm of the drain defers (#2105 review); slots 3
+     * its last add to a gated counter, which a delayed re-arm of the drain defers (#2105 review); slots 3
      * and 4, slots 0 and 1 set aside while a schedule call runs, put back if the call throws. A JDK
      * array, so a long-lived thread does not keep this library's class loader alive.
      */
@@ -1092,9 +1092,6 @@ public class MissedSignalDetector implements RoundScoped {
         boolean fromZero = delta > 0 && previous <= 0;
         last[0] = fromZero ? counter : null;
         last[1] = delta > 0 && !fromZero ? counter : null;
-        if (delta > 0) {
-            last[2] = null; // a pass that publishes is no longer re-arming after its take
-        }
         List<DrainGate> gates = drainGates;
         if (gates.isEmpty()) {
             return false;
@@ -1104,6 +1101,7 @@ public class MissedSignalDetector implements RoundScoped {
             return false;
         }
         if (delta > 0) {
+            last[2] = null; // a pass that publishes to a gate is no longer re-arming after its take
             if (fromZero) {
                 gate.opened();
             } else {
@@ -1139,7 +1137,6 @@ public class MissedSignalDetector implements RoundScoped {
         AtomicInteger counted = last[1];
         last[0] = null;
         last[1] = null;
-        last[2] = null;
         if (counted != null) {
             DrainGate gate = drainGate(drainGates, counted);
             if (gate != null && gate.taskClass.equals(taskClass(task))) {
@@ -1227,7 +1224,6 @@ public class MissedSignalDetector implements RoundScoped {
             AtomicInteger[] last = LAST_ADD.get();
             last[0] = null;
             last[1] = null;
-            last[2] = null;
             last[3] = null;
             last[4] = null;
         }
@@ -1273,7 +1269,7 @@ public class MissedSignalDetector implements RoundScoped {
      * since a drain waiting out its delay is on no stack and the stall rule would read it as lost.
      * When the drain is re-arming itself, its gate is not judged stalled until the delay and
      * {@link #DRAIN_STALLED_AFTER} have passed: the gate whose task is this very object, and the gate
-     * the calling thread took from since its last add or schedule, when {@code task} is declared in
+     * the calling thread took from since its last add to a gated counter, when {@code task} is declared in
      * that gate's task class (a fresh lambda, method reference or task object made for the re-arm).
      * Any other gate of the same class, a sibling drain, stays judged. A pass that re-arms with a
      * fresh object before it took anything is not matched, and a delayed schedule of another task of

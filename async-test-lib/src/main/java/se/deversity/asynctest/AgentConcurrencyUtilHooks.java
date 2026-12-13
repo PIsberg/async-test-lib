@@ -4607,8 +4607,9 @@ public final class AgentConcurrencyUtilHooks {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
         }
+        answered(future); // a periodic task is no drain (#2105)
         periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate");
-        return answered(future); // a periodic task is no drain (#2105)
+        return future;
     }
 
     /**
@@ -4634,8 +4635,9 @@ public final class AgentConcurrencyUtilHooks {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
         }
+        answered(future); // a periodic task is no drain (#2105)
         periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay");
-        return answered(future); // a periodic task is no drain (#2105)
+        return future;
     }
 
     /** Hands a periodic task's future to the ignored-future detector of the run, if any. */

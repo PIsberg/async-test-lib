@@ -348,19 +348,22 @@ public final class Dispatchers {
      * @throws InterruptedException when the join is interrupted
      */
     public static int ownTaskThroughAMethodReference() throws InterruptedException {
-        java.util.concurrent.BlockingDeque<Runnable> tasks = new java.util.concurrent.LinkedBlockingDeque<>();
+        // A LinkedBlockingQueue: its take checks the flag on every JDK, where a LinkedBlockingDeque's
+        // takes a queued task without looking before JDK 26.
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
         int[] ran = new int[1];
-        tasks.add(() -> ran[0]++);
-        Thread dispatcher = new Thread(() -> stopsOnAMethodReference(tasks), "dispatcher-method-reference");
+        Thread dispatcher = new Thread(() -> stopsOnAMethodReference(tasks, () -> ran[0]++),
+                "dispatcher-method-reference");
         dispatcher.setDaemon(true);
         dispatcher.start();
         dispatcher.join(10_000);
         return ran[0];
     }
 
-    private static void stopsOnAMethodReference(java.util.concurrent.BlockingDeque<Runnable> tasks) {
+    private static void stopsOnAMethodReference(BlockingQueue<Runnable> tasks, Runnable second) {
         Thread self = Thread.currentThread();
-        tasks.addFirst(self::interrupt);
+        tasks.add(self::interrupt);
+        tasks.add(second);
         while (true) {
             try {
                 tasks.take().run();

@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -321,6 +323,71 @@ class MissedSignalDrainTest {
             assertTrue(found.get(0).contains(" holds 3,"), found.get(0));
         } finally {
             queuesNothing.shutdownNow();
+        }
+    }
+
+    /**
+     * A drain pass that takes, counts on an unrelated counter and dispatches the item, then re-arms
+     * with a fresh lambda, is still re-arming: its gate is deferred (#2105 review).
+     */
+    @Test
+    void aReArmAfterUnrelatedAddsAndDispatchesIsDeferred() throws InterruptedException {
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            Runnable drain = lambdaDrain(counter);
+            add(counter, 1, run);
+            schedule(drain, run);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            onAnotherThread(() -> {
+                drain.run();                         // takes 1 of 3
+                add(new AtomicInteger(), 1, run);    // a statistics counter, no gate
+                AgentConcurrencyUtilHooks.submit(queuesNothing, () -> null); // hands the item on
+                AgentConcurrencyUtilHooks.schedule(queuesNothing, lambdaDrain(counter), 1, TimeUnit.HOURS);
+            });
+            assertEquals(List.of(), findings(run), "the pass re-armed its own drain");
+        } finally {
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** {@return a drain made by one lambda expression, other than {@link #lambdaDrain}} */
+    private static Runnable unrelatedTask() {
+        return () -> { };
+    }
+
+    /**
+     * Every schedule that gates no drain puts the add before it back when the executor refuses it,
+     * so a fallback execute in the caller's catch is gated by it (#2105 review). The common-pool
+     * forms cannot be refused and are not listed.
+     */
+    @Test
+    void aRefusedScheduleOfEveryFormLeavesTheAddForAFallback() {
+        ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
+        shutDown.shutdownNow();
+        Map<String, Runnable> forms = new LinkedHashMap<>();
+        forms.put("submit(Callable)", () -> AgentConcurrencyUtilHooks.submit(shutDown, () -> null));
+        forms.put("schedule(Callable)", () -> AgentConcurrencyUtilHooks.schedule(shutDown, () -> null, 1, TimeUnit.MILLISECONDS));
+        forms.put("scheduleAtFixedRate", () -> AgentConcurrencyUtilHooks.scheduleAtFixedRate(shutDown, unrelatedTask(), 1, 1, TimeUnit.MILLISECONDS));
+        forms.put("scheduleWithFixedDelay", () -> AgentConcurrencyUtilHooks.scheduleWithFixedDelay(shutDown, unrelatedTask(), 1, 1, TimeUnit.MILLISECONDS));
+        forms.put("supplyAsync(Supplier, Executor)", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null, shutDown));
+        forms.put("runAsync(Runnable, Executor)", () -> AgentConcurrencyUtilHooks.runAsync(unrelatedTask(), shutDown));
+        run();
+        for (Map.Entry<String, Runnable> form : forms.entrySet()) {
+            AtomicInteger counter = new AtomicInteger();
+            Drain drain = new Drain(counter, 1, new CountDownLatch(0));
+            add(counter, 1, null);
+            assertThrows(RuntimeException.class, form.getValue()::run, form.getKey());
+            AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+            try {
+                assertEquals(counter, gated, form.getKey() + ": the fallback execute is gated by the add");
+            } finally {
+                if (gated != null) {
+                    MissedSignalDetector.agentScheduleRefused(gated);
+                }
+            }
         }
     }
 

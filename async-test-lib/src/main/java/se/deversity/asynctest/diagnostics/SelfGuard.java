@@ -134,12 +134,12 @@ public final class SelfGuard {
      * {@link java.util.LinkedHashMap} in access order, the usual LRU cache, which relinks the entry
      * it returns (#807)}
      *
-     * <p>The order is a package-private field of {@code java.util}, read once that package is open
-     * to this library: by {@code --add-opens java.base/java.util=ALL-UNNAMED}, or by the agent with
-     * {@code collections=true}, whenever it attached; the library itself never opens it. Otherwise
-     * the agent supplies it for a map built in a woven class by the three-argument constructor, the
-     * only one that can set access order.
-     * Otherwise the order is unknown and this is {@code false}, so a read lock held over the
+     * <p>The order is a package-private field of {@code java.util}, read when that package was open
+     * to this library as this class first asked, by {@code --add-opens java.base/java.util=ALL-UNNAMED}
+     * or an agent with {@code collections=true} attached before it, and otherwise from the first
+     * {@link LinkedHashMapOrder#ofOpened} after the agent opened it (#2103); the library itself never
+     * opens it. Otherwise the agent supplies it for a map built in a woven class by the three-argument
+     * constructor, the only one that can set access order. Otherwise the order is unknown and this is {@code false}, so a read lock held over the
      * {@code get} still guards it, as it did before the order could be read.
      *
      * @param map the map a {@code get} or {@code getOrDefault} reads
@@ -187,8 +187,11 @@ public final class SelfGuard {
          */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
 
-        /** Whether {@link #ACCESS_ORDER} has been made accessible; once true it stays true. */
-        private static volatile boolean accessOrderReadable;
+        /**
+         * Whether {@link #ACCESS_ORDER} has been made accessible; once true it stays true. Asked once
+         * here, for a JVM started with {@code java.util} open, then again only by {@link #ofOpened}.
+         */
+        private static volatile boolean accessOrderReadable = ACCESS_ORDER != null && readable(ACCESS_ORDER);
 
         /**
          * The order of each map the agent saw built, by identity; {@code true} for access order.
