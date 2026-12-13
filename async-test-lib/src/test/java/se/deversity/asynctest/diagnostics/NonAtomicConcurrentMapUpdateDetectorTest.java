@@ -1727,4 +1727,35 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertTrue(text.contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
                 "the joiner's add landed after the comparison and was unlinked unread (#2101): " + text);
     }
+
+    /** A ConcurrentHashMap of the user's, whose get may do anything. */
+    private static final class UserConcurrentMap extends java.util.concurrent.ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    /** Only a map whose get has no effect has its collection values followed (#2103). */
+    @Test
+    void onlyAMapWhoseGetHasNoEffectIsFollowed() {
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.concurrent.ConcurrentHashMap<>()));
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.Hashtable<>()));
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new UserConcurrentMap()),
+                "a ConcurrentMap class outside the JDK");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.Properties()),
+                "a Hashtable subclass");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.HashMap<>()),
+                "a plain map has no monitor of its own");
+        java.util.Hashtable<Object, Object> table = new java.util.Hashtable<>();
+        assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
+        assertNull(NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(new java.util.concurrent.ConcurrentHashMap<>()));
+    }
 }

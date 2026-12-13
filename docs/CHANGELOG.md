@@ -157,6 +157,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A member lost from a collection held in a `Hashtable` or a `synchronizedMap` is reported**
+  (#2103). The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) followed collection
+  values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional
+  `remove(key, value)`, and a `get` on other maps can reorder or refresh. It now also follows the
+  JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, `TreeMap`,
+  `IdentityHashMap`, `EnumMap` or `Hashtable` of the exact class, whose `get` only reads, and
+  takes that read under the map's monitor together with the removal. There a joiner's read-back
+  waits for the removal, so only a join that never rechecks loses its member (#2101).
+  `SynchronizedRoomMapHooksTest` (agent-attached, since the wrapper's backing map is a private
+  field) and `AgentMapCheckThenActHooksTest` pin both maps, red before the change, and that an
+  access-ordered `LinkedHashMap` under a wrapper and a `Hashtable` subclass get no extra `get`.
+  User `ConcurrentMap` classes and caches stay unfollowed.
+
 - **A thread blocked entering a monitor a waiter holds through its wait is reported** (#2099).
   `LOCK_ORDER`'s lock-held-through-a-wait finding (#1972) kept only `ReentrantLock` and
   `ReentrantReadWriteLock` holds, so a waiter inside `synchronized (outer)` whose signaller blocks

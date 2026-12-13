@@ -112,7 +112,9 @@ import org.jspecify.annotations.Nullable;
  * A member whose adder had not read the collection back when it was unlinked is judged at analysis
  * (#2101): if that thread never added under the key again after the add, as a join that finds its
  * collection gone and retries would, it is lost unless the code rechecks some other way, a
- * {@code MEDIUM} {@code PROMPT}.
+ * {@code MEDIUM} {@code PROMPT}. A {@code Hashtable} or a {@code synchronizedMap} over a JDK map
+ * whose {@code get} has no effect is followed too (#2103, {@link #followsValuesOf}); it removes
+ * under its own monitor, so there a read-back waits for the removal and only that shape loses.
  *
  * <p>Usage:
  * <pre>{@code
@@ -1063,6 +1065,59 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /** Orders every thread's adds, reads and removals; a smaller number came first. */
     private final java.util.concurrent.atomic.AtomicLong valueOrder = new java.util.concurrent.atomic.AtomicLong();
     private final Map<Site, LostSite> lostSites = new ConcurrentHashMap<>();
+
+    /**
+     * {@return whether a collection held as {@code map}'s value is followed for a member a
+     * conditional removal loses (#1955, #2103)}
+     *
+     * <p>The check reads the entry once before the removal, so only a map whose {@code get} has no
+     * effect qualifies: a JDK {@code ConcurrentMap}, the JDK's own {@code Hashtable}, and a
+     * {@code Collections.synchronizedMap} wrapper over a {@code HashMap}, {@code TreeMap},
+     * {@code IdentityHashMap}, {@code EnumMap} or {@code Hashtable}, each of the exact class. A
+     * {@code LinkedHashMap} may be access-ordered, where a {@code get} reorders; a cache refreshes
+     * its entry; a subclass's {@code get} may do anything. A wrapper is recognised only once the
+     * agent has opened {@code java.util} to this library. Called by the agent's map hooks.
+     *
+     * @param map the map a hook was handed
+     * @since 1.15.3
+     */
+    public static boolean followsValuesOf(Map<?, ?> map) {
+        Class<?> type = map.getClass();
+        if (map instanceof ConcurrentMap) {
+            return type.getClassLoader() == null;
+        }
+        if (type == java.util.Hashtable.class) {
+            return true;
+        }
+        Map<?, ?> backing = SynchronizedMutexes.backingMapOf(map);
+        return backing != null && getHasNoEffect(backing.getClass());
+    }
+
+    /**
+     * {@return the monitor to hold across the read before a conditional removal on {@code map}
+     * and the removal itself, or {@code null} for a map that needs none (#2103)}
+     *
+     * <p>A {@code Hashtable} or {@code synchronizedMap} removes under its own monitor; holding it
+     * across the read makes the entry read the one the removal unlinks, as a
+     * {@code ConcurrentMap}'s removal of the value it was handed is. Called by the agent's map
+     * hooks, after {@link #followsValuesOf} answered {@code true}.
+     *
+     * @param map a map {@link #followsValuesOf} follows
+     * @since 1.15.3
+     */
+    public static @Nullable Object removalMonitorOf(Map<?, ?> map) {
+        if (map instanceof ConcurrentMap) {
+            return null;
+        }
+        return map.getClass() == java.util.Hashtable.class ? map : SynchronizedMutexes.mapMutexOf(map);
+    }
+
+    /** {@return whether a {@code get} on a map of exactly {@code type} only reads} */
+    private static boolean getHasNoEffect(Class<?> type) {
+        return type == java.util.HashMap.class || type == java.util.TreeMap.class
+                || type == java.util.IdentityHashMap.class || type == java.util.EnumMap.class
+                || type == java.util.Hashtable.class;
+    }
 
     /**
      * Records a collection the calling thread read out of a JDK concurrent map (#1955). A thread that

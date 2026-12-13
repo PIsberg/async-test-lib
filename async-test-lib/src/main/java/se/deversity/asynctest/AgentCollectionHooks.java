@@ -314,12 +314,11 @@ public final class AgentCollectionHooks {
 
     /**
      * Whether a collection held as {@code map}'s value is followed for a member a conditional
-     * removal loses (#1955): only a JDK {@code ConcurrentMap}, whose {@code get} has no effect, so
-     * the extra read before a conditional removal changes nothing. An access-ordered map under a
-     * synchronized wrapper reorders on {@code get}, and a cache's {@code get} refreshes its entry.
+     * removal loses (#1955): only a map whose {@code get} has no effect, so the extra read before a
+     * conditional removal changes nothing (#2103, {@link NonAtomicConcurrentMapUpdateDetector#followsValuesOf}).
      */
     private static boolean followsValues(Map<?, ?> map) {
-        return map instanceof java.util.concurrent.ConcurrentMap && map.getClass().getClassLoader() == null;
+        return NonAtomicConcurrentMapUpdateDetector.followsValuesOf(map);
     }
 
     /**
@@ -2431,15 +2430,20 @@ public final class AgentCollectionHooks {
         NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?> && followsValues(receiver)
                 ? AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() : null;
         long started = detector != null ? detector.agentRemovalStarts() : -1;
-        Object live = null;
-        if (started >= 0) {
-            try {
-                live = receiver.get(key);
-            } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
-                live = null;
+        Object monitor = started >= 0 ? NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(receiver) : null;
+        Object live;
+        boolean removed;
+        if (monitor == null) {
+            live = started >= 0 ? liveValue(receiver, key) : null;
+            removed = receiver.remove(key, value);
+        } else {
+            // A Hashtable or synchronizedMap removes under this monitor, which it takes again
+            // inside: held across both, the entry read is the one the removal compares (#2103).
+            synchronized (monitor) {
+                live = liveValue(receiver, key);
+                removed = receiver.remove(key, value);
             }
         }
-        boolean removed = receiver.remove(key, value);
         if (removed && live != null && detector != null) {
             try {
                 detector.agentValueUnlinked(receiver, key, live, value, started);
@@ -2448,6 +2452,15 @@ public final class AgentCollectionHooks {
             }
         }
         return removed;
+    }
+
+    /** The entry a conditional removal is about to compare, or {@code null} when reading it failed. */
+    private static @Nullable Object liveValue(Map<Object, Object> receiver, @Nullable Object key) {
+        try {
+            return receiver.get(key);
+        } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
+            return null;
+        }
     }
 
     /**

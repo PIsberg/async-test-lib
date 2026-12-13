@@ -1462,6 +1462,139 @@ class AgentMapCheckThenActHooksTest {
         assertTrue(report.toString().contains("key 'lobby': 1 member(s) lost ("), report::toString);
     }
 
+    /** A set whose equals, once it finds an equal, runs {@code gate}; the compare a removal makes. */
+    private static final class GatedSet extends java.util.concurrent.CopyOnWriteArraySet<Object> {
+        private static final long serialVersionUID = 1L;
+        private final transient Runnable gate;
+
+        GatedSet(Runnable gate) {
+            this.gate = gate;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            boolean equal = super.equals(o);
+            if (equal) {
+                gate.run();
+            }
+            return equal;
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    /**
+     * A join lost with no recheck (#2101) on {@code rooms} (#2103): the joiner reads the room, the
+     * remover's {@code remove(room, empty)} compares the set as empty, and inside that removal the
+     * joiner adds and never reads the room again. On a map that removes under its own monitor this
+     * is the only shape that loses a member: a read-back waits for the removal and finds it gone.
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report lostJoinWithoutRecheck(Map<Object, Object> rooms)
+            throws InterruptedException {
+        AsyncTestContext context = newContext();
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch compared = new CountDownLatch(1);
+        CountDownLatch joined = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean gated = new java.util.concurrent.atomic.AtomicBoolean();
+        // A Hashtable compares live.equals(passed), a HashMap or ConcurrentHashMap passed.equals(live).
+        Runnable gate = () -> {
+            if (gated.compareAndSet(false, true)) {
+                compared.countDown();
+                await(joined);
+            }
+        };
+        rooms.put("lobby", new GatedSet(gate));
+        GatedSet empty = new GatedSet(gate);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread joiner = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                @SuppressWarnings("unchecked")
+                java.util.Collection<Object> set = (java.util.Collection<Object>) AgentCollectionHooks.mapGet(rooms, "lobby");
+                read.countDown();
+                await(compared);
+                AgentCollectionHooks.collectionAdd(set, "j");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                joined.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }, "joiner");
+        Thread remover = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                await(read);
+                assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", empty), "compared empty");
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - rethrown on the test thread
+                failure.set(e);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }, "remover");
+        joiner.start();
+        remover.start();
+        joiner.join();
+        remover.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+        return reportOf(context);
+    }
+
+    @Test
+    @DisplayName("a join lost from a Hashtable-held set is reported (#2103)")
+    void aJoinLostFromAHashtableIsReported() throws InterruptedException {
+        // A Hashtable's get changes nothing, so the read before the removal is as safe as on a
+        // ConcurrentHashMap; it is taken under the table's monitor, with the removal.
+        var report = lostJoinWithoutRecheck(new java.util.Hashtable<>());
+        assertTrue(report.toString().contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
+                report::toString);
+    }
+
+    /** A Hashtable of the user's, whose get may do anything. */
+    private static final class CountingHashtable extends java.util.Hashtable<Object, Object> {
+        private static final long serialVersionUID = 1L;
+        final transient java.util.concurrent.atomic.AtomicInteger gets = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public synchronized Object get(Object key) {
+            gets.incrementAndGet();
+            return super.get(key);
+        }
+
+        @Override
+        public synchronized boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public synchronized int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    @Test
+    @DisplayName("a conditional removal on a Hashtable subclass makes no extra get (#2103)")
+    void aHashtableSubclassGetsNoExtraRead() {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> followed = new ConcurrentHashMap<>();
+            followed.put("seen", ConcurrentHashMap.newKeySet());
+            AgentCollectionHooks.mapGet(followed, "seen"); // the detector follows a collection now
+            CountingHashtable rooms = new CountingHashtable();
+            rooms.put("lobby", ConcurrentHashMap.newKeySet());
+            assertTrue(AgentCollectionHooks.mapRemove(rooms, "lobby", Collections.emptySet()));
+            assertEquals(0, rooms.gets.get(), "only the JDK's own Hashtable is read first");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
     /** A concurrent map outside the JDK that counts its gets. */
     private static final class CountingMap extends ConcurrentHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
