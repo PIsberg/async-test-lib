@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE
+  worker whose CPU time grew by under 2 ms in the 50 ms sampling window was excused as a thread
+  waiting in the kernel (#1960). A thread CPU clock that ticks coarsely, such as Windows' scheduler
+  quantum, reads a spinner that got less than one tick as still, so a real livelock on a loaded
+  machine could go unreported, and `LivelockDetectorTest.aSpinningWorkerIsStillALivelockCandidate`
+  flaked. A still clock now excuses a worker only when a native method was on top of its stack in
+  every RUNNABLE sample, as in a `Selector.select()`; a spinner runs Java code. The spin test also
+  waits until its worker runs. `aSpinnerWhoseCpuClockStandsStillIsStillACandidate` (a clock that
+  never moves) was red before the change; `aSelectingWorkerIsExcusedUnderAStillClock` keeps the
+  #1960 case silent.
+
 - **A work-in-progress drain scheduled with `submit` or `schedule` is followed** (#2105). Only
   `Executor.execute` gated a drain, so the same stalled drain scheduled with
   `ExecutorService.submit(Runnable)` or `ScheduledExecutorService.schedule` drew no

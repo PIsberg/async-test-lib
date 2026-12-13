@@ -505,8 +505,59 @@ public class LivelockDetectorTest {
 
     @Test
     void aSpinningWorkerIsStillALivelockCandidate() throws Exception {
-        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        assertSpinIsACandidate(new LivelockDetector(), "livelock-1960-spin");
+    }
+
+    /**
+     * A spinner whose CPU clock reads still over the window, as a coarse clock does for a thread that
+     * got less than one tick on a loaded machine, is still spinning: it runs Java code, not a native
+     * wait (#2145).
+     */
+    @Test
+    void aSpinnerWhoseCpuClockStandsStillIsStillACandidate() throws Exception {
+        assertSpinIsACandidate(new LivelockDetector(thread -> 0L), "livelock-2145-coarse-clock");
+    }
+
+    /** A thread waiting in the kernel is excused under a still clock too: its top frame is native (#1960, #2145). */
+    @Test
+    void aSelectingWorkerIsExcusedUnderAStillClock() throws Exception {
+        java.nio.channels.Selector selector = java.nio.channels.Selector.open();
         Thread worker = new Thread(() -> {
+            try {
+                selector.select();
+            } catch (java.io.IOException e) {
+                // closed below
+            }
+        }, "livelock-2145-select");
+        worker.setDaemon(true);
+        worker.start();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!inNativeCode(worker) && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        LivelockDetector detector = new LivelockDetector(thread -> 0L);
+        detector.workerEnteredBody(worker);
+        try {
+            detector.roundTimedOut();
+
+            assertFalse(detector.analyze().livelockCandidates.contains("livelock-2145-select"),
+                    "the thread waits in the kernel, so it is not spinning");
+        } finally {
+            selector.close();
+        }
+    }
+
+    private static boolean inNativeCode(Thread thread) {
+        StackTraceElement[] stack = thread.getStackTrace();
+        return stack.length > 0 && stack[0].isNativeMethod();
+    }
+
+    /** Starts a spinner, waits until it is spinning, times a round out and asserts it is a candidate. */
+    private static void assertSpinIsACandidate(LivelockDetector detector, String name) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.CountDownLatch spinning = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            spinning.countDown();
             long x = 0;
             while (!stop.get()) {
                 x++;
@@ -514,16 +565,17 @@ public class LivelockDetectorTest {
             if (x == 42) {
                 System.out.print("");
             }
-        }, "livelock-1960-spin");
+        }, name);
         worker.setDaemon(true);
         worker.start();
-        LivelockDetector detector = new LivelockDetector();
+        // On a loaded machine the thread may not have run yet; the detector judges a body that is running.
+        assertTrue(spinning.await(10, java.util.concurrent.TimeUnit.SECONDS));
         detector.workerEnteredBody(worker);
 
         try {
             detector.roundTimedOut();
 
-            assertTrue(detector.analyze().livelockCandidates.contains("livelock-1960-spin"));
+            assertTrue(detector.analyze().livelockCandidates.contains(name));
         } finally {
             stop.set(true);
         }

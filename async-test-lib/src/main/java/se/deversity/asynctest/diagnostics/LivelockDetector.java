@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.ToLongFunction;
 
 import org.jspecify.annotations.Nullable;
 
@@ -28,8 +29,9 @@ import org.jspecify.annotations.Nullable;
  * {@value #TIMEOUT_SAMPLES} times, {@value #TIMEOUT_SAMPLE_GAP_MS} ms apart, through
  * {@link Thread#getState()}, which unlike a thread dump answers for a virtual thread too: RUNNABLE in
  * any sample is a livelock candidate (a spin, a retry that never succeeds, a long computation) unless
- * its CPU time stood still over the window, which is a thread waiting in the kernel, such as a
- * {@code Selector.select()}, and is no progress (#1960); every sample BLOCKED or WAITING is starvation, and anything else, such as a
+ * its CPU time stood still over the window and a native method was on top of its stack in every
+ * RUNNABLE sample, which is a thread waiting in the kernel, such as a {@code Selector.select()}, and is
+ * no progress (#1960, #2145); every sample BLOCKED or WAITING is starvation, and anything else, such as a
  * retry loop asleep in TIMED_WAITING, is no progress. A round that finishes is never reported, and the
  * only threshold is the {@code timeoutMs} the test chose.
  *
@@ -91,6 +93,22 @@ public class LivelockDetector {
      */
     private final Set<Long> observedThreads = ConcurrentHashMap.newKeySet();
     private final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
+
+    /** Reads a thread's CPU time; {@code null} reads it from {@link #threadMXBean}. */
+    private final @Nullable ToLongFunction<Thread> cpuClock;
+
+    /** A detector reading CPU time from the JVM. */
+    public LivelockDetector() {
+        this.cpuClock = null;
+    }
+
+    /**
+     * A detector reading CPU time through {@code cpuClock}; for tests that need a clock which stands
+     * still, as a coarse one does on a loaded machine (#2145).
+     */
+    LivelockDetector(ToLongFunction<Thread> cpuClock) {
+        this.cpuClock = cpuClock;
+    }
     private volatile boolean enabled = true;
 
     /** The run's deadlock detector, whose cycles' threads are its finding, not starvation (#1387). */
@@ -173,9 +191,15 @@ public class LivelockDetector {
         for (Thread worker : workersInBody) {
             cpuAtStart.put(worker, cpuTimeOf(worker));
         }
+        // Whether every RUNNABLE sample of a worker had a native method on top: a wait in the kernel.
+        Map<Thread, Boolean> inNativeCode = new HashMap<>();
         for (int sample = 0; sample < TIMEOUT_SAMPLES; sample++) {
             for (Thread worker : workersInBody) {
-                seen.computeIfAbsent(worker, k -> EnumSet.noneOf(Thread.State.class)).add(worker.getState());
+                Thread.State state = worker.getState();
+                seen.computeIfAbsent(worker, k -> EnumSet.noneOf(Thread.State.class)).add(state);
+                if (state == Thread.State.RUNNABLE) {
+                    inNativeCode.merge(worker, topFrameIsNative(worker), Boolean::logicalAnd);
+                }
             }
             try {
                 Thread.sleep(TIMEOUT_SAMPLE_GAP_MS);
@@ -191,9 +215,12 @@ public class LivelockDetector {
             }
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
-            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
-                // RUNNABLE to Java, but it spent none of the window on a processor: it waits in the
-                // kernel (a Selector.select, a socket read), which is no spin (#1960).
+            if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)
+                    && inNativeCode.getOrDefault(entry.getKey(), false)) {
+                // RUNNABLE to Java, but it spent none of the window on a processor and sat in a native
+                // method each time: it waits in the kernel (a Selector.select, a socket read), which is
+                // no spin (#1960). A still clock alone is not enough: a coarse one reads a spinner that
+                // got less than a tick on a loaded machine as still, and that spinner runs Java code (#2145).
                 timedOutElsewhere.add(name);
             } else if (states.contains(Thread.State.RUNNABLE)) {
                 timedOutRunning.add(name);
@@ -210,8 +237,17 @@ public class LivelockDetector {
         }
     }
     
+    /** {@return whether {@code thread}'s innermost frame is a native method}; false when it has none */
+    private static boolean topFrameIsNative(Thread thread) {
+        StackTraceElement[] stack = thread.getStackTrace();
+        return stack.length > 0 && stack[0].isNativeMethod();
+    }
+
     /** {@return the thread's CPU time in nanoseconds, or -1 when it cannot be read (a virtual thread, or no support)} */
     private long cpuTimeOf(Thread thread) {
+        if (cpuClock != null) {
+            return cpuClock.applyAsLong(thread);
+        }
         if (thread.isVirtual() || !threadMXBean.isThreadCpuTimeSupported()) {
             return -1L;
         }
