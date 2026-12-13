@@ -441,16 +441,26 @@ instance only because its value is (#996). A round whose every pair followed a c
 the key absent, and whose callers all put equal values, is graded `PROMPT`, not `VERDICT`
 (#1604): that is a memoizing cache filled on a miss, which only computes an equal value twice,
 unless the check also decided other work done once, which the agent cannot see. Callers that each
-put their own unequal instance, and a `get` that found a value and put one derived from it, stay
-`VERDICT`. A `size` or `isEmpty` is a check that names no key
+put a new instance of a class with no `equals` of its own, with no change afterwards that the
+detector could see (it reads a JDK collection's size, never an object's fields), are `PROMPT` too
+(#1693): a cache of built objects, such as Avro's `RecordReader`. Values that differ by their own
+`equals` or an array's content, a value used after the put (a bare `Object` or a lock, an
+atomic, a future, a synchronizer, an `Appendable`), a JDK collection or map whose size changed
+after the put (a multimap's list), and a `get` that found a value and put one derived from it,
+stay `VERDICT`. A `size` or `isEmpty` is a check that names no key
 (#1249): `if (map.size() < LIMIT) map.put(k, v)` overfills a bounded map when two threads pass the
 check together. The thread's next `put` or `remove` on the same map in the same round completes it,
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
 
-A collection held as a map's value is followed through the same hooks (#1955), on a JDK
-`ConcurrentMap` only: a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
+A collection held as a map's value is followed through the same hooks (#1955), on a map whose
+`get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`
+wrapper over a `HashMap`, a `TreeMap` in natural order, an `EnumMap` or a `Hashtable`, each of the
+exact class (#2103; the wrapper's backing map is a private field the agent opens). On the last two
+the read before a removal is taken under the map's own monitor, with the removal. A map class of
+your own, a `LinkedHashMap` (an access-ordered one reorders on `get`) and a cache's `asMap()`
+view are not followed. On those maps, a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
 notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
 `List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
 `addFirst`, `addLast`, `putFirst`, `putLast` and `push`, a `Stack`'s `push`, and `addAll`,

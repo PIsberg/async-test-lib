@@ -753,8 +753,12 @@ public class LockOrderValidator {
      * <p>The holds are read from {@link HeldLocks}, which every woven thread keeps, so a thread the
      * run's code started is seen as a worker is: sshj's reader threads are such threads. Only a lock
      * the thread can be asked about is kept, a {@code ReentrantLock} or {@code ReentrantReadWriteLock}
-     * it really holds, and never the lock a {@code Condition} belongs to, which the await lets go: a
-     * record of a lock the waiter did not hold could meet an unrelated wait that happened to end.
+     * it really holds, or a monitor {@link Thread#holdsLock} says it holds (#2099), and never the
+     * lock a {@code Condition} belongs to or the monitor an {@code Object.wait} is on, which the wait
+     * lets go: a record of a lock the waiter did not hold could meet an unrelated wait that happened
+     * to end. A thread blocked entering such a monitor is seen only through the hook woven before a
+     * {@code MONITORENTER}, which {@code fields=true} adds; entering a {@code synchronized} method
+     * has no such hook.
      *
      * @param waitedOn the monitor or condition waited on, named in the finding by its class
      * @return the wait, to pass to {@link #recordWaitEnded}, or {@code null} when the thread holds
@@ -820,7 +824,11 @@ public class LockOrderValidator {
                 }
                 return readWrite.getReadHoldCount() > 0;
             }
-            return false;
+            // A monitor the thread still holds, other than the one a monitor wait lets go (#2099).
+            // Another kind of Lock cannot be asked, and is left out.
+            return !(lock instanceof java.util.concurrent.locks.Lock)
+                    && !(lock instanceof java.util.concurrent.locks.ReadWriteLock)
+                    && Thread.holdsLock(lock);
         } catch (IllegalArgumentException notItsCondition) { // NOPMD - the probe: another lock's condition
             // Only an AQS condition is answered for: any other Condition, a wrapper around this
             // lock's own one among them, is refused the same way, and may let this lock go.
@@ -877,12 +885,72 @@ public class LockOrderValidator {
         return !HELD_THROUGH_WAITS.isEmpty();
     }
 
-    /** {@return whether {@code thread} is queued to acquire {@code lock}, as the lock answers} */
+    /**
+     * {@return whether {@code thread} is queued to acquire {@code lock}, as the lock answers, or,
+     * for a monitor, blocked entering it, as the JVM's lock info names it (#2099)}
+     */
     private static boolean queuedOn(Object lock, Thread thread) {
         if (lock instanceof ReentrantLock reentrant) {
             return reentrant.hasQueuedThread(thread);
         }
-        return lock instanceof ReentrantReadWriteLock readWrite && readWrite.hasQueuedThread(thread);
+        if (lock instanceof ReentrantReadWriteLock readWrite) {
+            return readWrite.hasQueuedThread(thread);
+        }
+        return blockedEntering(lock, thread);
+    }
+
+    /**
+     * {@return whether {@code thread} is blocked entering {@code monitor} now} A monitor has no
+     * {@code hasQueuedThread}; the thread's state and the lock its {@code ThreadInfo} names, by
+     * class and identity hash, stand in for it. Asked of a thread seen about to enter the monitor,
+     * when the wait that holds it ends, at analysis while it still waits, and when the list of
+     * such threads is full, so the cost is one {@code ThreadInfo} per such thread each time.
+     *
+     * <p>{@code ThreadMXBean} reports no virtual thread, the runner's default worker. One is taken
+     * as blocked here when its state is {@code BLOCKED}: it registered right before its
+     * {@code MONITORENTER} on this monitor, which the waiter held then and holds while it is
+     * judged, so it has not got in, and a monitor it blocks on first, inside the hook, still
+     * leaves it to block on this one next.
+     */
+    private static boolean blockedEntering(Object monitor, Thread thread) {
+        if (thread.getState() != Thread.State.BLOCKED) {
+            return false;
+        }
+        if (thread.isVirtual()) {
+            return true;
+        }
+        try {
+            java.lang.management.ThreadInfo info = Monitors.THREADS.getThreadInfo(thread.threadId());
+            java.lang.management.LockInfo blocker = info == null ? null : info.getLockInfo();
+            return blocker != null && blocker.getIdentityHashCode() == System.identityHashCode(monitor)
+                    && blocker.getClassName().equals(monitor.getClass().getName());
+        } catch (RuntimeException unavailable) { // NOPMD - no thread info (a SecurityException): not judged
+            return false;
+        }
+    }
+
+    /** Loaded on the first monitor judged, so a run with none never touches java.management. */
+    private static final class Monitors {
+        static final java.lang.management.ThreadMXBean THREADS =
+                java.lang.management.ManagementFactory.getThreadMXBean();
+    }
+
+    /**
+     * {@link #blockingOn} for a thread of this validator's run, which probes with its reused
+     * {@link IdentityKey#lookup} key, forgotten as it leaves the run, so a woven
+     * {@code synchronized} entry allocates nothing while some wait holds a lock it does not enter.
+     *
+     * @param lock the lock about to be acquired
+     * @since 1.15.3
+     */
+    public void recordBlockingOn(Object lock) {
+        if (HELD_THROUGH_WAITS.isEmpty() || lock == null) {
+            return;
+        }
+        HeldThroughWait wait = HELD_THROUGH_WAITS.get(IdentityKey.lookup(lock));
+        if (wait != null && !wait.ended) {
+            wait.blocking(new Blocking(Thread.currentThread(), new IdentityKey(lock), System.nanoTime()));
+        }
     }
 
     /**

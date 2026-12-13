@@ -109,8 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call with `Thread`'s own descriptor whose owner resolves, through the type pool and once per
   class, to a subclass of `Thread` now takes the same hooks; a static the subclass declares to hide
   `Thread`'s is left alone, and of the JDK's subclasses only `ForkJoinWorkerThread` is matched. A
-  `self::interrupt` method reference and a restore through a stored reference on the #2009 retry
-  walk are still not seen.
+  `self::interrupt` method reference is still not seen.
 - **A keyed pool, a soft reference pool and a call typed by a pool subclass hand an object off**
   (#2121). The commons-pool2 hand-off (#1983, #2057, #2058) recognised only calls whose owner was
   named `GenericObjectPool`, so a `GenericKeyedObjectPool` borrow or return, a
@@ -156,6 +155,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off it knew 245 (BodyStartedThreadRetirementTest).
 
 ### Changed
+
+- **A restore through a stored reference to the current thread counts on a retry path** (#2118).
+  The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a
+  catch goes round its loop into the call again, so `Thread self = Thread.currentThread(); ...
+  catch (InterruptedException e) { self.interrupt(); }` in a retry loop was not named. An
+  `interrupt()` on a local counts now when its slot is not a parameter's and every store to that
+  slot in the method is `Thread.currentThread()`, none of them reached from two places. The rule
+  is per slot, so a slot javac reused for another variable, a cast or a chained assignment is not
+  counted, which errs toward silence.
+  `InterruptHandlerWeaverTest` pins the stored self, red before the change, and two twins: a local
+  holding a peer, and one moved to a peer on a branch. A `self::interrupt` method reference is
+  still not seen.
+
+- **A member lost from a collection held in a `Hashtable` or a `synchronizedMap` is reported**
+  (#2103). The lost-member rule of `CONCURRENT_MAP_CHECK_THEN_ACT` (#1955) followed collection
+  values only on a JDK `ConcurrentMap`, because it reads the entry once before a conditional
+  `remove(key, value)`, and a `get` on other maps can reorder or refresh. It now also follows the
+  JDK's own `Hashtable` and a `Collections.synchronizedMap` wrapper over a `HashMap`, a `TreeMap`
+  in natural order, an `EnumMap` or a `Hashtable` of the exact class, whose `get` only reads and
+  whose keys `equals` tells apart, and takes that read under the map's monitor together with the
+  removal. Against a removal that compares with an empty collection, a joiner's read-back there
+  waits for the removal, so only a join that never rechecks loses its member (#2101); a removal
+  after the remover's own emptiness check (#2115) loses a confirmed member as on a `ConcurrentMap`.
+  `SynchronizedRoomMapHooksTest` (agent-attached, since the wrapper's backing map is a private
+  field) and `AgentMapCheckThenActHooksTest` pin both maps, red before the change, that the read
+  is made under the map's monitor, and that an access-ordered `LinkedHashMap` under a wrapper keeps
+  its order and a `Hashtable` subclass gets no extra `get`.
+  User `ConcurrentMap` classes and caches stay unfollowed.
+
+- **A thread blocked entering a monitor a waiter holds through its wait is reported** (#2099).
+  `LOCK_ORDER`'s lock-held-through-a-wait finding (#1972) kept only `ReentrantLock` and
+  `ReentrantReadWriteLock` holds, so a waiter inside `synchronized (outer)` whose signaller blocks
+  entering `outer` was silent. With `fields=true,collections=true` the waiter's monitors are kept
+  (other than the one its `Object.wait` lets go), the hook the agent weaves before every
+  `MONITORENTER` registers a thread about to enter one, and at the end of the wait the finding
+  stands only when that thread is `BLOCKED` and its `ThreadInfo` names the monitor, by class and
+  identity hash. A virtual thread, the runner's default worker, has no `ThreadInfo`; its `BLOCKED`
+  state confirms it, since it registered right before entering the monitor the waiter still holds.
+  Entering a `synchronized` method is still not seen. `WaitHoldingMonitorTest` pins the report,
+  red before the change, and a twin that leaves the monitor before waiting; `LockOrderValidatorTest`
+  pins a virtual blocked thread (red before the review fix), and that a thread blocked on another
+  monitor or parked after registering is silent.
+
+- **A cache filled with new instances on a miss is a prompt, not a verdict** (#1693).
+  `NonAtomicConcurrentMapUpdateDetector` graded a round of fills after a miss `VERDICT` whenever
+  the values were unequal, and a class with no `equals` of its own is always unequal: Avro's
+  `RecordReader`, Ebean's `CQueryPlan`, CXF's `URITemplate`, MyBatis's OGNL parse and
+  EclipseLink's cached update calls drew `VERDICT, HIGH` for building a cached object twice, 13 of
+  the 54 determined `VERDICT` reports in the async-findings precision table (counted before the
+  change, not rerun after it). Such a round is now `PROMPT` when the detector saw no change to the
+  values after the put; it reads a JDK collection's or map's size, never an object's fields. It
+  stays `VERDICT` when the values differ by their own `equals` or an array's content, when one is
+  used after the put (a bare `Object` or a lock, an atomic, a future, a synchronizer, an
+  `Appendable`), and when a JDK collection or map changed size after its put; the last is new, so
+  the multimap whose callers put equal empty lists and then add to them is now a `VERDICT` rather
+  than a `PROMPT`. The price: a user class such as `Counter { int n; }` whose loser goes on
+  counting is graded `PROMPT`. A value class whose public signatures name a missing optional
+  dependency keeps the `VERDICT` instead of failing the woven put. `NonAtomicConcurrentMapUpdateDetectorTest`
+  pins each shape; the fresh-instance, unchanged-list and changed-list tests were red before the
+  change.
 
 - **Twenty more Error Prone checks fail the build, and main code compiles with no warning** (#2142).
   Error Prone printed 98 warnings over 20 checks on main code that no gate failed on, so the next

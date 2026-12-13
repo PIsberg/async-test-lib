@@ -291,6 +291,43 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
+    @DisplayName("a restore through a local that only ever holds this thread retries too (#2118)")
+    void aRestoreThroughAStoredSelfIsNamedRetrying() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        String owner = InterruptHandlingShapes.class.getName();
+        Thread.currentThread().interrupt();
+        Object got;
+        try {
+            got = sample.getClass().getMethod("restoreThroughAStoredSelfAndRetry").invoke(sample);
+        } finally {
+            Thread.interrupted(); // the handler restored it; this test's thread must not keep it
+        }
+        assertEquals(0, got, "with the flag restored every retried acquire threw at once");
+        assertEquals(1, RETRYING.size(), "one retrying handler, named once per call: " + RETRYING);
+        assertTrue(RETRYING.peek().startsWith(owner + ".restoreThroughAStoredSelfAndRetry:"), RETRYING.toString());
+        assertEquals(3, RETRIED.size(), "the handler restored once per element: " + RETRIED);
+    }
+
+    @Test
+    @DisplayName("an interrupt through a local that may hold another thread is not a retry (#2118)")
+    void anInterruptThroughALocalThatMayHoldAPeerIsNotNamed() throws Exception {
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+
+        sample.getClass().getMethod("interruptALocalPeerAndRetry").invoke(sample);
+        assertTrue(RETRYING.isEmpty(), "the local holds the peer: " + RETRYING);
+        sample.getClass().getMethod("interruptALocalSometimesAPeerAndRetry", boolean.class).invoke(sample, false);
+        assertTrue(RETRYING.isEmpty(), "one store to the local is the peer: " + RETRYING);
+        sample.getClass().getMethod("interruptATernaryLocalAndRetry", boolean.class).invoke(sample, false);
+        assertTrue(RETRYING.isEmpty(), "the one store is reached from a ternary's two arms: " + RETRYING);
+        sample.getClass().getMethod("interruptAParameterAndRetry", long.class, Thread.class,
+                java.util.concurrent.Semaphore.class).invoke(null, 0L, null, new java.util.concurrent.Semaphore(1));
+        assertTrue(RETRYING.isEmpty(), "a static method's parameter may be any thread: " + RETRYING);
+        sample.getClass().getMethod("interruptAParameterOfAnInstanceAndRetry", long.class, Thread.class)
+                .invoke(sample, 0L, null);
+        assertTrue(RETRYING.isEmpty(), "an instance method's parameter may be any thread: " + RETRYING);
+    }
+
+    @Test
     @DisplayName("a handler that restores and leaves the loop, or a handler outside one, is not named (#2009)")
     void aRestoreThatLeavesIsNotNamedRetrying() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();

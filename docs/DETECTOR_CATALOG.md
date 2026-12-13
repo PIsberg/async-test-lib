@@ -226,7 +226,11 @@ evidence and still trips a `minTrust = VERDICT` gate, the keyless pair is `PROMP
 and the row is `PROMPT`, its weaker path. Since #1604 a keyed round the agent saw only as fills
 after a check that found the key absent, every caller putting an equal value, is `PROMPT` on
 `HEURISTIC` too: a memoizing cache's race, which costs a second computation unless the check
-decided other work.
+decided other work. Since #1693 so is a round of new instances of a class with no `equals` of
+its own, with no change after the put that the detector could see (a cache of built objects);
+values that differ by their own `equals` or an array's content, a value used after the put (a
+bare `Object` or a lock, an atomic, a future, a synchronizer, an `Appendable`), and a JDK
+collection or map whose size changed after the put stay `VERDICT`.
 `FILE_CHANNEL_POSITION_RACE` used to be the third. It judged single accesses, so threads that each
 made one self-contained `read(buffer)` or `write(buffer)` drew the finding, and `FileChannel` runs
 one operation involving the position at a time, so those lose nothing (#755). Since #819 the
@@ -472,7 +476,9 @@ read and reads the room back to confirm the set is still mapped, and `leave` dro
 with `remove(room, Collections.emptySet())`. An add that lands after the map compared the set
 with the empty one, and whose read-back runs before the unlink, leaves the member in a set the map
 no longer holds. With `collections=true` the hooks note each collection a thread reads out of a JDK
-`ConcurrentMap` by `get`, `putIfAbsent` or `computeIfAbsent`, number each add to it before
+`ConcurrentMap`, a `Hashtable` or a `synchronizedMap` over a JDK map whose `get` has no effect
+(#2103; there a read-back waits for a removal that compares with an empty collection, so only a
+join with no recheck loses to one) by `get`, `putIfAbsent` or `computeIfAbsent`, number each add to it before
 it stores (a set's or list's `add`, `List.add(int, E)`, a queue's or deque's offers, puts and adds,
 and `addAll`, #2102; a JDK queue compares by identity, so it is reached through a compared value
 that equals it by content, or through the emptiness check below, #2115), and number a conditional
@@ -593,8 +599,10 @@ subclass's own `interrupt()` compiles, sets the flag as its own too (#2098, #211
 finding then says such a call may be the loop's own shutdown. A subclass's statics that hide
 `Thread.currentThread()` or `Thread.interrupted()` are not taken for them, and of the JDK's own
 subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference is not
-seen, and the retry walk of #2009 counts only `Thread.currentThread().interrupt()` as a restore
-(#2118). A loop stopped from outside, a stop in a `run()` included, stays silent.
+seen. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
+`self.interrupt()` on a local slot every store to which is `Thread.currentThread()` (#2118), not a
+parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
+counted. A loop stopped from outside, a stop in a `run()` included, stays silent.
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
@@ -608,10 +616,15 @@ untimed one that hangs among them, is judged then. It is graded PROMPT at HIGH s
 blocked thread was the one that would have signalled is not observed. The waiter is any thread the run owns,
 a worker or one its code started; the blocked thread may belong to no run at all, as sshj's
 transport reader, started by `connect()` before the first round, does not. The kept locks are
-the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms; the blocked side is
-`Lock.lock` and `lockInterruptibly`, so a `synchronized` entry blocked behind a waiter is not seen,
-and under a controlled schedule a worker waiting for its turn on a held lock parks in the schedule,
-not in the lock's queue, so two workers are not judged there (#2099).
+the `ReentrantLock` and `ReentrantReadWriteLock` holds the lock confirms, and the monitors
+`Thread.holdsLock` confirms other than the one an `Object.wait` lets go; the blocked side is
+`Lock.lock` and `lockInterruptibly`, and with `fields=true` also a `synchronized` block entered
+behind a waiter that holds its monitor (#2099), confirmed when the wait ends by the thread's state
+and the lock its `ThreadInfo` names. A virtual thread has no `ThreadInfo`, so its `BLOCKED` state
+confirms it: it registered right before entering the monitor the waiter still holds. Entering a
+`synchronized` method has no hook before it and is not seen, nor is a custom `Lock`, and under a
+controlled schedule a worker waiting for its turn on a held lock parks in the schedule, not in the
+lock's queue, so two workers are not judged there (#2099).
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each

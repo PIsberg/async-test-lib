@@ -506,18 +506,204 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     @Test
-    void aWovenMissFillOfUnequalValuesStaysAVerdict() throws Exception {
-        // Each caller found the key absent and put its own new object: each keeps a different
-        // instance for one key, two sessions for one user, which is the lost update itself.
+    void aWovenMissFillOfFreshInstancesIsAPrompt() throws Exception {
+        // #1693: Avro's RecordReader, Ebean's CQueryPlan, CXF's URITemplate. Each caller found the
+        // key absent and put its own new object, one whose class has no equals of its own, so
+        // "unequal" says nothing about the values: a cache built one twice and kept the last.
+        // A caller that keeps using the instance it put holds one the map dropped, which the
+        // agent cannot see, so the race is a prompt, not a verdict.
         var d = new NonAtomicConcurrentMapUpdateDetector();
-        ConcurrentMap<String, Object> sessions = new ConcurrentHashMap<>();
+        ConcurrentMap<String, Object> plans = new ConcurrentHashMap<>();
         byTwoThreads(() -> {
-            d.agentCheck(sessions, "user-1", true, true);
-            d.agentAct(sessions, "user-1", new Object(), false);
+            d.agentCheck(plans, "select-1", true, true);
+            d.agentAct(plans, "select-1", new Plan(), false);
         });
         var report = d.analyze();
-        assertEquals(TrustTier.VERDICT, tierOf(report));
+        assertEquals(TrustTier.PROMPT, tierOf(report), report.toString());
+        assertTrue(report.violations.get(0).contains("each putting its own new instance"),
+                report.violations.get(0));
+    }
+
+    @Test
+    void aWovenMissFillOfUnequalValuesStaysAVerdict() throws Exception {
+        // Values with an equality of their own that differ: two callers computed different
+        // values for one key (two session tokens for one user), and one of them is lost.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, String> sessions = new ConcurrentHashMap<>();
+        int[] next = {0};
+        byTwoThreads(() -> {
+            String token = "token-" + next[0]++;
+            d.agentCheck(sessions, "user-1", true, true);
+            d.agentAct(sessions, "user-1", token, false);
+        });
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
         assertTrue(report.violations.get(0).contains("lose updates"), report.violations.get(0));
+    }
+
+    /** A built object compared by identity, as Ebean's CQueryPlan is. */
+    static final class Plan { }
+
+    @Test
+    void aWovenMissFillOfAPerKeyLockStaysAVerdict() throws Exception {
+        // if (locks.get(k) == null) locks.put(k, new ReentrantLock()), then lock it: two racers each
+        // hold their own lock and exclude nobody. A bare Object put there is a monitor the same way.
+        for (java.util.function.Supplier<Object> lock : List.<java.util.function.Supplier<Object>>of(
+                java.util.concurrent.locks.ReentrantLock::new, Object::new,
+                java.util.concurrent.CompletableFuture::new, StringBuilder::new)) {
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            ConcurrentMap<String, Object> locks = new ConcurrentHashMap<>();
+            byTwoThreads(() -> {
+                d.agentCheck(locks, "k", true, true);
+                d.agentAct(locks, "k", lock.get(), false);
+            });
+            assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), lock.get().getClass().getName());
+        }
+    }
+
+    @Test
+    void aWovenMissFillOfListsThatDifferByTheirElementsStaysAVerdict() throws Exception {
+        // roles.put(user, List.of(myRole)) on a miss: ["admin"] and ["guest"] are two values.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, List<String>> roles = new ConcurrentHashMap<>();
+        String[] role = {"admin", "guest"};
+        int[] next = {0};
+        byTwoThreads(() -> {
+            List<String> mine = List.of(role[next[0]++]);
+            d.agentCheck(roles, "user-1", true, true);
+            d.agentAct(roles, "user-1", mine, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aWovenMissFillOfArraysIsJudgedByContent() throws Exception {
+        // Two different session keys are two values; two equal ones are a recomputation.
+        byte[][][] puts = {{{1}, {2}}, {{1}, {1}}};
+        TrustTier[] expected = {TrustTier.VERDICT, TrustTier.PROMPT};
+        for (int i = 0; i < puts.length; i++) {
+            byte[][] keys = puts[i];
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            ConcurrentMap<String, byte[]> sessions = new ConcurrentHashMap<>();
+            int[] next = {0};
+            byTwoThreads(() -> {
+                byte[] key = keys[next[0]++].clone();
+                d.agentCheck(sessions, "user-1", true, true);
+                d.agentAct(sessions, "user-1", key, false);
+            });
+            assertEquals(expected[i], tierOf(d.analyze()), "case " + i);
+        }
+    }
+
+    @Test
+    void moreCollectionFillsThanItFollowsKeepTheVerdict() throws Exception {
+        // Past MAX_SIZED_FILLS a fill it cannot follow could be the one its caller went on to change.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, List<Plan>> calls = new ConcurrentHashMap<>();
+        for (int i = 0; i <= NonAtomicConcurrentMapUpdateDetector.MAX_SIZED_FILLS; i++) {
+            Thread th = new Thread(() -> {
+                d.agentCheck(calls, "update", true, true);
+                d.agentAct(calls, "update", new java.util.ArrayList<>(List.of(new Plan())), false);
+            });
+            th.start();
+            th.join();
+        }
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    /** Named only in a public signature, so reflecting on {@link NeedsDep} has to resolve it. */
+    public static final class Dep { }
+
+    /** A value class whose public method names a dependency its class loader cannot find. */
+    public static final class NeedsDep {
+        public void use(Dep dep) {
+            assertNotNull(dep);
+        }
+    }
+
+    @Test
+    void aValueWhoseClassNamesAMissingDependencyNeverFailsThePut() throws Exception {
+        // Class.getMethod resolves every public signature, so it throws NoClassDefFoundError for a
+        // class whose optional dependency is absent; the woven put that called in must not fail.
+        String name = NeedsDep.class.getName();
+        byte[] bytes;
+        try (var in = NeedsDep.class.getResourceAsStream("/" + name.replace('.', '/') + ".class")) {
+            bytes = java.util.Objects.requireNonNull(in).readAllBytes();
+        }
+        ClassLoader hiding = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String className) throws ClassNotFoundException {
+                if (className.equals(name)) {
+                    return defineClass(className, bytes, 0, bytes.length);
+                }
+                throw new ClassNotFoundException(className);
+            }
+        };
+        Class<?> loaded = hiding.loadClass(name);
+        assertThrows(NoClassDefFoundError.class, () -> loaded.getMethod("equals", Object.class),
+                "the premise: reflecting on the class fails");
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, Object> cache = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            Object value;
+            try {
+                value = loaded.getDeclaredConstructor().newInstance();
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            d.agentCheck(cache, "k", true, true);
+            d.agentAct(cache, "k", value, false);
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), "unreadable equality keeps the verdict");
+    }
+
+    @Test
+    void aWovenMissFillOfAFreshCounterStaysAVerdict() throws Exception {
+        // get, on a miss put(new AtomicInteger()), then increment: the loser counts into a counter
+        // the map no longer holds. An atomic exists to be changed, so its fill is the lost update.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.concurrent.atomic.AtomicInteger> counts = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            var counter = new java.util.concurrent.atomic.AtomicInteger();
+            d.agentCheck(counts, "k", true, true);
+            d.agentAct(counts, "k", counter, false);
+            counter.incrementAndGet();
+        });
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
+    @Test
+    void aWovenMissFillOfAListAddedToAfterThePutStaysAVerdict() throws Exception {
+        // The multimap bug: each caller puts an empty list, equal to every other, then adds to it.
+        // The loser's element went into a list the map dropped.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.List<String>> members = new ConcurrentHashMap<>();
+        java.util.List<java.util.List<String>> lists = new java.util.concurrent.CopyOnWriteArrayList<>();
+        byTwoThreads(() -> {
+            java.util.List<String> list = new java.util.ArrayList<>();
+            d.agentCheck(members, "group", true, true);
+            d.agentAct(members, "group", list, false);
+            lists.add(list);
+        });
+        // Both puts land before either add, as they do when the race is real, so the two fills
+        // compare equal; only the adds afterwards show the lists were meant to be changed.
+        lists.forEach(list -> list.add("member"));
+        var report = d.analyze();
+        assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
+    }
+
+    @Test
+    void aWovenMissFillOfAListNobodyChangesIsAPrompt() throws Exception {
+        // EclipseLink's cached update calls: a list built complete before the put, of elements
+        // with identity equality, so two fills compare unequal, and nobody changes it afterwards.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, java.util.List<Object>> calls = new ConcurrentHashMap<>();
+        byTwoThreads(() -> {
+            java.util.List<Object> built = new java.util.ArrayList<>(java.util.List.of(new Plan()));
+            d.agentCheck(calls, "update", true, true);
+            d.agentAct(calls, "update", built, false);
+        });
+        assertEquals(TrustTier.PROMPT, tierOf(d.analyze()));
     }
 
     @Test
@@ -1540,5 +1726,36 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertFalse(confirmedLoss(text), "no thread confirmed the set was mapped after adding: " + text);
         assertTrue(text.contains("1 member(s) lost unless rechecked ('j' added by thread 'joiner'"),
                 "the joiner's add landed after the comparison and was unlinked unread (#2101): " + text);
+    }
+
+    /** A ConcurrentHashMap of the user's, whose get may do anything. */
+    private static final class UserConcurrentMap extends java.util.concurrent.ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+    }
+
+    /** Only a map whose get has no effect has its collection values followed (#2103). */
+    @Test
+    void onlyAMapWhoseGetHasNoEffectIsFollowed() {
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.concurrent.ConcurrentHashMap<>()));
+        assertTrue(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.Hashtable<>()));
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new UserConcurrentMap()),
+                "a ConcurrentMap class outside the JDK");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.Properties()),
+                "a Hashtable subclass");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(new java.util.HashMap<>()),
+                "a plain map has no monitor of its own");
+        java.util.Hashtable<Object, Object> table = new java.util.Hashtable<>();
+        assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
+        assertNull(NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(new java.util.concurrent.ConcurrentHashMap<>()));
     }
 }
