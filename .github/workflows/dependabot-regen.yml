@@ -93,8 +93,8 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
-      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): the
+      # shared maven-<os>-shared- entry is saved by whichever light job finishes first, so a plugin only this job runs
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
       # Shared with Guardrail Drift, which runs the same clean test-compile (2026-11-30: #1561 failed here on maven-source-plugin 3.4.0, 429). The library is never cached.
       - name: Cache this job's Maven dependencies

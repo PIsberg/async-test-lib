@@ -118,7 +118,7 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # The library's full lifecycle, so its own entries rather than setup-java's shared one (#1570);
+      # The library's full lifecycle, so its own entries rather than the maven-<os>-shared- one (#1570);
       # the coverage shards run JaCoCo and the others skip it, so they keep an entry each. The
       # library itself is never cached.
       - name: Cache this job's Maven dependencies
@@ -482,8 +482,8 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: setup-java's shared entry
-      # was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
+      # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: the shared entry
+      # (setup-java's then, maven-<os>-shared- since #2128) was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
       # from Central on every leg at once and Central answered 429 (#1570). The coverage leg runs
       # JaCoCo and the others skip it, so it keeps an entry of its own. The library is never cached.
       - name: Cache this job's Maven dependencies
@@ -561,8 +561,9 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      # One entry per OS shared by these lighter jobs, as setup-java's cache: maven was, but saved
-      # from main only: setup-java saved from any pom-changing pull request (#2128).
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
       - name: Restore the shared Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -721,8 +722,9 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-      # One entry per OS shared by these lighter jobs, as setup-java's cache: maven was, but saved
-      # from main only: setup-java saved from any pom-changing pull request (#2128).
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
       - name: Restore the shared Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

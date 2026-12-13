@@ -357,9 +357,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   javadoc, license-e2e, mutation, publish, sbom, and tests.yml's OS-Sensitive and publish-docs) used
   setup-java's `cache: maven`, which saves in a post step on any branch whose pom hash has no
   entry, so every pom-changing pull request saved PR-scoped entries into the 10 GB quota that #2124
-  reclaimed. They now restore one `maven-<os>-shared-` entry with `actions/cache/restore` and save
-  it from main only. `WorkflowMavenCacheTest.onlyMainSavesACache` fails on `cache: maven`; it was
-  red on the workflows before the change.
+  reclaimed. They now restore one `maven-<os>-shared-` entry with `actions/cache/restore`; seven
+  save it from main only, and publish (tags only) and the locked-files guard (pull requests only)
+  restore without saving. `WorkflowMavenCacheTest.onlyMainSavesACache` fails on any `cache:` input
+  of setup-java, however spelled, and was red on the workflows before the change; the #890 check
+  also fails a job with a dependency set of its own that restores the shared entry.
 
 - **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
   drawn delay lands in the body's last moments can end before the injector finds the worker

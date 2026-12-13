@@ -16,10 +16,11 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A workflow job that restores setup-java's Maven cache also reads it.
+ * A workflow job that restores a Maven cache also reads it, and only main saves one.
  *
- * <p>{@code actions/setup-java} with {@code cache: maven} restores {@code ~/.m2/repository} and
- * saves it at the end of the job. Six jobs also ran every Maven step with
+ * <p>{@code actions/setup-java} with {@code cache: maven} restored {@code ~/.m2/repository} and
+ * saved it at the end of the job; since #2128 the light jobs restore a {@code maven-<os>-shared-}
+ * entry with {@code actions/cache/restore} instead. Six jobs also ran every Maven step with
  * {@code -Dmaven.repo.local=.m2/repository}, a directory inside the workspace: the restore
  * succeeded and the build never looked at it, so every run downloaded every dependency from
  * Central. That is what let a change in how Central serves one 60 MB artifact turn E2E Tests red
@@ -43,7 +44,7 @@ class WorkflowMavenCacheTest {
             String relative = repoRoot().relativize(file).toString().replace('\\', '/');
             for (List<String> job : jobsOf(readLines(file))) {
                 String body = String.join("\n", job);
-                if (!body.contains("cache: maven") && !body.contains("uses: actions/cache/restore@")) {
+                if (!setupJavaCaches(job) && !body.contains("uses: actions/cache/restore@")) {
                     continue;
                 }
                 caching++;
@@ -86,16 +87,18 @@ class WorkflowMavenCacheTest {
                     continue;
                 }
                 matched++;
-                // setup-java keys cache: maven on the pom hashes alone, one key for every job, and
-                // never saves after a hit: whichever job saved first decides what this one gets.
-                if (!body.contains("uses: actions/cache") || body.contains("cache: maven")) {
+                // The shared entry, setup-java's cache: maven before #2128 and maven-<os>-shared-
+                // since, is keyed on the pom hashes alone, one key for every light job, and never
+                // saved after a hit: whichever job saved first decides what this one gets.
+                if (!body.contains("uses: actions/cache") || setupJavaCaches(job)
+                        || body.contains("-shared-")) {
                     shared.add(relative + ": " + job.get(0).strip());
                 }
             }
         }
         assertTrue(shared.isEmpty(),
-                "These jobs resolve dependencies no other job does, but restore setup-java's shared "
-                        + "cache: maven entry, which another job filled and nothing refreshes, so "
+                "These jobs resolve dependencies no other job does, but restore the shared "
+                        + "maven-<os>-shared- entry (or setup-java's cache:), which another job filled and nothing refreshes, so "
                         + "they download their own set from Central on every run (#890). Cache "
                         + "~/.m2/repository with actions/cache under a key of their own:\n  "
                         + String.join("\n  ", shared));
@@ -123,13 +126,13 @@ class WorkflowMavenCacheTest {
             }
             found++;
             String body = String.join("\n", job);
-            if (body.contains("cache: maven") || !body.contains("key: maven-${{ runner.os }}-tests-")) {
+            if (setupJavaCaches(job) || !body.contains("key: maven-${{ runner.os }}-tests-")) {
                 missing.add(key);
             }
         }
         assertTrue(found == 2, "found " + found + " of the test and build jobs in tests.yml; the scan stopped matching");
         assertTrue(missing.isEmpty(),
-                "These tests.yml jobs restore setup-java's shared cache: maven entry instead of a "
+                "These tests.yml jobs restore a shared Maven entry instead of a "
                         + "maven-<os>-tests- cache of their own, so their plugins come from Central on "
                         + "every leg and a 429 fails the job (#1570): " + missing);
     }
@@ -188,10 +191,11 @@ class WorkflowMavenCacheTest {
                                 + " uses actions/cache, which saves from every branch");
                     }
                     // setup-java saves its cache in a post step on any branch whose pom hash has no
-                    // entry yet, so a pom-changing pull request saved one entry per OS (#2128).
-                    if (step.contains("uses: actions/setup-java@") && step.contains("cache: maven")) {
+                    // entry yet, so a pom-changing pull request saved one entry per OS (#2128); any
+                    // cache: input does, maven, 'maven' or gradle alike.
+                    if (step.contains("uses: actions/setup-java@") && SETUP_JAVA_CACHE.matcher(step).find()) {
                         offending.add(relative + ": " + job.get(0).strip()
-                                + " uses setup-java's cache: maven, which saves from every branch");
+                                + " uses setup-java's cache: input, which saves from every branch");
                     }
                     if (step.contains("uses: actions/cache/save@")) {
                         saves++;
@@ -217,6 +221,15 @@ class WorkflowMavenCacheTest {
                 "Matched " + saves + " actions/cache/save steps; the workflows have more than that. "
                         + "Fewer means the scan stopped matching, which is not a pass.");
     }
+
+    /** {@return whether a setup-java step of the job has a cache: input} */
+    private static boolean setupJavaCaches(List<String> job) {
+        return stepsOf(job).stream()
+                .anyMatch(step -> step.contains("uses: actions/setup-java@") && SETUP_JAVA_CACHE.matcher(step).find());
+    }
+
+    /** A {@code cache:} input, however its value is spelled (#2128 review). */
+    private static final Pattern SETUP_JAVA_CACHE = Pattern.compile("(?m)^\\s+cache:\\s*\\S");
 
     /** The steps of a job as text, each starting at its {@code - } line. */
     private static List<String> stepsOf(List<String> job) {

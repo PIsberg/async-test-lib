@@ -109,7 +109,7 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # The shared maven-<os>-shared- entry is one per OS for every light job, keyed on the pom hashes and
       # never saved again after a hit, so the corpus libraries came from Central on every run
       # (#890). The library itself is never cached: each run installs it from source, and a cached
       # build of the same version must not stand in for it.
