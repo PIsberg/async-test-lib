@@ -22,8 +22,8 @@ import se.deversity.asynctest.AsyncTest;
 
 /**
  * {@link AbandonedDrainWeavingTest} with a drain that takes its work off through a swap (#2105): a
- * {@code compareAndSet} loop, and {@code updateAndGet}, and one whose counter is an {@code int} field
- * an {@code AtomicIntegerFieldUpdater} moves. Before #2105 none of them reached the drain gate: the
+ * {@code compareAndSet} loop, and {@code updateAndGet}, and two whose counter is an {@code int} field
+ * an {@code AtomicIntegerFieldUpdater} moves, taken by {@code addAndGet} and by {@code updateAndGet}. Before #2105 none of them reached the drain gate: the
  * swaps were never seen taking, so the gate stayed unjudged, and the field opened no gate at all. So
  * the three stalled publishers reported nothing; the twins, whose acknowledgement reschedules the
  * drain, stay silent.
@@ -54,7 +54,18 @@ class AbandonedDrainSwapWeavingTest {
         }
     }
 
+    /** The field publisher's loop whose drain takes through updateAndGet. */
+    static final class FieldUpdateLoop extends ThreadPoolExecutor {
+        FieldUpdateLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
     private static AsyncFindings findings;
+    private static ExecutorService fieldUpdateAcks;
+    private static ExecutorService fieldUpdateLoop;
+    private static SwappingPublisher fieldUpdated;
+    private static SwappingPublisher fixedFieldUpdated;
     private static ExecutorService fieldAcks;
     private static ExecutorService fieldLoop;
     private static SwappingPublisher fielded;
@@ -94,12 +105,16 @@ class AbandonedDrainSwapWeavingTest {
         fixedLoop = Executors.newSingleThreadExecutor();
         fieldAcks = Executors.newSingleThreadExecutor();
         fieldLoop = new FieldLoop();
+        fieldUpdateAcks = Executors.newSingleThreadExecutor();
+        fieldUpdateLoop = new FieldUpdateLoop();
         swapped = new SwappingPublisher(casLoop, Via.CAS, casAcks, 2, false);
         updated = new SwappingPublisher(updateLoop, Via.UPDATE, updateAcks, 2, false);
         fixedSwapped = new SwappingPublisher(fixedLoop, Via.CAS, fixedAcks, 2, true);
         fixedUpdated = new SwappingPublisher(fixedLoop, Via.UPDATE, fixedAcks, 2, true);
         fielded = new SwappingPublisher(fieldLoop, Via.FIELD, fieldAcks, 2, false);
         fixedFielded = new SwappingPublisher(fixedLoop, Via.FIELD, fixedAcks, 2, true);
+        fieldUpdated = new SwappingPublisher(fieldUpdateLoop, Via.FIELD_UPDATE, fieldUpdateAcks, 2, false);
+        fixedFieldUpdated = new SwappingPublisher(fixedLoop, Via.FIELD_UPDATE, fixedAcks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -138,6 +153,18 @@ class AbandonedDrainSwapWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aFieldCounterUpdateDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(fieldUpdated);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheFieldCounterUpdateDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedFieldUpdated.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
     private static void awaitOrCount(SwappingPublisher publisher) throws Exception {
         try {
             publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
@@ -157,14 +184,14 @@ class AbandonedDrainSwapWeavingTest {
     @AfterAll
     static void bothDirectionsHold() {
         try {
-            assertEquals(18, TIMED_OUT.get(), "two publishes fit each first window and the other six "
+            assertEquals(24, TIMED_OUT.get(), "two publishes fit each first window and the other six "
                     + "of each stalled publisher wait forever, or the fixture no longer reproduces the stall");
-            assertEquals(THREADS * 6, FIXED_ACKED.get(), "the fix completes every publish");
+            assertEquals(THREADS * 8, FIXED_ACKED.get(), "the fix completes every publish");
             List<String> drains = drainFindings();
-            assertEquals(3, drains.size(),
+            assertEquals(4, drains.size(),
                     "each stalled publisher's run must name its drain once. A missing finding means the "
                             + "drain's woven swap or update was not read as a take, or the field counter opened "
-                            + "no gate; a fourth is a finding from a fixed run, which is a false positive. "
+                            + "no gate; a fifth is a finding from a fixed run, which is a false positive. "
                             + "Findings were: " + findings.violations());
             assertEquals(1, drains.stream().filter(d -> d.contains(" on CasLoop ")).count(),
                     "the compareAndSet drain is named once: " + drains);
@@ -173,6 +200,9 @@ class AbandonedDrainSwapWeavingTest {
             assertEquals(1, drains.stream().filter(d -> d.contains(" on FieldLoop ")
                     && d.contains("the int field of SwappingPublisher")).count(),
                     "the field counter's drain is named once, by its field: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on FieldUpdateLoop ")
+                    && d.contains("the int field of SwappingPublisher")).count(),
+                    "the field counter's updateAndGet drain is named once, by its field: " + drains);
         } finally {
             findings.close();
             casAcks.shutdownNow();
@@ -183,6 +213,8 @@ class AbandonedDrainSwapWeavingTest {
             fixedLoop.shutdownNow();
             fieldAcks.shutdownNow();
             fieldLoop.shutdownNow();
+            fieldUpdateAcks.shutdownNow();
+            fieldUpdateLoop.shutdownNow();
         }
     }
 }

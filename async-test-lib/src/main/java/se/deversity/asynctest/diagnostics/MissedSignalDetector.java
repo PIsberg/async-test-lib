@@ -913,7 +913,9 @@ public class MissedSignalDetector implements RoundScoped {
      * found the counter at 0, slot 1 when it found more; slots 2 and 3, slots 0 and 1 set aside while
      * a schedule call runs, put back if the call throws. A counter is an {@code AtomicInteger}, or the
      * object whose {@code int} field an {@code AtomicIntegerFieldUpdater} moved (#2105), whose updater
-     * then sits four slots further on, so remembering an add allocates nothing. A JDK array, so a
+     * then sits four slots further on, so remembering an add allocates nothing. Held strongly until
+     * the thread's next add or schedule, so an idle pool thread keeps the object of its last add, a
+     * whole operator for a field counter, alive until then: one per thread. A JDK array, so a
      * long-lived thread does not keep this library's class loader alive.
      */
     private static final ThreadLocal<Object[]> LAST_ADD = ThreadLocal.withInitial(() -> new Object[8]);
@@ -1199,7 +1201,10 @@ public class MissedSignalDetector implements RoundScoped {
         return token == null ? null : drainGate(gates, token, null);
     }
 
-    /** {@return the token of {@code gate}, or {@code null} once its counter was collected} */
+    /**
+     * {@return the token of {@code gate}}: its {@code AtomicInteger} while that is alive, else
+     * {@code null}; a field gate is its own token, held as long as the gate is.
+     */
     private static @Nullable Object token(DrainGate gate) {
         return gate.tokenRef.get();
     }
@@ -1293,9 +1298,9 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * An add or a swap that moved {@code counter} from {@code previous} to {@code left}, up when
-     * {@code direction} is positive and down when negative, applied to its gate if it has one.
-     * {@return the gate, when a raise landed on one}
+     * {@return the gate of {@code counter}, when a raise landed on one}: an add or a swap that moved
+     * it from {@code previous} to {@code left}, up when {@code direction} is positive and down when
+     * negative, applied to its gate if it has one.
      */
     private static @Nullable DrainGate moved(Object counter, @Nullable AtomicIntegerFieldUpdater<?> updater,
             int previous, int direction, int left) {
@@ -1335,8 +1340,21 @@ public class MissedSignalDetector implements RoundScoped {
      * @return the counter the schedule was gated by, which the run of the calling thread should
      *         then {@linkplain #agentWatch watch}, or {@code null}
      */
+    public static @Nullable AtomicInteger agentTaskScheduled(Executor executor, Runnable task) {
+        return agentTaskGated(executor, task) instanceof AtomicInteger counter ? counter : null;
+    }
+
+    /**
+     * {@return the token of the gate the schedule answers, or {@code null}}: {@link
+     * #agentTaskScheduled} for any counter (#2105). The token is the {@code AtomicInteger} itself, or
+     * a gate's own for a field an {@code AtomicIntegerFieldUpdater} moves, and is what {@link
+     * #agentWatch(Object)} and {@link #agentScheduleRefused(Object)} take.
+     *
+     * @param executor the executor the task is handed to
+     * @param task     the task handed over
+     */
     @SuppressWarnings("unchecked") // an updater moves the field of any object it was built for
-    public static @Nullable Object agentTaskScheduled(Executor executor, Runnable task) {
+    public static @Nullable Object agentTaskGated(Executor executor, Runnable task) {
         if (!drainsFollowed) {
             return null;
         }
@@ -1356,8 +1374,13 @@ public class MissedSignalDetector implements RoundScoped {
             }
             return null;
         }
-        if (opened == null || (openedBy == null ? ((AtomicInteger) opened).get()
-                : ((AtomicIntegerFieldUpdater<Object>) openedBy).get(opened)) <= 0) {
+        int value;
+        if (openedBy != null) {
+            value = ((AtomicIntegerFieldUpdater<Object>) openedBy).get(opened);
+        } else {
+            value = opened instanceof AtomicInteger counter ? counter.get() : 0; // a slot moved without its updater
+        }
+        if (value <= 0) {
             return null;
         }
         TAKEN_FROM.get()[0] = null; // a pass that schedules a gated task is no longer re-arming
@@ -1400,7 +1423,16 @@ public class MissedSignalDetector implements RoundScoped {
      * nothing has taken from yet is let go, so the compensating {@code decrementAndGet} a caller
      * makes in its catch is not read as the drain.
      *
-     * @param counter the token {@link #agentTaskScheduled} returned for the refused call
+     * @param counter the counter {@link #agentTaskScheduled} returned for the refused call
+     */
+    public static void agentScheduleRefused(AtomicInteger counter) {
+        agentScheduleRefused((Object) counter);
+    }
+
+    /**
+     * {@link #agentScheduleRefused(AtomicInteger)} for any counter's token (#2105).
+     *
+     * @param counter the token {@link #agentTaskGated} returned for the refused call
      */
     public static void agentScheduleRefused(Object counter) {
         synchronized (DRAIN_GATES_LOCK) {
@@ -1420,6 +1452,16 @@ public class MissedSignalDetector implements RoundScoped {
      *
      * @param counter the token of a counter the calling thread added to: the {@code AtomicInteger}, or
      *                what {@link #agentUpdaterAdded} returned; nothing happens unless it gates a drain
+     */
+    public void agentWatch(AtomicInteger counter) {
+        agentWatch((Object) counter);
+    }
+
+    /**
+     * {@link #agentWatch(AtomicInteger)} for any counter's token (#2105).
+     *
+     * @param counter the token of a counter the calling thread added to: the {@code AtomicInteger}, or
+     *                what {@link #agentUpdaterAdded} or {@link #agentTaskGated} returned
      */
     public void agentWatch(Object counter) {
         DrainGate gate = drainGateOf(drainGates, counter);

@@ -2776,11 +2776,8 @@ public final class TelemetryRegistry {
      */
     private static int updaterAddPublishing(AtomicIntegerFieldUpdater<Object> target, Object receiver,
                                             @Nullable String field, int delta, boolean previous) {
-        if (receiver == null) {
-            return previous ? target.getAndAdd(receiver, delta) : target.addAndGet(receiver, delta);
-        }
-        if (field == null) {
-            int seen = target.getAndAdd(receiver, delta);
+        if (receiver == null || field == null) {
+            int seen = target.getAndAdd(receiver, delta); // a null receiver throws here, as the JDK call does
             AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
             return previous ? seen : seen + delta;
         }
@@ -2807,11 +2804,9 @@ public final class TelemetryRegistry {
     private static int updaterUpdatePublishing(AtomicIntegerFieldUpdater<Object> target, Object receiver,
                                                @Nullable String field, IntUnaryOperator function,
                                                boolean previous) {
-        if (receiver == null) {
-            return previous ? target.getAndUpdate(receiver, function) : target.updateAndGet(receiver, function);
-        }
-        if (field == null) {
-            // The JDK's own loop, so a work-in-progress drain still sees the update (#2105).
+        if (receiver == null || field == null) {
+            // The JDK's own loop, so a work-in-progress drain still sees the update (#2105); a null
+            // receiver throws at the first get, as the JDK call does.
             for (;;) {
                 int seen = target.get(receiver);
                 int next = function.applyAsInt(seen);

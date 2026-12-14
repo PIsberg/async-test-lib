@@ -1707,7 +1707,7 @@ class MissedSignalDrainTest {
      * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
      */
     static final class WipDrain implements Runnable {
-        enum Take { ADD, SWAP, UPDATE, OTHER }
+        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER }
 
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
@@ -1735,6 +1735,13 @@ class MissedSignalDrainTest {
                         seen = WIP.get(this);
                     } while (!TelemetryRegistry.compareAndSetIntUpdater(WIP, this, seen, seen - take));
                 }
+                case WEAK -> {
+                    int seen;
+                    do {
+                        seen = WIP.get(this);
+                    } while (!TelemetryRegistry.weakCompareAndSetIntUpdater(WIP, this, seen, seen - take));
+                }
+                case SET -> TelemetryRegistry.getAndSetIntUpdater(WIP, this, WIP.get(this) - take); // one thread takes
             }
         }
     }
@@ -1743,18 +1750,20 @@ class MissedSignalDrainTest {
      * A counter kept in an {@code int} field and moved by an {@code AtomicIntegerFieldUpdater} gates
      * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
      * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
-     * is not, whether the drain takes through addAndGet, a compareAndSet loop or updateAndGet.
+     * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
+     * getAndSet or updateAndGet.
      */
     @Test
     void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
-        for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.UPDATE)) {
+        for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.WEAK, WipDrain.Take.SET,
+                WipDrain.Take.UPDATE)) {
             for (int take : new int[] {1, 3}) {
                 MissedSignalDetector run = run();
                 WipDrain drain = new WipDrain(take, via);
                 KEPT.add(drain);
                 TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
-                Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+                Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
                 assertTrue(gated != null, "the add from 0 through the updater gated the drain");
                 run.agentWatch(gated);
                 TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);
@@ -1786,9 +1795,25 @@ class MissedSignalDrainTest {
         KEPT.add(cas);
         KEPT.add(set);
         assertTrue(TelemetryRegistry.compareAndSetIntUpdater(WipDrain.WIP, cas, 0, 1));
-        assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, cas), "compareAndSet from 0 opened a gate");
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, cas), "compareAndSet from 0 opened a gate");
         assertEquals(0, TelemetryRegistry.getAndSetIntUpdater(WipDrain.WIP, set, 1));
-        assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, set), "getAndSet from 0 opened a gate");
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, set), "getAndSet from 0 opened a gate");
+    }
+
+    /**
+     * A field counter's add set aside for a schedule call that threw is put back with its updater
+     * (#2105 review): the fallback execute in the catch is still gated by it.
+     */
+    @Test
+    void aFieldCounterAddSetAsideComesBackWithItsUpdater() {
+        run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        MissedSignalDetector.agentScheduleCalling();
+        MissedSignalDetector.agentScheduleThrew();
+        assertTrue(MissedSignalDetector.agentTaskGated(LOOP, drain) != null, "the add put back did not gate the fallback");
+        assertTrue(MissedSignalDetector.gates(drain, WipDrain.WIP));
     }
 
     /**
@@ -1801,7 +1826,7 @@ class MissedSignalDrainTest {
         WipDrain drain = new WipDrain(1, WipDrain.Take.OTHER);
         KEPT.add(drain);
         TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
-        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
         assertTrue(gated != null, "the add from 0 gated the drain");
         run.agentWatch(gated);
         TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);

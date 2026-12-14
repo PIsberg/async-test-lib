@@ -570,10 +570,15 @@ followed too (#2105): the weaver resolves a call's owner through the type pool a
 `final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
 are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
 is not followed, so its own operators still draw no finding. A `volatile int` field an
-`AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators keep
-`WIP`: the object and the updater together are the counter, so two counter fields of one object
-are two counters, and the updater's add, swap and update forms count as an `AtomicInteger`'s do
-(`AbandonedDrainSwapWeavingTest`). A reference count that starts a task on its first acquire
+`AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators and
+hand-rolled drains keep `WIP`: the object and the updater together are the counter, so two
+counter fields of one object are two counters, and the updater's add, swap and update forms count
+as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). Reactor's own schedulers (parallel,
+single, boundedElastic, `fromExecutorService`) hand work over through `submit(Callable)` and
+`schedule(Callable)`, which open no gate, so its operators on them still draw no finding; only
+`Schedulers.fromExecutor(Executor)` reaches `execute`. There, an operator that completes or is
+cancelled returns from its drain without taking its counter back to 0 (`publishOn` does), which
+reads as a drain that stopped with work counted and is reported 2 s after its last take (#2157). A reference count that starts a task on its first acquire
 (`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
 `compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
 class, and is reported if it rests above 0 for 2 s; the same code released with

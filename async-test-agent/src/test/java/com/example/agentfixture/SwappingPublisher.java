@@ -18,15 +18,18 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
  */
 public final class SwappingPublisher implements Runnable {
 
-    /** The form the drain takes through, or {@code FIELD} for a field counter taken by {@code addAndGet}. */
-    public enum Via { CAS, UPDATE, FIELD }
+    /**
+     * The form the drain takes through, or a field counter taken by {@code addAndGet}
+     * ({@code FIELD}) or {@code updateAndGet} ({@code FIELD_UPDATE}).
+     */
+    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE }
 
     private static final AtomicIntegerFieldUpdater<SwappingPublisher> WIP =
             AtomicIntegerFieldUpdater.newUpdater(SwappingPublisher.class, "wip");
 
     private final Queue<CompletableFuture<Void>> queue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger queued = new AtomicInteger();
-    /** The counter when {@link Via#FIELD}. */
+    /** The counter when {@link Via#FIELD} or {@link Via#FIELD_UPDATE}. */
     private volatile int wip;
     private final Executor loop;
     private final Via via;
@@ -48,10 +51,14 @@ public final class SwappingPublisher implements Runnable {
     public CompletableFuture<Void> publish() {
         CompletableFuture<Void> acked = new CompletableFuture<>();
         queue.offer(acked);
-        if ((via == Via.FIELD ? WIP.getAndIncrement(this) : queued.getAndIncrement()) == 0) {
+        if ((onField() ? WIP.getAndIncrement(this) : queued.getAndIncrement()) == 0) {
             loop.execute(this);
         }
         return acked;
+    }
+
+    private boolean onField() {
+        return via == Via.FIELD || via == Via.FIELD_UPDATE;
     }
 
     /** {@return the value left after taking {@code taken} through a compareAndSet loop} */
@@ -79,6 +86,7 @@ public final class SwappingPublisher implements Runnable {
         int left = switch (via) {
             case UPDATE -> queued.updateAndGet(v -> v - taken);
             case FIELD -> WIP.addAndGet(this, -taken);
+            case FIELD_UPDATE -> WIP.updateAndGet(this, v -> v - taken);
             case CAS -> takeBySwap(taken);
         };
         if (taken > 0 && left > 0) {
@@ -92,7 +100,7 @@ public final class SwappingPublisher implements Runnable {
     private void acknowledged(CompletableFuture<Void> acked) {
         inFlight--;
         acked.complete(null);
-        if (reopenOnAck && (via == Via.FIELD ? wip : queued.get()) > 0) {
+        if (reopenOnAck && (onField() ? wip : queued.get()) > 0) {
             loop.execute(this);
         }
     }

@@ -9715,7 +9715,7 @@ public final class AgentConcurrencyUtilHooks {
      * gate a work-in-progress drain alike (#1950, #2105); a {@code Callable} is no drain.
      */
     private static @Nullable Object drainScheduled(Executor receiver, @Nullable Runnable task) {
-        Object gated = task == null ? null : MissedSignalDetector.agentTaskScheduled(receiver, task);
+        Object gated = task == null ? null : MissedSignalDetector.agentTaskGated(receiver, task);
         if (gated != null) {
             watchDrain(gated);
         }

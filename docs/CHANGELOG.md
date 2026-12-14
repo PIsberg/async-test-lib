@@ -20,16 +20,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reference used as an outside shutdown, and reads a serializable `Thread::interrupt` back and
   applies it.
 - **A work-in-progress counter kept in a `volatile int` field and moved by an
-  `AtomicIntegerFieldUpdater` gates its drain** (#2105). Reactor's operators and other hand-rolled
-  drains keep their `WIP` this way (`WIP.getAndIncrement(this) == 0` schedules the drain,
+  `AtomicIntegerFieldUpdater` gates its drain** (#2105). Hand-rolled drains keep their `WIP` this
+  way, as Reactor's operators do (`WIP.getAndIncrement(this) == 0` schedules the drain,
   `WIP.addAndGet(this, -missed)` takes), and only an `AtomicInteger` was followed, so such a drain
-  returning with work counted drew no finding. The object and the updater together are the counter,
+  returning with work counted drew no finding. Reactor's own schedulers hand work over through
+  `submit(Callable)` and `schedule(Callable)`, which open no gate, so its operators on them still
+  draw none; on `Schedulers.fromExecutor` an operator that completes while its counter is above 0
+  is reported (#2157). The object and the updater together are the counter,
   so two counter fields of one object stay two counters; the updater's add, swap and update forms
   count as an `AtomicInteger`'s do, also where the agent cannot read the updater's field.
   `AbandonedDrainSwapWeavingTest` reports a stalled field-counter publisher once, and its twin,
   whose acknowledgement reschedules the drain, stays silent; `MissedSignalDrainTest` pins the take
-  through `addAndGet`, a `compareAndSet` loop and `updateAndGet`, the swap that opens nothing,
-  and a take from another field that is no take. `AtomicLongFieldUpdater` counters are still not
+  through `addAndGet`, a `compareAndSet` or `weakCompareAndSet` loop, `getAndSet` and
+  `updateAndGet`, the swap that opens nothing, an add set aside for a schedule that threw coming
+  back with its updater, and a take from another field that is no take. The library's own
+  `agentTaskScheduled`, `agentWatch` and `agentScheduleRefused` keep their 1.15.2 signatures; the
+  token forms sit beside them. `AtomicLongFieldUpdater` counters are still not
   followed.
 - **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
   judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
