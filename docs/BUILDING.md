@@ -92,7 +92,11 @@ entry of 200 to 590 MB per leg), main's entries had been evicted and the next ru
 everything from Central. Every workflow therefore restores with `actions/cache/restore`, and a job that saves does so
 with `actions/cache/save` under `if: github.ref == 'refs/heads/main'`. A pull request that changes
 a pom misses the exact key and restores main's previous entry through `restore-keys`, so it fetches
-only what changed. `WorkflowMavenCacheTest` pins this. No job uses setup-java's `cache:` input, which
+only what changed. `WorkflowMavenCacheTest` pins this. The Gradle jobs' `setup-gradle` keys the
+Gradle User Home by job id, so a pull-request-only job reads main's entries only under the id of a
+job main runs: `gradle-examples-pr` sets `GRADLE_BUILD_ACTION_CACHE_KEY_JOB: gradle-examples-full`.
+Under its own id it found nothing of its kind, restored a test shard's home without the Kotlin
+plugin, and fetched that from Central, which answered 429 (#2159). No job uses setup-java's `cache:` input, which
 saves from every branch and has no read-only switch: the lighter jobs that used it share one
 `maven-<os>-shared-` entry, restored everywhere and saved from main only (#2128).
 

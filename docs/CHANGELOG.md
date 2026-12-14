@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CI: the pull-request Gradle examples shards restore main's examples cache** (#2159). setup-gradle
+  keys the Gradle User Home by job id and main never runs `gradle-examples-pr`, so its restore fell
+  through to the newest entry of any job, a 3 MB test-shard home without the Kotlin 2.5.0 plugin,
+  and the shard fetched the plugin from Central, which answered 429. The job now keys its cache as
+  `gradle-examples-full`; `WorkflowMavenCacheTest` fails for any pull-request-only Gradle job whose
+  cache id no main-run job saves.
+
 - **A `Thread::interrupt` reference cast to a marker interface is followed by the loop-stop rule**
   (#2146). javac links `(Runnable & Marker) self::interrupt` through
   `LambdaMetafactory.altMetafactory`, which the weaver left alone, so a dispatcher stopped by its

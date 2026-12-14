@@ -565,6 +565,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: gradle-examples-pr-detect
     if: github.event_name == 'pull_request' && needs.gradle-examples-pr-detect.outputs.modules != ''
+    # setup-gradle keys the Gradle User Home by job id and a PR only reads main's entries; under its
+    # own id this job found none and restored a test shard's home, without the Kotlin plugin, then
+    # hit Central's 429 (#2159). Read what gradle-examples-full saves (WorkflowMavenCacheTest).
+    env:
+      GRADLE_BUILD_ACTION_CACHE_KEY_JOB: gradle-examples-full
 
     strategy:
       fail-fast: false
