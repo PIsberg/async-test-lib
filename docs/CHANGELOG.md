@@ -331,6 +331,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The precision table's four `@AfterAll`-thread rows are measured on the 1.15.2 release** (#2085).
+  The jeromq, UnboundID, Ratis and Zipkin Reporter controls report `ThreadLeakDetector` as a
+  `PROMPT` on 1.15.2, which carries #2084, so their wrong `VERDICT` rows drop out and the
+  `VERDICT` "after" row is 16 of 30 right (53%) instead of 16 of 34 (47%). They ran against the
+  release resolved from Maven Central into an empty local repository, since a repository holding a
+  local install of this build serves that build under the same version. The Kafka Streams control
+  does not finish on Windows with fields mode or the agent off, so its row keeps the earlier
+  measurement.
+
 - **A restore through a stored reference to the current thread counts on a retry path** (#2118).
   The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a
   catch goes round its loop into the call again, so `Thread self = Thread.currentThread(); ...
