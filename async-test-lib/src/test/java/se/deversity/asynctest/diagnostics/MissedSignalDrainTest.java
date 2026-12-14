@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
  * A drain that gave up its turn with work still counted (#1950), fed exactly as the woven
@@ -1468,6 +1469,148 @@ class MissedSignalDrainTest {
             assertEquals(1, found.size(), "the earlier task's window did not defer the drain: " + found);
         } finally {
             scheduler.shutdownNow();
+        }
+    }
+
+    /** Each woven swap or update of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
+    @SuppressWarnings("deprecation") // weakCompareAndSet is one of the forms woven
+    static Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> swaps() {
+        Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> forms = new LinkedHashMap<>();
+        forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSet", (c, v) -> TelemetryRegistry.weakCompareAndSetAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetPlain", (c, v) -> TelemetryRegistry.weakCompareAndSetPlainAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetVolatile", (c, v) -> TelemetryRegistry.weakCompareAndSetVolatileAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetAcquire", (c, v) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetRelease", (c, v) -> TelemetryRegistry.weakCompareAndSetReleaseAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchange", (c, v) -> TelemetryRegistry.compareAndExchangeAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchangeAcquire", (c, v) -> TelemetryRegistry.compareAndExchangeAcquireAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchangeRelease", (c, v) -> TelemetryRegistry.compareAndExchangeReleaseAtomicInteger(c, v[0], v[1]));
+        forms.put("getAndSet", (c, v) -> TelemetryRegistry.getAndSetAtomicInteger(c, v[1]));
+        forms.put("getAndUpdate", (c, v) -> TelemetryRegistry.getAndUpdateAtomicInteger(c, x -> v[1]));
+        forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicInteger(c, x -> v[1]));
+        forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicInteger(c, v[1], (x, y) -> y));
+        forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicInteger(c, v[1], (x, y) -> y));
+        return forms;
+    }
+
+    /**
+     * A swap or update that moves a counter up from 0 is an add that found it at 0 (#2105): the
+     * schedule after it gates the drain, exactly as after a getAndIncrement. A weak swap may fail
+     * spuriously, so it is retried until it lands, as the code calling one does.
+     */
+    @Test
+    void aSwapOrUpdateFromZeroGatesTheDrain() {
+        Map<String, Boolean> gated = new LinkedHashMap<>();
+        swaps().forEach((name, swap) -> {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            KEPT.add(counter);
+            while (counter.get() == 0) {
+                swap.accept(counter, new int[] {0, 1});
+            }
+            gated.put(name, MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0))) == counter);
+            run.agentWatch(counter);
+        });
+        assertEquals(List.of(), gated.entrySet().stream().filter(e -> !e.getValue()).map(Map.Entry::getKey).toList(),
+                "these forms moved the counter from 0 to 1 and gated nothing");
+    }
+
+    /** A swap that failed, or one that stores the value it found, is no add: the schedule after it gates nothing. */
+    @Test
+    void aFailedOrUnchangedSwapGatesNothing() {
+        Map<String, AtomicInteger> gated = new LinkedHashMap<>();
+        swaps().forEach((name, swap) -> {
+            AtomicInteger failed = new AtomicInteger(3);
+            KEPT.add(failed);
+            if (!name.startsWith("getAnd") && !name.endsWith("AndGet")) { // the update forms always land
+                swap.accept(failed, new int[] {0, 1}); // a recorded attempt would read as found 0
+                assertEquals(3, failed.get(), name);
+                AtomicInteger opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(failed, 1, new CountDownLatch(0)));
+                if (opened != null) {
+                    gated.put(name + " (failed)", opened);
+                }
+            }
+            AtomicInteger counter = new AtomicInteger();
+            KEPT.add(counter);
+            add(counter, 1, null);                            // found 0: the drain is owed
+            swap.accept(counter, new int[] {1, 1});           // stores what it found
+            AtomicInteger opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+            if (opened != counter) {
+                gated.put(name + " (unchanged)", opened);
+            }
+        });
+        assertEquals(Map.of(), gated, "a failed swap opened a gate, or an unchanged one forgot the add before it");
+    }
+
+    /** The drain of {@link #aDrainTakingThroughASwapIsJudged}: it takes {@code take} with a compareAndSet loop. */
+    static final class SwappingDrain implements Runnable {
+        private final AtomicInteger counter;
+        private final int take;
+
+        SwappingDrain(AtomicInteger counter, int take) {
+            this.counter = counter;
+            this.take = take;
+        }
+
+        @Override
+        public void run() {
+            for (;;) {
+                int seen = counter.get();
+                if (TelemetryRegistry.compareAndSetAtomicInteger(counter, seen, seen - take)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * A drain opened and taken from only through compareAndSet loops, as code without getAndAdd
+     * writes it (#2105): it returns with two of three counted and is reported; its twin, which
+     * takes all three, is not.
+     */
+    @Test
+    void aDrainTakingThroughASwapIsJudged() throws InterruptedException {
+        for (int take : new int[] {1, 3}) {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            KEPT.add(counter);
+            SwappingDrain drain = new SwappingDrain(counter, take);
+            for (int i = 0; i < 3; i++) {
+                for (;;) {
+                    int seen = counter.get();
+                    if (TelemetryRegistry.compareAndSetAtomicInteger(counter, seen, seen + 1)) {
+                        break;
+                    }
+                }
+                run.agentWatch(counter);
+                if (i == 0) {
+                    schedule(drain, run);
+                }
+            }
+            onAnotherThread(drain);
+            assertEquals(take == 1 ? 1 : 0, findings(run).size(), "take " + take + ": " + findings(run));
+        }
+    }
+
+    /**
+     * A flag a compareAndSet raises from 0 to 1 before it schedules the task, and the task lowers
+     * again, is a gate whose drain always leaves it at 0 (#2105): the actor-mailbox shape is
+     * never reported, whether it lowers the flag with a swap or with getAndSet.
+     */
+    @Test
+    void aScheduledFlagTheTaskLowersIsNeverReported() throws InterruptedException {
+        for (boolean exchange : new boolean[] {false, true}) {
+            MissedSignalDetector run = run();
+            AtomicInteger scheduled = new AtomicInteger();
+            KEPT.add(scheduled);
+            Runnable actor = exchange
+                    ? () -> TelemetryRegistry.getAndSetAtomicInteger(scheduled, 0)
+                    : () -> TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 1, 0);
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 0, 1));
+            schedule(actor, run);
+            run.agentWatch(scheduled);
+            onAnotherThread(actor);
+            assertEquals(List.of(), findings(run), "exchange " + exchange);
         }
     }
 

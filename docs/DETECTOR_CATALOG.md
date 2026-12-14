@@ -397,7 +397,8 @@ names five of its threads and counts the rest.
 The same detector reports a lost wakeup with no monitor in it (#1950): the work-in-progress
 drain, where only the add that finds a counter at 0 schedules the drain and every other add trusts
 the running drain to come back for its work. With `fields=true` the `AtomicInteger` add forms are
-woven, also on a class that extends `AtomicInteger` (#2105), and with `collections=true` `Executor.execute`,
+woven, also on a class that extends `AtomicInteger` (#2105), as are its swaps and updates, each
+read as the add it makes (`compareAndSet` from `expected` by `update - expected`, #2105), and with `collections=true` `Executor.execute`,
 a `Runnable` `submit` and an immediate `schedule` are (#2105), so an add from 0 followed on the same
 thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter

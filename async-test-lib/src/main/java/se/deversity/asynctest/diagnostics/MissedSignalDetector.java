@@ -103,7 +103,8 @@ import org.jspecify.annotations.Nullable;
  * <p><strong>A drain with work still counted (#1950).</strong> The agent also feeds a lost wakeup
  * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
  * schedules the drain, and every other add trusts the running drain to come back for its work. An
- * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute}, a
+ * {@code AtomicInteger} add from 0 (an add form, or since #2105 a swap or update that landed, read
+ * as the add it makes) followed on the same thread by {@code Executor.execute}, a
  * {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's
  * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. A run whose threads added to the
  * counter reports it at analysis when the counter is above 0, nothing has taken from it and no add

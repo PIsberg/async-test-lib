@@ -9642,7 +9642,8 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * A woven add to an {@code AtomicInteger}, made (#1950): an add that found 0 may open a
+     * A woven add to an {@code AtomicInteger}, made (#1950), or a swap or update that landed, read
+     * as the add it made (#2105): an add that found 0 may open a
      * work-in-progress gate for the schedule that follows it, and a negative add on a gated
      * counter is its drain taking work off. Not an operation: the add hook that calls this has
      * already made it, and this records it from any thread, run or not.

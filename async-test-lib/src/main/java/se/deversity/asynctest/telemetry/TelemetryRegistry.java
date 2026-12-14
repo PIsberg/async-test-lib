@@ -3036,9 +3036,21 @@ public final class TelemetryRegistry {
             int next = function.applyAsInt(seen);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                drainSwapped(count, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);
+        }
+    }
+
+    /**
+     * A swap or update of an {@code AtomicInteger} that landed, read as the add it is (#2105): from
+     * {@code previous} by {@code next - previous}. One that stored the value it found adds nothing,
+     * so it neither opens a work-in-progress gate nor forgets the add before it.
+     */
+    private static void drainSwapped(AtomicInteger count, int previous, int next) {
+        if (next != previous) {
+            AgentConcurrencyUtilHooks.counterAdded(count, previous, next - previous);
         }
     }
 
@@ -3110,6 +3122,7 @@ public final class TelemetryRegistry {
         boolean won = count.compareAndSet(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         if (won && expected == 0 && update == 1) {
             SpinLocks.acquire(count);
@@ -4523,6 +4536,7 @@ public final class TelemetryRegistry {
         primitiveSlotStoring(count, value);
         int previous = count.getAndSet(value);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, previous);
+        drainSwapped(count, previous, value);
         if (value != 1) {
             SpinLocks.release(count);
         }
@@ -4619,6 +4633,7 @@ public final class TelemetryRegistry {
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
         if (witness == expected) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         if (witness == expected && update != 1) {
             SpinLocks.release(count);
@@ -4640,6 +4655,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         boolean won = count.weakCompareAndSetPlain(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
         if (won && update != 1) {
             SpinLocks.release(count);
         }
@@ -4663,6 +4681,7 @@ public final class TelemetryRegistry {
         boolean won = count.weakCompareAndSetVolatile(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         if (won && update != 1) {
             SpinLocks.release(count);
@@ -5248,6 +5267,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         boolean won = count.weakCompareAndSet(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
         if (won && update != 1) {
             SpinLocks.release(count);
         }
@@ -5268,6 +5290,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         boolean won = count.weakCompareAndSetAcquire(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
         if (won && update != 1) {
             SpinLocks.release(count);
         }
@@ -5290,6 +5315,7 @@ public final class TelemetryRegistry {
         boolean won = count.weakCompareAndSetRelease(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         if (won && update != 1) {
             SpinLocks.release(count);
@@ -5312,6 +5338,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         int witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
+        if (witness == expected) {
+            drainSwapped(count, expected, update);
+        }
         if (witness == expected && update != 1) {
             SpinLocks.release(count);
         }
@@ -5334,6 +5363,7 @@ public final class TelemetryRegistry {
         int witness = count.compareAndExchangeRelease(expected, update);
         if (witness == expected) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         if (witness == expected && update != 1) {
             SpinLocks.release(count);
