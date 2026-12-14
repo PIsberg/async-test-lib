@@ -36,7 +36,7 @@ class AbandonedDrainWeavingTest {
 
     private static AsyncFindings findings;
     private static ExecutorService loop;
-    private static ExecutorService acks;
+    private static HeldAcks acks;
     private static ExecutorService fixedLoop;
     private static ExecutorService fixedAcks;
     private static WindowedPublisher stalled;
@@ -59,7 +59,7 @@ class AbandonedDrainWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         loop = Executors.newSingleThreadExecutor();
-        acks = Executors.newSingleThreadExecutor();
+        acks = new HeldAcks(THREADS);
         fixedLoop = Executors.newSingleThreadExecutor();
         fixedAcks = Executors.newSingleThreadExecutor();
         stalled = new WindowedPublisher(loop, acks, 2, false);
@@ -69,7 +69,7 @@ class AbandonedDrainWeavingTest {
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void publishesPastAFullWindowWaitForADrainThatNeverComes() throws Exception {
         try {
-            stalled.publish().get(1_500, TimeUnit.MILLISECONDS);
+            acks.published(stalled.publish()).get(1_500, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             TIMED_OUT.incrementAndGet();
         }

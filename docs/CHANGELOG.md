@@ -612,6 +612,16 @@ code (#2117) no longer draw false positives.
   among them). It now analyses again every few milliseconds for up to 2 s until a look falls
   between beats: 8 of 8 runs passed, and with the 200 ms limit raised 1,000-fold it still fails.
 
+- **The abandoned-drain weaving tests hold a stalled publisher's acknowledgements until its first
+  round is queued.** `AbandonedDrainLongSubclassWeavingTest` failed on the 1.15.3 release PR's
+  `Gradle Test Shard (21, agent)` with 5 publishes timed out instead of 6: a first drain pass that
+  ran before the round's later publishes were queued sent one, its acknowledgement reached the loop
+  ahead of the re-armed pass and freed a slot, and a third publish went through. Forced in that
+  order with a plain acknowledgement executor, 3 of 4 publishes completed; with `HeldAcks`, 2. The
+  five tests built on the windowed publishers (`AbandonedDrainWeavingTest`, its subclass, long
+  subclass, submit and swap variants) now give each stalled publisher a `HeldAcks`, so the window
+  is full whenever a pass looks; the fixed twins keep plain executors.
+
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
   request is readable by that pull request alone, and PR #2123 had saved 21 of them (6.5 GB); the
