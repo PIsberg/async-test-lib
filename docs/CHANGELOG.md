@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CI: the pull-request Gradle examples shards restore main's examples cache** (#2159). setup-gradle
+  keys the Gradle User Home by job id and main never runs `gradle-examples-pr`, so its restore fell
+  through to the newest entry of any job, a 3 MB test-shard home without the Kotlin 2.5.0 plugin,
+  and the shard fetched the plugin from Central, which answered 429. The job now keys its cache as
+  `gradle-examples-full`; `WorkflowMavenCacheTest` fails for any pull-request-only Gradle job whose
+  cache id no main-run job saves.
+
 - **A `Thread::interrupt` reference cast to a marker interface is followed by the loop-stop rule**
   (#2146). javac links `(Runnable & Marker) self::interrupt` through
   `LambdaMetafactory.altMetafactory`, which the weaver left alone, so a dispatcher stopped by its
@@ -46,9 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AbandonedDrainSwapWeavingTest` reports a stalled `AtomicLong` publisher and a stalled
   `long`-field publisher once each, and their twins stay silent; `MissedSignalDrainTest` pins
   the take through `addAndGet`, a `compareAndSet` loop, `getAndSet` and `updateAndGet` on both,
-  and a swap from 0 that opens no gate, and each of the 13 woven `AtomicLong` swap and update forms
-  taking inside the drain. Not woven, so not followed: the deprecated `weakCompareAndSet` of
-  `AtomicLong` and of `AtomicLongFieldUpdater`, and a class that extends `AtomicLong`. A `long`
+  and a swap from 0 that opens no gate, and each of the 14 woven `AtomicLong` swap and update forms
+  taking inside the drain. The plain `weakCompareAndSet` of `AtomicLong` (deprecated) and of
+  `AtomicLongFieldUpdater` is woven for this, its hook releasing nothing, and a class that extends
+  `AtomicLong` is followed through the `final` forms it inherits, as an `AtomicInteger` subclass is
+  (`AbandonedDrainLongSubclassWeavingTest`; `SpinLockHookTableTest` pins that every form substituted
+  through a subclass is `final`). A `long`
   demand counter (Reactive Streams `requested`) that schedules its emitter on the request that
   finds 0 may be reported when a source ends with demand left, as #2157 describes for a drain that
   terminates with its counter above 0.

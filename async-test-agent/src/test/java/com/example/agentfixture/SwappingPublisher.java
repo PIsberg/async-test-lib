@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
  * {@code volatile int} field moved by an {@code AtomicIntegerFieldUpdater}, as Reactor's operators
  * keep {@code WIP} (#2105), or a {@code long} counter: an {@code AtomicLong} taken by {@code addAndGet}
  * ({@code LONG}), or a {@code volatile long} field an {@code AtomicLongFieldUpdater} moves, taken by
- * {@code updateAndGet} ({@code LONG_FIELD}). The drain logic, the window and the fix are the same.
+ * {@code updateAndGet} ({@code LONG_FIELD}), each also taken by a {@code weakCompareAndSet} loop
+ * ({@code LONG_WEAK}, {@code LONG_FIELD_WEAK}). The drain logic, the window and the fix are the same.
  */
 public final class SwappingPublisher implements Runnable {
 
@@ -26,7 +27,7 @@ public final class SwappingPublisher implements Runnable {
      * The form the drain takes through, or a field counter taken by {@code addAndGet}
      * ({@code FIELD}) or {@code updateAndGet} ({@code FIELD_UPDATE}).
      */
-    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE, LONG, LONG_FIELD }
+    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE, LONG, LONG_FIELD, LONG_WEAK, LONG_FIELD_WEAK }
 
     private static final long HELD_ACK_MILLIS = 300;
 
@@ -65,8 +66,8 @@ public final class SwappingPublisher implements Runnable {
         queue.offer(acked);
         long before = switch (via) {
             case FIELD, FIELD_UPDATE -> WIP.getAndIncrement(this);
-            case LONG -> queuedLong.getAndIncrement();
-            case LONG_FIELD -> LONG_WIP.getAndIncrement(this);
+            case LONG, LONG_WEAK -> queuedLong.getAndIncrement();
+            case LONG_FIELD, LONG_FIELD_WEAK -> LONG_WIP.getAndIncrement(this);
             case CAS, UPDATE -> queued.getAndIncrement();
         };
         if (before == 0) {
@@ -79,8 +80,8 @@ public final class SwappingPublisher implements Runnable {
     private long counted() {
         return switch (via) {
             case FIELD, FIELD_UPDATE -> wip;
-            case LONG -> queuedLong.get();
-            case LONG_FIELD -> longWip;
+            case LONG, LONG_WEAK -> queuedLong.get();
+            case LONG_FIELD, LONG_FIELD_WEAK -> longWip;
             case CAS, UPDATE -> queued.get();
         };
     }
@@ -90,6 +91,27 @@ public final class SwappingPublisher implements Runnable {
         for (;;) {
             int seen = queued.get();
             if (queued.compareAndSet(seen, seen - taken)) {
+                return seen - taken;
+            }
+        }
+    }
+
+    /** {@return the value left after taking {@code taken} through the deprecated, plain weakCompareAndSet} */
+    @SuppressWarnings("deprecation") // the form under test
+    private long takeByWeakSwap(int taken) {
+        for (;;) {
+            long seen = queuedLong.get();
+            if (queuedLong.weakCompareAndSet(seen, seen - taken)) {
+                return seen - taken;
+            }
+        }
+    }
+
+    /** {@return the value left after taking {@code taken} from the long field through weakCompareAndSet} */
+    private long takeFieldByWeakSwap(int taken) {
+        for (;;) {
+            long seen = LONG_WIP.get(this);
+            if (LONG_WIP.weakCompareAndSet(this, seen, seen - taken)) {
                 return seen - taken;
             }
         }
@@ -113,6 +135,8 @@ public final class SwappingPublisher implements Runnable {
             case FIELD_UPDATE -> WIP.updateAndGet(this, v -> v - taken);
             case LONG -> queuedLong.addAndGet(-taken);
             case LONG_FIELD -> LONG_WIP.updateAndGet(this, v -> v - taken);
+            case LONG_WEAK -> takeByWeakSwap(taken);
+            case LONG_FIELD_WEAK -> takeFieldByWeakSwap(taken);
             case CAS -> takeBySwap(taken);
         };
         if (taken > 0 && left > 0) {

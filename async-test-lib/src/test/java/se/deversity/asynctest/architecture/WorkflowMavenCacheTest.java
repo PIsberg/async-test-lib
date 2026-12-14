@@ -453,6 +453,62 @@ class WorkflowMavenCacheTest {
     }
 
     /** The lines of each job under {@code jobs:}, its key line first. */
+    /** The job id setup-gradle keys a job's Gradle User Home under: the override, else the job key. */
+    private static final Pattern CACHE_KEY_JOB = Pattern.compile("GRADLE_BUILD_ACTION_CACHE_KEY_JOB:\\s*(\\S+)");
+
+    /**
+     * setup-gradle keys the Gradle User Home by job id, and a PR only reads what main saved
+     * (pull-request runs are read-only). A PR-only job whose id no main-run job shares never finds
+     * an entry of its own kind: the restore falls through to the newest entry for the OS, whatever
+     * job saved it. The PR examples shard restored a 3 MB test-shard home without the Kotlin
+     * plugin and fetched it from Central, which answered 429 (#2159). The two jobs share an id
+     * through {@code GRADLE_BUILD_ACTION_CACHE_KEY_JOB}.
+     */
+    @Test
+    @DisplayName("#2159: a PR-only Gradle job restores the cache a main-run job saves")
+    void aPullRequestOnlyGradleJobSharesItsCacheKeyWithAMainRunJob() {
+        List<String> orphaned = new ArrayList<>();
+        int prOnly = 0;
+        for (Path file : yamlFiles(repoRoot().resolve(".github/workflows"))) {
+            String relative = repoRoot().relativize(file).toString().replace('\\', '/');
+            List<String> savedOnMain = new ArrayList<>();
+            List<List<String>> pullRequestOnly = new ArrayList<>();
+            for (List<String> job : jobsOf(readLines(file))) {
+                String body = String.join("\n", job);
+                if (!body.contains("uses: gradle/actions/setup-gradle@")) {
+                    continue;
+                }
+                String condition = job.stream().filter(l -> l.startsWith("    if:")).findFirst().orElse("");
+                if (condition.contains("'pull_request'") && !condition.contains("'push'")) {
+                    pullRequestOnly.add(job);
+                } else if (condition.isEmpty() || condition.contains("'push'")) {
+                    savedOnMain.add(cacheKeyJob(job));
+                }
+            }
+            for (List<String> job : pullRequestOnly) {
+                prOnly++;
+                if (!savedOnMain.contains(cacheKeyJob(job))) {
+                    orphaned.add(relative + ": " + job.get(0).strip() + " keys its cache as '" + cacheKeyJob(job)
+                            + "', which no job run on main saves");
+                }
+            }
+        }
+        assertTrue(prOnly >= 1, "Matched no PR-only Gradle job; gradle-tests.yml has one, so the scan stopped matching");
+        assertEquals(List.of(), orphaned, "Set GRADLE_BUILD_ACTION_CACHE_KEY_JOB to the main-run job's id");
+    }
+
+    /** {@return the job id setup-gradle puts in this job's cache key} */
+    private static String cacheKeyJob(List<String> job) {
+        for (String line : job) {
+            java.util.regex.Matcher m = CACHE_KEY_JOB.matcher(line);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        java.util.regex.Matcher key = JOB_KEY.matcher(job.get(0));
+        return key.matches() ? key.group(1) : job.get(0).strip();
+    }
+
     private static List<List<String>> jobsOf(List<String> lines) {
         List<List<String>> jobs = new ArrayList<>();
         boolean inJobs = false;

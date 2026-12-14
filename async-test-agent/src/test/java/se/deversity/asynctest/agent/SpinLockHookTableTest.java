@@ -45,8 +45,8 @@ class SpinLockHookTableTest {
     @DisplayName("every substituted atomic or updater call names a registry hook with its exact stack shape")
     void everyAtomicSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
-        for (Class<?> owner : List.of(AtomicInteger.class, AtomicBoolean.class,
-                AtomicIntegerFieldUpdater.class, AtomicLongFieldUpdater.class,
+        for (Class<?> owner : List.of(AtomicInteger.class, java.util.concurrent.atomic.AtomicLong.class,
+                AtomicBoolean.class, AtomicIntegerFieldUpdater.class, AtomicLongFieldUpdater.class,
                 AtomicIntegerArray.class, AtomicLongArray.class)) {
             for (Method method : owner.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())) {
@@ -105,6 +105,26 @@ class SpinLockHookTableTest {
                 "intValue", "()I") != null, "intValue is substituted on an AtomicInteger");
         assertFalse(FieldAccessWeaver.substitutedOnSubclasses("intValue", "()I"),
                 "but not through a subclass, which may override it");
+    }
+
+    /** {@link #everyAtomicIntegerFormSubstitutedThroughASubclassIsFinal} for {@code AtomicLong} (#2105). */
+    @Test
+    @DisplayName("every AtomicLong form substituted through a subclass is final")
+    void everyAtomicLongFormSubstitutedThroughASubclassIsFinal() {
+        int onSubclasses = 0;
+        for (Method method : java.util.concurrent.atomic.AtomicLong.class.getMethods()) {
+            String descriptor = Type.getMethodDescriptor(method);
+            if (Modifier.isStatic(method.getModifiers())
+                    || !FieldAccessWeaver.substitutedOnLongSubclasses(method.getName(), descriptor)) {
+                continue;
+            }
+            onSubclasses++;
+            assertTrue(Modifier.isFinal(method.getModifiers()), "AtomicLong." + method.getName()
+                    + " is substituted through a subclass, so it must be final");
+        }
+        assertTrue(onSubclasses > 10, "only " + onSubclasses + " forms are substituted through a subclass");
+        assertFalse(FieldAccessWeaver.substitutedOnLongSubclasses("longValue", "()J"),
+                "longValue is not substituted through a subclass, which may override it");
     }
 
     @Test

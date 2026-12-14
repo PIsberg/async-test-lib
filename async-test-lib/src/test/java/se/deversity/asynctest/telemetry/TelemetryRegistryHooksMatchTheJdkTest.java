@@ -302,6 +302,12 @@ class TelemetryRegistryHooksMatchTheJdkTest {
             add("compareAndSetLongUpdater(" + expected + ", 7)", bean,
                     b -> TelemetryRegistry.compareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L),
                     b -> LONG_UPDATER.compareAndSet(b, expected, 7L), state);
+            add("weakCompareAndSetLongUpdater(" + expected + ", 7)", bean,
+                    b -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L),
+                    b -> expected == big ? untilWon(() -> LONG_UPDATER.weakCompareAndSet(b, expected, 7L))
+                            : LONG_UPDATER.weakCompareAndSet(b, expected, 7L), state);
         }
         add("getAndSetLongUpdater", bean, b -> TelemetryRegistry.getAndSetLongUpdater(LONG_UPDATER, b, 7L),
                 b -> LONG_UPDATER.getAndSet(b, 7L), state);
@@ -463,6 +469,13 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                             : TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(t, expected, 7L),
                     t -> expected == big ? untilWon(() -> t.weakCompareAndSetRelease(expected, 7L))
                             : t.weakCompareAndSetRelease(expected, 7L), totalState);
+            // The deprecated weakCompareAndSet is weakCompareAndSetPlain's semantics (#2105).
+            add("weakCompareAndSetAtomicLong" + e, total,
+                    t -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAtomicLong(t, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetAtomicLong(t, expected, 7L),
+                    t -> expected == big ? untilWon(() -> t.weakCompareAndSetPlain(expected, 7L))
+                            : t.weakCompareAndSetPlain(expected, 7L), totalState);
         }
         add("getAndUpdateAtomicLong", total, t -> TelemetryRegistry.getAndUpdateAtomicLong(t, x -> x * 3),
                 t -> t.getAndUpdate(x -> x * 3), totalState);

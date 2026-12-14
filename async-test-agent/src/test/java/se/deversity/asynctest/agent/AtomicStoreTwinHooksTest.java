@@ -4,10 +4,15 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.objectweb.asm.Type;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The weaver substitutes a store whose value was not built from a read with the hook it would
@@ -69,6 +74,43 @@ class AtomicStoreTwinHooksTest {
             Method twin = TelemetryRegistry.class.getMethod(hook + "Unrelated", plain.getParameterTypes());
             assertEquals(plain.getReturnType(), twin.getReturnType(), hook + "Unrelated must return what " + hook + " does");
         }
+    }
+
+    /**
+     * A call through a subclass of {@code AtomicInteger} or {@code AtomicLong} that the taint
+     * analysis judges always takes the twin (#2105), so every judged form the subclass path
+     * substitutes needs one. Derived from the weaver's own tables, so a form added to a table without
+     * its twin goes red here rather than at run time.
+     */
+    @Test
+    void everyJudgedFormSubstitutedThroughASubclassHasAnUnrelatedTwin() {
+        List<String> missing = new ArrayList<>();
+        int judged = 0;
+        for (Class<?> owner : List.of(AtomicInteger.class, AtomicLong.class)) {
+            String internal = Type.getInternalName(owner);
+            for (Method method : owner.getMethods()) {
+                String descriptor = Type.getMethodDescriptor(method);
+                boolean throughSubclass = owner == AtomicInteger.class
+                        ? FieldAccessWeaver.substitutedOnSubclasses(method.getName(), descriptor)
+                        : FieldAccessWeaver.substitutedOnLongSubclasses(method.getName(), descriptor);
+                if (Modifier.isStatic(method.getModifiers()) || !throughSubclass
+                        || !AtomicStoreTaintAnalysis.isJudged(internal, method.getName(), descriptor)) {
+                    continue;
+                }
+                judged++;
+                FieldAccessWeaver.Substitution substitution =
+                        FieldAccessWeaver.spinLockSubstitution(internal, method.getName(), descriptor);
+                String twin = substitution.hook() + "Unrelated";
+                boolean found = java.util.Arrays.stream(TelemetryRegistry.class.getMethods())
+                        .anyMatch(m -> m.getName().equals(twin)
+                                && Type.getMethodDescriptor(m).equals(substitution.descriptor()));
+                if (!found) {
+                    missing.add(twin + substitution.descriptor());
+                }
+            }
+        }
+        assertTrue(judged >= 18, "only " + judged + " judged forms are substituted through a subclass");
+        assertEquals(List.of(), missing, "a judged form substituted through a subclass has no Unrelated twin");
     }
 
     @Test

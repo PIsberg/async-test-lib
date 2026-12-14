@@ -77,6 +77,20 @@ class AbandonedDrainSwapWeavingTest {
         }
     }
 
+    /** The AtomicLong weakCompareAndSet publisher's loop, named for the same reason. */
+    static final class LongWeakLoop extends ThreadPoolExecutor {
+        LongWeakLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
+    /** The long field weakCompareAndSet publisher's loop, named for the same reason. */
+    static final class LongFieldWeakLoop extends ThreadPoolExecutor {
+        LongFieldWeakLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
     private static AsyncFindings findings;
     private static ExecutorService longAcks;
     private static ExecutorService longLoop;
@@ -86,6 +100,14 @@ class AbandonedDrainSwapWeavingTest {
     private static ExecutorService longFieldLoop;
     private static SwappingPublisher longFielded;
     private static SwappingPublisher fixedLongFielded;
+    private static ExecutorService longWeakAcks;
+    private static ExecutorService longWeakLoop;
+    private static SwappingPublisher longWeak;
+    private static SwappingPublisher fixedLongWeak;
+    private static ExecutorService longFieldWeakAcks;
+    private static ExecutorService longFieldWeakLoop;
+    private static SwappingPublisher longFieldWeak;
+    private static SwappingPublisher fixedLongFieldWeak;
     private static ExecutorService fieldUpdateAcks;
     private static ExecutorService fieldUpdateLoop;
     private static SwappingPublisher fieldUpdated;
@@ -147,6 +169,14 @@ class AbandonedDrainSwapWeavingTest {
         fixedLongCounted = new SwappingPublisher(fixedLoop, Via.LONG, fixedAcks, 2, true);
         longFielded = new SwappingPublisher(longFieldLoop, Via.LONG_FIELD, longFieldAcks, 2, false);
         fixedLongFielded = new SwappingPublisher(fixedLoop, Via.LONG_FIELD, fixedAcks, 2, true);
+        longWeakAcks = Executors.newSingleThreadExecutor();
+        longWeakLoop = new LongWeakLoop();
+        longFieldWeakAcks = Executors.newSingleThreadExecutor();
+        longFieldWeakLoop = new LongFieldWeakLoop();
+        longWeak = new SwappingPublisher(longWeakLoop, Via.LONG_WEAK, longWeakAcks, 2, false);
+        fixedLongWeak = new SwappingPublisher(fixedLoop, Via.LONG_WEAK, fixedAcks, 2, true);
+        longFieldWeak = new SwappingPublisher(longFieldWeakLoop, Via.LONG_FIELD_WEAK, longFieldWeakAcks, 2, false);
+        fixedLongFieldWeak = new SwappingPublisher(fixedLoop, Via.LONG_FIELD_WEAK, fixedAcks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -221,6 +251,30 @@ class AbandonedDrainSwapWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAtomicLongWeakSwapDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(longWeak);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheAtomicLongWeakSwapDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedLongWeak.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aLongFieldWeakSwapDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(longFieldWeak);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheLongFieldWeakSwapDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedLongFieldWeak.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
     private static void awaitOrCount(SwappingPublisher publisher) throws Exception {
         try {
             publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
@@ -240,14 +294,14 @@ class AbandonedDrainSwapWeavingTest {
     @AfterAll
     static void bothDirectionsHold() {
         try {
-            assertEquals(36, TIMED_OUT.get(), "two publishes fit each first window and the other six "
+            assertEquals(48, TIMED_OUT.get(), "two publishes fit each first window and the other six "
                     + "of each stalled publisher wait forever, or the fixture no longer reproduces the stall");
-            assertEquals(THREADS * 12, FIXED_ACKED.get(), "the fix completes every publish");
+            assertEquals(THREADS * 16, FIXED_ACKED.get(), "the fix completes every publish");
             List<String> drains = drainFindings();
-            assertEquals(6, drains.size(),
+            assertEquals(8, drains.size(),
                     "each stalled publisher's run must name its drain once. A missing finding means the "
                             + "drain's woven swap or update was not read as a take, or the field or long counter "
-                            + "opened no gate; a seventh is a finding from a fixed run, which is a false positive. "
+                            + "opened no gate; a ninth is a finding from a fixed run, which is a false positive. "
                             + "Findings were: " + findings.violations());
             assertEquals(1, drains.stream().filter(d -> d.contains(" on CasLoop ")).count(),
                     "the compareAndSet drain is named once: " + drains);
@@ -265,6 +319,10 @@ class AbandonedDrainSwapWeavingTest {
             assertEquals(1, drains.stream().filter(d -> d.contains(" on LongFieldLoop ")
                     && d.contains("the long field of SwappingPublisher")).count(),
                     "the long field counter's drain is named once, by its field: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on LongWeakLoop ")).count(),
+                    "the AtomicLong weakCompareAndSet drain is named once: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on LongFieldWeakLoop ")).count(),
+                    "the long field weakCompareAndSet drain is named once: " + drains);
         } finally {
             findings.close();
             casAcks.shutdownNow();
@@ -281,6 +339,10 @@ class AbandonedDrainSwapWeavingTest {
             longLoop.shutdownNow();
             longFieldAcks.shutdownNow();
             longFieldLoop.shutdownNow();
+            longWeakAcks.shutdownNow();
+            longWeakLoop.shutdownNow();
+            longFieldWeakAcks.shutdownNow();
+            longFieldWeakLoop.shutdownNow();
         }
     }
 }
