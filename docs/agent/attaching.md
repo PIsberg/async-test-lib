@@ -573,21 +573,24 @@ is not followed, so its own operators still draw no finding. A `volatile int` fi
 `AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators and
 hand-rolled drains keep `WIP`: the object and the updater together are the counter, so two
 counter fields of one object are two counters, and the updater's add, swap and update forms count
-as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). Reactor's own schedulers (parallel,
+as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). An `AtomicLong` and a `volatile long`
+field an `AtomicLongFieldUpdater` moves are counters the same way, with the same add, swap and
+update forms (#2105); a gate reads a `long` count clamped to the `int` range, which decides
+nothing it judges (whether work is still counted) and caps only the count a finding prints. Reactor's own schedulers (parallel,
 single, boundedElastic, `fromExecutorService`, and `fromExecutor` given an `ExecutorService`)
 hand work over through `submit(Callable)` and `schedule(Callable)`, which open no gate, so its
 operators on them still draw no finding; only `Schedulers.fromExecutor` given an `Executor` that
 is not an `ExecutorService` reaches `execute`. There, an operator that completes or is cancelled
 returns from its drain without taking its counter back to 0 (`publishOn` does), which reads as a
-drain that stopped with work counted and is reported 2 s after its last take (#2157). Each woven
+drain that stopped with work counted and may be reported 2 s after its last take (#2157, read from
+bytecode; a probe on Reactor 3.9.0 drew no finding). Each woven
 thread remembers the counter of its last add until its next add or schedule, so an idle pool
 thread keeps that object (for a field counter, the whole object that holds the field) reachable
 until then: a test asserting that such an object is collected can fail only with the agent. A reference count that starts a task on its first acquire
 (`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
 `compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
 class, and is reported if it rests above 0 for 2 s; the same code released with
-`decrementAndGet` already was. Not followed: `AtomicLong` and `AtomicLongFieldUpdater`
-counters, a counter that only swaps move (a `compareAndSet` loop on the producer side too),
+`decrementAndGet` already was. Not followed: a counter that only swaps move (a `compareAndSet` loop on the producer side too),
 `set` and its ordered forms, which return no previous value, a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on

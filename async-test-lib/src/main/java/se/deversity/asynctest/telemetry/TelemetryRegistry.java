@@ -1122,6 +1122,7 @@ public final class TelemetryRegistry {
         if (won) {
             longUpdaterStoring(receiver, field, update);
             takeSlotFromZero(receiver, field, expected, update);
+            drainLongFieldSwapped(receiver, updater, expected, update);
         }
         return won;
     }
@@ -1142,6 +1143,7 @@ public final class TelemetryRegistry {
         longUpdaterStoring(receiver, field, value);
         long previous = erasedLong(updater).getAndSet(receiver, value);
         longUpdaterLoaded(receiver, field, previous);
+        drainLongFieldSwapped(receiver, updater, previous, value);
         return previous;
     }
 
@@ -1331,7 +1333,9 @@ public final class TelemetryRegistry {
     private static long longUpdaterAddPublishing(AtomicLongFieldUpdater<Object> target, Object receiver,
                                                  @Nullable String field, long delta, boolean previous) {
         if (receiver == null || field == null) {
-            return previous ? target.getAndAdd(receiver, delta) : target.addAndGet(receiver, delta);
+            long seen = target.getAndAdd(receiver, delta); // a null receiver throws here, as the JDK call does
+            AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
+            return previous ? seen : seen + delta;
         }
         for (;;) {
             long seen = target.get(receiver);
@@ -1340,6 +1344,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -1355,7 +1360,16 @@ public final class TelemetryRegistry {
                                                     @Nullable String field, LongUnaryOperator function,
                                                     boolean previous) {
         if (receiver == null || field == null) {
-            return previous ? target.getAndUpdate(receiver, function) : target.updateAndGet(receiver, function);
+            // The JDK's own loop, so a work-in-progress drain still sees the update (#2105); a null
+            // receiver throws at the first get, as the JDK call does.
+            for (;;) {
+                long seen = target.get(receiver);
+                long next = function.applyAsLong(seen);
+                if (target.compareAndSet(receiver, seen, next)) {
+                    drainLongFieldSwapped(receiver, target, seen, next);
+                    return previous ? seen : next;
+                }
+            }
         }
         for (;;) {
             long seen = target.get(receiver);
@@ -1364,9 +1378,21 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                drainLongFieldSwapped(receiver, target, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
+        }
+    }
+
+    /**
+     * {@link #drainFieldSwapped} for a {@code long} field an {@code AtomicLongFieldUpdater} moves
+     * (#2105).
+     */
+    private static void drainLongFieldSwapped(Object receiver, AtomicLongFieldUpdater<?> updater, long previous,
+            long next) {
+        if (next != previous) {
+            AgentConcurrencyUtilHooks.longFieldCounterSwapped(receiver, updater, previous, next);
         }
     }
 
@@ -3080,6 +3106,13 @@ public final class TelemetryRegistry {
         }
     }
 
+    /** {@link #drainSwapped(AtomicInteger, int, int)} for an {@code AtomicLong} counter (#2105). */
+    private static void drainSwapped(AtomicLong count, long previous, long next) {
+        if (next != previous) {
+            AgentConcurrencyUtilHooks.longCounterSwapped(count, previous, next);
+        }
+    }
+
     /** {@link #addPublishing(AtomicInteger, int)} for an {@code AtomicLong}. */
     private static long addPublishing(AtomicLong count, long delta) {
         for (;;) {
@@ -3089,6 +3122,7 @@ public final class TelemetryRegistry {
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0L);
+                AgentConcurrencyUtilHooks.longCounterAdded(count, seen, delta);
                 return next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);
@@ -3503,6 +3537,7 @@ public final class TelemetryRegistry {
             long next = function.applyAsLong(seen);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                drainSwapped(count, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);
@@ -3524,6 +3559,7 @@ public final class TelemetryRegistry {
         primitiveSlotStoring(count, value);
         long previous = count.getAndSet(value);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, previous);
+        drainSwapped(count, previous, value);
         return previous;
     }
 
@@ -3544,6 +3580,7 @@ public final class TelemetryRegistry {
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
         if (witness == expected) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         return witness;
     }
@@ -3563,6 +3600,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         long witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
+        if (witness == expected) {
+            drainSwapped(count, expected, update);
+        }
         return witness;
     }
 
@@ -3582,6 +3622,7 @@ public final class TelemetryRegistry {
         long witness = count.compareAndExchangeRelease(expected, update);
         if (witness == expected) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         return witness;
     }
@@ -3599,7 +3640,11 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetAcquireAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return count.weakCompareAndSetAcquire(expected, update);
+        boolean won = count.weakCompareAndSetAcquire(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
+        return won;
     }
 
     /**
@@ -3617,6 +3662,7 @@ public final class TelemetryRegistry {
         boolean won = count.weakCompareAndSetRelease(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         return won;
     }
@@ -3695,6 +3741,7 @@ public final class TelemetryRegistry {
         boolean won = count.compareAndSet(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         return won;
     }
@@ -3711,7 +3758,11 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetPlainAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        return count.weakCompareAndSetPlain(expected, update);
+        boolean won = count.weakCompareAndSetPlain(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
+        return won;
     }
 
     /**
@@ -3729,6 +3780,7 @@ public final class TelemetryRegistry {
         boolean won = count.weakCompareAndSetVolatile(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            drainSwapped(count, expected, update);
         }
         return won;
     }

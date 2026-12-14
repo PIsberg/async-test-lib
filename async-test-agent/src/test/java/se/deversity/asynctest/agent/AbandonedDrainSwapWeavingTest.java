@@ -23,10 +23,12 @@ import se.deversity.asynctest.AsyncTest;
 /**
  * {@link AbandonedDrainWeavingTest} with a drain that takes its work off through a swap (#2105): a
  * {@code compareAndSet} loop, and {@code updateAndGet}, and two whose counter is an {@code int} field
- * an {@code AtomicIntegerFieldUpdater} moves, taken by {@code addAndGet} and by {@code updateAndGet}. Before #2105 none of them reached the drain gate: the
- * swaps were never seen taking, so the gate stayed unjudged, and the field opened no gate at all. So
- * the four stalled publishers reported nothing; the twins, whose acknowledgement reschedules the
- * drain, stay silent.
+ * an {@code AtomicIntegerFieldUpdater} moves, taken by {@code addAndGet} and by {@code updateAndGet}, and
+ * two whose counter is a {@code long}: an {@code AtomicLong} taken by {@code addAndGet}, and a field an
+ * {@code AtomicLongFieldUpdater} moves, taken by {@code updateAndGet}. Before #2105 none of them reached
+ * the drain gate: the swaps were never seen taking, so the gate stayed unjudged, and the field and the
+ * {@code long} counters opened no gate at all. So the six stalled publishers reported nothing; the
+ * twins, whose acknowledgement reschedules the drain, stay silent.
  */
 @Tag("e2e")
 class AbandonedDrainSwapWeavingTest {
@@ -61,7 +63,29 @@ class AbandonedDrainSwapWeavingTest {
         }
     }
 
+    /** The AtomicLong publisher's loop, named for the same reason. */
+    static final class LongLoop extends ThreadPoolExecutor {
+        LongLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
+    /** The long field publisher's loop, named for the same reason. */
+    static final class LongFieldLoop extends ThreadPoolExecutor {
+        LongFieldLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
     private static AsyncFindings findings;
+    private static ExecutorService longAcks;
+    private static ExecutorService longLoop;
+    private static SwappingPublisher longCounted;
+    private static SwappingPublisher fixedLongCounted;
+    private static ExecutorService longFieldAcks;
+    private static ExecutorService longFieldLoop;
+    private static SwappingPublisher longFielded;
+    private static SwappingPublisher fixedLongFielded;
     private static ExecutorService fieldUpdateAcks;
     private static ExecutorService fieldUpdateLoop;
     private static SwappingPublisher fieldUpdated;
@@ -115,6 +139,14 @@ class AbandonedDrainSwapWeavingTest {
         fixedFielded = new SwappingPublisher(fixedLoop, Via.FIELD, fixedAcks, 2, true);
         fieldUpdated = new SwappingPublisher(fieldUpdateLoop, Via.FIELD_UPDATE, fieldUpdateAcks, 2, false);
         fixedFieldUpdated = new SwappingPublisher(fixedLoop, Via.FIELD_UPDATE, fixedAcks, 2, true);
+        longAcks = Executors.newSingleThreadExecutor();
+        longLoop = new LongLoop();
+        longFieldAcks = Executors.newSingleThreadExecutor();
+        longFieldLoop = new LongFieldLoop();
+        longCounted = new SwappingPublisher(longLoop, Via.LONG, longAcks, 2, false);
+        fixedLongCounted = new SwappingPublisher(fixedLoop, Via.LONG, fixedAcks, 2, true);
+        longFielded = new SwappingPublisher(longFieldLoop, Via.LONG_FIELD, longFieldAcks, 2, false);
+        fixedLongFielded = new SwappingPublisher(fixedLoop, Via.LONG_FIELD, fixedAcks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -165,6 +197,30 @@ class AbandonedDrainSwapWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAtomicLongDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(longCounted);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheAtomicLongDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedLongCounted.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aLongFieldCounterDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(longFielded);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheLongFieldCounterDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedLongFielded.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
     private static void awaitOrCount(SwappingPublisher publisher) throws Exception {
         try {
             publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
@@ -184,14 +240,14 @@ class AbandonedDrainSwapWeavingTest {
     @AfterAll
     static void bothDirectionsHold() {
         try {
-            assertEquals(24, TIMED_OUT.get(), "two publishes fit each first window and the other six "
+            assertEquals(36, TIMED_OUT.get(), "two publishes fit each first window and the other six "
                     + "of each stalled publisher wait forever, or the fixture no longer reproduces the stall");
-            assertEquals(THREADS * 8, FIXED_ACKED.get(), "the fix completes every publish");
+            assertEquals(THREADS * 12, FIXED_ACKED.get(), "the fix completes every publish");
             List<String> drains = drainFindings();
-            assertEquals(4, drains.size(),
+            assertEquals(6, drains.size(),
                     "each stalled publisher's run must name its drain once. A missing finding means the "
-                            + "drain's woven swap or update was not read as a take, or the field counter opened "
-                            + "no gate; a fifth is a finding from a fixed run, which is a false positive. "
+                            + "drain's woven swap or update was not read as a take, or the field or long counter "
+                            + "opened no gate; a seventh is a finding from a fixed run, which is a false positive. "
                             + "Findings were: " + findings.violations());
             assertEquals(1, drains.stream().filter(d -> d.contains(" on CasLoop ")).count(),
                     "the compareAndSet drain is named once: " + drains);
@@ -203,6 +259,12 @@ class AbandonedDrainSwapWeavingTest {
             assertEquals(1, drains.stream().filter(d -> d.contains(" on FieldUpdateLoop ")
                     && d.contains("the int field of SwappingPublisher")).count(),
                     "the field counter's updateAndGet drain is named once, by its field: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on LongLoop ")
+                    && d.contains("the AtomicLong")).count(),
+                    "the AtomicLong drain is named once, by its counter: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on LongFieldLoop ")
+                    && d.contains("the long field of SwappingPublisher")).count(),
+                    "the long field counter's drain is named once, by its field: " + drains);
         } finally {
             findings.close();
             casAcks.shutdownNow();
@@ -215,6 +277,10 @@ class AbandonedDrainSwapWeavingTest {
             fieldLoop.shutdownNow();
             fieldUpdateAcks.shutdownNow();
             fieldUpdateLoop.shutdownNow();
+            longAcks.shutdownNow();
+            longLoop.shutdownNow();
+            longFieldAcks.shutdownNow();
+            longFieldLoop.shutdownNow();
         }
     }
 }

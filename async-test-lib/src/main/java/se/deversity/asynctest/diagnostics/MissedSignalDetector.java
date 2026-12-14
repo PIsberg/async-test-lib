@@ -20,6 +20,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -106,7 +108,8 @@ import org.jspecify.annotations.Nullable;
  * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
  * schedules the drain, and every other add trusts the running drain to come back for its work. An
  * {@code AtomicInteger} add from 0, or one through an {@code AtomicIntegerFieldUpdater} on a
- * {@code volatile int} field ({@link #agentUpdaterAdded}, #2105), followed on the same thread by
+ * {@code volatile int} field ({@link #agentUpdaterAdded}, #2105), or the same on an {@code AtomicLong}
+ * or a {@code volatile long} field ({@link #agentLongCounterAdded}, {@link #agentLongUpdaterAdded}), followed on the same thread by
  * {@code Executor.execute}, a {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's
  * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. On a gate, a swap or update that
  * landed counts as the add it made ({@link #agentCounterSwapped}, #2105), but a swap opens no gate. A run whose threads added to the
@@ -951,10 +954,13 @@ public class MissedSignalDetector implements RoundScoped {
      * gate, since an object and an updater are two things.
      */
     private static final class DrainGate {
-        /** The {@code AtomicInteger}, or the object whose field {@link #updater} moves. */
+        /** The {@code AtomicInteger} or {@code AtomicLong}, or the object whose field {@link #updater} moves. */
         final WeakReference<Object> counter;
-        /** The updater of a field counter, or {@code null} for an {@code AtomicInteger}. */
-        final @Nullable AtomicIntegerFieldUpdater<Object> updater;
+        /**
+         * The {@code AtomicIntegerFieldUpdater} or {@code AtomicLongFieldUpdater} of a field counter,
+         * or {@code null} for an {@code AtomicInteger} or {@code AtomicLong} (#2105).
+         */
+        final @Nullable Object updater;
         /**
          * The weak reference to this gate's token, set once before the gate is published: the
          * counter's own for an {@code AtomicInteger}, one to this gate for a field.
@@ -989,10 +995,9 @@ public class MissedSignalDetector implements RoundScoped {
         private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> PASS_DEFERRED_UNTIL =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "passDeferredUntilNanos");
 
-        @SuppressWarnings("unchecked") // an updater moves the field of any object it was built for
-        DrainGate(Object counter, @Nullable AtomicIntegerFieldUpdater<?> updater, Executor executor, Runnable task) {
+        DrainGate(Object counter, @Nullable Object updater, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
-            this.updater = (AtomicIntegerFieldUpdater<Object>) updater;
+            this.updater = updater;
             this.tokenRef = this.counter;
             this.taskRef = new WeakReference<>(task);
             this.taskClass = taskClass(task);
@@ -1009,7 +1014,7 @@ public class MissedSignalDetector implements RoundScoped {
         }
 
         /** {@return a gate for {@code counter}, its token reference set} */
-        static DrainGate open(Object counter, @Nullable AtomicIntegerFieldUpdater<?> updater, Executor executor,
+        static DrainGate open(Object counter, @Nullable Object updater, Executor executor,
                 Runnable task) {
             DrainGate gate = new DrainGate(counter, updater, executor, task);
             if (updater != null) {
@@ -1020,17 +1025,19 @@ public class MissedSignalDetector implements RoundScoped {
 
         /** {@return the value of {@code live}, this gate's counter} */
         int value(Object live) {
-            return updater == null ? ((AtomicInteger) live).get() : updater.get(live);
+            return counterValue(live, updater);
         }
 
         /** {@return what a finding calls this gate's counter} */
         String counterName(Object live) {
             if (updater == null) {
-                return "the AtomicInteger";
+                return live instanceof AtomicLong ? "the AtomicLong" : "the AtomicInteger";
             }
             String owner = live.getClass().getSimpleName().isEmpty() ? live.getClass().getName()
                     : live.getClass().getSimpleName();
-            return "the int field of " + owner + " that an AtomicIntegerFieldUpdater moves";
+            return updater instanceof AtomicLongFieldUpdater
+                    ? "the long field of " + owner + " that an AtomicLongFieldUpdater moves"
+                    : "the int field of " + owner + " that an AtomicIntegerFieldUpdater moves";
         }
 
         /** The drain's own task was scheduled to run {@code delayNanos} from now (#2105). */
@@ -1177,7 +1184,7 @@ public class MissedSignalDetector implements RoundScoped {
     /** {@return the gate of {@code counter} and {@code updater}, {@code null} for an {@code AtomicInteger}} */
     @SuppressWarnings("ReferenceEquality") // the counter's identity is the key, not its value
     private static @Nullable DrainGate drainGate(List<DrainGate> gates, Object counter,
-            @Nullable AtomicIntegerFieldUpdater<?> updater) {
+            @Nullable Object updater) {
         for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator on every add
             DrainGate gate = gates.get(i);
             if (gate.counter.get() == counter && gate.updater == updater) { // NOPMD CompareObjectsWithEquals - identity is the key
@@ -1245,17 +1252,118 @@ public class MissedSignalDetector implements RoundScoped {
         return gate == null ? null : token(gate);
     }
 
+    /**
+     * {@link #agentCounterAdded} for an {@code AtomicLong} counter (#2105). A gate reads a
+     * {@code long} counter's value clamped to the {@code int} range: what it judges is whether
+     * work is counted, and a finding prints the count.
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     * @return whether a positive add landed on a gated counter, which the run of the calling
+     *         thread should then {@linkplain #agentWatch watch}
+     */
+    public static boolean agentLongCounterAdded(AtomicLong counter, long previous, long delta) {
+        return drainsFollowed && addedLong(counter, null, previous, delta) != null;
+    }
+
+    /**
+     * {@link #agentUpdaterAdded} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the add
+     * @param delta    what was added
+     * @return the token of the gate a positive add landed on, or {@code null}
+     */
+    public static @Nullable Object agentLongUpdaterAdded(Object receiver, AtomicLongFieldUpdater<?> updater,
+            long previous, long delta) {
+        if (!drainsFollowed) {
+            return null;
+        }
+        DrainGate gate = addedLong(receiver, updater, previous, delta);
+        return gate == null ? null : token(gate);
+    }
+
+    /**
+     * {@link #agentCounterSwapped} for an {@code AtomicLong} counter (#2105).
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap
+     * @param next     the value it stored
+     * @return whether a raise landed on a gated counter, which the run of the calling thread
+     *         should then {@linkplain #agentWatch watch}
+     */
+    public static boolean agentLongCounterSwapped(AtomicLong counter, long previous, long next) {
+        return drainsFollowed
+                && moved(counter, null, clamped(previous), Long.compare(next, previous), clamped(next)) != null;
+    }
+
+    /**
+     * {@link #agentUpdaterSwapped} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the swap
+     * @param next     the value it stored
+     * @return the token of the gate a raise landed on, or {@code null}
+     */
+    public static @Nullable Object agentLongUpdaterSwapped(Object receiver, AtomicLongFieldUpdater<?> updater,
+            long previous, long next) {
+        if (!drainsFollowed) {
+            return null;
+        }
+        DrainGate gate = moved(receiver, updater, clamped(previous), Long.compare(next, previous), clamped(next));
+        return gate == null ? null : token(gate);
+    }
+
     /** An add, remembered on the thread for the schedule that may follow it, then applied to its gate. */
-    private static @Nullable DrainGate added(Object counter, @Nullable AtomicIntegerFieldUpdater<?> updater,
-            int previous, int delta) {
+    private static @Nullable DrainGate added(Object counter, @Nullable Object updater, int previous, int delta) {
+        remember(counter, updater, previous <= 0, delta);
+        return moved(counter, updater, previous, Integer.signum(delta), previous + delta);
+    }
+
+    /** {@link #added} for a {@code long} counter, read through its value clamped to the {@code int} range. */
+    private static @Nullable DrainGate addedLong(Object counter, @Nullable Object updater, long previous, long delta) {
+        remember(counter, updater, previous <= 0, Long.signum(delta));
+        return moved(counter, updater, clamped(previous), Long.signum(delta), clamped(previous + delta));
+    }
+
+    /** Remembers an add on the calling thread: one from 0 for the schedule that may follow, one above 0 as counted. */
+    private static void remember(Object counter, @Nullable Object updater, boolean fromNothing, long delta) {
         Object[] last = LAST_ADD.get();
-        boolean fromZero = delta > 0 && previous <= 0;
+        boolean fromZero = delta > 0 && fromNothing;
         last[0] = fromZero ? counter : null;
         last[UPDATER] = fromZero ? updater : null;
         boolean counted = delta > 0 && !fromZero;
         last[1] = counted ? counter : null;
         last[1 + UPDATER] = counted ? updater : null;
-        return moved(counter, updater, previous, Integer.signum(delta), previous + delta);
+    }
+
+    /** {@return {@code value} clamped to the {@code int} range}, the view a gate has of a {@code long} counter */
+    private static int clamped(long value) {
+        if (value > Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        return value < Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) value;
+    }
+
+    /**
+     * {@return the value of {@code counter}}: an {@code AtomicInteger} or {@code AtomicLong}, or the
+     * field {@code updater} moves; a {@code long} clamped, and 0 for a slot moved without its updater.
+     */
+    @SuppressWarnings("unchecked") // an updater moves the field of any object it was built for
+    private static int counterValue(Object counter, @Nullable Object updater) {
+        if (updater instanceof AtomicIntegerFieldUpdater<?> ints) {
+            return ((AtomicIntegerFieldUpdater<Object>) ints).get(counter);
+        }
+        if (updater instanceof AtomicLongFieldUpdater<?> longs) {
+            return clamped(((AtomicLongFieldUpdater<Object>) longs).get(counter));
+        }
+        if (counter instanceof AtomicInteger ints) {
+            return ints.get();
+        }
+        return counter instanceof AtomicLong longs ? clamped(longs.get()) : 0;
     }
 
     /**
@@ -1302,7 +1410,7 @@ public class MissedSignalDetector implements RoundScoped {
      * it from {@code previous} to {@code left}, up when {@code direction} is positive and down when
      * negative, applied to its gate if it has one.
      */
-    private static @Nullable DrainGate moved(Object counter, @Nullable AtomicIntegerFieldUpdater<?> updater,
+    private static @Nullable DrainGate moved(Object counter, @Nullable Object updater,
             int previous, int direction, int left) {
         List<DrainGate> gates = drainGates;
         if (gates.isEmpty()) {
@@ -1354,16 +1462,15 @@ public class MissedSignalDetector implements RoundScoped {
      * @param executor the executor the task is handed to
      * @param task     the task handed over
      */
-    @SuppressWarnings("unchecked") // an updater moves the field of any object it was built for
     public static @Nullable Object agentTaskGated(Executor executor, Runnable task) {
         if (!drainsFollowed) {
             return null;
         }
         Object[] last = LAST_ADD.get();
         Object opened = last[0];
-        AtomicIntegerFieldUpdater<?> openedBy = (AtomicIntegerFieldUpdater<?>) last[UPDATER];
+        Object openedBy = last[UPDATER];
         Object counted = last[1];
-        AtomicIntegerFieldUpdater<?> countedBy = (AtomicIntegerFieldUpdater<?>) last[1 + UPDATER];
+        Object countedBy = last[1 + UPDATER];
         last[0] = null;
         last[1] = null;
         last[UPDATER] = null;
@@ -1375,13 +1482,7 @@ public class MissedSignalDetector implements RoundScoped {
             }
             return null;
         }
-        int value;
-        if (openedBy != null) {
-            value = ((AtomicIntegerFieldUpdater<Object>) openedBy).get(opened);
-        } else {
-            value = opened instanceof AtomicInteger counter ? counter.get() : 0; // a slot moved without its updater
-        }
-        if (value <= 0) {
+        if (opened == null || counterValue(opened, openedBy) <= 0) {
             return null;
         }
         TAKEN_FROM.get()[0] = null; // a pass that schedules a gated task is no longer re-arming

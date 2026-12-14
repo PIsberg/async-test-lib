@@ -2421,4 +2421,132 @@ class MissedSignalDrainTest {
 
         assertEquals(List.of(), findings(run));
     }
+    /**
+     * A drain whose work-in-progress counter is a {@code long}, an {@code AtomicLong} or a field an
+     * {@code AtomicLongFieldUpdater} moves, as some hand-rolled drains count requests: it takes
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop,
+     * {@code getAndSet} or {@code updateAndGet}.
+     */
+    static final class LongDrain implements Runnable {
+        enum Take { ADD, SWAP, SET, UPDATE }
+
+        static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
+        final java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
+        volatile long wip;
+        private final long take;
+        private final Take via;
+        private final boolean field;
+
+        LongDrain(long take, Take via, boolean field) {
+            this.take = take;
+            this.via = via;
+            this.field = field;
+        }
+
+        /** An add through the woven hook of this drain's counter: {@code getAndAdd}, or {@code getAndIncrement} for 1. */
+        void add(long delta) {
+            if (field) {
+                if (delta == 1) {
+                    TelemetryRegistry.getAndIncrementLongUpdater(WIP, this);
+                } else {
+                    TelemetryRegistry.getAndAddLongUpdater(WIP, this, delta);
+                }
+            } else if (delta == 1) {
+                TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            } else {
+                TelemetryRegistry.getAndAddAtomicLong(counter, delta);
+            }
+        }
+
+        @Override
+        public void run() {
+            if (field) {
+                switch (via) {
+                    case ADD -> TelemetryRegistry.addAndGetLongUpdater(WIP, this, -take);
+                    case UPDATE -> TelemetryRegistry.updateAndGetLongUpdater(WIP, this, v -> v - take);
+                    case SET -> TelemetryRegistry.getAndSetLongUpdater(WIP, this, WIP.get(this) - take); // one thread takes
+                    case SWAP -> {
+                        long seen;
+                        do {
+                            seen = WIP.get(this);
+                        } while (!TelemetryRegistry.compareAndSetLongUpdater(WIP, this, seen, seen - take));
+                    }
+                }
+                return;
+            }
+            switch (via) {
+                case ADD -> TelemetryRegistry.addAndGetAtomicLong(counter, -take);
+                case UPDATE -> TelemetryRegistry.updateAndGetAtomicLong(counter, v -> v - take);
+                case SET -> TelemetryRegistry.getAndSetAtomicLong(counter, counter.get() - take);
+                case SWAP -> {
+                    long seen;
+                    do {
+                        seen = counter.get();
+                    } while (!TelemetryRegistry.compareAndSetAtomicLong(counter, seen, seen - take));
+                }
+            }
+        }
+    }
+
+    /**
+     * A {@code long} counter gates its drain like an {@code int} one (#2105), on an {@code AtomicLong}
+     * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
+     * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
+     * through addAndGet, a compareAndSet loop, getAndSet or updateAndGet.
+     */
+    @Test
+    void aLongCounterGatesItsDrain() throws InterruptedException {
+        Map<String, String> wrong = new LinkedHashMap<>();
+        for (boolean field : new boolean[] {false, true}) {
+            for (LongDrain.Take via : LongDrain.Take.values()) {
+                for (long take : new long[] {1, 3}) {
+                    MissedSignalDetector run = run();
+                    MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+                    LongDrain drain = new LongDrain(take, via, field);
+                    KEPT.add(drain);
+                    drain.add(1);
+                    Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+                    String name = (field ? "field " : "AtomicLong ") + via + " take " + take;
+                    if (gated == null) {
+                        wrong.put(name, "the add from 0 gated nothing");
+                        continue;
+                    }
+                    run.agentWatch(gated);
+                    drain.add(1);
+                    drain.add(1);
+                    onAnotherThread(drain);
+                    List<String> found = findings(run);
+                    String counter = field ? "the long field of LongDrain that an AtomicLongFieldUpdater moves"
+                            : "the AtomicLong";
+                    boolean right = take == 1
+                            ? found.size() == 1 && found.get(0).contains("LongDrain stopped draining with work still counted")
+                                    && found.get(0).contains(counter) && found.get(0).contains(" holds 2,")
+                            : found.isEmpty();
+                    if (!right) {
+                        wrong.put(name, found.toString());
+                    }
+                }
+            }
+        }
+        assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A swap of a {@code long} counter from 0 opens no gate (#2105), as on an {@code int} one: a flag
+     * raised by compareAndSet or getAndSet before the schedule is no work-in-progress counter.
+     */
+    @Test
+    void aLongSwapFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered();
+        LongDrain atomic = new LongDrain(1, LongDrain.Take.ADD, false);
+        LongDrain field = new LongDrain(1, LongDrain.Take.ADD, true);
+        KEPT.add(atomic);
+        KEPT.add(field);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicLong(atomic.counter, 0, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, atomic), "compareAndSet from 0 opened a gate");
+        assertEquals(0L, TelemetryRegistry.getAndSetLongUpdater(LongDrain.WIP, field, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, field), "getAndSet from 0 opened a gate");
+    }
 }

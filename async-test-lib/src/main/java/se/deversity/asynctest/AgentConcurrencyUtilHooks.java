@@ -99,6 +99,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -9702,6 +9703,64 @@ public final class AgentConcurrencyUtilHooks {
     public static void fieldCounterSwapped(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
             int next) {
         Object gate = MissedSignalDetector.agentUpdaterSwapped(receiver, updater, previous, next);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #counterAdded} for an {@code AtomicLong} counter (#2105).
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     */
+    public static void longCounterAdded(AtomicLong counter, long previous, long delta) {
+        if (MissedSignalDetector.agentLongCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #counterSwapped} for an {@code AtomicLong} counter (#2105).
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap
+     * @param next     the value it stored
+     */
+    public static void longCounterSwapped(AtomicLong counter, long previous, long next) {
+        if (MissedSignalDetector.agentLongCounterSwapped(counter, previous, next)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #fieldCounterAdded} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the add
+     * @param delta    what was added
+     */
+    public static void longFieldCounterAdded(Object receiver, AtomicLongFieldUpdater<?> updater, long previous,
+            long delta) {
+        Object gate = MissedSignalDetector.agentLongUpdaterAdded(receiver, updater, previous, delta);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #fieldCounterSwapped} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the swap
+     * @param next     the value it stored
+     */
+    public static void longFieldCounterSwapped(Object receiver, AtomicLongFieldUpdater<?> updater, long previous,
+            long next) {
+        Object gate = MissedSignalDetector.agentLongUpdaterSwapped(receiver, updater, previous, next);
         if (gate != null) {
             watchDrain(gate);
         }

@@ -8,13 +8,17 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 
 /**
  * {@link WindowedPublisher} whose drain takes its work off through a swap (#2105): a
  * {@code compareAndSet} loop, or {@code updateAndGet}. Producers add with {@code getAndIncrement},
  * which opens the gate; a swap counts only on a counter an add already gates. Or its counter is a
  * {@code volatile int} field moved by an {@code AtomicIntegerFieldUpdater}, as Reactor's operators
- * keep {@code WIP} (#2105). The drain logic, the window and the fix are the same.
+ * keep {@code WIP} (#2105), or a {@code long} counter: an {@code AtomicLong} taken by {@code addAndGet}
+ * ({@code LONG}), or a {@code volatile long} field an {@code AtomicLongFieldUpdater} moves, taken by
+ * {@code updateAndGet} ({@code LONG_FIELD}). The drain logic, the window and the fix are the same.
  */
 public final class SwappingPublisher implements Runnable {
 
@@ -22,7 +26,7 @@ public final class SwappingPublisher implements Runnable {
      * The form the drain takes through, or a field counter taken by {@code addAndGet}
      * ({@code FIELD}) or {@code updateAndGet} ({@code FIELD_UPDATE}).
      */
-    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE }
+    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE, LONG, LONG_FIELD }
 
     private static final long HELD_ACK_MILLIS = 300;
 
@@ -30,9 +34,15 @@ public final class SwappingPublisher implements Runnable {
             AtomicIntegerFieldUpdater.newUpdater(SwappingPublisher.class, "wip");
 
     private final Queue<CompletableFuture<Void>> queue = new ConcurrentLinkedQueue<>();
+    private static final AtomicLongFieldUpdater<SwappingPublisher> LONG_WIP =
+            AtomicLongFieldUpdater.newUpdater(SwappingPublisher.class, "longWip");
+
     private final AtomicInteger queued = new AtomicInteger();
+    private final AtomicLong queuedLong = new AtomicLong();
     /** The counter when {@link Via#FIELD} or {@link Via#FIELD_UPDATE}. */
     private volatile int wip;
+    /** The counter when {@link Via#LONG_FIELD}. */
+    private volatile long longWip;
     private final Executor loop;
     private final Via via;
     private final Executor acks;
@@ -53,14 +63,26 @@ public final class SwappingPublisher implements Runnable {
     public CompletableFuture<Void> publish() {
         CompletableFuture<Void> acked = new CompletableFuture<>();
         queue.offer(acked);
-        if ((onField() ? WIP.getAndIncrement(this) : queued.getAndIncrement()) == 0) {
+        long before = switch (via) {
+            case FIELD, FIELD_UPDATE -> WIP.getAndIncrement(this);
+            case LONG -> queuedLong.getAndIncrement();
+            case LONG_FIELD -> LONG_WIP.getAndIncrement(this);
+            case CAS, UPDATE -> queued.getAndIncrement();
+        };
+        if (before == 0) {
             loop.execute(this);
         }
         return acked;
     }
 
-    private boolean onField() {
-        return via == Via.FIELD || via == Via.FIELD_UPDATE;
+    /** {@return the work still counted} */
+    private long counted() {
+        return switch (via) {
+            case FIELD, FIELD_UPDATE -> wip;
+            case LONG -> queuedLong.get();
+            case LONG_FIELD -> longWip;
+            case CAS, UPDATE -> queued.get();
+        };
     }
 
     /** {@return the value left after taking {@code taken} through a compareAndSet loop} */
@@ -85,10 +107,12 @@ public final class SwappingPublisher implements Runnable {
             sent.add(next);
         }
         int taken = sent.size();
-        int left = switch (via) {
+        long left = switch (via) {
             case UPDATE -> queued.updateAndGet(v -> v - taken);
             case FIELD -> WIP.addAndGet(this, -taken);
             case FIELD_UPDATE -> WIP.updateAndGet(this, v -> v - taken);
+            case LONG -> queuedLong.addAndGet(-taken);
+            case LONG_FIELD -> LONG_WIP.updateAndGet(this, v -> v - taken);
             case CAS -> takeBySwap(taken);
         };
         if (taken > 0 && left > 0) {
@@ -122,7 +146,7 @@ public final class SwappingPublisher implements Runnable {
     private void acknowledged(CompletableFuture<Void> acked) {
         inFlight--;
         acked.complete(null);
-        if (reopenOnAck && (onField() ? wip : queued.get()) > 0) {
+        if (reopenOnAck && counted() > 0) {
             loop.execute(this);
         }
     }

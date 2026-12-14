@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning with work counted drew no finding. Reactor's own schedulers hand work over through
   `submit(Callable)` and `schedule(Callable)`, which open no gate, so its operators on them still
   draw none, and so does `Schedulers.fromExecutor` given an `ExecutorService`; given a plain
-  `Executor`, an operator that completes while its counter is above 0 is reported (#2157). The object and the updater together are the counter,
+  `Executor`, an operator that completes while its counter is above 0 may be reported (#2157; read
+  from bytecode, and a probe on Reactor 3.9.0 drew no finding). The object and the updater together are the counter,
   so two counter fields of one object stay two counters; the updater's add, swap and update forms
   count as an `AtomicInteger`'s do, also where the agent cannot read the updater's field.
   `AbandonedDrainSwapWeavingTest` reports each of two stalled field-counter publishers once (one
@@ -36,8 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `updateAndGet`, the swap that opens nothing, an add set aside for a schedule that threw coming
   back with its updater, and a take from another field that is no take. The library's own
   `agentTaskScheduled`, `agentWatch` and `agentScheduleRefused` keep their 1.15.2 signatures; the
-  token forms sit beside them. `AtomicLongFieldUpdater` counters are still not
-  followed.
+  token forms sit beside them.
+- **A work-in-progress counter kept in an `AtomicLong`, or in a `volatile long` field an
+  `AtomicLongFieldUpdater` moves, gates its drain** (#2105). The drain gate followed only `int`
+  counters, so a drain counting its work in a `long` returned with work counted and drew no
+  finding. The same add, swap and update forms now reach the gate; it reads a `long` count clamped
+  to the `int` range, which changes no verdict and caps only the count a finding prints.
+  `AbandonedDrainSwapWeavingTest` reports a stalled `AtomicLong` publisher and a stalled
+  `long`-field publisher once each, and their twins stay silent; `MissedSignalDrainTest` pins
+  the take through `addAndGet`, a `compareAndSet` loop, `getAndSet` and `updateAndGet` on both,
+  and a swap from 0 that opens no gate.
 - **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
   judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
   drain gate, so a drain opened by `getAndIncrement` that took through a `compareAndSet` loop or

@@ -398,7 +398,8 @@ The same detector reports a lost wakeup with no monitor in it (#1950): the work-
 drain, where only the add that finds a counter at 0 schedules the drain and every other add trusts
 the running drain to come back for its work. With `fields=true` the `AtomicInteger` add forms are
 woven, also on a class that extends `AtomicInteger` (#2105), and so are an
-`AtomicIntegerFieldUpdater`'s on a `volatile int` field, the `WIP` of hand-rolled drains (#2105); on a counter
+`AtomicIntegerFieldUpdater`'s on a `volatile int` field, the `WIP` of hand-rolled drains (#2105), and the
+same forms on an `AtomicLong` and on a `volatile long` field an `AtomicLongFieldUpdater` moves (#2105); on a counter
 they gate, its swaps and updates count as the add they make, so a drain taking through a
 `compareAndSet` loop or `updateAndGet` is judged, but a swap opens no gate (#2105), and with `collections=true` `Executor.execute`,
 a `Runnable` `submit` and an immediate `schedule` are (#2105), so an add from 0 followed on the same
