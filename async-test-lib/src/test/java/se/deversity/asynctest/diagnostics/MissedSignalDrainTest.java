@@ -1490,6 +1490,17 @@ class MissedSignalDrainTest {
         forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicInteger(c, x -> v[1]));
         forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicInteger(c, v[1], (x, y) -> y));
         forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicInteger(c, v[1], (x, y) -> y));
+        // The stores, which return no previous value: the hook reads it just before (#2105).
+        forms.put("set", (c, v) -> TelemetryRegistry.setAtomicInteger(c, v[1]));
+        forms.put("lazySet", (c, v) -> TelemetryRegistry.lazySetAtomicInteger(c, v[1]));
+        forms.put("setPlain", (c, v) -> TelemetryRegistry.setPlainAtomicInteger(c, v[1]));
+        forms.put("setOpaque", (c, v) -> TelemetryRegistry.setOpaqueAtomicInteger(c, v[1]));
+        forms.put("setRelease", (c, v) -> TelemetryRegistry.setReleaseAtomicInteger(c, v[1]));
+        forms.put("setUnrelated", (c, v) -> TelemetryRegistry.setAtomicIntegerUnrelated(c, v[1]));
+        forms.put("lazySetUnrelated", (c, v) -> TelemetryRegistry.lazySetAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setPlainUnrelated", (c, v) -> TelemetryRegistry.setPlainAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setOpaqueUnrelated", (c, v) -> TelemetryRegistry.setOpaqueAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setReleaseUnrelated", (c, v) -> TelemetryRegistry.setReleaseAtomicIntegerUnrelated(c, v[1]));
         return forms;
     }
 
@@ -1589,10 +1600,10 @@ class MissedSignalDrainTest {
     void aFailedOrUnchangedSwapIsNoTake() throws InterruptedException {
         Map<String, Integer> reported = new LinkedHashMap<>();
         for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
-            boolean update = form.getKey().startsWith("getAnd") || form.getKey().endsWith("AndGet");
+            boolean update = !form.getKey().contains("ompareAnd");
             MissedSignalDetector run = run();
             AtomicInteger counter = new AtomicInteger();
-            // An update form always lands, so it stores the value it found; a swap expects 5 of a 3.
+            // An update or a store always lands, so it stores the value it found; a swap expects 5 of a 3.
             SwappingDrain drain = new SwappingDrain(counter, form.getValue(), update ? 3 : 5, update ? 3 : 4);
             add(counter, 1, run);
             schedule(drain, run);
@@ -1707,7 +1718,7 @@ class MissedSignalDrainTest {
      * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
      */
     static final class WipDrain implements Runnable {
-        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER }
+        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER, STORE, LAZY }
 
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
@@ -1742,6 +1753,8 @@ class MissedSignalDrainTest {
                     } while (!TelemetryRegistry.weakCompareAndSetIntUpdater(WIP, this, seen, seen - take));
                 }
                 case SET -> TelemetryRegistry.getAndSetIntUpdater(WIP, this, WIP.get(this) - take); // one thread takes
+                case STORE -> TelemetryRegistry.setIntUpdater(WIP, this, WIP.get(this) - take);
+                case LAZY -> TelemetryRegistry.lazySetIntUpdater(WIP, this, WIP.get(this) - take);
             }
         }
     }
@@ -1751,13 +1764,13 @@ class MissedSignalDrainTest {
      * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
      * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
      * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
-     * getAndSet or updateAndGet.
+     * getAndSet, updateAndGet, set or lazySet.
      */
     @Test
     void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
         for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.WEAK, WipDrain.Take.SET,
-                WipDrain.Take.UPDATE)) {
+                WipDrain.Take.UPDATE, WipDrain.Take.STORE, WipDrain.Take.LAZY)) {
             for (int take : new int[] {1, 3}) {
                 MissedSignalDetector run = run();
                 WipDrain drain = new WipDrain(take, via);
@@ -2428,7 +2441,7 @@ class MissedSignalDrainTest {
      * {@code getAndSet}, {@code updateAndGet} or a loop of the plain {@code weakCompareAndSet}.
      */
     static final class LongDrain implements Runnable {
-        enum Take { ADD, SWAP, SET, UPDATE, WEAK }
+        enum Take { ADD, SWAP, SET, UPDATE, WEAK, STORE, LAZY }
 
         static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
@@ -2478,6 +2491,8 @@ class MissedSignalDrainTest {
                             seen = WIP.get(this);
                         } while (!TelemetryRegistry.weakCompareAndSetLongUpdater(WIP, this, seen, seen - take));
                     }
+                    case STORE -> TelemetryRegistry.setLongUpdater(WIP, this, WIP.get(this) - take);
+                    case LAZY -> TelemetryRegistry.lazySetLongUpdater(WIP, this, WIP.get(this) - take);
                 }
                 return;
             }
@@ -2497,6 +2512,8 @@ class MissedSignalDrainTest {
                         seen = counter.get();
                     } while (!TelemetryRegistry.weakCompareAndSetAtomicLong(counter, seen, seen - take));
                 }
+                case STORE -> TelemetryRegistry.setAtomicLong(counter, counter.get() - take);
+                case LAZY -> TelemetryRegistry.lazySetAtomicLong(counter, counter.get() - take);
             }
         }
     }
@@ -2578,6 +2595,12 @@ class MissedSignalDrainTest {
         forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicLong(c, x -> v[1]));
         forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicLong(c, v[1], (x, y) -> y));
         forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicLong(c, v[1], (x, y) -> y));
+        forms.put("set", (c, v) -> TelemetryRegistry.setAtomicLong(c, v[1]));
+        forms.put("lazySet", (c, v) -> TelemetryRegistry.lazySetAtomicLong(c, v[1]));
+        forms.put("setRelease", (c, v) -> TelemetryRegistry.setReleaseAtomicLong(c, v[1]));
+        forms.put("setUnrelated", (c, v) -> TelemetryRegistry.setAtomicLongUnrelated(c, v[1]));
+        forms.put("lazySetUnrelated", (c, v) -> TelemetryRegistry.lazySetAtomicLongUnrelated(c, v[1]));
+        forms.put("setReleaseUnrelated", (c, v) -> TelemetryRegistry.setReleaseAtomicLongUnrelated(c, v[1]));
         return forms;
     }
 

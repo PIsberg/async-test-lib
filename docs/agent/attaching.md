@@ -598,8 +598,11 @@ until then: a test asserting that such an object is collected can fail only with
 (`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
 `compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
 class, and is reported if it rests above 0 for 2 s; the same code released with
-`decrementAndGet` already was. Not followed: a counter that only swaps move (a `compareAndSet` loop on the producer side too),
-`set` and its ordered forms, which return no previous value, a `Callable` or a
+`decrementAndGet` already was. A `set` on a gated counter and its ordered forms (`lazySet`, `setPlain`, `setOpaque`,
+`setRelease`, and an updater's `set` and `lazySet`) count like a swap from the value the hook reads
+just before the store, a plain read that orders nothing; an add that lands between that read and
+the store makes the take look smaller, never a take an add. Not followed: a counter that only swaps
+move (a `compareAndSet` loop on the producer side too), a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not

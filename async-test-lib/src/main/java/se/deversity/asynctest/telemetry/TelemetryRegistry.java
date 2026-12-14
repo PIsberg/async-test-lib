@@ -1022,7 +1022,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         releaseIfSpinLockField(updater, receiver);
         updaterStoring(receiver, SpinLocks.fieldOf(updater), value);
+        int previous = erased(updater).get(receiver); // for the drain gate
         erased(updater).set(receiver, value);
+        drainFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -1039,7 +1041,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         releaseIfSpinLockField(updater, receiver);
         updaterStoring(receiver, SpinLocks.fieldOf(updater), value);
+        int previous = erased(updater).get(receiver); // for the drain gate
         erased(updater).lazySet(receiver, value);
+        drainFieldSwapped(receiver, updater, previous, value);
     }
 
     private static void releaseIfSpinLockField(AtomicIntegerFieldUpdater<?> updater,
@@ -1083,7 +1087,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterStored(receiver, field);
         ControlledSchedule.point();
         longUpdaterStoring(receiver, field, value);
+        long previous = erasedLong(updater).get(receiver); // for the drain gate
         erasedLong(updater).set(receiver, value);
+        drainLongFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -1099,7 +1105,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterStored(receiver, field);
         ControlledSchedule.point();
         longUpdaterStoring(receiver, field, value);
+        long previous = erasedLong(updater).get(receiver); // for the drain gate
         erasedLong(updater).lazySet(receiver, value);
+        drainLongFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -3442,7 +3450,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3456,7 +3466,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicLong.lazySet} whose value was not built from a read (#1187). */
@@ -3464,7 +3476,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicLong.setRelease} whose value was not built from a read (#1187). */
@@ -3472,7 +3486,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.lazySet} whose value was not built from a read (#1187); 0 releases. */
@@ -3483,7 +3499,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setPlain} whose value was not built from a read (#1187); 0 releases. */
@@ -3493,7 +3511,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setPlain(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setOpaque} whose value was not built from a read (#1187); 0 releases. */
@@ -3503,7 +3523,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setOpaque(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setRelease} whose value was not built from a read (#1187); 0 releases. */
@@ -3514,7 +3536,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3528,7 +3552,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3542,7 +3568,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3841,7 +3869,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3859,7 +3889,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -4335,7 +4367,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     // ---- Releases through the value-returning forms (#658) --------------------------------------
@@ -5340,7 +5374,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setPlain(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -5356,7 +5392,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setOpaque(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -5373,7 +5411,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /**

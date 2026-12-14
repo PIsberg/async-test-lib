@@ -70,7 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands now counts as the add it made: from `expected` to `update` for `compareAndSet`, its weak
   forms and `compareAndExchange`, from the replaced value for `getAndSet`, the update and the
   accumulate forms, with the difference taken in `long` so a swap to `Integer.MIN_VALUE` stays a
-  take. A swap opens no gate and is not remembered for the schedule after it: a state machine
+  take. A `set` and its ordered forms (`lazySet`, `setPlain`, `setOpaque`, `setRelease`, on
+  `AtomicInteger`, `AtomicLong` and both field updaters) count from the value their hook reads
+  just before the store, so a drain that takes with `wip.set(0)` alone is judged too. A swap opens no gate and is not remembered for the schedule after it: a state machine
   moved by `compareAndSet` (NEW, SCHEDULED, RUNNING, DONE), a one-shot guard or a flag would
   otherwise have read as a drain and been reported, and a fresh guard per task would have evicted
   real drains from the 64 followed gates. `AbandonedDrainSwapWeavingTest` reports both stalled
