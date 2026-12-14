@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `Thread::interrupt` reference cast to a marker interface is followed by the loop-stop rule**
+  (#2146). javac links `(Runnable & Marker) self::interrupt` through
+  `LambdaMetafactory.altMetafactory`, which the weaver left alone, so a dispatcher stopped by its
+  own task through such a reference drew no finding. An `altMetafactory` link without
+  `FLAG_SERIALIZABLE` is now retargeted like a `metafactory` one, bound or unbound. A
+  serializable reference stays as javac linked it: retargeted, its class's `$deserializeLambda$`
+  refuses it ("Invalid lambda deserialization", seen by breaking the check on purpose).
+  `LoopStoppedByItsOwnInterruptTest` reports both marked dispatchers, stays silent on a marked
+  reference used as an outside shutdown, and reads a serializable `Thread::interrupt` back and
+  applies it.
 - **A work-in-progress counter moved by `compareAndSet`, `getAndSet` or an update form is
   followed** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached
   the drain gate, so a drain whose counter is a `compareAndSet` loop, or `getAndUpdate` and
