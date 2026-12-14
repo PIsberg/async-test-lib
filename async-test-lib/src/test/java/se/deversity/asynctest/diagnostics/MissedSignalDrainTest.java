@@ -79,7 +79,7 @@ class MissedSignalDrainTest {
      * use of a counter can come before its analysis, and a collection then would drop the gate.
      * The object owning a real counter keeps it reachable the same way.
      */
-    private static final Set<AtomicInteger> KEPT = ConcurrentHashMap.newKeySet();
+    private static final Set<Object> KEPT = ConcurrentHashMap.newKeySet();
 
     /**
      * A run that judges a stall at once, with a pass deferral limit long enough that no assertion of
@@ -100,7 +100,7 @@ class MissedSignalDrainTest {
 
     /** A schedule as the woven {@code Executor.execute} hands it over. */
     static void schedule(Runnable task, MissedSignalDetector run) {
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, task);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, task);
         if (gated != null && run != null) {
             run.agentWatch(gated);
         }
@@ -260,9 +260,9 @@ class MissedSignalDrainTest {
             forms++;
             String form = name + java.util.Arrays.toString(hook.getParameterTypes());
             AtomicInteger counter = new AtomicInteger();
-            AtomicReference<AtomicInteger> gatedInline = new AtomicReference<>();
+            AtomicReference<Object> gatedInline = new AtomicReference<>();
             Executor inline = task -> {
-                AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+                Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
                 if (gated != null) {
                     gatedInline.set(gated);
                     MissedSignalDetector.agentScheduleRefused(gated);
@@ -434,7 +434,7 @@ class MissedSignalDrainTest {
 
     /** Asserts which counter an execute of a drain on {@code counter} is gated by now, and withdraws that gate. */
     private static void assertGated(AtomicInteger expected, AtomicInteger counter, String message) {
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
         try {
             assertEquals(expected, gated, message);
         } finally {
@@ -758,7 +758,7 @@ class MissedSignalDrainTest {
             Drain drain = new Drain(counter, 1, new CountDownLatch(0));
             add(counter, 1, null);
             assertThrows(RuntimeException.class, form.getValue()::run, form.getKey());
-            AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+            Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
             try {
                 assertEquals(counter, gated, form.getKey() + ": the fallback execute is gated by the add");
             } finally {
@@ -801,7 +801,7 @@ class MissedSignalDrainTest {
     void aTaskRunInlineDuringASubmitDoesNotTakeTheAddBeforeIt() {
         run();
         AtomicInteger counter = new AtomicInteger();
-        AtomicReference<AtomicInteger> gatedInside = new AtomicReference<>();
+        AtomicReference<Object> gatedInside = new AtomicReference<>();
         java.util.concurrent.ExecutorService inline = new java.util.concurrent.AbstractExecutorService() {
             @Override public void execute(Runnable command) { command.run(); }
             @Override public void shutdown() { }
@@ -1502,14 +1502,14 @@ class MissedSignalDrainTest {
     void aSwapOrUpdateFromZeroOpensNoGate() {
         run();
         MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
-        Map<String, AtomicInteger> gated = new LinkedHashMap<>();
+        Map<String, Object> gated = new LinkedHashMap<>();
         swaps().forEach((name, swap) -> {
             AtomicInteger counter = new AtomicInteger();
             KEPT.add(counter);
             while (counter.get() == 0) {
                 swap.accept(counter, new int[] {0, 1});
             }
-            AtomicInteger opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+            Object opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
             if (opened != null) {
                 gated.put(name, opened);
             }
@@ -1523,6 +1523,7 @@ class MissedSignalDrainTest {
      */
     @Test
     void aSwapBetweenTheAddAndTheScheduleKeepsTheAdd() {
+        run(); // follows drains, whichever test ran before
         AtomicInteger wip = new AtomicInteger();
         AtomicInteger epoch = new AtomicInteger(5);
         KEPT.add(wip);
@@ -1606,9 +1607,9 @@ class MissedSignalDrainTest {
     }
 
     /**
-     * A swap to a sentinel keeps its sign (#2105 review): getAndSet(Integer.MIN_VALUE) from 1 is a
-     * take, not an add of Integer.MAX_VALUE. Once the counter is put back to 2 behind the hooks'
-     * back, the gate that was taken from is judged and reported.
+     * A swap to a sentinel keeps its direction (#2105 review): getAndSet(Integer.MIN_VALUE) from 1
+     * is a take, not an add of Integer.MAX_VALUE, and leaves what it stored. Once the counter is put
+     * back to 2 behind the hooks' back, the gate that was taken from is judged and reported.
      */
     @Test
     void aSwapToASentinelIsATake() throws InterruptedException {
@@ -1621,6 +1622,31 @@ class MissedSignalDrainTest {
         counter.set(2); // not woven: a value only the analysis reads
         List<String> found = findings(run);
         assertEquals(1, found.size(), "the swap to MIN_VALUE was not read as a take: " + found);
+        assertTrue(found.get(0).contains("the last take from it left " + Integer.MIN_VALUE), found.get(0));
+    }
+
+    /**
+     * A swap that raises a gated counter is an add (#2105 review): one from 0 opens the gate again
+     * and one above 0 counts toward the adds since the last take, which the finding reports, and
+     * the swapping thread is told to have its run watch the gate. A drain that took everything, then
+     * a compareAndSet from 0 to 1 and one from 1 to 2, reports two adds since the take.
+     */
+    @Test
+    void aRaiseBySwapOnAGateCountsAsAnAdd() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        SwappingDrain drain = new SwappingDrain(counter, swaps().get("getAndSet"), 0, 0);
+        add(counter, 1, run);
+        schedule(drain, run);
+        onAnotherThread(drain);
+        assertEquals(0, counter.get());
+        assertTrue(counter.compareAndSet(0, 1));
+        assertTrue(MissedSignalDetector.agentCounterSwapped(counter, 0, 1), "a raise from 0 on a gate is to be watched");
+        assertTrue(counter.compareAndSet(1, 2));
+        assertTrue(MissedSignalDetector.agentCounterSwapped(counter, 1, 2), "a raise on a gate is to be watched");
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), found.toString());
+        assertTrue(found.get(0).contains("the 2 adds since"), found.get(0));
     }
 
     /**
@@ -1672,6 +1698,117 @@ class MissedSignalDrainTest {
             assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 0, 1));
             assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, () -> { }), "guard " + i + " opened a gate");
         }
+    }
+
+    /**
+     * A drain whose work-in-progress counter is an {@code int} field moved by an
+     * {@code AtomicIntegerFieldUpdater}, as Reactor's operators keep {@code WIP}: it takes
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop or
+     * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
+     */
+    static final class WipDrain implements Runnable {
+        enum Take { ADD, SWAP, UPDATE, OTHER }
+
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> OTHER =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "other");
+        volatile int wip;
+        volatile int other;
+        private final int take;
+        private final Take via;
+
+        WipDrain(int take, Take via) {
+            this.take = take;
+            this.via = via;
+        }
+
+        @Override
+        public void run() {
+            switch (via) {
+                case ADD -> TelemetryRegistry.addAndGetIntUpdater(WIP, this, -take);
+                case OTHER -> TelemetryRegistry.addAndGetIntUpdater(OTHER, this, -take);
+                case UPDATE -> TelemetryRegistry.updateAndGetIntUpdater(WIP, this, v -> v - take);
+                case SWAP -> {
+                    int seen;
+                    do {
+                        seen = WIP.get(this);
+                    } while (!TelemetryRegistry.compareAndSetIntUpdater(WIP, this, seen, seen - take));
+                }
+            }
+        }
+    }
+
+    /**
+     * A counter kept in an {@code int} field and moved by an {@code AtomicIntegerFieldUpdater} gates
+     * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
+     * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
+     * is not, whether the drain takes through addAndGet, a compareAndSet loop or updateAndGet.
+     */
+    @Test
+    void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
+        Map<String, String> wrong = new LinkedHashMap<>();
+        for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.UPDATE)) {
+            for (int take : new int[] {1, 3}) {
+                MissedSignalDetector run = run();
+                WipDrain drain = new WipDrain(take, via);
+                KEPT.add(drain);
+                TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+                Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+                assertTrue(gated != null, "the add from 0 through the updater gated the drain");
+                run.agentWatch(gated);
+                TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);
+                TelemetryRegistry.getAndAddIntUpdater(WipDrain.WIP, drain, 1);
+                onAnotherThread(drain);
+                List<String> found = findings(run);
+                boolean right = take == 1
+                        ? found.size() == 1 && found.get(0).contains("WipDrain stopped draining with work still counted")
+                                && found.get(0).contains("the int field of WipDrain") && found.get(0).contains(" holds 2,")
+                        : found.isEmpty();
+                if (!right) {
+                    wrong.put(via + " take " + take, found.toString());
+                }
+            }
+        }
+        assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A swap through the updater opens no gate (#2105 review), as on an {@code AtomicInteger}: a
+     * flag field raised from 0 to 1 by compareAndSet or getAndSet before the schedule gates nothing.
+     */
+    @Test
+    void aFieldUpdaterSwapFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        WipDrain cas = new WipDrain(1, WipDrain.Take.ADD);
+        WipDrain set = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(cas);
+        KEPT.add(set);
+        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(WipDrain.WIP, cas, 0, 1));
+        assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, cas), "compareAndSet from 0 opened a gate");
+        assertEquals(0, TelemetryRegistry.getAndSetIntUpdater(WipDrain.WIP, set, 1));
+        assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, set), "getAndSet from 0 opened a gate");
+    }
+
+    /**
+     * Two counter fields of one object are two counters (#2105): a take from {@code other} is no
+     * take from the gate {@code wip} opened, so that gate, never taken from, stays unjudged.
+     */
+    @Test
+    void anotherFieldOfTheSameObjectIsAnotherCounter() throws InterruptedException {
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.OTHER);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        assertTrue(gated != null, "the add from 0 gated the drain");
+        run.agentWatch(gated);
+        TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);
+        drain.other = 5;
+        onAnotherThread(drain);
+        assertEquals(List.of(), findings(run), "a take from another field was read as the drain's");
+        assertTrue(MissedSignalDetector.gates(drain, WipDrain.WIP) && !MissedSignalDetector.gates(drain, WipDrain.OTHER));
     }
 
     /** A scheduler that remembers the task its decorateTask was handed. */
@@ -1792,7 +1929,7 @@ class MissedSignalDrainTest {
         add(counter, 1, null);
         assertThrows(java.util.concurrent.RejectedExecutionException.class,
                 () -> AgentConcurrencyUtilHooks.schedule(shutDown, drain, 1, TimeUnit.MILLISECONDS));
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
         try {
             assertEquals(counter, gated, "the fallback execute in the catch is gated by the add");
         } finally {
@@ -1865,7 +2002,7 @@ class MissedSignalDrainTest {
     }
 
     private static void assertFallbackGated(AtomicInteger counter, Drain drain, String after) {
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
         try {
             assertEquals(counter, gated, "the fallback execute after " + after + " is gated by the add");
         } finally {

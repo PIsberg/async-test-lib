@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LoopStoppedByItsOwnInterruptTest` reports both marked dispatchers, stays silent on a marked
   reference used as an outside shutdown, and reads a serializable `Thread::interrupt` back and
   applies it.
+- **A work-in-progress counter kept in a `volatile int` field and moved by an
+  `AtomicIntegerFieldUpdater` gates its drain** (#2105). Reactor's operators and other hand-rolled
+  drains keep their `WIP` this way (`WIP.getAndIncrement(this) == 0` schedules the drain,
+  `WIP.addAndGet(this, -missed)` takes), and only an `AtomicInteger` was followed, so such a drain
+  returning with work counted drew no finding. The object and the updater together are the counter,
+  so two counter fields of one object stay two counters; the updater's add, swap and update forms
+  count as an `AtomicInteger`'s do, also where the agent cannot read the updater's field.
+  `AbandonedDrainSwapWeavingTest` reports a stalled field-counter publisher once, and its twin,
+  whose acknowledgement reschedules the drain, stays silent; `MissedSignalDrainTest` pins the take
+  through `addAndGet`, a `compareAndSet` loop and `updateAndGet`, the swap that opens nothing,
+  and a take from another field that is no take. `AtomicLongFieldUpdater` counters are still not
+  followed.
 - **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
   judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
   drain gate, so a drain opened by `getAndIncrement` that took through a `compareAndSet` loop or
@@ -34,8 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publishers once and finds nothing on twins whose acknowledgement reschedules the drain;
   `MissedSignalDrainTest` pins every form as a take on a gate, a swap from 0 opening nothing, the
   state machine and the guard staying silent, a failed swap moving nothing, and the sentinel.
-  A counter only swaps move, `AtomicLong` and field-updater counters, and `set` are still not
-  followed.
+  A counter only swaps move, `AtomicLong` counters and `set` are still not followed.
 - **On the JDK's own executors, a drain that backs off before taking anything is deferred up to
   2 s past the gate's last take or add from 0** (#2148; a back-off longer than that is still
   reported). A drain re-arming itself with a delay was deferred only when the

@@ -569,9 +569,17 @@ counter is no gate. A counter class that extends `AtomicInteger` (RxJava's `Basi
 followed too (#2105): the weaver resolves a call's owner through the type pool and substitutes the
 `final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
 are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
-is not followed, so its own operators still draw no finding. Not followed: `AtomicLong` and
-field-updater counters, a counter that only swaps move (a `compareAndSet` loop on the producer
-side too), `set` and its ordered forms, which return no previous value, a `Callable` or a
+is not followed, so its own operators still draw no finding. A `volatile int` field an
+`AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators keep
+`WIP`: the object and the updater together are the counter, so two counter fields of one object
+are two counters, and the updater's add, swap and update forms count as an `AtomicInteger`'s do
+(`AbandonedDrainSwapWeavingTest`). A reference count that starts a task on its first acquire
+(`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
+`compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
+class, and is reported if it rests above 0 for 2 s; the same code released with
+`decrementAndGet` already was. Not followed: `AtomicLong` and `AtomicLongFieldUpdater`
+counters, a counter that only swaps move (a `compareAndSet` loop on the producer side too),
+`set` and its ordered forms, which return no previous value, a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not

@@ -97,6 +97,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -4752,7 +4753,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static Future<?> submit(ExecutorService receiver, Runnable task) {
-        AtomicInteger gated = drainScheduled(receiver, task);
+        Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
@@ -4792,7 +4793,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Future<Object> submit(ExecutorService receiver, Runnable task,
                                         @Nullable Object result) {
-        AtomicInteger gated = drainScheduled(receiver, task);
+        Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
@@ -4865,22 +4866,22 @@ public final class AgentConcurrencyUtilHooks {
         // with nothing on any stack, which the stall rule cannot tell from a drain that was lost.
         // A delayed one still answers the add before it, so no later execute on this thread takes
         // that add for its own, and a drain re-arming itself is not judged before its delay ends.
-        AtomicInteger gated = delay <= 0 ? drainScheduled(receiver, task) : null;
+        Object gated = delay <= 0 ? drainScheduled(receiver, task) : null;
         ControlledSchedule.point();
-        AtomicInteger pass = null;
+        Object pass = null;
         Runnable scheduled = task;
         if (delay > 0) {
             MissedSignalDetector.agentScheduleCalling();
             // A re-arm from inside a followed drain's pass carries that drain to the pass it starts,
             // so a pass that backs off before taking anything still defers its own gate (#2148).
             pass = task == null || !MissedSignalDetector.agentHasGates() ? null : runningPassGate();
-            AtomicInteger carried = task == null ? null : MissedSignalDetector.agentReArmedGate(pass, task);
+            Object carried = task == null ? null : MissedSignalDetector.agentReArmedGate(pass, task);
             if (carried != null && reArmsInvisibly(receiver)) {
                 scheduled = new ReArm(task, carried);
             }
         } else {
             // The pass an immediate schedule starts knows its gate, as an execute's handed task does.
-            AtomicInteger carried = gated != null ? gated : carried(task);
+            Object carried = gated != null ? gated : carried(task);
             if (carried != null && reArmsInvisibly(receiver)) {
                 scheduled = new ReArm(task, carried);
             }
@@ -5337,7 +5338,7 @@ public final class AgentConcurrencyUtilHooks {
         // Ahead of the call, unlike the records above: an executor that runs the task inline
         // drains before execute returns, and the drain's own add would replace the add this
         // schedule answers (#1950). A refusal withdraws the gate it opened, below.
-        AtomicInteger gated = drainScheduled(receiver, command);
+        Object gated = drainScheduled(receiver, command);
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
@@ -8955,8 +8956,8 @@ public final class AgentConcurrencyUtilHooks {
      * The counter of the drain gate a {@link ReArm} running on this thread carries, in slot 0, or
      * {@code null} (#2148). One array per thread, so a pass marks itself without allocating.
      */
-    private static final ThreadLocal<@Nullable AtomicInteger[]> RE_ARMED_DRAIN =
-            ThreadLocal.withInitial(() -> new AtomicInteger[1]);
+    private static final ThreadLocal<@Nullable Object[]> RE_ARMED_DRAIN =
+            ThreadLocal.withInitial(() -> new Object[1]);
 
     /**
      * {@return the counter of the drain gate the calling thread's pass runs for, or {@code null}}
@@ -8968,7 +8969,7 @@ public final class AgentConcurrencyUtilHooks {
      * one running, while a scheduler runs a delayed task on a thread of its own, never inside a
      * handed task.
      */
-    private static @Nullable AtomicInteger runningPassGate() {
+    private static @Nullable Object runningPassGate() {
         HandedTask handed = RUNNING_HANDED.get();
         return handed != null ? handed.drainGate : RE_ARMED_DRAIN.get()[0];
     }
@@ -8985,20 +8986,20 @@ public final class AgentConcurrencyUtilHooks {
      */
     static final class ReArm implements Runnable {
         private final Runnable task;
-        private final AtomicInteger gate;
+        private final Object gate;
 
-        ReArm(Runnable task, AtomicInteger gate) {
+        ReArm(Runnable task, Object gate) {
             this.task = task;
             this.gate = gate;
         }
 
         @Override
         public void run() {
-            AtomicInteger[] slot = RE_ARMED_DRAIN.get();
-            AtomicInteger outer = slot[0];
+            Object[] slot = RE_ARMED_DRAIN.get();
+            Object outer = slot[0];
             HandedTask handed = RUNNING_HANDED.get();
             boolean nested = outer != null || handed != null;
-            AtomicInteger outerGate = handed != null ? handed.drainGate : outer;
+            Object outerGate = handed != null ? handed.drainGate : outer;
             slot[0] = gate;
             Object window = MissedSignalDetector.agentPassStarting(nested);
             try {
@@ -9039,7 +9040,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** {@return the gate of the {@link ReArm} the calling thread runs, or {@code null}} */
-    static @Nullable AtomicInteger reArmedGate() {
+    static @Nullable Object reArmedGate() {
         return RE_ARMED_DRAIN.get()[0];
     }
 
@@ -9051,7 +9052,7 @@ public final class AgentConcurrencyUtilHooks {
      * only while a gate is open; a dead gate is pruned only when another opens, so this holds from
      * the first gate on.
      */
-    private static @Nullable AtomicInteger carried(@Nullable Runnable task) {
+    private static @Nullable Object carried(@Nullable Runnable task) {
         if (task == null || !MissedSignalDetector.agentHasGates()) {
             return null;
         }
@@ -9664,11 +9665,45 @@ public final class AgentConcurrencyUtilHooks {
      *
      * @param counter  the woven call's receiver
      * @param previous its value before the swap
-     * @param delta    the value it stored minus {@code previous}, clamped to an {@code int}
+     * @param next     the value it stored
      */
-    public static void counterSwapped(AtomicInteger counter, int previous, int delta) {
-        if (MissedSignalDetector.agentCounterSwapped(counter, previous, delta)) {
+    public static void counterSwapped(AtomicInteger counter, int previous, int next) {
+        if (MissedSignalDetector.agentCounterSwapped(counter, previous, next)) {
             watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #counterAdded} for an {@code int} field an {@code AtomicIntegerFieldUpdater} moves
+     * (#2105), the counter Reactor's operators and other hand-rolled drains keep as {@code WIP}.
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the add
+     * @param delta    what was added
+     */
+    public static void fieldCounterAdded(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
+            int delta) {
+        Object gate = MissedSignalDetector.agentUpdaterAdded(receiver, updater, previous, delta);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #counterSwapped} for an {@code int} field an {@code AtomicIntegerFieldUpdater} moves
+     * (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the swap
+     * @param next     the value it stored
+     */
+    public static void fieldCounterSwapped(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
+            int next) {
+        Object gate = MissedSignalDetector.agentUpdaterSwapped(receiver, updater, previous, next);
+        if (gate != null) {
+            watchDrain(gate);
         }
     }
 
@@ -9679,8 +9714,8 @@ public final class AgentConcurrencyUtilHooks {
      * <p>{@code execute}, both {@code submit(Runnable)} forms and an immediate {@code schedule}
      * gate a work-in-progress drain alike (#1950, #2105); a {@code Callable} is no drain.
      */
-    private static @Nullable AtomicInteger drainScheduled(Executor receiver, @Nullable Runnable task) {
-        AtomicInteger gated = task == null ? null : MissedSignalDetector.agentTaskScheduled(receiver, task);
+    private static @Nullable Object drainScheduled(Executor receiver, @Nullable Runnable task) {
+        Object gated = task == null ? null : MissedSignalDetector.agentTaskScheduled(receiver, task);
         if (gated != null) {
             watchDrain(gated);
         }
@@ -9693,7 +9728,7 @@ public final class AgentConcurrencyUtilHooks {
      * thread's pass runs for, when the task re-arms it (#2148).
      */
     private static void drainDeferred(@Nullable Runnable task, long delay, @Nullable TimeUnit unit,
-            @Nullable AtomicInteger pass) {
+            @Nullable Object pass) {
         if (task == null || unit == null) {
             MissedSignalDetector.agentScheduleAnswered();
         } else {
@@ -9766,14 +9801,14 @@ public final class AgentConcurrencyUtilHooks {
      * Withdraws the gate {@link #drainScheduled} opened for a call that threw: the executor refused
      * the task, so nothing drains through that schedule.
      */
-    private static void scheduleRefused(@Nullable AtomicInteger gated) {
+    private static void scheduleRefused(@Nullable Object gated) {
         if (gated != null) {
             MissedSignalDetector.agentScheduleRefused(gated);
         }
     }
 
     /** Has the run of the calling thread, if it has one, judge a gated counter at its analysis. */
-    private static void watchDrain(AtomicInteger counter) {
+    private static void watchDrain(Object counter) {
         MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
         if (detector != null) {
             detector.agentWatch(counter);

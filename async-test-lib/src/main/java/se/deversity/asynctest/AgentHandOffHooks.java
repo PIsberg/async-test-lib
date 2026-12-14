@@ -10,7 +10,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -154,10 +153,10 @@ final class AgentHandOffHooks {
         final @Nullable Object perturbed;
 
         /**
-         * The counter of the drain gate this task was scheduled for, or {@code null} (#2148): a
+         * The token of the drain gate this task was scheduled for, or {@code null} (#2148): a
          * delayed re-arm made while it runs re-arms that gate, whatever object each schedule made.
          */
-        @Nullable AtomicInteger drainGate;
+        @Nullable Object drainGate;
 
         HandedTask(Object task) {
             this.task = task;
@@ -183,7 +182,7 @@ final class AgentHandOffHooks {
         }
 
         /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
-        HandedTask drains(@Nullable AtomicInteger gate) {
+        HandedTask drains(@Nullable Object gate) {
             drainGate = gate;
             return this;
         }
@@ -284,12 +283,12 @@ final class AgentHandOffHooks {
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
             Object window = null;
             boolean nestedPass = false;
-            AtomicInteger sameGate = null;
+            Object sameGate = null;
             if (drainGate != null) {
-                AtomicInteger reArmed = AgentConcurrencyUtilHooks.reArmedGate();
+                Object reArmed = AgentConcurrencyUtilHooks.reArmedGate();
                 nestedPass = outerRunning != null || reArmed != null;
-                AtomicInteger outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
-                sameGate = drainGate.equals(outerGate) ? drainGate : null; // AtomicInteger equals is identity
+                Object outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
+                sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {

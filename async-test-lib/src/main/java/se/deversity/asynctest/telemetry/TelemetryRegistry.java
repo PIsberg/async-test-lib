@@ -992,6 +992,7 @@ public final class TelemetryRegistry {
         if (won) {
             updaterStoring(receiver, SpinLocks.fieldOf(updater), update);
             takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
+            drainFieldSwapped(receiver, target, expected, update);
         }
         if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(updater);
@@ -2775,8 +2776,13 @@ public final class TelemetryRegistry {
      */
     private static int updaterAddPublishing(AtomicIntegerFieldUpdater<Object> target, Object receiver,
                                             @Nullable String field, int delta, boolean previous) {
-        if (receiver == null || field == null) {
+        if (receiver == null) {
             return previous ? target.getAndAdd(receiver, delta) : target.addAndGet(receiver, delta);
+        }
+        if (field == null) {
+            int seen = target.getAndAdd(receiver, delta);
+            AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
+            return previous ? seen : seen + delta;
         }
         for (;;) {
             int seen = target.get(receiver);
@@ -2785,6 +2791,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2800,8 +2807,19 @@ public final class TelemetryRegistry {
     private static int updaterUpdatePublishing(AtomicIntegerFieldUpdater<Object> target, Object receiver,
                                                @Nullable String field, IntUnaryOperator function,
                                                boolean previous) {
-        if (receiver == null || field == null) {
+        if (receiver == null) {
             return previous ? target.getAndUpdate(receiver, function) : target.updateAndGet(receiver, function);
+        }
+        if (field == null) {
+            // The JDK's own loop, so a work-in-progress drain still sees the update (#2105).
+            for (;;) {
+                int seen = target.get(receiver);
+                int next = function.applyAsInt(seen);
+                if (target.compareAndSet(receiver, seen, next)) {
+                    drainFieldSwapped(receiver, target, seen, next);
+                    return previous ? seen : next;
+                }
+            }
         }
         for (;;) {
             int seen = target.get(receiver);
@@ -2810,6 +2828,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                drainFieldSwapped(receiver, target, seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(receiver, field);
@@ -2819,6 +2838,18 @@ public final class TelemetryRegistry {
     @SuppressWarnings("unchecked")
     private static AtomicIntegerFieldUpdater<Object> erased(AtomicIntegerFieldUpdater<?> updater) {
         return (AtomicIntegerFieldUpdater<Object>) updater;
+    }
+
+    /**
+     * {@link #drainSwapped} for an {@code int} field an {@code AtomicIntegerFieldUpdater} moves
+     * (#2105): on a field that already gates a work-in-progress drain, a landed swap or update
+     * counts as the add it made.
+     */
+    private static void drainFieldSwapped(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
+            int next) {
+        if (next != previous) {
+            AgentConcurrencyUtilHooks.fieldCounterSwapped(receiver, updater, previous, next);
+        }
     }
 
     /**
@@ -3045,15 +3076,12 @@ public final class TelemetryRegistry {
 
     /**
      * A swap or update of an {@code AtomicInteger} that landed (#2105): on a counter that already
-     * gates a work-in-progress drain, it counts as the add it made, from {@code previous} by
-     * {@code next - previous}, computed in {@code long} and clamped so a swap to a sentinel such as
-     * {@code Integer.MIN_VALUE} keeps its sign. One that stored the value it found moved nothing.
+     * gates a work-in-progress drain, it counts as the add it made, from {@code previous} to
+     * {@code next}. One that stored the value it found moved nothing.
      */
     private static void drainSwapped(AtomicInteger count, int previous, int next) {
         if (next != previous) {
-            long delta = (long) next - previous;
-            AgentConcurrencyUtilHooks.counterSwapped(count, previous,
-                    (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, delta)));
+            AgentConcurrencyUtilHooks.counterSwapped(count, previous, next);
         }
     }
 
@@ -4364,6 +4392,7 @@ public final class TelemetryRegistry {
         updaterStoring(receiver, field, value);
         int previous = erased(updater).getAndSet(receiver, value);
         updaterLoaded(receiver, field, previous);
+        drainFieldSwapped(receiver, updater, previous, value);
         if (value != 1) {
             releaseIfSpinLockField(updater, receiver);
         }
@@ -4519,6 +4548,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
         ControlledSchedule.point();
         boolean won = erased(updater).weakCompareAndSet(receiver, expected, update);
+        if (won) {
+            drainFieldSwapped(receiver, updater, expected, update);
+        }
         if (won && update != 1) {
             releaseIfSpinLockField(updater, receiver);
         }
