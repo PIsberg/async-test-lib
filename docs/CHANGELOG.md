@@ -25,12 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WIP.addAndGet(this, -missed)` takes), and only an `AtomicInteger` was followed, so such a drain
   returning with work counted drew no finding. Reactor's own schedulers hand work over through
   `submit(Callable)` and `schedule(Callable)`, which open no gate, so its operators on them still
-  draw none; on `Schedulers.fromExecutor` an operator that completes while its counter is above 0
-  is reported (#2157). The object and the updater together are the counter,
+  draw none, and so does `Schedulers.fromExecutor` given an `ExecutorService`; given a plain
+  `Executor`, an operator that completes while its counter is above 0 is reported (#2157). The object and the updater together are the counter,
   so two counter fields of one object stay two counters; the updater's add, swap and update forms
   count as an `AtomicInteger`'s do, also where the agent cannot read the updater's field.
-  `AbandonedDrainSwapWeavingTest` reports a stalled field-counter publisher once, and its twin,
-  whose acknowledgement reschedules the drain, stays silent; `MissedSignalDrainTest` pins the take
+  `AbandonedDrainSwapWeavingTest` reports each of two stalled field-counter publishers once (one
+  taking through `addAndGet`, one through `updateAndGet`), and their twins, whose acknowledgement
+  reschedules the drain, stay silent; `MissedSignalDrainTest` pins the take
   through `addAndGet`, a `compareAndSet` or `weakCompareAndSet` loop, `getAndSet` and
   `updateAndGet`, the swap that opens nothing, an add set aside for a schedule that threw coming
   back with its updater, and a take from another field that is no take. The library's own

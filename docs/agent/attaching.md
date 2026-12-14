@@ -574,11 +574,15 @@ is not followed, so its own operators still draw no finding. A `volatile int` fi
 hand-rolled drains keep `WIP`: the object and the updater together are the counter, so two
 counter fields of one object are two counters, and the updater's add, swap and update forms count
 as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). Reactor's own schedulers (parallel,
-single, boundedElastic, `fromExecutorService`) hand work over through `submit(Callable)` and
-`schedule(Callable)`, which open no gate, so its operators on them still draw no finding; only
-`Schedulers.fromExecutor(Executor)` reaches `execute`. There, an operator that completes or is
-cancelled returns from its drain without taking its counter back to 0 (`publishOn` does), which
-reads as a drain that stopped with work counted and is reported 2 s after its last take (#2157). A reference count that starts a task on its first acquire
+single, boundedElastic, `fromExecutorService`, and `fromExecutor` given an `ExecutorService`)
+hand work over through `submit(Callable)` and `schedule(Callable)`, which open no gate, so its
+operators on them still draw no finding; only `Schedulers.fromExecutor` given an `Executor` that
+is not an `ExecutorService` reaches `execute`. There, an operator that completes or is cancelled
+returns from its drain without taking its counter back to 0 (`publishOn` does), which reads as a
+drain that stopped with work counted and is reported 2 s after its last take (#2157). Each woven
+thread remembers the counter of its last add until its next add or schedule, so an idle pool
+thread keeps that object (for a field counter, the whole object that holds the field) reachable
+until then: a test asserting that such an object is collected can fail only with the agent. A reference count that starts a task on its first acquire
 (`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
 `compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
 class, and is reported if it rests above 0 for 2 s; the same code released with

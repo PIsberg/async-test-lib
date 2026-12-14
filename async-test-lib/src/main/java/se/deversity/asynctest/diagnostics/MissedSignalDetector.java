@@ -1341,6 +1341,7 @@ public class MissedSignalDetector implements RoundScoped {
      *         then {@linkplain #agentWatch watch}, or {@code null}
      */
     public static @Nullable AtomicInteger agentTaskScheduled(Executor executor, Runnable task) {
+        // A field counter's gate opens too but has no AtomicInteger to return: agentTaskGated has its token.
         return agentTaskGated(executor, task) instanceof AtomicInteger counter ? counter : null;
     }
 
@@ -1450,8 +1451,7 @@ public class MissedSignalDetector implements RoundScoped {
     /**
      * Judges a gated counter in this run's analysis, because a thread of the run added to it.
      *
-     * @param counter the token of a counter the calling thread added to: the {@code AtomicInteger}, or
-     *                what {@link #agentUpdaterAdded} returned; nothing happens unless it gates a drain
+     * @param counter a counter the calling thread added to; nothing happens unless it gates a drain
      */
     public void agentWatch(AtomicInteger counter) {
         agentWatch((Object) counter);

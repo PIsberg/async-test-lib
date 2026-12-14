@@ -1801,6 +1801,41 @@ class MissedSignalDrainTest {
     }
 
     /**
+     * A field counter's add and swap hand back the gate's token (#2105 review), which is what a run
+     * watches when its threads only add to a gate opened outside it: the same token for both, and
+     * watching it is what makes the stalled drain reported.
+     */
+    @Test
+    void aFieldCounterAddOrSwapHandsBackItsGatesToken() throws InterruptedException {
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        assertTrue(MissedSignalDetector.agentTaskGated(LOOP, drain) != null, "the add from 0 gated the drain");
+        WipDrain.WIP.set(drain, 2);
+        Object added = MissedSignalDetector.agentUpdaterAdded(drain, WipDrain.WIP, 1, 1);
+        assertTrue(added != null, "an add on a field gate hands back its token");
+        WipDrain.WIP.set(drain, 3);
+        assertEquals(added, MissedSignalDetector.agentUpdaterSwapped(drain, WipDrain.WIP, 2, 3));
+        onAnotherThread(drain);
+        assertEquals(List.of(), findings(run), "nothing watched yet");
+        run.agentWatch(added);
+        assertEquals(1, findings(run).size(), "the watched token names the stalled drain");
+    }
+
+    /**
+     * The three entry points 1.15.2 published keep their descriptors (#2105 review): the token forms
+     * sit beside them, and removing an overload would rebind every caller here silently.
+     */
+    @Test
+    void theEntryPointsOf1152KeepTheirDescriptors() throws NoSuchMethodException {
+        assertEquals(AtomicInteger.class, MissedSignalDetector.class
+                .getMethod("agentTaskScheduled", java.util.concurrent.Executor.class, Runnable.class).getReturnType());
+        assertEquals(void.class, MissedSignalDetector.class.getMethod("agentScheduleRefused", AtomicInteger.class).getReturnType());
+        assertEquals(void.class, MissedSignalDetector.class.getMethod("agentWatch", AtomicInteger.class).getReturnType());
+    }
+
+    /**
      * A field counter's add set aside for a schedule call that threw is put back with its updater
      * (#2105 review): the fallback execute in the catch is still gated by it.
      */

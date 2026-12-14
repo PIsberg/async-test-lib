@@ -25,7 +25,7 @@ import se.deversity.asynctest.AsyncTest;
  * {@code compareAndSet} loop, and {@code updateAndGet}, and two whose counter is an {@code int} field
  * an {@code AtomicIntegerFieldUpdater} moves, taken by {@code addAndGet} and by {@code updateAndGet}. Before #2105 none of them reached the drain gate: the
  * swaps were never seen taking, so the gate stayed unjudged, and the field opened no gate at all. So
- * the three stalled publishers reported nothing; the twins, whose acknowledgement reschedules the
+ * the four stalled publishers reported nothing; the twins, whose acknowledgement reschedules the
  * drain, stay silent.
  */
 @Tag("e2e")
