@@ -547,7 +547,7 @@ stays open for that). On those executors a pass's take window ends with the pass
 inline inside another puts back the outer pass's window, or keeps its own take when both run for
 one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
 outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule
-or delayed schedule, or the end of the next such pass it runs.
+or delayed schedule, or the next such pass it runs at top level, which starts with no window.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

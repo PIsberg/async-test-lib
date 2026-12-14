@@ -9000,7 +9000,7 @@ public final class AgentConcurrencyUtilHooks {
             boolean nested = outer != null || handed != null;
             AtomicInteger outerGate = handed != null ? handed.drainGate : outer;
             slot[0] = gate;
-            Object window = MissedSignalDetector.agentPassStarting();
+            Object window = MissedSignalDetector.agentPassStarting(nested);
             try {
                 task.run();
             } finally {

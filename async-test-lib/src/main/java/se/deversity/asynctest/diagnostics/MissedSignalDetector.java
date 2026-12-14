@@ -915,9 +915,9 @@ public class MissedSignalDetector implements RoundScoped {
 
     /**
      * Per thread, the weak reference of the gate it took from since it last added to a gated
-     * counter, scheduled a gated task or made a delayed schedule, and, for a take made in a drain
-     * pass the JDK's own executors run, until that pass ends (#2148, see {@link #agentPassEnded});
-     * a delayed re-arm of the drain defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
+     * counter, scheduled a gated task or made a delayed schedule, and, for a take made in a
+     * drain pass the JDK's own executors run, until that pass ends (#2148, see
+     * {@link #agentPassEnded}); a delayed re-arm of the drain defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
      * counter, or the class loader of a counter subclass, alive; {@link #LAST_ADD} still holds the
      * counter of an add until the thread's next add or schedule.
      */
@@ -1367,10 +1367,20 @@ public class MissedSignalDetector implements RoundScoped {
 
     /**
      * A pass of a followed drain starts on the calling thread (#2148 review): {@return the take window
-     * it finds}, for {@link #agentPassEnded} to put back.
+     * it finds}, for {@link #agentPassEnded} to put back. A pass at top level starts with none: a
+     * window an earlier task left on the thread is no re-arm window inside this pass.
+     *
+     * @param nested whether the pass runs inside another task the hooks handed or re-armed
      */
-    public static @Nullable Object agentPassStarting() {
-        return drainsFollowed ? TAKEN_FROM.get()[0] : null;
+    public static @Nullable Object agentPassStarting(boolean nested) {
+        if (!drainsFollowed) {
+            return null;
+        }
+        Object[] slot = TAKEN_FROM.get();
+        if (!nested) {
+            slot[0] = null;
+        }
+        return slot[0];
     }
 
     /**

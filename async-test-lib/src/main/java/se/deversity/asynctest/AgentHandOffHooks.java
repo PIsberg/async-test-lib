@@ -290,7 +290,7 @@ final class AgentHandOffHooks {
                 nestedPass = outerRunning != null || reArmed != null;
                 AtomicInteger outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
                 sameGate = drainGate.equals(outerGate) ? drainGate : null; // AtomicInteger equals is identity
-                window = MissedSignalDetector.agentPassStarting();
+                window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
                 ((Runnable) task).run();

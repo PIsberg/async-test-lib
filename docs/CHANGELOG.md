@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither, and after 2 s with work counted a correct drain was reported. Now the pass knows its
   gate: the task the woven `execute` or `submit(Runnable)` wraps on a JDK executor carries the
   gate's counter, and on the exact `ScheduledThreadPoolExecutor` (directly or behind `Executors`
-  wrappers) so do an immediate `schedule` and every re-arm. A hand-off that opens no gate of its own,
+  wrappers) so do an immediate `schedule` and every re-arm. A hand-off that opens no gate of its
+  own,
   a timer handing the drain to a pool or a re-trigger while the counter is above 0, passes the
   running pass's gate on. A delayed schedule of a task of the drain's class made from inside that
   pass defers exactly that gate, taken or not; a sibling of the same class has a counter of its
@@ -48,8 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself failed with that exception before the call returned, and a stage whose upstream had already
   failed with it and that ends failed with it (`thenApply`, `thenAccept`, `thenRun`, `thenCompose`
   and the either-forms fail it without calling the executor; `whenComplete`, `handle`,
-  `exceptionally`, `exceptionallyCompose` and the both-forms hand it to the executor first). `MissedSignalDrainTest` pins a
-  refused `thenRunAsync`, a refused `runAsync` (which throws), an accepted stage, and the minimal
+  `exceptionally`, `exceptionallyCompose` and the both-forms hand it to the executor first).
+  `MissedSignalDrainTest` pins a refused `thenRunAsync`, a refused `runAsync` (which throws), an
+  accepted stage, and the minimal
   stages.
 
 - **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is

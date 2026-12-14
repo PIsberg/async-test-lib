@@ -1396,6 +1396,81 @@ class MissedSignalDrainTest {
         }
     }
 
+    /**
+     * An inner pass of another gate, run inline in an outer pass that took, puts the outer pass's
+     * window back when it ends (#2148 review 6): the outer re-arm still defers its own gate for the
+     * whole delay. The inner drain is a Drain object, a class the outer gate does not declare, so it
+     * carries its own gate; the run's pass limit is zero, so only the take window keeps it silent.
+     */
+    @Test
+    void anInnerPassOfAnotherGatePutsTheOuterWindowBack() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            Drain inner = produce(new AtomicInteger(), 1, 1, run); // its own gate, drained to 0 inline
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);                  // the take opens this pass's window
+                AgentConcurrencyUtilHooks.execute(pool, inner);
+                pool.awaitQuiescence(5, TimeUnit.SECONDS); // the inner pass runs here and takes from its gate
+                ranInline.set(inner.took.getCount() == 0);
+                AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the outer pass never ran");
+            assertTrue(ranInline.get(), "the inner pass ran inline, before the re-arm");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the outer pass's take window came back after the inner pass");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
+        }
+    }
+
+    /**
+     * A take outside any pass, made between a drain's pass and a re-armed beat of it, is no re-arm
+     * window inside that beat (#2148 review 6): the beat, taking nothing and re-scheduling itself
+     * for an hour, does not defer the abandoned drain through it. Pass limit zero, as above.
+     */
+    @Test
+    void aTopLevelPassStartsWithNoWindow() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch beaten = new CountDownLatch(1);
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), 1, TimeUnit.HOURS);
+                beaten.countDown();
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 20, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 2, run);
+            scheduler.execute(() -> add(counter, -1, null)); // not woven: a take outside any pass
+            assertTrue(beaten.await(10, TimeUnit.SECONDS), "the beat never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "the earlier task's window did not defer the drain: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
     /** A scheduler that remembers the task its decorateTask was handed. */
     static final class Decorating extends ScheduledThreadPoolExecutor {
         final AtomicReference<Runnable> decorated = new AtomicReference<>();
