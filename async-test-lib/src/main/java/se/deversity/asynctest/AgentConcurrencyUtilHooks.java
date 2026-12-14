@@ -9642,8 +9642,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * A woven add to an {@code AtomicInteger}, made (#1950), or a swap or update that landed, read
-     * as the add it made (#2105): an add that found 0 may open a
+     * A woven add to an {@code AtomicInteger}, made (#1950): an add that found 0 may open a
      * work-in-progress gate for the schedule that follows it, and a negative add on a gated
      * counter is its drain taking work off. Not an operation: the add hook that calls this has
      * already made it, and this records it from any thread, run or not.
@@ -9654,6 +9653,21 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void counterAdded(AtomicInteger counter, int previous, int delta) {
         if (MissedSignalDetector.agentCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * A woven swap or update of an {@code AtomicInteger} that landed and changed its value, made
+     * (#2105): on a counter that already gates a drain it counts as the add it made; it opens no
+     * gate and is not remembered for a schedule after it.
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap
+     * @param delta    the value it stored minus {@code previous}, clamped to an {@code int}
+     */
+    public static void counterSwapped(AtomicInteger counter, int previous, int delta) {
+        if (MissedSignalDetector.agentCounterSwapped(counter, previous, delta)) {
             watchDrain(counter);
         }
     }

@@ -3044,13 +3044,16 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * A swap or update of an {@code AtomicInteger} that landed, read as the add it is (#2105): from
-     * {@code previous} by {@code next - previous}. One that stored the value it found adds nothing,
-     * so it neither opens a work-in-progress gate nor forgets the add before it.
+     * A swap or update of an {@code AtomicInteger} that landed (#2105): on a counter that already
+     * gates a work-in-progress drain, it counts as the add it made, from {@code previous} by
+     * {@code next - previous}, computed in {@code long} and clamped so a swap to a sentinel such as
+     * {@code Integer.MIN_VALUE} keeps its sign. One that stored the value it found moved nothing.
      */
     private static void drainSwapped(AtomicInteger count, int previous, int next) {
         if (next != previous) {
-            AgentConcurrencyUtilHooks.counterAdded(count, previous, next - previous);
+            long delta = (long) next - previous;
+            AgentConcurrencyUtilHooks.counterSwapped(count, previous,
+                    (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, delta)));
         }
     }
 

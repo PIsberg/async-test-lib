@@ -1494,123 +1494,183 @@ class MissedSignalDrainTest {
     }
 
     /**
-     * A swap or update that moves a counter up from 0 is an add that found it at 0 (#2105): the
-     * schedule after it gates the drain, exactly as after a getAndIncrement. A weak swap may fail
-     * spuriously, so it is retried until it lands, as the code calling one does.
+     * A swap or update opens no gate (#2105 review): swaps are how a state machine, a flag, a
+     * spin lock or a one-shot guard moves, and none of them owes a drain. Each form moves a fresh
+     * counter from 0 to 1 and the schedule after it gates nothing.
      */
     @Test
-    void aSwapOrUpdateFromZeroGatesTheDrain() {
-        Map<String, Boolean> gated = new LinkedHashMap<>();
+    void aSwapOrUpdateFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        Map<String, AtomicInteger> gated = new LinkedHashMap<>();
         swaps().forEach((name, swap) -> {
-            MissedSignalDetector run = run();
             AtomicInteger counter = new AtomicInteger();
             KEPT.add(counter);
             while (counter.get() == 0) {
                 swap.accept(counter, new int[] {0, 1});
             }
-            gated.put(name, MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0))) == counter);
-            run.agentWatch(counter);
-        });
-        assertEquals(List.of(), gated.entrySet().stream().filter(e -> !e.getValue()).map(Map.Entry::getKey).toList(),
-                "these forms moved the counter from 0 to 1 and gated nothing");
-    }
-
-    /** A swap that failed, or one that stores the value it found, is no add: the schedule after it gates nothing. */
-    @Test
-    void aFailedOrUnchangedSwapGatesNothing() {
-        Map<String, AtomicInteger> gated = new LinkedHashMap<>();
-        swaps().forEach((name, swap) -> {
-            AtomicInteger failed = new AtomicInteger(3);
-            KEPT.add(failed);
-            if (!name.startsWith("getAnd") && !name.endsWith("AndGet")) { // the update forms always land
-                swap.accept(failed, new int[] {0, 1}); // a recorded attempt would read as found 0
-                assertEquals(3, failed.get(), name);
-                AtomicInteger opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(failed, 1, new CountDownLatch(0)));
-                if (opened != null) {
-                    gated.put(name + " (failed)", opened);
-                }
-            }
-            AtomicInteger counter = new AtomicInteger();
-            KEPT.add(counter);
-            add(counter, 1, null);                            // found 0: the drain is owed
-            swap.accept(counter, new int[] {1, 1});           // stores what it found
             AtomicInteger opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
-            if (opened != counter) {
-                gated.put(name + " (unchanged)", opened);
+            if (opened != null) {
+                gated.put(name, opened);
             }
         });
-        assertEquals(Map.of(), gated, "a failed swap opened a gate, or an unchanged one forgot the add before it");
+        assertEquals(Map.of(), gated, "a swap from 0 opened a gate");
     }
 
-    /** The drain of {@link #aDrainTakingThroughASwapIsJudged}: it takes {@code take} with a compareAndSet loop. */
+    /**
+     * A swap remembers nothing for the schedule after it (#2105 review): an add from 0 on one
+     * counter, then a swap of another counter, then the schedule, still gates the first.
+     */
+    @Test
+    void aSwapBetweenTheAddAndTheScheduleKeepsTheAdd() {
+        AtomicInteger wip = new AtomicInteger();
+        AtomicInteger epoch = new AtomicInteger(5);
+        KEPT.add(wip);
+        KEPT.add(epoch);
+        add(wip, 1, null);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(epoch, 5, 6));
+        assertEquals(wip, MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(wip, 1, new CountDownLatch(0))),
+                "the swap of another counter took the add's place");
+    }
+
+    /** The drain of the swap tests: it applies one swap form to its counter, inside its own run. */
     static final class SwappingDrain implements Runnable {
         private final AtomicInteger counter;
-        private final int take;
+        private final java.util.function.BiConsumer<AtomicInteger, int[]> swap;
+        private final int from;
+        private final int to;
 
-        SwappingDrain(AtomicInteger counter, int take) {
+        SwappingDrain(AtomicInteger counter, java.util.function.BiConsumer<AtomicInteger, int[]> swap, int from, int to) {
             this.counter = counter;
-            this.take = take;
+            this.swap = swap;
+            this.from = from;
+            this.to = to;
         }
 
         @Override
         public void run() {
-            for (;;) {
-                int seen = counter.get();
-                if (TelemetryRegistry.compareAndSetAtomicInteger(counter, seen, seen - take)) {
-                    return;
-                }
-            }
+            swap.accept(counter, new int[] {from, to});
         }
     }
 
     /**
-     * A drain opened and taken from only through compareAndSet loops, as code without getAndAdd
-     * writes it (#2105): it returns with two of three counted and is reported; its twin, which
-     * takes all three, is not.
+     * On a counter an add form gates, every swap or update form that lowers it is the drain taking
+     * work off (#2105): three adds, then a swap from 3 to 2 inside the drain, leaves two counted
+     * and is reported; before #2105 the gate was never taken from and stayed unjudged.
      */
     @Test
-    void aDrainTakingThroughASwapIsJudged() throws InterruptedException {
-        for (int take : new int[] {1, 3}) {
+    void aSwapOnAGatedCounterIsATake() throws InterruptedException {
+        Map<String, Integer> missed = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
             MissedSignalDetector run = run();
             AtomicInteger counter = new AtomicInteger();
-            KEPT.add(counter);
-            SwappingDrain drain = new SwappingDrain(counter, take);
-            for (int i = 0; i < 3; i++) {
-                for (;;) {
-                    int seen = counter.get();
-                    if (TelemetryRegistry.compareAndSetAtomicInteger(counter, seen, seen + 1)) {
-                        break;
-                    }
-                }
-                run.agentWatch(counter);
-                if (i == 0) {
-                    schedule(drain, run);
-                }
+            SwappingDrain drain = new SwappingDrain(counter, form.getValue(), 3, 2);
+            add(counter, 1, run);
+            schedule(drain, run);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            for (int i = 0; i < 100 && counter.get() == 3; i++) { // a weak swap may fail spuriously
+                onAnotherThread(drain);
             }
-            onAnotherThread(drain);
-            assertEquals(take == 1 ? 1 : 0, findings(run).size(), "take " + take + ": " + findings(run));
+            int found = findings(run).size();
+            if (found != 1) {
+                missed.put(form.getKey(), found);
+            }
         }
+        assertEquals(Map.of(), missed, "these forms took one of three inside the drain and were not reported once");
     }
 
     /**
-     * A flag a compareAndSet raises from 0 to 1 before it schedules the task, and the task lowers
-     * again, is a gate whose drain always leaves it at 0 (#2105): the actor-mailbox shape is
-     * never reported, whether it lowers the flag with a swap or with getAndSet.
+     * A swap that failed, or stored the value it found, moved nothing (#2105): a failed attempt to
+     * lower a gated counter, made inside the drain, is no take, so the gate stays unjudged.
      */
     @Test
-    void aScheduledFlagTheTaskLowersIsNeverReported() throws InterruptedException {
-        for (boolean exchange : new boolean[] {false, true}) {
+    void aFailedOrUnchangedSwapIsNoTake() throws InterruptedException {
+        Map<String, Integer> reported = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
+            boolean update = form.getKey().startsWith("getAnd") || form.getKey().endsWith("AndGet");
             MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            // An update form always lands, so it stores the value it found; a swap expects 5 of a 3.
+            SwappingDrain drain = new SwappingDrain(counter, form.getValue(), update ? 3 : 5, update ? 3 : 4);
+            add(counter, 1, run);
+            schedule(drain, run);
+            add(counter, 2, run);
+            onAnotherThread(drain);
+            assertEquals(3, counter.get(), form.getKey());
+            if (!findings(run).isEmpty()) {
+                reported.put(form.getKey(), findings(run).size());
+            }
+        }
+        assertEquals(Map.of(), reported, "a swap that moved nothing was read as a take");
+    }
+
+    /**
+     * A swap to a sentinel keeps its sign (#2105 review): getAndSet(Integer.MIN_VALUE) from 1 is a
+     * take, not an add of Integer.MAX_VALUE. Once the counter is put back to 2 behind the hooks'
+     * back, the gate that was taken from is judged and reported.
+     */
+    @Test
+    void aSwapToASentinelIsATake() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        SwappingDrain drain = new SwappingDrain(counter, swaps().get("getAndSet"), 0, Integer.MIN_VALUE);
+        add(counter, 1, run);
+        schedule(drain, run);
+        onAnotherThread(drain);
+        counter.set(2); // not woven: a value only the analysis reads
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "the swap to MIN_VALUE was not read as a take: " + found);
+    }
+
+    /**
+     * A state machine moved by swaps opens no gate (#2105 review): NEW 0, SCHEDULED 1, RUNNING 2,
+     * DONE 3, with a retry from RUNNING back to SCHEDULED inside the job, rests at DONE and is
+     * never reported; so does a pause and resume (STOPPED 0, RUNNING 1, PAUSED 2) that rests at
+     * RUNNING after the job's pass.
+     */
+    @Test
+    void aStateMachineMovedBySwapsIsNeverReported() throws InterruptedException {
+        MissedSignalDetector run = run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        AtomicInteger state = new AtomicInteger();
+        KEPT.add(state);
+        Runnable job = () -> {
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 1, 2);
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 2, 1); // a retry
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 1, 2);
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 2, 3);
+        };
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(state, 0, 1));
+        schedule(job, run);
+        run.agentWatch(state);
+        onAnotherThread(job);
+        AtomicInteger paused = new AtomicInteger();
+        KEPT.add(paused);
+        Runnable resume = () -> TelemetryRegistry.compareAndSetAtomicInteger(paused, 2, 1);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(paused, 0, 1));
+        schedule(resume, run);
+        run.agentWatch(paused);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(paused, 1, 2));
+        onAnotherThread(resume);
+        assertEquals(List.of(), findings(run));
+        assertFalse(MissedSignalDetector.gates(state) || MissedSignalDetector.gates(paused), "a swap opened a gate");
+    }
+
+    /**
+     * A flag a compareAndSet raises from 0 to 1 before it schedules the task (the actor-mailbox
+     * shape, or a one-shot guard) opens no gate (#2105 review), so a fresh guard per task never
+     * evicts a real drain's gate.
+     */
+    @Test
+    void aFlagRaisedBySwapIsNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        for (int i = 0; i < 3; i++) {
             AtomicInteger scheduled = new AtomicInteger();
             KEPT.add(scheduled);
-            Runnable actor = exchange
-                    ? () -> TelemetryRegistry.getAndSetAtomicInteger(scheduled, 0)
-                    : () -> TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 1, 0);
             assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 0, 1));
-            schedule(actor, run);
-            run.agentWatch(scheduled);
-            onAnotherThread(actor);
-            assertEquals(List.of(), findings(run), "exchange " + exchange);
+            assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, () -> { }), "guard " + i + " opened a gate");
         }
     }
 

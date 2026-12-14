@@ -103,10 +103,10 @@ import org.jspecify.annotations.Nullable;
  * <p><strong>A drain with work still counted (#1950).</strong> The agent also feeds a lost wakeup
  * with no monitor in it. In a work-in-progress drain only the add that finds a counter at 0
  * schedules the drain, and every other add trusts the running drain to come back for its work. An
- * {@code AtomicInteger} add from 0 (an add form, or since #2105 a swap or update that landed, read
- * as the add it makes) followed on the same thread by {@code Executor.execute}, a
+ * {@code AtomicInteger} add from 0 followed on the same thread by {@code Executor.execute}, a
  * {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's
- * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. A run whose threads added to the
+ * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. On a gate, a swap or update that
+ * landed counts as the add it made ({@link #agentCounterSwapped}, #2105), but a swap opens no gate. A run whose threads added to the
  * counter reports it at analysis when the counter is above 0, nothing has taken from it and no add
  * has found it at 0 for {@link #DRAIN_STALLED_AFTER}, and no other thread is inside the task. A
  * counter nothing took from, one first taken from outside the task (a gauge), and one that
@@ -1155,6 +1155,30 @@ public class MissedSignalDetector implements RoundScoped {
         boolean fromZero = delta > 0 && previous <= 0;
         last[0] = fromZero ? counter : null;
         last[1] = delta > 0 && !fromZero ? counter : null;
+        return moved(counter, previous, delta);
+    }
+
+    /**
+     * A woven swap or update of an {@code AtomicInteger} that landed and changed its value (#2105),
+     * read as the add it made, but only on a counter an add form already gates: a swap never opens
+     * a gate and is never remembered for the schedule after it. Swaps are how a state machine moves
+     * (NEW, SCHEDULED, RUNNING, DONE), a flag, a spin lock or a one-shot guard, none of which owes
+     * a drain, and a swap remembered as the last add would hide the add from 0 on another counter
+     * that the schedule after it really answers. On a gate, a swap above the value it found is an
+     * add, one below it the drain taking work off, as for an add form.
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap
+     * @param delta    the value it stored minus {@code previous}, clamped to an {@code int}
+     * @return whether a raise landed on a gated counter, which the run of the calling thread
+     *         should then {@linkplain #agentWatch watch}
+     */
+    public static boolean agentCounterSwapped(AtomicInteger counter, int previous, int delta) {
+        return drainsFollowed && moved(counter, previous, delta);
+    }
+
+    /** An add or a swap that moved {@code counter} by {@code delta} from {@code previous}, applied to its gate if it has one. */
+    private static boolean moved(AtomicInteger counter, int previous, int delta) {
         List<DrainGate> gates = drainGates;
         if (gates.isEmpty()) {
             return false;
@@ -1165,7 +1189,7 @@ public class MissedSignalDetector implements RoundScoped {
         }
         if (delta > 0) {
             TAKEN_FROM.get()[0] = null; // a pass that publishes to a gate is no longer re-arming
-            if (fromZero) {
+            if (previous <= 0) {
                 gate.opened();
             } else {
                 gate.addsSinceTake.incrementAndGet();
@@ -1173,7 +1197,7 @@ public class MissedSignalDetector implements RoundScoped {
             return true;
         }
         if (delta < 0) {
-            gate.taken(previous + delta);
+            gate.taken((int) Math.max(Integer.MIN_VALUE, (long) previous + delta));
             TAKEN_FROM.get()[0] = gate.counter;
         }
         return false;

@@ -19,18 +19,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LoopStoppedByItsOwnInterruptTest` reports both marked dispatchers, stays silent on a marked
   reference used as an outside shutdown, and reads a serializable `Thread::interrupt` back and
   applies it.
-- **A work-in-progress counter moved by `compareAndSet`, `getAndSet` or an update form is
-  followed** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached
-  the drain gate, so a drain whose counter is a `compareAndSet` loop, or `getAndUpdate` and
-  `updateAndGet`, returned with work counted and drew no finding. Each `AtomicInteger` swap or
-  update that lands is now read as the add it makes: from `expected` by `update - expected` for
-  `compareAndSet`, its weak forms and `compareAndExchange`, and from the replaced value for
-  `getAndSet`, the update and the accumulate forms. A failed swap, and one that stores the value
-  it found, adds nothing. `AbandonedDrainSwapWeavingTest` reports both stalled publishers once,
-  and finds nothing on twins whose acknowledgement reschedules the drain; `MissedSignalDrainTest`
-  pins every form, the failed and unchanged swaps, and the actor-mailbox flag (raised by a swap,
-  lowered by the task), which stays silent. `AtomicLong` and field-updater counters, and `set`,
-  are still not followed.
+- **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
+  judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
+  drain gate, so a drain opened by `getAndIncrement` that took through a `compareAndSet` loop or
+  `updateAndGet` was never seen taking, stayed unjudged, and returned with work counted without a
+  finding. On a counter an add form already gates, every `AtomicInteger` swap or update that
+  lands now counts as the add it made: from `expected` to `update` for `compareAndSet`, its weak
+  forms and `compareAndExchange`, from the replaced value for `getAndSet`, the update and the
+  accumulate forms, with the difference taken in `long` so a swap to `Integer.MIN_VALUE` stays a
+  take. A swap opens no gate and is not remembered for the schedule after it: a state machine
+  moved by `compareAndSet` (NEW, SCHEDULED, RUNNING, DONE), a one-shot guard or a flag would
+  otherwise have read as a drain and been reported, and a fresh guard per task would have evicted
+  real drains from the 64 followed gates. `AbandonedDrainSwapWeavingTest` reports both stalled
+  publishers once and finds nothing on twins whose acknowledgement reschedules the drain;
+  `MissedSignalDrainTest` pins every form as a take on a gate, a swap from 0 opening nothing, the
+  state machine and the guard staying silent, a failed swap moving nothing, and the sentinel.
+  A counter only swaps move, `AtomicLong` and field-updater counters, and `set` are still not
+  followed.
 - **On the JDK's own executors, a drain that backs off before taking anything is deferred up to
   2 s past the gate's last take or add from 0** (#2148; a back-off longer than that is still
   reported). A drain re-arming itself with a delay was deferred only when the

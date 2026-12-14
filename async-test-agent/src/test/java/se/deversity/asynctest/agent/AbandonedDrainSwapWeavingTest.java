@@ -21,10 +21,10 @@ import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
 
 /**
- * {@link AbandonedDrainWeavingTest} with a counter that moves only through swaps (#2105): a
- * {@code compareAndSet} loop, and {@code getAndUpdate} with {@code updateAndGet}. Before #2105
- * neither reached the drain gate, so both stalled publishers reported nothing; the twins, whose
- * acknowledgement reschedules the drain, stay silent.
+ * {@link AbandonedDrainWeavingTest} with a drain that takes its work off through a swap (#2105): a
+ * {@code compareAndSet} loop, and {@code updateAndGet}. Before #2105 neither take reached the drain
+ * gate, which was never taken from and stayed unjudged, so both stalled publishers reported
+ * nothing; the twins, whose acknowledgement reschedules the drain, stay silent.
  */
 @Tag("e2e")
 class AbandonedDrainSwapWeavingTest {
@@ -133,8 +133,8 @@ class AbandonedDrainSwapWeavingTest {
             assertEquals(THREADS * 4, FIXED_ACKED.get(), "the fix completes every publish");
             List<String> drains = drainFindings();
             assertEquals(2, drains.size(),
-                    "each stalled publisher's run must name its drain once. A missing finding means a "
-                            + "woven swap or update did not reach the drain gate; a third is a finding from "
+                    "each stalled publisher's run must name its drain once. A missing finding means the "
+                            + "drain's woven swap or update was not read as a take; a third is a finding from "
                             + "a fixed run, which is a false positive. Findings were: " + findings.violations());
             assertEquals(1, drains.stream().filter(d -> d.contains(" on CasLoop ")).count(),
                     "the compareAndSet drain is named once: " + drains);

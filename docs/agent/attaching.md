@@ -503,11 +503,15 @@ keys past their cap are dropped without a count.
 
 A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
 `AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
-`getAndDecrement`, `addAndGet`, `getAndAdd`) and, since #2105, its swaps and updates read as
-the add they are: a `compareAndSet`, `weakCompareAndSet*` or `compareAndExchange*` that landed
-adds `update - expected` to `expected`, `getAndSet` adds the stored value minus the one it
-returned, and `getAndUpdate`, `updateAndGet` and the accumulate forms add the new value minus
-the one they replaced. A failed swap, and one that stores the value it found, adds nothing. And `collections=true` weaves `Executor.execute`,
+`getAndDecrement`, `addAndGet`, `getAndAdd`). On a counter one of those already gates, its swaps
+and updates count too (#2105): a `compareAndSet`, `weakCompareAndSet*` or `compareAndExchange*`
+that landed moves it from `expected` to `update`, `getAndSet` from the value it returned, and
+`getAndUpdate`, `updateAndGet` and the accumulate forms from the value they replaced, so a drain
+that takes its work off through a `compareAndSet` loop or `updateAndGet` is judged. A swap opens
+no gate and is not remembered for the schedule after it: swaps are how a state machine (NEW,
+SCHEDULED, RUNNING, DONE), a flag, a spin lock or a one-shot guard moves, none of which owes a
+drain, so a counter moved only by swaps is not followed. A failed swap, and one that stores the
+value it found, moves nothing. And `collections=true` weaves `Executor.execute`,
 both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
 (#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
 stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
@@ -565,12 +569,10 @@ counter is no gate. A counter class that extends `AtomicInteger` (RxJava's `Basi
 followed too (#2105): the weaver resolves a call's owner through the type pool and substitutes the
 `final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
 are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
-is not followed, so its own operators still draw no finding. A flag a `compareAndSet` raises from
-0 to 1 before scheduling the task, and the task lowers again (the actor-mailbox shape), is a gate
-its drain always leaves at 0 and is never reported; a spin lock taken by a swap and released
-outside the task is first taken from outside it, so it is no gate (`AbandonedDrainSwapWeavingTest`,
-`MissedSignalDrainTest`). Not followed: `AtomicLong` and field-updater counters, `set` and its
-ordered forms, which return no previous value, a `Callable` or a scheduler outside the JDK's interfaces
+is not followed, so its own operators still draw no finding. Not followed: `AtomicLong` and
+field-updater counters, a counter that only swaps move (a `compareAndSet` loop on the producer
+side too), `set` and its ordered forms, which return no previous value, a `Callable` or a
+scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
 reported.
