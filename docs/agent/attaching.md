@@ -604,7 +604,8 @@ just before the store: a plain read on the atomics, and on the updaters a volati
 happens-before model does not record. An add that lands between that read and the store makes the
 take look smaller, never a take an add. A direct write to a `volatile` field an updater moves
 (`this.wip = 0`) counts the same way, once an add through that updater has found the field at 0:
-the field is matched by name, and up to 256 such fields are remembered per JVM. Not followed: a
+the field is matched by name to the updater whose add last found it at 0, on an object of the
+field's declaring class. Not followed: a
 counter that only swaps move (a `compareAndSet` loop on the producer side too), a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on

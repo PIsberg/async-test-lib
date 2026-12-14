@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -1719,12 +1720,23 @@ class MissedSignalDrainTest {
      * {@code lazySet} on {@code wip}, or, to show the two fields apart, from {@code other}.
      */
     static final class WipDrain implements Runnable {
-        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER, STORE, LAZY }
+        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER, STORE, LAZY, WRITE }
 
+        /** The name the weaver gives {@code wip}, as {@code declaringClass.field}. */
+        static final String WIP_FIELD = WipDrain.class.getName() + ".wip";
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
+        /** A second updater on {@code wip}, as a second copy of a class, or a second binding, makes. */
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP_AGAIN =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> OTHER =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "other");
+
+        static {
+            // what the weaver emits after each newUpdater, so the updater's field resolves without the agent
+            TelemetryRegistry.atomicUpdaterBound(WIP, WIP_FIELD);
+            TelemetryRegistry.atomicUpdaterBound(WIP_AGAIN, WIP_FIELD);
+        }
         volatile int wip;
         volatile int other;
         private final int take;
@@ -1756,6 +1768,11 @@ class MissedSignalDrainTest {
                 case SET -> TelemetryRegistry.getAndSetIntUpdater(WIP, this, WIP.get(this) - take); // one thread takes
                 case STORE -> TelemetryRegistry.setIntUpdater(WIP, this, WIP.get(this) - take);
                 case LAZY -> TelemetryRegistry.lazySetIntUpdater(WIP, this, WIP.get(this) - take);
+                case WRITE -> { // a direct write to the field, as the weaver hooks every volatile store
+                    int left = wip - take;
+                    TelemetryRegistry.volatileStore(this, left, WIP_FIELD);
+                    wip = left;
+                }
             }
         }
     }
@@ -1765,14 +1782,13 @@ class MissedSignalDrainTest {
      * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
      * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
      * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
-     * getAndSet, updateAndGet, set or lazySet. A direct write to the field needs the agent to resolve
-     * the updater's field, so {@code AbandonedDrainSwapWeavingTest} pins that one.
+     * getAndSet, updateAndGet, set, lazySet, or a direct write to the field.
      */
     @Test
     void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
         for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.WEAK, WipDrain.Take.SET,
-                WipDrain.Take.UPDATE, WipDrain.Take.STORE, WipDrain.Take.LAZY)) {
+                WipDrain.Take.UPDATE, WipDrain.Take.STORE, WipDrain.Take.LAZY, WipDrain.Take.WRITE)) {
             for (int take : new int[] {1, 3}) {
                 MissedSignalDetector run = run();
                 WipDrain drain = new WipDrain(take, via);
@@ -1795,6 +1811,46 @@ class MissedSignalDrainTest {
             }
         }
         assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A direct write follows the updater whose add from 0 last found its field (#2105 review): with
+     * a second updater on the same field, a drain gated through the second one is taken by the
+     * write, not left untaken because the first updater was seen first.
+     */
+    @Test
+    void aDirectWriteFollowsTheLatestUpdaterOnItsField() throws InterruptedException {
+        run();
+        WipDrain first = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(first);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, first); // the first updater finds the field at 0
+        MissedSignalDetector.agentScheduleAnswered();
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.WRITE);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP_AGAIN, drain);
+        Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+        assertTrue(gated != null, "the add from 0 through the second updater gated the drain");
+        run.agentWatch(gated);
+        TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP_AGAIN, drain);
+        TelemetryRegistry.getAndAddIntUpdater(WipDrain.WIP_AGAIN, drain, 1);
+        onAnotherThread(drain);
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "the write took one of three through the second updater's field: " + found);
+    }
+
+    /**
+     * A direct write whose owner the remembered updater cannot read is not followed and never throws
+     * (#2105 review): the user's own write runs after the hook.
+     */
+    @Test
+    void aDirectWriteOnAnOwnerTheUpdaterCannotReadIsIgnored() {
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain); // remembers the field
+        MissedSignalDetector.agentScheduleAnswered();
+        assertDoesNotThrow(() -> TelemetryRegistry.volatileStore(new Object(), 0, WipDrain.WIP_FIELD));
+        assertDoesNotThrow(() -> TelemetryRegistry.volatileStore("a string", 0L, WipDrain.WIP_FIELD));
     }
 
     /**
@@ -2444,10 +2500,14 @@ class MissedSignalDrainTest {
      * {@code set} or {@code lazySet} of the value it read minus {@code take}.
      */
     static final class LongDrain implements Runnable {
-        enum Take { ADD, SWAP, SET, UPDATE, WEAK, STORE, LAZY }
+        enum Take { ADD, SWAP, SET, UPDATE, WEAK, STORE, LAZY, WRITE }
 
         static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(WIP, LongDrain.class.getName() + ".wip");
+        }
         final java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
         volatile long wip;
         private final long take;
@@ -2496,6 +2556,11 @@ class MissedSignalDrainTest {
                     }
                     case STORE -> TelemetryRegistry.setLongUpdater(WIP, this, WIP.get(this) - take);
                     case LAZY -> TelemetryRegistry.lazySetLongUpdater(WIP, this, WIP.get(this) - take);
+                    case WRITE -> { // a direct write to the field, as the weaver hooks every volatile store
+                        long left = wip - take;
+                        TelemetryRegistry.volatileStore(this, left, LongDrain.class.getName() + ".wip");
+                        wip = left;
+                    }
                 }
                 return;
             }
@@ -2517,6 +2582,7 @@ class MissedSignalDrainTest {
                 }
                 case STORE -> TelemetryRegistry.setAtomicLong(counter, counter.get() - take);
                 case LAZY -> TelemetryRegistry.lazySetAtomicLong(counter, counter.get() - take);
+                case WRITE -> throw new IllegalStateException("an AtomicLong has no field to write");
             }
         }
     }
@@ -2526,13 +2592,16 @@ class MissedSignalDrainTest {
      * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
      * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
      * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet, a weakCompareAndSet loop, set
-     * or lazySet.
+     * or lazySet, or, on the field, a direct write.
      */
     @Test
     void aLongCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
         for (boolean field : new boolean[] {false, true}) {
             for (LongDrain.Take via : LongDrain.Take.values()) {
+                if (via == LongDrain.Take.WRITE && !field) {
+                    continue; // an AtomicLong has no field to write
+                }
                 for (long take : new long[] {1, 3}) {
                     MissedSignalDetector run = run();
                     MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread

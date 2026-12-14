@@ -337,6 +337,9 @@ public final class TelemetryRegistry {
      * passes the value as the store's own operand and boxes nothing: {@code int} for every
      * primitive of one slot except {@code float}.
      *
+     * <p>On an {@code int} or {@code long} field a field updater moves as a work-in-progress counter,
+     * the write is also a store of that counter for the drain gate (#2105).
+     *
      * @param owner the object the field belongs to, the declaring class for a static field, or
      *              {@code null} when the weaver had neither; {@code null} records nothing
      * @param value the value the write stores
@@ -364,19 +367,42 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * The fields a field updater's add from 0 moved, by {@code declaringClass.field}, each with its
-     * updater (#2105): a direct volatile write to one is a store of that counter. Bounded, since an
-     * entry holds its updater, and so its class, for the life of the JVM.
+     * A field an updater's add from 0 moved, with that updater and the field's declaring class, so a
+     * write on an object of another class (a second copy of the class in another loader) is told
+     * apart without asking the updater, which would throw.
      */
-    private static final Map<String, Object> COUNTER_FIELDS = new ConcurrentHashMap<>();
+    private record CounterField(Object updater, Class<?> declaring) { }
 
-    /** The most fields {@link #COUNTER_FIELDS} remembers; past it, a new field's direct writes go unseen. */
-    private static final int MAX_COUNTER_FIELDS = 256;
+    /**
+     * The fields a field updater's add from 0 moved, by {@code declaringClass.field}, each with the
+     * updater whose add last found it at 0 (#2105): a direct volatile write to one is a store of that
+     * counter. It grows with the counter fields a program has, and holds nothing
+     * {@code SpinLocks}' updater names do not already hold.
+     */
+    private static final Map<String, CounterField> COUNTER_FIELDS = new ConcurrentHashMap<>();
 
-    /** Remembers that {@code updater}'s add from 0 moved {@code field}, so a direct write to it is a store. */
-    private static void counterFieldAdded(@Nullable String field, Object updater, long seen, long delta) {
-        if (field != null && seen == 0 && delta > 0 && COUNTER_FIELDS.size() < MAX_COUNTER_FIELDS) {
-            COUNTER_FIELDS.putIfAbsent(field, updater);
+    /**
+     * Remembers that {@code updater}'s add from {@code seen} (0 or below, as a gate opens) moved
+     * {@code field}, so a direct write to it is a store. A lookup on every such add; the entry is
+     * replaced only when another updater moves the field, as a second binding or a second copy of
+     * the class in another loader does.
+     */
+    @SuppressWarnings("ReferenceEquality") // the updater's identity is the key, as the drain gate's
+    private static void counterFieldAdded(@Nullable String field, Object receiver, Object updater,
+                                          long seen, long delta) {
+        if (field == null || seen > 0 || delta <= 0) {
+            return;
+        }
+        CounterField known = COUNTER_FIELDS.get(field);
+        if (known != null && known.updater() == updater) { // NOPMD CompareObjectsWithEquals - identity is the key
+            return;
+        }
+        String declaring = field.substring(0, field.lastIndexOf('.'));
+        for (Class<?> type = receiver.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getName().equals(declaring)) {
+                COUNTER_FIELDS.put(field, new CounterField(updater, type));
+                return;
+            }
         }
     }
 
@@ -384,21 +410,33 @@ public final class TelemetryRegistry {
      * A direct volatile write to a field a field updater moves as a work-in-progress counter
      * (#2105), seen before the write instruction runs: on a field that gates a drain, it counts as
      * a store, from the value the updater reads now to {@code value}, as {@code wip = 0} after a
-     * drain emptied its queue takes everything. Any other field is one map lookup.
+     * drain emptied its queue takes everything. Any other field is one map lookup, and an owner of
+     * another class than the remembered field's is not followed.
      */
     private static void drainFieldWritten(@Nullable Object owner, String field, long value) {
         if (owner == null || COUNTER_FIELDS.isEmpty()) {
             return;
         }
-        Object updater = COUNTER_FIELDS.get(field);
-        try {
-            if (updater instanceof AtomicIntegerFieldUpdater<?> ints) {
-                drainFieldSwapped(owner, ints, erased(ints).get(owner), (int) value);
-            } else if (updater instanceof AtomicLongFieldUpdater<?> longs) {
-                drainLongFieldSwapped(owner, longs, erasedLong(longs).get(owner), value);
+        CounterField known = COUNTER_FIELDS.get(field);
+        if (known == null || !known.declaring().isInstance(owner)) {
+            return;
+        }
+        if (known.updater() instanceof AtomicIntegerFieldUpdater<?> ints) {
+            int previous;
+            try {
+                previous = erased(ints).get(owner);
+            } catch (RuntimeException e) { // NOPMD - a protected field's updater refuses other subclasses
+                return; // and the user's own write, after this hook, must still run
             }
-        } catch (RuntimeException e) { // NOPMD EmptyCatchBlock - the user's own write runs after this hook
-            // and must still run: a field the updater cannot read is simply not followed
+            drainFieldSwapped(owner, ints, previous, (int) value);
+        } else if (known.updater() instanceof AtomicLongFieldUpdater<?> longs) {
+            long previous;
+            try {
+                previous = erasedLong(longs).get(owner);
+            } catch (RuntimeException e) { // NOPMD - as above
+                return;
+            }
+            drainLongFieldSwapped(owner, longs, previous, value);
         }
     }
 
@@ -1415,7 +1453,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
-                counterFieldAdded(field, target, seen, delta);
+                counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
@@ -2886,7 +2924,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
-                counterFieldAdded(field, target, seen, delta);
+                counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
