@@ -443,6 +443,15 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAcquireAtomicLong", total, TelemetryRegistry::getAcquireAtomicLong, AtomicLong::getAcquire, totalState);
         add("longValueAtomicLong", total, TelemetryRegistry::longValueAtomicLong, AtomicLong::longValue, totalState);
         add("intValueAtomicLong", total, TelemetryRegistry::intValueAtomicLong, AtomicLong::intValue, totalState);
+        // The plain and opaque stores, woven for the drain gate (#2105).
+        addStore("setPlainAtomicLong", total, t -> TelemetryRegistry.setPlainAtomicLong(t, 7L), t -> t.setPlain(7L),
+                totalState);
+        addStore("setOpaqueAtomicLong", total, t -> TelemetryRegistry.setOpaqueAtomicLong(t, 7L), t -> t.setOpaque(7L),
+                totalState);
+        addStore("setPlainAtomicLongUnrelated", total, t -> TelemetryRegistry.setPlainAtomicLongUnrelated(t, 7L),
+                t -> t.setPlain(7L), totalState);
+        addStore("setOpaqueAtomicLongUnrelated", total, t -> TelemetryRegistry.setOpaqueAtomicLongUnrelated(t, 7L),
+                t -> t.setOpaque(7L), totalState);
         long big = (1L << 40) + 5L;
         add("getAndSetAtomicLong", total, t -> TelemetryRegistry.getAndSetAtomicLong(t, 7L), t -> t.getAndSet(7L),
                 totalState);

@@ -91,6 +91,27 @@ class AbandonedDrainSwapWeavingTest {
         }
     }
 
+    /** The set-taking publisher's loop, named for the same reason. */
+    static final class StoreLoop extends ThreadPoolExecutor {
+        StoreLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
+    /** The direct-write publisher's loop, named for the same reason. */
+    static final class WriteLoop extends ThreadPoolExecutor {
+        WriteLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
+    /** The long field direct-write publisher's loop, named for the same reason. */
+    static final class LongWriteLoop extends ThreadPoolExecutor {
+        LongWriteLoop() {
+            super(1, 1, 0, TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+        }
+    }
+
     private static AsyncFindings findings;
     private static ExecutorService longAcks;
     private static ExecutorService longLoop;
@@ -108,6 +129,18 @@ class AbandonedDrainSwapWeavingTest {
     private static ExecutorService longFieldWeakLoop;
     private static SwappingPublisher longFieldWeak;
     private static SwappingPublisher fixedLongFieldWeak;
+    private static ExecutorService storeAcks;
+    private static ExecutorService storeLoop;
+    private static SwappingPublisher stored;
+    private static SwappingPublisher fixedStored;
+    private static ExecutorService writeAcks;
+    private static ExecutorService writeLoop;
+    private static SwappingPublisher written;
+    private static SwappingPublisher fixedWritten;
+    private static ExecutorService longWriteAcks;
+    private static ExecutorService longWriteLoop;
+    private static SwappingPublisher longWritten;
+    private static SwappingPublisher fixedLongWritten;
     private static ExecutorService fieldUpdateAcks;
     private static ExecutorService fieldUpdateLoop;
     private static SwappingPublisher fieldUpdated;
@@ -177,6 +210,18 @@ class AbandonedDrainSwapWeavingTest {
         fixedLongWeak = new SwappingPublisher(fixedLoop, Via.LONG_WEAK, fixedAcks, 2, true);
         longFieldWeak = new SwappingPublisher(longFieldWeakLoop, Via.LONG_FIELD_WEAK, longFieldWeakAcks, 2, false);
         fixedLongFieldWeak = new SwappingPublisher(fixedLoop, Via.LONG_FIELD_WEAK, fixedAcks, 2, true);
+        storeAcks = Executors.newSingleThreadExecutor();
+        storeLoop = new StoreLoop();
+        stored = new SwappingPublisher(storeLoop, Via.STORE, storeAcks, 2, false);
+        fixedStored = new SwappingPublisher(fixedLoop, Via.STORE, fixedAcks, 2, true);
+        writeAcks = Executors.newSingleThreadExecutor();
+        writeLoop = new WriteLoop();
+        written = new SwappingPublisher(writeLoop, Via.FIELD_WRITE, writeAcks, 2, false);
+        fixedWritten = new SwappingPublisher(fixedLoop, Via.FIELD_WRITE, fixedAcks, 2, true);
+        longWriteAcks = Executors.newSingleThreadExecutor();
+        longWriteLoop = new LongWriteLoop();
+        longWritten = new SwappingPublisher(longWriteLoop, Via.LONG_FIELD_WRITE, longWriteAcks, 2, false);
+        fixedLongWritten = new SwappingPublisher(fixedLoop, Via.LONG_FIELD_WRITE, fixedAcks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -275,6 +320,42 @@ class AbandonedDrainSwapWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aSetTakingDrainThatNeverComesBack() throws Exception {
+        awaitOrCount(stored);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheSetTakingDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedStored.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aDrainTakingByADirectWriteThatNeverComesBack() throws Exception {
+        awaitOrCount(written);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheDirectWriteDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedWritten.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void aDrainTakingByADirectLongWriteThatNeverComesBack() throws Exception {
+        awaitOrCount(longWritten);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
+    void anAcknowledgementReschedulesTheDirectLongWriteDrain()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        fixedLongWritten.publish().get(10, TimeUnit.SECONDS);
+        FIXED_ACKED.incrementAndGet();
+    }
+
     private static void awaitOrCount(SwappingPublisher publisher) throws Exception {
         try {
             publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
@@ -294,14 +375,14 @@ class AbandonedDrainSwapWeavingTest {
     @AfterAll
     static void bothDirectionsHold() {
         try {
-            assertEquals(48, TIMED_OUT.get(), "two publishes fit each first window and the other six "
+            assertEquals(66, TIMED_OUT.get(), "two publishes fit each first window and the other six "
                     + "of each stalled publisher wait forever, or the fixture no longer reproduces the stall");
-            assertEquals(THREADS * 16, FIXED_ACKED.get(), "the fix completes every publish");
+            assertEquals(THREADS * 22, FIXED_ACKED.get(), "the fix completes every publish");
             List<String> drains = drainFindings();
-            assertEquals(8, drains.size(),
+            assertEquals(11, drains.size(),
                     "each stalled publisher's run must name its drain once. A missing finding means the "
                             + "drain's woven swap or update was not read as a take, or the field or long counter "
-                            + "opened no gate; a ninth is a finding from a fixed run, which is a false positive. "
+                            + "opened no gate; a twelfth is a finding from a fixed run, which is a false positive. "
                             + "Findings were: " + findings.violations());
             assertEquals(1, drains.stream().filter(d -> d.contains(" on CasLoop ")).count(),
                     "the compareAndSet drain is named once: " + drains);
@@ -323,6 +404,12 @@ class AbandonedDrainSwapWeavingTest {
                     "the AtomicLong weakCompareAndSet drain is named once: " + drains);
             assertEquals(1, drains.stream().filter(d -> d.contains(" on LongFieldWeakLoop ")).count(),
                     "the long field weakCompareAndSet drain is named once: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on StoreLoop ")).count(),
+                    "the set-taking drain is named once: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on WriteLoop ")).count(),
+                    "the drain taking by a direct write to its int field is named once: " + drains);
+            assertEquals(1, drains.stream().filter(d -> d.contains(" on LongWriteLoop ")).count(),
+                    "the drain taking by a direct write to its long field is named once: " + drains);
         } finally {
             findings.close();
             casAcks.shutdownNow();
@@ -343,6 +430,12 @@ class AbandonedDrainSwapWeavingTest {
             longWeakLoop.shutdownNow();
             longFieldWeakAcks.shutdownNow();
             longFieldWeakLoop.shutdownNow();
+            storeAcks.shutdownNow();
+            storeLoop.shutdownNow();
+            writeAcks.shutdownNow();
+            writeLoop.shutdownNow();
+            longWriteAcks.shutdownNow();
+            longWriteLoop.shutdownNow();
         }
     }
 }

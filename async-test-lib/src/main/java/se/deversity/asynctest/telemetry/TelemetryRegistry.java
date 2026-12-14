@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -336,6 +337,9 @@ public final class TelemetryRegistry {
      * passes the value as the store's own operand and boxes nothing: {@code int} for every
      * primitive of one slot except {@code float}.
      *
+     * <p>On an {@code int} or {@code long} field a field updater moves as a work-in-progress counter,
+     * the write is also a store of that counter for the drain gate (#2105).
+     *
      * @param owner the object the field belongs to, the declaring class for a static field, or
      *              {@code null} when the weaver had neither; {@code null} records nothing
      * @param value the value the write stores
@@ -345,6 +349,7 @@ public final class TelemetryRegistry {
     public static void volatileStore(@Nullable Object owner, int value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        drainFieldWritten(owner, field, value);
     }
 
     /**
@@ -358,6 +363,81 @@ public final class TelemetryRegistry {
     public static void volatileStore(@Nullable Object owner, long value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        drainFieldWritten(owner, field, value);
+    }
+
+    /**
+     * A field an updater's add from 0 moved, with that updater and the field's declaring class, so a
+     * write on an object of another class (a second copy of the class in another loader) is told
+     * apart without asking the updater, which would throw.
+     */
+    private record CounterField(Object updater, Class<?> declaring) { }
+
+    /**
+     * The fields a field updater's add from 0 moved, by {@code declaringClass.field}, each with the
+     * updater whose add last found it at 0 (#2105): a direct volatile write to one is a store of that
+     * counter. It grows with the counter fields a program has, and holds nothing
+     * {@code SpinLocks}' updater names do not already hold.
+     */
+    private static final Map<String, CounterField> COUNTER_FIELDS = new ConcurrentHashMap<>();
+
+    /**
+     * Remembers that {@code updater}'s add from {@code seen} (0 or below, as a gate opens) moved
+     * {@code field}, so a direct write to it is a store. A lookup on every such add; the entry is
+     * replaced only when another updater moves the field, as a second binding or a second copy of
+     * the class in another loader does.
+     */
+    @SuppressWarnings("ReferenceEquality") // the updater's identity is the key, as the drain gate's
+    private static void counterFieldAdded(@Nullable String field, Object receiver, Object updater,
+                                          long seen, long delta) {
+        if (field == null || seen > 0 || delta <= 0) {
+            return;
+        }
+        CounterField known = COUNTER_FIELDS.get(field);
+        if (known != null && known.updater() == updater) { // NOPMD CompareObjectsWithEquals - identity is the key
+            return;
+        }
+        String declaring = field.substring(0, field.lastIndexOf('.'));
+        for (Class<?> type = receiver.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getName().equals(declaring)) {
+                COUNTER_FIELDS.put(field, new CounterField(updater, type));
+                return;
+            }
+        }
+    }
+
+    /**
+     * A direct volatile write to a field a field updater moves as a work-in-progress counter
+     * (#2105), seen before the write instruction runs: on a field that gates a drain, it counts as
+     * a store, from the value the updater reads now to {@code value}, as {@code wip = 0} after a
+     * drain emptied its queue takes everything. Any other field is one map lookup, and an owner of
+     * another class than the remembered field's is not followed.
+     */
+    private static void drainFieldWritten(@Nullable Object owner, String field, long value) {
+        if (owner == null || COUNTER_FIELDS.isEmpty()) {
+            return;
+        }
+        CounterField known = COUNTER_FIELDS.get(field);
+        if (known == null || !known.declaring().isInstance(owner)) {
+            return;
+        }
+        if (known.updater() instanceof AtomicIntegerFieldUpdater<?> ints) {
+            int previous;
+            try {
+                previous = erased(ints).get(owner);
+            } catch (RuntimeException e) { // NOPMD - a protected field's updater refuses other subclasses
+                return; // and the user's own write, after this hook, must still run
+            }
+            drainFieldSwapped(owner, ints, previous, (int) value);
+        } else if (known.updater() instanceof AtomicLongFieldUpdater<?> longs) {
+            long previous;
+            try {
+                previous = erasedLong(longs).get(owner);
+            } catch (RuntimeException e) { // NOPMD - as above
+                return;
+            }
+            drainLongFieldSwapped(owner, longs, previous, value);
+        }
     }
 
     /**
@@ -1022,7 +1102,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         releaseIfSpinLockField(updater, receiver);
         updaterStoring(receiver, SpinLocks.fieldOf(updater), value);
+        int previous = erased(updater).get(receiver); // for the drain gate
         erased(updater).set(receiver, value);
+        drainFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -1039,7 +1121,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         releaseIfSpinLockField(updater, receiver);
         updaterStoring(receiver, SpinLocks.fieldOf(updater), value);
+        int previous = erased(updater).get(receiver); // for the drain gate
         erased(updater).lazySet(receiver, value);
+        drainFieldSwapped(receiver, updater, previous, value);
     }
 
     private static void releaseIfSpinLockField(AtomicIntegerFieldUpdater<?> updater,
@@ -1083,7 +1167,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterStored(receiver, field);
         ControlledSchedule.point();
         longUpdaterStoring(receiver, field, value);
+        long previous = erasedLong(updater).get(receiver); // for the drain gate
         erasedLong(updater).set(receiver, value);
+        drainLongFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -1099,7 +1185,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterStored(receiver, field);
         ControlledSchedule.point();
         longUpdaterStoring(receiver, field, value);
+        long previous = erasedLong(updater).get(receiver); // for the drain gate
         erasedLong(updater).lazySet(receiver, value);
+        drainLongFieldSwapped(receiver, updater, previous, value);
     }
 
     /**
@@ -1365,6 +1453,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
@@ -2835,6 +2924,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
@@ -3117,9 +3207,10 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * A swap or update of an {@code AtomicInteger} that landed (#2105): on a counter that already
-     * gates a work-in-progress drain, it counts as the add it made, from {@code previous} to
-     * {@code next}. One that stored the value it found moved nothing.
+     * A swap, update or store of an {@code AtomicInteger} that landed (#2105): on a counter that
+     * already gates a work-in-progress drain, it counts as the add it made, from {@code previous} to
+     * {@code next}. A store passes the value its hook read just before it, so an add landing in
+     * between makes the take look smaller. One that stored the value it found moved nothing.
      */
     private static void drainSwapped(AtomicInteger count, int previous, int next) {
         if (next != previous) {
@@ -3442,7 +3533,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3456,7 +3549,9 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicLong.lazySet} whose value was not built from a read (#1187). */
@@ -3464,7 +3559,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicLong.setRelease} whose value was not built from a read (#1187). */
@@ -3472,7 +3569,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.lazySet} whose value was not built from a read (#1187); 0 releases. */
@@ -3483,7 +3582,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setPlain} whose value was not built from a read (#1187); 0 releases. */
@@ -3493,7 +3594,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setPlain(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setOpaque} whose value was not built from a read (#1187); 0 releases. */
@@ -3503,7 +3606,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setOpaque(value);
+        drainSwapped(count, previous, value);
     }
 
     /** Weaves {@code AtomicInteger.setRelease} whose value was not built from a read (#1187); 0 releases. */
@@ -3514,7 +3619,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3528,7 +3635,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3542,7 +3651,73 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicStored(count);
         primitiveSlotStoring(count, value);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setPlain}: a plain store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setPlainAtomicLong(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicStored(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setPlain(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setOpaque}: a opaque store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setOpaqueAtomicLong(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicStored(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setOpaque(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setPlain} whose value was not built from an atomic read (#1187): a plain store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setPlainAtomicLongUnrelated(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setPlain(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setOpaque} whose value was not built from an atomic read (#1187): a opaque store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setOpaqueAtomicLongUnrelated(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setOpaque(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3841,7 +4016,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -3859,7 +4036,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.set(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -4335,7 +4514,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.lazySet(value);
+        drainSwapped(count, previous, value);
     }
 
     // ---- Releases through the value-returning forms (#658) --------------------------------------
@@ -5340,7 +5521,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setPlain(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -5356,7 +5539,9 @@ public final class TelemetryRegistry {
         if (value == 0) {
             SpinLocks.release(count);
         }
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setOpaque(value);
+        drainSwapped(count, previous, value);
     }
 
     /**
@@ -5373,7 +5558,9 @@ public final class TelemetryRegistry {
             SpinLocks.release(count);
         }
         primitiveSlotStoring(count, value);
+        int previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
     }
 
     /**

@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -1472,7 +1473,7 @@ class MissedSignalDrainTest {
         }
     }
 
-    /** Each woven swap or update of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
+    /** Each woven swap, update or store of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
     @SuppressWarnings("deprecation") // weakCompareAndSet is one of the forms woven
     static Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> swaps() {
         Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> forms = new LinkedHashMap<>();
@@ -1490,6 +1491,17 @@ class MissedSignalDrainTest {
         forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicInteger(c, x -> v[1]));
         forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicInteger(c, v[1], (x, y) -> y));
         forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicInteger(c, v[1], (x, y) -> y));
+        // The stores, which return no previous value: the hook reads it just before (#2105).
+        forms.put("set", (c, v) -> TelemetryRegistry.setAtomicInteger(c, v[1]));
+        forms.put("lazySet", (c, v) -> TelemetryRegistry.lazySetAtomicInteger(c, v[1]));
+        forms.put("setPlain", (c, v) -> TelemetryRegistry.setPlainAtomicInteger(c, v[1]));
+        forms.put("setOpaque", (c, v) -> TelemetryRegistry.setOpaqueAtomicInteger(c, v[1]));
+        forms.put("setRelease", (c, v) -> TelemetryRegistry.setReleaseAtomicInteger(c, v[1]));
+        forms.put("setUnrelated", (c, v) -> TelemetryRegistry.setAtomicIntegerUnrelated(c, v[1]));
+        forms.put("lazySetUnrelated", (c, v) -> TelemetryRegistry.lazySetAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setPlainUnrelated", (c, v) -> TelemetryRegistry.setPlainAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setOpaqueUnrelated", (c, v) -> TelemetryRegistry.setOpaqueAtomicIntegerUnrelated(c, v[1]));
+        forms.put("setReleaseUnrelated", (c, v) -> TelemetryRegistry.setReleaseAtomicIntegerUnrelated(c, v[1]));
         return forms;
     }
 
@@ -1589,10 +1601,10 @@ class MissedSignalDrainTest {
     void aFailedOrUnchangedSwapIsNoTake() throws InterruptedException {
         Map<String, Integer> reported = new LinkedHashMap<>();
         for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
-            boolean update = form.getKey().startsWith("getAnd") || form.getKey().endsWith("AndGet");
+            boolean update = !form.getKey().contains("ompareAnd");
             MissedSignalDetector run = run();
             AtomicInteger counter = new AtomicInteger();
-            // An update form always lands, so it stores the value it found; a swap expects 5 of a 3.
+            // An update or a store always lands, so it stores the value it found; a swap expects 5 of a 3.
             SwappingDrain drain = new SwappingDrain(counter, form.getValue(), update ? 3 : 5, update ? 3 : 4);
             add(counter, 1, run);
             schedule(drain, run);
@@ -1703,16 +1715,28 @@ class MissedSignalDrainTest {
     /**
      * A drain whose work-in-progress counter is an {@code int} field moved by an
      * {@code AtomicIntegerFieldUpdater}, as Reactor's operators keep {@code WIP}: it takes
-     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop or
-     * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} or
+     * {@code weakCompareAndSet} loop, {@code getAndSet}, {@code updateAndGet}, {@code set} or
+     * {@code lazySet} on {@code wip}, or, to show the two fields apart, from {@code other}.
      */
     static final class WipDrain implements Runnable {
-        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER }
+        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER, STORE, LAZY, WRITE }
 
+        /** The name the weaver gives {@code wip}, as {@code declaringClass.field}. */
+        static final String WIP_FIELD = WipDrain.class.getName() + ".wip";
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
+        /** A second updater on {@code wip}, as a second copy of a class, or a second binding, makes. */
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP_AGAIN =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
         static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> OTHER =
                 java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "other");
+
+        static {
+            // what the weaver emits after each newUpdater, so the updater's field resolves without the agent
+            TelemetryRegistry.atomicUpdaterBound(WIP, WIP_FIELD);
+            TelemetryRegistry.atomicUpdaterBound(WIP_AGAIN, WIP_FIELD);
+        }
         volatile int wip;
         volatile int other;
         private final int take;
@@ -1742,6 +1766,13 @@ class MissedSignalDrainTest {
                     } while (!TelemetryRegistry.weakCompareAndSetIntUpdater(WIP, this, seen, seen - take));
                 }
                 case SET -> TelemetryRegistry.getAndSetIntUpdater(WIP, this, WIP.get(this) - take); // one thread takes
+                case STORE -> TelemetryRegistry.setIntUpdater(WIP, this, WIP.get(this) - take);
+                case LAZY -> TelemetryRegistry.lazySetIntUpdater(WIP, this, WIP.get(this) - take);
+                case WRITE -> { // a direct write to the field, as the weaver hooks every volatile store
+                    int left = wip - take;
+                    TelemetryRegistry.volatileStore(this, left, WIP_FIELD);
+                    wip = left;
+                }
             }
         }
     }
@@ -1751,13 +1782,13 @@ class MissedSignalDrainTest {
      * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
      * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
      * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
-     * getAndSet or updateAndGet.
+     * getAndSet, updateAndGet, set, lazySet, or a direct write to the field.
      */
     @Test
     void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
         for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.WEAK, WipDrain.Take.SET,
-                WipDrain.Take.UPDATE)) {
+                WipDrain.Take.UPDATE, WipDrain.Take.STORE, WipDrain.Take.LAZY, WipDrain.Take.WRITE)) {
             for (int take : new int[] {1, 3}) {
                 MissedSignalDetector run = run();
                 WipDrain drain = new WipDrain(take, via);
@@ -1780,6 +1811,46 @@ class MissedSignalDrainTest {
             }
         }
         assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A direct write follows the updater whose add from 0 last found its field (#2105 review): with
+     * a second updater on the same field, a drain gated through the second one is taken by the
+     * write, not left untaken because the first updater was seen first.
+     */
+    @Test
+    void aDirectWriteFollowsTheLatestUpdaterOnItsField() throws InterruptedException {
+        run();
+        WipDrain first = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(first);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, first); // the first updater finds the field at 0
+        MissedSignalDetector.agentScheduleAnswered();
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.WRITE);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP_AGAIN, drain);
+        Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+        assertTrue(gated != null, "the add from 0 through the second updater gated the drain");
+        run.agentWatch(gated);
+        TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP_AGAIN, drain);
+        TelemetryRegistry.getAndAddIntUpdater(WipDrain.WIP_AGAIN, drain, 1);
+        onAnotherThread(drain);
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "the write took one of three through the second updater's field: " + found);
+    }
+
+    /**
+     * A direct write whose owner the remembered updater cannot read is not followed and never throws
+     * (#2105 review): the user's own write runs after the hook.
+     */
+    @Test
+    void aDirectWriteOnAnOwnerTheUpdaterCannotReadIsIgnored() {
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain); // remembers the field
+        MissedSignalDetector.agentScheduleAnswered();
+        assertDoesNotThrow(() -> TelemetryRegistry.volatileStore(new Object(), 0, WipDrain.WIP_FIELD));
+        assertDoesNotThrow(() -> TelemetryRegistry.volatileStore("a string", 0L, WipDrain.WIP_FIELD));
     }
 
     /**
@@ -2425,13 +2496,18 @@ class MissedSignalDrainTest {
      * A drain whose work-in-progress counter is a {@code long}, an {@code AtomicLong} or a field an
      * {@code AtomicLongFieldUpdater} moves, as some hand-rolled drains count requests: it takes
      * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop,
-     * {@code getAndSet}, {@code updateAndGet} or a loop of the plain {@code weakCompareAndSet}.
+     * {@code getAndSet}, {@code updateAndGet}, a loop of the plain {@code weakCompareAndSet}, or
+     * {@code set} or {@code lazySet} of the value it read minus {@code take}.
      */
     static final class LongDrain implements Runnable {
-        enum Take { ADD, SWAP, SET, UPDATE, WEAK }
+        enum Take { ADD, SWAP, SET, UPDATE, WEAK, STORE, LAZY, WRITE }
 
         static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(WIP, LongDrain.class.getName() + ".wip");
+        }
         final java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
         volatile long wip;
         private final long take;
@@ -2478,6 +2554,13 @@ class MissedSignalDrainTest {
                             seen = WIP.get(this);
                         } while (!TelemetryRegistry.weakCompareAndSetLongUpdater(WIP, this, seen, seen - take));
                     }
+                    case STORE -> TelemetryRegistry.setLongUpdater(WIP, this, WIP.get(this) - take);
+                    case LAZY -> TelemetryRegistry.lazySetLongUpdater(WIP, this, WIP.get(this) - take);
+                    case WRITE -> { // a direct write to the field, as the weaver hooks every volatile store
+                        long left = wip - take;
+                        TelemetryRegistry.volatileStore(this, left, LongDrain.class.getName() + ".wip");
+                        wip = left;
+                    }
                 }
                 return;
             }
@@ -2497,6 +2580,9 @@ class MissedSignalDrainTest {
                         seen = counter.get();
                     } while (!TelemetryRegistry.weakCompareAndSetAtomicLong(counter, seen, seen - take));
                 }
+                case STORE -> TelemetryRegistry.setAtomicLong(counter, counter.get() - take);
+                case LAZY -> TelemetryRegistry.lazySetAtomicLong(counter, counter.get() - take);
+                case WRITE -> throw new IllegalStateException("an AtomicLong has no field to write");
             }
         }
     }
@@ -2505,13 +2591,17 @@ class MissedSignalDrainTest {
      * A {@code long} counter gates its drain like an {@code int} one (#2105), on an {@code AtomicLong}
      * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
      * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
-     * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet or a weakCompareAndSet loop.
+     * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet, a weakCompareAndSet loop, set
+     * or lazySet, or, on the field, a direct write.
      */
     @Test
     void aLongCounterGatesItsDrain() throws InterruptedException {
         Map<String, String> wrong = new LinkedHashMap<>();
         for (boolean field : new boolean[] {false, true}) {
             for (LongDrain.Take via : LongDrain.Take.values()) {
+                if (via == LongDrain.Take.WRITE && !field) {
+                    continue; // an AtomicLong has no field to write
+                }
                 for (long take : new long[] {1, 3}) {
                     MissedSignalDetector run = run();
                     MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
@@ -2561,7 +2651,7 @@ class MissedSignalDrainTest {
         assertEquals(0L, TelemetryRegistry.getAndSetLongUpdater(LongDrain.WIP, field, 1));
         assertNull(MissedSignalDetector.agentTaskGated(LOOP, field), "getAndSet from 0 opened a gate");
     }
-    /** Each woven swap or update of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
+    /** Each woven swap, update or store of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
     static Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> longSwaps() {
         Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> forms = new LinkedHashMap<>();
         forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicLong(c, v[0], v[1]));
@@ -2578,6 +2668,16 @@ class MissedSignalDrainTest {
         forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicLong(c, x -> v[1]));
         forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicLong(c, v[1], (x, y) -> y));
         forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicLong(c, v[1], (x, y) -> y));
+        forms.put("set", (c, v) -> TelemetryRegistry.setAtomicLong(c, v[1]));
+        forms.put("lazySet", (c, v) -> TelemetryRegistry.lazySetAtomicLong(c, v[1]));
+        forms.put("setRelease", (c, v) -> TelemetryRegistry.setReleaseAtomicLong(c, v[1]));
+        forms.put("setUnrelated", (c, v) -> TelemetryRegistry.setAtomicLongUnrelated(c, v[1]));
+        forms.put("lazySetUnrelated", (c, v) -> TelemetryRegistry.lazySetAtomicLongUnrelated(c, v[1]));
+        forms.put("setReleaseUnrelated", (c, v) -> TelemetryRegistry.setReleaseAtomicLongUnrelated(c, v[1]));
+        forms.put("setPlain", (c, v) -> TelemetryRegistry.setPlainAtomicLong(c, v[1]));
+        forms.put("setOpaque", (c, v) -> TelemetryRegistry.setOpaqueAtomicLong(c, v[1]));
+        forms.put("setPlainUnrelated", (c, v) -> TelemetryRegistry.setPlainAtomicLongUnrelated(c, v[1]));
+        forms.put("setOpaqueUnrelated", (c, v) -> TelemetryRegistry.setOpaqueAtomicLongUnrelated(c, v[1]));
         return forms;
     }
 
