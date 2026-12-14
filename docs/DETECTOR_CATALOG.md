@@ -405,7 +405,8 @@ is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and 
 the task: the drain returned with work counted and nothing scheduled it again before the analysis.
 A delayed `schedule` that re-arms the drain (its task object, or a task of its class after the
 thread took from it, with no add to a gated counter, gated or delayed schedule between) defers that judgement until the delay, at most 10 minutes, and the 2 s have
-passed.
+passed. A task of its class scheduled from inside a pass of the drain defers it too, taken or not,
+up to 30 s past the last take or add from 0 (#2148).
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
 rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported

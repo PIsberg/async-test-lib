@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -151,6 +152,12 @@ final class AgentHandOffHooks {
         /** The perturbed round of the submitting thread (#2073), or {@code null}: the task pauses where it runs. */
         final @Nullable Object perturbed;
 
+        /**
+         * The counter of the drain gate this task was scheduled for, or {@code null} (#2148): a
+         * delayed re-arm made while it runs re-arms that gate, whatever object each schedule made.
+         */
+        @Nullable AtomicInteger drainGate;
+
         HandedTask(Object task) {
             this.task = task;
             this.submitted = HappensBefore.handOff();
@@ -171,6 +178,12 @@ final class AgentHandOffHooks {
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
+            return this;
+        }
+
+        /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
+        HandedTask drains(@Nullable AtomicInteger gate) {
+            drainGate = gate;
             return this;
         }
 

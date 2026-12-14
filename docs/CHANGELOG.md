@@ -14,18 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   object, or a task of its class scheduled right after the thread took from it. A pass that
   re-armed with a fresh lambda or `this::drain` before taking, or after handing its item to a gated
   downstream stage or scheduling a timeout of another class, matched neither, and after 2 s with
-  work counted a correct drain was reported. A delayed schedule made from inside a pass of a
-  followed drain, with a task declared in the drain's class, now defers exactly that drain's gate,
-  taken or not; a sibling of the same class, or a timeout declared elsewhere, still does not. The
-  pass is known from the task the woven `execute`, `submit` or immediate `schedule` wraps, and on
-  the JDK's own `ScheduledThreadPoolExecutor` the re-arm is scheduled inside a wrapper that carries
-  the drain to the pass it starts, so a drain that backs off over and over keeps its deferral. That
-  scheduler queues its own futures, so the wrapper never shows in `getQueue()` or `shutdownNow()`,
-  and the returned future prints the caller's task; a subclass, whose `decorateTask` would see
-  the wrapper, and schedulers outside the JDK keep the earlier matching. `MissedSignalDrainTest`:
-  a pass that backs off before taking stays silent, and an abandoned sibling of the same lambda
-  expression is still reported (both red before the change, and red again when the match goes by
-  class or the wrapper is dropped).
+  work counted a correct drain was reported. Now the pass knows its gate: the task the woven
+  `execute` or `submit(Runnable)` wraps, and on the JDK's own `ScheduledThreadPoolExecutor` (directly
+  or behind an `Executors` wrapper) an immediate `schedule` and every re-arm, carry the gate's
+  counter, so a drain scheduled with a new object each time keeps its gate. A delayed schedule of a
+  task of the drain's class made from inside that pass defers exactly that gate, taken or not; a
+  sibling of the same class has a counter of its own, and a timeout of another class does not
+  count. A timeout or heartbeat of the drain's own class cannot be told from a re-arm, so this
+  deferral ends 30 s after the gate's last take or add from 0: an abandoned drain beside one is
+  reported that much later, and missed by a shorter run. The scheduler queues its own futures, so
+  the wrapper never shows in `getQueue()` or `shutdownNow()`, and the returned future prints the
+  caller's task; a subclass (whose `decorateTask` would see the wrapper), `ForkJoinPool` and
+  schedulers outside the JDK keep the earlier matching. `MissedSignalDrainTest` pins each shape the
+  issue lists, a sibling that stays reported, a timeout of another class that defers nothing, the
+  30 s bound on a heartbeat (and that it still hides the drain within it), the immediate-schedule
+  and `Executors`-wrapper paths, and that a subclass's `decorateTask` sees the caller's task.
+
 - **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
   followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task
   stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose

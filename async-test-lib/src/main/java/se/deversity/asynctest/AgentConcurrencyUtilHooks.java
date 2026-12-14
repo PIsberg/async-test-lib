@@ -172,7 +172,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review), as does one made from inside a pass of that drain whose task is declared in the drain's class, taken or not; on the JDK's own ScheduledThreadPoolExecutor that re-arm is scheduled inside a ReArm carrying the drain to the pass it starts, which neither getQueue nor shutdownNow hands out (#2148). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review), as does one made from inside a pass of that drain whose task is declared in the drain's class, taken or not, for at most 30 s past the gate's last take or add from 0; the pass knows its gate from the HandedTask an execute or Runnable submit makes, and on the JDK's own ScheduledThreadPoolExecutor, directly or behind an Executors wrapper, an immediate schedule and such a re-arm are scheduled inside a ReArm carrying the gate to the pass they start, which neither getQueue nor shutdownNow hands out (#2148). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -4760,7 +4760,7 @@ public final class AgentConcurrencyUtilHooks {
             if (!wrapsInvisibly(receiver, task)) {
                 return receiver.submit(task);
             }
-            handed = new HandedTask(task).onExecutor(receiver);
+            handed = new HandedTask(task).onExecutor(receiver).drains(gated);
             return Submissions.remember(receiver.submit((Runnable) handed), handed);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
@@ -4800,7 +4800,7 @@ public final class AgentConcurrencyUtilHooks {
             if (!wrapsInvisibly(receiver, task)) {
                 return receiver.submit(task, result);
             }
-            handed = new HandedTask(task).onExecutor(receiver);
+            handed = new HandedTask(task).onExecutor(receiver).drains(gated);
             return Submissions.remember(receiver.submit((Runnable) handed, result), handed);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
@@ -4846,8 +4846,9 @@ public final class AgentConcurrencyUtilHooks {
      * gates nothing and defers the gate of a drain re-arming its own task (#2105). Made from inside a
      * pass of a followed drain, with a task declared in the drain's class, a delayed schedule is that
      * drain's re-arm whether or not the pass took anything, and on the JDK's own
-     * {@code ScheduledThreadPoolExecutor} it is scheduled inside a {@link ReArm}, so the pass it
-     * starts re-arms the same gate (#2148); any other task is scheduled unchanged. Like a submit,
+     * {@code ScheduledThreadPoolExecutor} it, like an immediate schedule that opened a gate, is
+     * scheduled inside a {@link ReArm}, so the pass it starts knows the same gate (#2148); any other
+     * task is scheduled unchanged. Like a submit,
      * its future is judged only when the caller pops it, which the weaver turns into
      * {@link #scheduleResultDiscarded} (#1281).
      *
@@ -4866,16 +4867,19 @@ public final class AgentConcurrencyUtilHooks {
         // that add for its own, and a drain re-arming itself is not judged before its delay ends.
         AtomicInteger gated = delay <= 0 ? drainScheduled(receiver, task) : null;
         ControlledSchedule.point();
-        Object pass = null;
+        AtomicInteger pass = null;
         Runnable scheduled = task;
         if (delay > 0) {
             MissedSignalDetector.agentScheduleCalling();
             // A re-arm from inside a followed drain's pass carries that drain to the pass it starts,
             // so a pass that backs off before taking anything still defers its own gate (#2148).
-            pass = task == null ? null : runningPass();
+            pass = task == null || !MissedSignalDetector.agentFollowsDrains() ? null : runningPassGate();
             if (pass != null && MissedSignalDetector.agentReArms(pass, task) && reArmsInvisibly(receiver)) {
                 scheduled = new ReArm(task, pass);
             }
+        } else if (gated != null && reArmsInvisibly(receiver)) {
+            // The pass an immediate schedule starts knows its gate, as an execute's handed task does.
+            scheduled = new ReArm(task, gated);
         }
         ScheduledFuture<?> future;
         try {
@@ -5337,7 +5341,7 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = null;
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
-                handed = new HandedTask(command).endsIn(receiver);
+                handed = new HandedTask(command).endsIn(receiver).drains(gated);
                 receiver.execute(handed);
                 return;
             }
@@ -8944,46 +8948,51 @@ public final class AgentConcurrencyUtilHooks {
     static final ThreadLocal<@Nullable HandedTask> RUNNING_HANDED = new ThreadLocal<>();
 
     /**
-     * The drain a {@link ReArm} running on this thread carries, in slot 0, or {@code null} (#2148).
-     * One array per thread, so a pass marks itself without allocating.
+     * The counter of the drain gate a {@link ReArm} running on this thread carries, in slot 0, or
+     * {@code null} (#2148). One array per thread, so a pass marks itself without allocating.
      */
-    private static final ThreadLocal<Object[]> RE_ARMED_DRAIN = ThreadLocal.withInitial(() -> new Object[1]);
+    private static final ThreadLocal<@Nullable AtomicInteger[]> RE_ARMED_DRAIN =
+            ThreadLocal.withInitial(() -> new AtomicInteger[1]);
 
     /**
-     * {@return the task the calling thread's pass runs for, or {@code null}} (#2148): the task of
-     * the {@link HandedTask} it runs, the object a gate was opened for when an execute, a submit or
-     * an immediate schedule started the pass, or else the drain the {@link ReArm} it runs carries.
-     * The innermost wins: a handed task run inline inside a re-armed pass is the one running, while
-     * a scheduler runs a delayed task on a thread of its own, never inside a handed task.
+     * {@return the counter of the drain gate the calling thread's pass runs for, or {@code null}}
+     * (#2148): the one the {@link HandedTask} it runs was scheduled for by an execute or a
+     * {@code Runnable} submit, or else the one the {@link ReArm} it runs carries, which an immediate
+     * schedule or a delayed re-arm made. The gate, not the task object: a drain that schedules
+     * {@code this::drain} makes a new object every time, and an existing gate hands back its counter
+     * for any of them. The innermost wins: a handed task run inline inside a re-armed pass is the
+     * one running, while a scheduler runs a delayed task on a thread of its own, never inside a
+     * handed task.
      */
-    private static @Nullable Object runningPass() {
+    private static @Nullable AtomicInteger runningPassGate() {
         HandedTask handed = RUNNING_HANDED.get();
-        return handed != null ? handed.task : RE_ARMED_DRAIN.get()[0];
+        return handed != null ? handed.drainGate : RE_ARMED_DRAIN.get()[0];
     }
 
     /**
-     * A delayed re-arm of a followed drain, made from inside one of its passes (#2148). It runs the
-     * caller's task with that drain marked as the thread's pass, so a re-arm made from the pass it
-     * starts defers the same gate however many times the drain backs off, and whether or not it
-     * took anything. Not a {@link HandedTask}: a delayed task joins no controlled round and carries
-     * no stamp. Made only for a scheduler {@link #reArmsInvisibly} admits, which queues a future of
-     * its own around it and hands this object to none of the caller's code; its {@code toString}
-     * is the task's.
+     * A schedule of a followed drain's pass on a scheduler {@link #reArmsInvisibly} admits (#2148):
+     * an immediate schedule that opened the gate, or a delayed re-arm made from inside one of its
+     * passes. It runs the caller's task with the gate marked as the thread's pass, so a re-arm made
+     * from the pass it starts defers the same gate however many times the drain backs off, and
+     * whether or not it took anything. Not a {@link HandedTask}: such a task joins no controlled
+     * round and carries no stamp, as the scheduled task did before. The scheduler queues a future of
+     * its own around it and hands this object to none of the caller's code; its {@code toString} is
+     * the task's.
      */
     static final class ReArm implements Runnable {
         private final Runnable task;
-        private final Object drain;
+        private final AtomicInteger gate;
 
-        ReArm(Runnable task, Object drain) {
+        ReArm(Runnable task, AtomicInteger gate) {
             this.task = task;
-            this.drain = drain;
+            this.gate = gate;
         }
 
         @Override
         public void run() {
-            Object[] slot = RE_ARMED_DRAIN.get();
-            Object outer = slot[0];
-            slot[0] = drain;
+            AtomicInteger[] slot = RE_ARMED_DRAIN.get();
+            AtomicInteger outer = slot[0];
+            slot[0] = gate;
             try {
                 task.run();
             } finally {
@@ -9000,17 +9009,21 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * {@return whether {@code scheduler} may run a {@link ReArm} in place of the caller's task}
-     * (#2148): the JDK's own {@code ScheduledThreadPoolExecutor}, by exact class or behind a wrapper
-     * an {@code Executors} factory built. It queues its own {@code ScheduledFutureTask}s, so neither
-     * {@code getQueue()} nor {@code shutdownNow()} hands the wrapper out, and {@code remove} of the
-     * caller's task never matched a queued entry anyway. A subclass is left alone, since its
-     * {@code decorateTask} would be handed the wrapper.
+     * (#2148): the JDK's own {@code ScheduledThreadPoolExecutor}, by exact class, directly or behind
+     * a wrapper an {@code Executors} factory built around one. It queues its own
+     * {@code ScheduledFutureTask}s, so neither {@code getQueue()} nor {@code shutdownNow()} hands the
+     * wrapper out, and {@code remove} of the caller's task never matched a queued entry anyway. A
+     * subclass is left alone, directly or behind a wrapper, since its {@code decorateTask}, or an
+     * override of the scheduling method, would be handed the wrapper, and so is every other one, the
+     * {@code ForkJoinPool} that implements the interface since JDK 25 included.
      */
     private static boolean reArmsInvisibly(Executor scheduler) {
-        if (scheduler instanceof ScheduledThreadPoolExecutor) {
-            return scheduler.getClass() == ScheduledThreadPoolExecutor.class;
+        Executor behind = scheduler;
+        if (scheduler.getClass().getName().startsWith("java.util.concurrent.Executors$")) {
+            Executor unwrapped = UNCONFIGURABLE.get(scheduler);
+            behind = unwrapped != null ? unwrapped : delegate(scheduler);
         }
-        return executesInvisibly(scheduler);
+        return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
     }
 
     /**
@@ -9629,11 +9642,11 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * A delayed schedule the scheduler accepted answers the add before it and defers the gate of a
-     * drain that re-arms itself with it (#2105), including the gate of {@code pass}, the drain the
-     * calling thread's pass runs for, when the task re-arms it (#2148).
+     * drain that re-arms itself with it (#2105), including {@code pass}, the gate the calling
+     * thread's pass runs for, when the task re-arms it (#2148).
      */
     private static void drainDeferred(@Nullable Runnable task, long delay, @Nullable TimeUnit unit,
-            @Nullable Object pass) {
+            @Nullable AtomicInteger pass) {
         if (task == null || unit == null) {
             MissedSignalDetector.agentScheduleAnswered();
         } else {

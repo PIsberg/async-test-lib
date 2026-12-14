@@ -523,9 +523,14 @@ stage exceptionally, so the call answers the add and a later `execute` is not ga
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or
 other delayed schedule since; that gate is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed. Another drain of the
-same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A pass that
-re-arms with a fresh object before taking anything is not matched (#2148), and a delayed task of
-the drain's class scheduled after a take, with neither between, is taken for a re-arm.
+same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A delayed task
+of the drain's class scheduled after a take, with neither between, is taken for a re-arm. So is one
+scheduled from inside a pass of the drain, taken or not, after a gated hand-off or a timeout of
+another class (#2148): the pass started by the woven `execute`, `submit(Runnable)` or immediate
+`schedule` knows its gate, and on the JDK's own `ScheduledThreadPoolExecutor` (directly or behind an
+`Executors` wrapper) the re-arm carries it to the pass it starts. Such a deferral ends 30 s after
+the gate's last take or add from 0, since a timeout or heartbeat of the drain's own class cannot be
+told from a re-arm: an abandoned drain beside one is reported that much later.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

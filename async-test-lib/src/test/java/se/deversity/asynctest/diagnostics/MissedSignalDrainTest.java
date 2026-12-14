@@ -919,6 +919,259 @@ class MissedSignalDrainTest {
         }
     }
 
+    /** A timeout made in another class, which a drain's pass may schedule beside its re-arm. */
+    static final class Timeouts {
+        private Timeouts() {
+        }
+
+        static Runnable timeout() {
+            return () -> { };
+        }
+    }
+
+    /** Each round's pass is scheduled with a new lambda object, as {@code execute(this::drain)} does (#2148 review). */
+    @Test
+    void aDrainScheduledWithANewObjectEachRoundKeepsItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch firstRound = new CountDownLatch(1);
+            CountDownLatch backedOff = new CountDownLatch(1);
+            AtomicInteger rounds = new AtomicInteger();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (rounds.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // round 1 drains all
+                    // and schedules a timeout of another class, which ends this thread's take window
+                    AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                    firstRound.countDown();
+                } else {                                 // round 2 backs off before taking
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                    backedOff.countDown();
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, () -> drain[0].run());
+            run.agentWatch(counter);
+            assertTrue(firstRound.await(10, TimeUnit.SECONDS), "round 1 never ran");
+            add(counter, 1, run);                        // finds 0: round 2, through another new object
+            AgentConcurrencyUtilHooks.execute(scheduler, () -> drain[0].run());
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "round 2 never ran");
+            assertEquals(List.of(), findings(run), "round 2 re-armed the drain before taking");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, hands its item to a gated downstream counter, then re-arms (#2148). */
+    @Test
+    void aPassThatHandsItsItemDownstreamThenReArmsDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger downstream = new AtomicInteger();
+            add(downstream, 1, run);
+            schedule(lambdaDrain(downstream), run);      // downstream is a gate already
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);
+                add(downstream, 1, null);                // an add to a gated counter: ends the take window
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            assertEquals(List.of(), findings(run), "the pass re-armed the drain after a gated hand-off");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, schedules a timeout declared elsewhere, then re-arms (#2148). */
+    @Test
+    void aPassThatSchedulesATimeoutThenReArmsDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            assertEquals(List.of(), findings(run), "the pass re-armed the drain after scheduling a timeout");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A heartbeat declared in the drain's class, rescheduling itself, beside a drain that took once
+     * and was abandoned: it cannot be told from a re-arm, so it defers the gate, but only up to the
+     * run's pass deferral limit past the last take (#2148 review). Under the default 30 s it hides
+     * the drain for a run shorter than that, the false negative the limit bounds.
+     */
+    @Test
+    void aHeartbeatOfTheDrainsClassDefersAnAbandonedDrainOnlyUpToTheLimit() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector bounded = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            MissedSignalDetector byDefault = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch beating = new CountDownLatch(8);
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                beating.countDown();
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), 25, TimeUnit.MILLISECONDS);
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 25, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, bounded);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            bounded.agentWatch(counter);
+            byDefault.agentWatch(counter);
+            add(counter, 1, bounded);
+            add(counter, 1, bounded);
+            assertTrue(beating.await(10, TimeUnit.SECONDS), "the heartbeat never ran");
+            Thread.sleep(300);                           // past the 200 ms limit, still beating
+            List<String> found = bounded.analyze().abandonedDrains;
+            assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
+            assertEquals(List.of(), byDefault.analyze().abandonedDrains,
+                    "within the default 30 s the heartbeat still hides it: the bound, not a cure");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass started by an immediate schedule knows its gate too, the #2105 shape (#2148 review). */
+    @Test
+    void aPassStartedByAnImmediateScheduleDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour before taking anything");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A scheduler that remembers the task its decorateTask was handed. */
+    static final class Decorating extends ScheduledThreadPoolExecutor {
+        final AtomicReference<Runnable> decorated = new AtomicReference<>();
+
+        Decorating() {
+            super(1);
+        }
+
+        @Override
+        protected <V> java.util.concurrent.RunnableScheduledFuture<V> decorateTask(Runnable runnable,
+                java.util.concurrent.RunnableScheduledFuture<V> task) {
+            decorated.set(runnable);
+            return task;
+        }
+    }
+
+    /**
+     * Behind an {@code Executors.unconfigurableScheduledExecutorService} wrapper the re-arm is
+     * carried on the JDK's own scheduler, and never handed to a subclass's decorateTask (#2148 review).
+     */
+    @Test
+    void aReArmBehindAnExecutorsWrapperIsCarriedOnlyOnTheJdksOwnScheduler() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        Decorating decorating = new Decorating();
+        try {
+            ScheduledExecutorService wrapped = AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(scheduler);
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(wrapped, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            assertEquals(List.of(), findings(run), "the wrapper's scheduler carried the drain to pass 2");
+
+            ScheduledExecutorService wrappedSubclass =
+                    AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(decorating);
+            AtomicInteger other = new AtomicInteger();
+            CountDownLatch scheduled = new CountDownLatch(1);
+            Runnable[] reArm = new Runnable[1];
+            Runnable subclassDrain = () -> {
+                add(other, -1, null);
+                reArm[0] = () -> { };
+                AgentConcurrencyUtilHooks.schedule(wrappedSubclass, reArm[0], 1, TimeUnit.HOURS);
+                scheduled.countDown();
+            };
+            add(other, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, subclassDrain);
+            run.agentWatch(other);
+            assertTrue(scheduled.await(10, TimeUnit.SECONDS), "the subclass drain never ran");
+            assertTrue(decorating.decorated.get() == reArm[0], // NOPMD CompareObjectsWithEquals - the very task
+                    "a subclass's decorateTask is handed the caller's task: " + decorating.decorated.get());
+        } finally {
+            scheduler.shutdownNow();
+            decorating.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, schedules only a timeout declared elsewhere and stops is still judged (#2148 review). */
+    @Test
+    void aPassThatSchedulesOnlyAnotherClasssTimeoutStaysJudged() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "a timeout of another class is no re-arm: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
     /** A delayed schedule the scheduler refuses leaves the add for a fallback execute (#2105 review). */
     @Test
     void aRefusedDelayedScheduleLeavesTheAddForAFallback() {

@@ -112,7 +112,10 @@ import org.jspecify.annotations.Nullable;
  * schedules the same task from above 0 (tasks in flight) are no gates. A task the executor has not
  * run since the add from 0 reads the same as a drain that ran and took nothing, and is reported
  * too. A delayed schedule of the gate's own task, the drain re-arming itself, defers that judgement
- * until the delay, at most {@link #MAX_DEFERRAL_NANOS}, has ended ({@link #agentScheduleDeferred}).
+ * until the delay, at most {@link #MAX_DEFERRAL_NANOS}, has ended ({@link #agentScheduleDeferred}),
+ * and so does a delayed schedule of a task of the drain's class made from inside one of its passes,
+ * taken or not, but only up to {@link #DRAIN_PASS_DEFERRAL_LIMIT} past the last take or add from 0
+ * (#2148): such a task may be a timeout rather than a re-arm.
  * The gates are static, since the drain usually runs on an executor no run started, and held
  * weakly, at most {@link #MAX_DRAIN_GATES} at once.
  *
@@ -514,13 +517,24 @@ public class MissedSignalDetector implements RoundScoped {
 
     /** Creates a detector that calls a counted drain abandoned after {@code drainStalledAfter} (#1950). */
     MissedSignalDetector(Duration drainStalledAfter) {
-        this("wait", "notify", drainStalledAfter);
+        this(drainStalledAfter, DRAIN_PASS_DEFERRAL_LIMIT);
+    }
+
+    /** As {@link #MissedSignalDetector(Duration)}, with its own pass deferral limit (#2148). */
+    MissedSignalDetector(Duration drainStalledAfter, Duration passDeferralLimit) {
+        this("wait", "notify", drainStalledAfter, passDeferralLimit);
     }
 
     private MissedSignalDetector(String waitWord, String signalWord, Duration drainStalledAfter) {
+        this(waitWord, signalWord, drainStalledAfter, DRAIN_PASS_DEFERRAL_LIMIT);
+    }
+
+    private MissedSignalDetector(String waitWord, String signalWord, Duration drainStalledAfter,
+            Duration passDeferralLimit) {
         this.waitWord = waitWord;
         this.signalWord = signalWord;
         this.drainStalledAfterNanos = drainStalledAfter.toNanos();
+        this.drainPassDeferralLimitNanos = passDeferralLimit.toNanos();
         followDrains();
     }
 
@@ -876,6 +890,13 @@ public class MissedSignalDetector implements RoundScoped {
     static final int MAX_DRAIN_GATES = 64;
     /** The longest delay a re-arming drain is trusted to wait out (#2105), so no sum overflows. */
     static final long MAX_DEFERRAL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
+    /**
+     * How far past a gate's last take or add from 0 a re-arm from inside one of its passes defers
+     * it (#2148). Such a re-arm is matched by its class, and a timeout or heartbeat declared in the
+     * drain's class matches too; the bound keeps one, rescheduling itself, from hiding an abandoned
+     * drain for longer than this. A drain backing off for longer with nothing taken is reported.
+     */
+    static final Duration DRAIN_PASS_DEFERRAL_LIMIT = Duration.ofSeconds(30);
     /** The counters whose add from 0 was followed by a schedule; replaced whole, read lock-free. */
     private static volatile List<DrainGate> drainGates = List.of();
     private static final Object DRAIN_GATES_LOCK = new Object();
@@ -935,6 +956,13 @@ public class MissedSignalDetector implements RoundScoped {
         volatile long deferredUntilNanos;
         private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> DEFERRED_UNTIL =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "deferredUntilNanos");
+        /**
+         * Until when a re-arm from inside one of the drain's passes defers it (#2148); bounded at
+         * judgement by the run's pass deferral limit past the last take or add from 0.
+         */
+        volatile long passDeferredUntilNanos;
+        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> PASS_DEFERRED_UNTIL =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "passDeferredUntilNanos");
 
         DrainGate(AtomicInteger counter, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
@@ -949,6 +977,7 @@ public class MissedSignalDetector implements RoundScoped {
             this.openedNanos = System.nanoTime();
             this.activeNanos = openedNanos;
             this.deferredUntilNanos = openedNanos;
+            this.passDeferredUntilNanos = openedNanos;
         }
 
         /** The drain's own task was scheduled to run {@code delayNanos} from now (#2105). */
@@ -961,6 +990,18 @@ public class MissedSignalDetector implements RoundScoped {
                     return;
                 }
             } while (!DEFERRED_UNTIL.compareAndSet(this, was, until));
+        }
+
+        /** A task of the drain's class was scheduled {@code delayNanos} from now inside one of its passes (#2148). */
+        void passDeferred(long delayNanos) {
+            long until = System.nanoTime() + Math.min(delayNanos, MAX_DEFERRAL_NANOS);
+            long was;
+            do {
+                was = passDeferredUntilNanos;
+                if (until - was <= 0) {
+                    return;
+                }
+            } while (!PASS_DEFERRED_UNTIL.compareAndSet(this, was, until));
         }
 
         /** {@return whether {@code task} is this gate's own task object} */
@@ -1017,14 +1058,22 @@ public class MissedSignalDetector implements RoundScoped {
         }
 
         /** {@return the finding, or {@code null} while the counter is drained, unjudged or still being drained} */
-        @Nullable String describe(long now, long stalledAfterNanos, Supplier<Collection<StackTraceElement[]>> stacks) {
+        @Nullable String describe(long now, long stalledAfterNanos, long passLimitNanos,
+                Supplier<Collection<StackTraceElement[]>> stacks) {
             AtomicInteger live = counter.get();
             if (live == null || evicted || disqualified || !everTaken) {
                 return null;
             }
             int counted = live.get();
-            long untouched = now - Math.max(lastTakeNanos, openedNanos);
-            long idle = Math.min(untouched, now - deferredUntilNanos);
+            long progress = Math.max(lastTakeNanos, openedNanos);
+            long untouched = now - progress;
+            // A re-arm from inside a pass defers at most passLimitNanos past the last progress (#2148).
+            long passUntil = passDeferredUntilNanos;
+            if (passUntil - (progress + passLimitNanos) > 0) {
+                passUntil = progress + passLimitNanos;
+            }
+            long until = passUntil - deferredUntilNanos > 0 ? passUntil : deferredUntilNanos;
+            long idle = Math.min(untouched, now - until);
             if (counted <= 0 || idle < stalledAfterNanos) {
                 return null;
             }
@@ -1067,6 +1116,8 @@ public class MissedSignalDetector implements RoundScoped {
 
     /** How long this run's analysis waits before calling a counted drain abandoned. */
     private final long drainStalledAfterNanos;
+    /** See {@link #DRAIN_PASS_DEFERRAL_LIMIT}. */
+    private final long drainPassDeferralLimitNanos;
     /** The counters this run's threads added to: only those are judged here. */
     private final Set<DrainGate> watchedDrains = ConcurrentHashMap.newKeySet();
 
@@ -1290,7 +1341,7 @@ public class MissedSignalDetector implements RoundScoped {
      * lambda, method reference or task object made for the re-arm).
      * Any other gate of the same class, a sibling drain, stays judged. A pass that re-arms with a
      * fresh object before it took anything is matched only through the overload that names the
-     * pass (#2148), and a delayed schedule of another task of
+     * pass's gate (#2148), and a delayed schedule of another task of
      * the drain's class after a take, with no add to a gated counter, gated schedule or other delayed
      * schedule between, is taken for a re-arm. Every delayed schedule ends the window.
      *
@@ -1301,47 +1352,48 @@ public class MissedSignalDetector implements RoundScoped {
         agentScheduleDeferred(task, delayNanos, null);
     }
 
+    /** {@return whether any run follows drains}, so a hook can skip its per-thread lookups when none does */
+    public static boolean agentFollowsDrains() {
+        return drainsFollowed;
+    }
+
     /**
-     * {@return whether a delayed schedule of {@code task}, made on a thread running a pass of
-     * {@code pass}, re-arms a followed drain} (#2148): {@code pass} is the task a gate was opened for
-     * and {@code task} is declared in that gate's task class, as a fresh lambda, method reference or
-     * task object made for the re-arm is. It holds whether or not the pass took anything, so a pass
-     * that backs off before taking is matched, and only that drain's gate: a sibling of the same
-     * class is another object. A timeout declared in another class is no re-arm.
+     * {@return whether a delayed schedule of {@code task}, made on a thread running a pass of the
+     * drain {@code pass} gates, re-arms that drain} (#2148): {@code task} is declared in the gate's
+     * task class, as a fresh lambda, method reference or task object made for the re-arm is. It
+     * holds whether or not the pass took anything, so a pass that backs off before taking is
+     * matched, and only that drain's gate: a sibling of the same class has a counter of its own. A
+     * timeout declared in another class is no re-arm; one declared in the drain's class cannot be
+     * told from one, which is why such a deferral is bounded (see {@link #DRAIN_PASS_DEFERRAL_LIMIT}).
      *
-     * @param pass the task the calling thread's pass runs for, or {@code null} outside one
+     * @param pass the counter of the gate the calling thread's pass runs for, or {@code null}
      * @param task the task being scheduled with a delay
      */
-    public static boolean agentReArms(@Nullable Object pass, Runnable task) {
+    public static boolean agentReArms(@Nullable AtomicInteger pass, Runnable task) {
         return reArmed(pass, task) != null;
     }
 
     /** {@return the gate {@link #agentReArms} matches, or {@code null}} */
-    private static @Nullable DrainGate reArmed(@Nullable Object pass, Runnable task) {
-        if (!drainsFollowed || !(pass instanceof Runnable drain)) {
+    private static @Nullable DrainGate reArmed(@Nullable AtomicInteger pass, Runnable task) {
+        if (!drainsFollowed || pass == null) {
             return null;
         }
-        List<DrainGate> gates = drainGates;
-        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
-            DrainGate gate = gates.get(i);
-            if (gate.isOwn(drain) && gate.declares(task)) {
-                return gate;
-            }
-        }
-        return null;
+        DrainGate gate = drainGate(drainGates, pass);
+        return gate != null && gate.declares(task) ? gate : null;
     }
 
     /**
-     * As {@link #agentScheduleDeferred(Runnable, long)}, from a thread running a pass of
-     * {@code pass}: the gate {@link #agentReArms} matches is deferred too, whether or not the pass
-     * took anything (#2148).
+     * As {@link #agentScheduleDeferred(Runnable, long)}, from a thread running a pass of the drain
+     * {@code pass} gates: when {@link #agentReArms} matches, that gate is deferred too, whether or not
+     * the pass took anything, but only up to the run's pass deferral limit past the gate's last
+     * take or add from 0 (#2148).
      *
      * @param task       the task scheduled
      * @param delayNanos the delay before it runs
-     * @param pass       the task the calling thread's pass runs for, or {@code null} outside one
+     * @param pass       the counter of the gate the calling thread's pass runs for, or {@code null}
      */
     @SuppressWarnings("ReferenceEquality") // a gate, by identity, deferred once
-    public static void agentScheduleDeferred(Runnable task, long delayNanos, @Nullable Object pass) {
+    public static void agentScheduleDeferred(Runnable task, long delayNanos, @Nullable AtomicInteger pass) {
         if (!drainsFollowed) {
             return;
         }
@@ -1365,7 +1417,7 @@ public class MissedSignalDetector implements RoundScoped {
         }
         DrainGate reArmed = reArmed(pass, task);
         if (reArmed != null) {
-            reArmed.deferred(delayNanos);
+            reArmed.passDeferred(delayNanos);
         }
         for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
             DrainGate gate = gates.get(i);
@@ -1401,7 +1453,7 @@ public class MissedSignalDetector implements RoundScoped {
         long now = System.nanoTime();
         Supplier<Collection<StackTraceElement[]>> allStacks = new AllStacks();
         for (DrainGate gate : watchedDrains) {
-            String finding = gate.describe(now, drainStalledAfterNanos, allStacks);
+            String finding = gate.describe(now, drainStalledAfterNanos, drainPassDeferralLimitNanos, allStacks);
             if (finding != null) {
                 report.abandonedDrains.add(finding);
                 if (gate.scheduledAt != null) {
