@@ -54,9 +54,12 @@ under the tables and not counted. Download them into one directory
 `usefulness-compare.sh`, or render without rerunning corpus-eval with
 `UsefulnessComparison report <corpus rows> <page> <corpus sources> <dir> async-findings/regressions`.
 The script can run one build locally too, which is how a test a leg's OS skips gets measured: rdf4j's
-#1922 runs on Windows only, so its rows come from `usefulness-regressions.sh rdf4j 3 <out>` on Windows,
-copied into the download as `<dir>/rdf4j@windows` (#2119). A `<build>@<label>` directory counts only for
-a finding or twin the build's own directory has no counted row for, and the page names its host. Each build runs its bodies through `Usefulness.run` and
+#1922 runs on Windows only, so its rows come from
+`MAVEN_ARGS='-Dtest=LmdbCommitHangTest#commitAfterRemovalsOnTwoThreadsNeverReturns' usefulness-regressions.sh rdf4j 3 <out>`
+on Windows (the class's twin hangs in defaults mode there), copied into the download as
+`<dir>/rdf4j@windows` (#2119). A `<build>@<label>` directory counts only for a finding or twin the build's
+own directory skipped or wrote no row for, never one its leg ran or could not start, and the first such
+directory in name order wins; the page names each one's host and lists the rows it did not count. Each build runs its bodies through `Usefulness.run` and
 meets its peers through `Usefulness.meet()` (`usefulness-support/`, compiled into every build as a test
 source by `build-helper-maven-plugin`), the same `-Dasyncfindings.mode` switch as corpus-eval's
 `LibraryDefectRuns`; with the mode unset they are `AsyncTestRunner.run` and

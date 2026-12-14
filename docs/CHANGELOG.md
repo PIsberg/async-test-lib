@@ -339,9 +339,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threads move one body's steps between carriers, so the run hangs in step 1, which the test does
   not count as the defect. `RegressionUsefulness` now reads a `<build>@<label>` row directory as
   the build measured on another host: it counts only for a finding or twin the build's own
-  directory has no counted row for, so another host's runs are never summed with the leg's, and the
-  page names that host. Re-rendered from the CI artifacts plus these rows, the page changes only in
-  #1922's rows and the summary; without them it re-renders byte-identical.
+  directory skipped or wrote no row for (rdf4j's leg wrote none for #1922), never one the leg ran or
+  could not start, and the first such directory in name order wins, so no two hosts' runs are ever
+  summed; the page names each host and lists the rows it did not count. Re-rendered from the CI
+  artifacts plus these rows, the page changes only in #1922's rows, its bodies row, the summary and
+  the host sentence, and loses its "Not measured" line; without them it re-renders byte-identical.
 
 - **The precision table's four `@AfterAll`-thread rows are measured on the 1.15.2 release** (#2085).
   The jeromq, UnboundID, Ratis and Zipkin Reporter controls report `ThreadLeakDetector` as a
