@@ -110,7 +110,7 @@ import org.jspecify.annotations.Nullable;
  * {@code volatile int} field ({@link #agentUpdaterAdded}, #2105), or the same on an {@code AtomicLong}
  * or a {@code volatile long} field ({@link #agentLongCounterAdded}, {@link #agentLongUpdaterAdded}), followed on the same thread by
  * {@code Executor.execute}, a {@code submit(Runnable)} or an immediate {@code schedule} (#2105) makes the counter that task's
- * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. On a gate, a swap or update that
+ * gate ({@link #agentCounterAdded}, {@link #agentTaskScheduled}); a negative add on it is the drain taking work off, from whatever thread. On a gate, a swap, update or store that
  * landed counts as the add it made ({@link #agentCounterSwapped}, #2105), but a swap opens no gate. A run whose threads added to the
  * counter reports it at analysis when the counter is above 0, nothing has taken from it and no add
  * has found it at 0 for {@link #DRAIN_STALLED_AFTER}, and no other thread is inside the task. A
@@ -1370,8 +1370,8 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A woven swap or update of an {@code AtomicInteger} that landed and changed its value (#2105),
-     * read as the add it made, but only on a counter an add form already gates: a swap never opens
+     * A woven swap, update or store of an {@code AtomicInteger} that landed and changed its value
+     * (#2105), read as the add it made, but only on a counter an add form already gates: a swap never opens
      * a gate and is never remembered for the schedule after it. Swaps are how a state machine moves
      * (NEW, SCHEDULED, RUNNING, DONE), a flag, a spin lock or a one-shot guard, none of which owes
      * a drain, and a swap remembered as the last add would hide the add from 0 on another counter
@@ -1379,7 +1379,8 @@ public class MissedSignalDetector implements RoundScoped {
      * add, one below it the drain taking work off, as for an add form.
      *
      * @param counter  the woven call's receiver
-     * @param previous its value before the swap
+     * @param previous its value before the swap; for a store, which returns none, the value its
+     *                 hook read just before it, which an add landing in between makes stale
      * @param next     the value it stored, compared with {@code previous} rather than subtracted,
      *                 so a swap to a sentinel such as {@code Integer.MIN_VALUE} keeps its direction
      * @return whether a raise landed on a gated counter, which the run of the calling thread

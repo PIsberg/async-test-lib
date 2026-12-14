@@ -1472,7 +1472,7 @@ class MissedSignalDrainTest {
         }
     }
 
-    /** Each woven swap or update of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
+    /** Each woven swap, update or store of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
     @SuppressWarnings("deprecation") // weakCompareAndSet is one of the forms woven
     static Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> swaps() {
         Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> forms = new LinkedHashMap<>();
@@ -1714,8 +1714,9 @@ class MissedSignalDrainTest {
     /**
      * A drain whose work-in-progress counter is an {@code int} field moved by an
      * {@code AtomicIntegerFieldUpdater}, as Reactor's operators keep {@code WIP}: it takes
-     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop or
-     * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} or
+     * {@code weakCompareAndSet} loop, {@code getAndSet}, {@code updateAndGet}, {@code set} or
+     * {@code lazySet} on {@code wip}, or, to show the two fields apart, from {@code other}.
      */
     static final class WipDrain implements Runnable {
         enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER, STORE, LAZY }
@@ -2438,7 +2439,8 @@ class MissedSignalDrainTest {
      * A drain whose work-in-progress counter is a {@code long}, an {@code AtomicLong} or a field an
      * {@code AtomicLongFieldUpdater} moves, as some hand-rolled drains count requests: it takes
      * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop,
-     * {@code getAndSet}, {@code updateAndGet} or a loop of the plain {@code weakCompareAndSet}.
+     * {@code getAndSet}, {@code updateAndGet}, a loop of the plain {@code weakCompareAndSet}, or
+     * {@code set} or {@code lazySet} of the value it read minus {@code take}.
      */
     static final class LongDrain implements Runnable {
         enum Take { ADD, SWAP, SET, UPDATE, WEAK, STORE, LAZY }
@@ -2522,7 +2524,8 @@ class MissedSignalDrainTest {
      * A {@code long} counter gates its drain like an {@code int} one (#2105), on an {@code AtomicLong}
      * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
      * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
-     * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet or a weakCompareAndSet loop.
+     * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet, a weakCompareAndSet loop, set
+     * or lazySet.
      */
     @Test
     void aLongCounterGatesItsDrain() throws InterruptedException {
@@ -2578,7 +2581,7 @@ class MissedSignalDrainTest {
         assertEquals(0L, TelemetryRegistry.getAndSetLongUpdater(LongDrain.WIP, field, 1));
         assertNull(MissedSignalDetector.agentTaskGated(LOOP, field), "getAndSet from 0 opened a gate");
     }
-    /** Each woven swap or update of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
+    /** Each woven swap, update or store of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
     static Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> longSwaps() {
         Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> forms = new LinkedHashMap<>();
         forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicLong(c, v[0], v[1]));
@@ -2601,6 +2604,10 @@ class MissedSignalDrainTest {
         forms.put("setUnrelated", (c, v) -> TelemetryRegistry.setAtomicLongUnrelated(c, v[1]));
         forms.put("lazySetUnrelated", (c, v) -> TelemetryRegistry.lazySetAtomicLongUnrelated(c, v[1]));
         forms.put("setReleaseUnrelated", (c, v) -> TelemetryRegistry.setReleaseAtomicLongUnrelated(c, v[1]));
+        forms.put("setPlain", (c, v) -> TelemetryRegistry.setPlainAtomicLong(c, v[1]));
+        forms.put("setOpaque", (c, v) -> TelemetryRegistry.setOpaqueAtomicLong(c, v[1]));
+        forms.put("setPlainUnrelated", (c, v) -> TelemetryRegistry.setPlainAtomicLongUnrelated(c, v[1]));
+        forms.put("setOpaqueUnrelated", (c, v) -> TelemetryRegistry.setOpaqueAtomicLongUnrelated(c, v[1]));
         return forms;
     }
 

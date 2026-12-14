@@ -9660,12 +9660,12 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * A woven swap or update of an {@code AtomicInteger} that landed and changed its value, made
+     * A woven swap, update or store of an {@code AtomicInteger} that landed and changed its value
      * (#2105): on a counter that already gates a drain it counts as the add it made; it opens no
      * gate and is not remembered for a schedule after it.
      *
      * @param counter  the woven call's receiver
-     * @param previous its value before the swap
+     * @param previous its value before the swap, or the value a store's hook read just before it
      * @param next     the value it stored
      */
     public static void counterSwapped(AtomicInteger counter, int previous, int next) {

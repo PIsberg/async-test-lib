@@ -3125,9 +3125,10 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * A swap or update of an {@code AtomicInteger} that landed (#2105): on a counter that already
-     * gates a work-in-progress drain, it counts as the add it made, from {@code previous} to
-     * {@code next}. One that stored the value it found moved nothing.
+     * A swap, update or store of an {@code AtomicInteger} that landed (#2105): on a counter that
+     * already gates a work-in-progress drain, it counts as the add it made, from {@code previous} to
+     * {@code next}. A store passes the value its hook read just before it, so an add landing in
+     * between makes the take look smaller. One that stored the value it found moved nothing.
      */
     private static void drainSwapped(AtomicInteger count, int previous, int next) {
         if (next != previous) {
@@ -3570,6 +3571,70 @@ public final class TelemetryRegistry {
         primitiveSlotStoring(count, value);
         long previous = count.getPlain(); // for the drain gate only: orders nothing
         count.setRelease(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setPlain}: a plain store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setPlainAtomicLong(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicStored(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setPlain(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setOpaque}: a opaque store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setOpaqueAtomicLong(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicStored(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setOpaque(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setPlain} whose value was not built from an atomic read (#1187): a plain store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setPlainAtomicLongUnrelated(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setPlain(value);
+        drainSwapped(count, previous, value);
+    }
+
+    /**
+     * Weaves {@code AtomicLong.setOpaque} whose value was not built from an atomic read (#1187): a opaque store,
+     * which orders nothing, woven so a work-in-progress drain that takes through it is seen (#2105).
+     *
+     * @param count the atomic the call site invoked
+     * @param value the value to store
+     * @since 1.15.2
+     */
+    public static void setOpaqueAtomicLongUnrelated(AtomicLong count, long value) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        long previous = count.getPlain(); // for the drain gate only: orders nothing
+        count.setOpaque(value);
         drainSwapped(count, previous, value);
     }
 

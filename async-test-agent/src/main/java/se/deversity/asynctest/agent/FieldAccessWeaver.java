@@ -282,6 +282,9 @@ final class FieldAccessWeaver {
             Map.entry("set", "(J)V"),
             Map.entry("lazySet", "(J)V"),
             Map.entry("setRelease", "(J)V"),
+            // The plain and opaque stores order nothing; woven for the drain gate only (#2105).
+            Map.entry("setPlain", "(J)V"),
+            Map.entry("setOpaque", "(J)V"),
             Map.entry("compareAndSet", "(JJ)Z"),
             // The deprecated plain swap, woven for the drain gate only (#2105): it orders nothing.
             Map.entry("weakCompareAndSet", "(JJ)Z"),
