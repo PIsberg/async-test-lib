@@ -835,6 +835,90 @@ class MissedSignalDrainTest {
         }
     }
 
+    /**
+     * A drain whose later pass backs off before taking anything, re-arming with a fresh lambda each
+     * time (#2148). Pass 1 is started by execute, takes one and re-arms after 50 ms; pass 2, that
+     * re-arm, takes nothing and re-arms for an hour.
+     */
+    static Runnable backingOffDrain(ScheduledExecutorService scheduler, AtomicInteger counter, AtomicInteger passes,
+            CountDownLatch backedOff, AtomicReference<ScheduledFuture<?>> lastReArm) {
+        Runnable[] drain = new Runnable[1];
+        drain[0] = () -> {
+            if (passes.incrementAndGet() == 1) {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 50, TimeUnit.MILLISECONDS);
+            } else {
+                lastReArm.set(AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS));
+                backedOff.countDown();
+            }
+        };
+        return drain[0];
+    }
+
+    /** A pass that backs off before taking anything still defers its own gate (#2148). */
+    @Test
+    void aPassThatBacksOffBeforeTakingDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            AtomicReference<ScheduledFuture<?>> lastReArm = new AtomicReference<>();
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, lastReArm);
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);                       // past pass 1's 50 ms deferral
+            assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour before taking anything");
+            assertTrue(String.valueOf(lastReArm.get()).contains("MissedSignalDrainTest$$Lambda"),
+                    "the re-arm's future still names the caller's task: " + lastReArm.get());
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * The same, beside a sibling of the same lambda expression that was abandoned: the sibling is
+     * still reported, so the deferral follows the pass's own drain, not its class (#2148).
+     */
+    @Test
+    void aSiblingStaysJudgedBesideAPassThatBacksOffBeforeTaking() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger abandonedCounter = new AtomicInteger();
+            // Pass 1 takes one and re-arms on a scheduler that drops it: the sibling never comes back.
+            Runnable abandoned = backingOffDrain(queuesNothing, abandonedCounter, new AtomicInteger(),
+                    new CountDownLatch(1), new AtomicReference<>());
+            add(abandonedCounter, 1, run);
+            schedule(abandoned, run);
+            for (int i = 0; i < 3; i++) {
+                add(abandonedCounter, 1, run);
+            }
+            onAnotherThread(abandoned);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "only the abandoned sibling: " + found);
+            assertTrue(found.get(0).contains(" holds 3,"), found.get(0));
+        } finally {
+            scheduler.shutdownNow();
+            queuesNothing.shutdownNow();
+        }
+    }
+
     /** A delayed schedule the scheduler refuses leaves the add for a fallback execute (#2105 review). */
     @Test
     void aRefusedDelayedScheduleLeavesTheAddForAFallback() {

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A drain that backs off before taking anything is no longer reported as stalled** (#2148). A
+  drain re-arming itself with a delay was deferred only when the delayed task was the gate's own
+  object, or a task of its class scheduled right after the thread took from it. A pass that
+  re-armed with a fresh lambda or `this::drain` before taking, or after handing its item to a gated
+  downstream stage or scheduling a timeout of another class, matched neither, and after 2 s with
+  work counted a correct drain was reported. A delayed schedule made from inside a pass of a
+  followed drain, with a task declared in the drain's class, now defers exactly that drain's gate,
+  taken or not; a sibling of the same class, or a timeout declared elsewhere, still does not. The
+  pass is known from the task the woven `execute`, `submit` or immediate `schedule` wraps, and on
+  the JDK's own `ScheduledThreadPoolExecutor` the re-arm is scheduled inside a wrapper that carries
+  the drain to the pass it starts, so a drain that backs off over and over keeps its deferral. That
+  scheduler queues its own futures, so the wrapper never shows in `getQueue()` or `shutdownNow()`,
+  and the returned future prints the caller's task; a subclass, whose `decorateTask` would see
+  the wrapper, and schedulers outside the JDK keep the earlier matching. `MissedSignalDrainTest`:
+  a pass that backs off before taking stays silent, and an abandoned sibling of the same lambda
+  expression is still reported (both red before the change, and red again when the match goes by
+  class or the wrapper is dropped).
 - **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
   followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task
   stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose

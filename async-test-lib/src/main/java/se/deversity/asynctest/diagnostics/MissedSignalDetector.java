@@ -1289,15 +1289,59 @@ public class MissedSignalDetector implements RoundScoped {
      * made a delayed schedule, when {@code task} is declared in that gate's task class (a fresh
      * lambda, method reference or task object made for the re-arm).
      * Any other gate of the same class, a sibling drain, stays judged. A pass that re-arms with a
-     * fresh object before it took anything is not matched, and a delayed schedule of another task of
+     * fresh object before it took anything is matched only through the overload that names the
+     * pass (#2148), and a delayed schedule of another task of
      * the drain's class after a take, with no add to a gated counter, gated schedule or other delayed
      * schedule between, is taken for a re-arm. Every delayed schedule ends the window.
      *
      * @param task       the task scheduled
      * @param delayNanos the delay before it runs
      */
-    @SuppressWarnings("ReferenceEquality") // a gate, by identity, deferred once
     public static void agentScheduleDeferred(Runnable task, long delayNanos) {
+        agentScheduleDeferred(task, delayNanos, null);
+    }
+
+    /**
+     * {@return whether a delayed schedule of {@code task}, made on a thread running a pass of
+     * {@code pass}, re-arms a followed drain} (#2148): {@code pass} is the task a gate was opened for
+     * and {@code task} is declared in that gate's task class, as a fresh lambda, method reference or
+     * task object made for the re-arm is. It holds whether or not the pass took anything, so a pass
+     * that backs off before taking is matched, and only that drain's gate: a sibling of the same
+     * class is another object. A timeout declared in another class is no re-arm.
+     *
+     * @param pass the task the calling thread's pass runs for, or {@code null} outside one
+     * @param task the task being scheduled with a delay
+     */
+    public static boolean agentReArms(@Nullable Object pass, Runnable task) {
+        return reArmed(pass, task) != null;
+    }
+
+    /** {@return the gate {@link #agentReArms} matches, or {@code null}} */
+    private static @Nullable DrainGate reArmed(@Nullable Object pass, Runnable task) {
+        if (!drainsFollowed || !(pass instanceof Runnable drain)) {
+            return null;
+        }
+        List<DrainGate> gates = drainGates;
+        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
+            DrainGate gate = gates.get(i);
+            if (gate.isOwn(drain) && gate.declares(task)) {
+                return gate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * As {@link #agentScheduleDeferred(Runnable, long)}, from a thread running a pass of
+     * {@code pass}: the gate {@link #agentReArms} matches is deferred too, whether or not the pass
+     * took anything (#2148).
+     *
+     * @param task       the task scheduled
+     * @param delayNanos the delay before it runs
+     * @param pass       the task the calling thread's pass runs for, or {@code null} outside one
+     */
+    @SuppressWarnings("ReferenceEquality") // a gate, by identity, deferred once
+    public static void agentScheduleDeferred(Runnable task, long delayNanos, @Nullable Object pass) {
         if (!drainsFollowed) {
             return;
         }
@@ -1318,6 +1362,10 @@ public class MissedSignalDetector implements RoundScoped {
         DrainGate takenFrom = taken == null ? null : drainGate(gates, taken);
         if (takenFrom != null && takenFrom.declares(task)) {
             takenFrom.deferred(delayNanos);
+        }
+        DrainGate reArmed = reArmed(pass, task);
+        if (reArmed != null) {
+            reArmed.deferred(delayNanos);
         }
         for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
             DrainGate gate = gates.get(i);
