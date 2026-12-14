@@ -233,7 +233,8 @@ class MissedSignalDrainTest {
      * no drain (#2105 review), found by reflection so a hook added or left unwrapped fails here. Each
      * form sets the add before it aside during the call (a task its executor runs inline cannot take
      * it), answers it once the call returned, and puts it back when the call is rejected (a null
-     * executor, a shut-down pool), for a fallback execute.
+     * executor, a shut-down pool, or, for a form that takes no executor, a receiver whose own call
+     * throws), for a fallback execute.
      */
     @Test
     void everyStageAndInvokeFormSetsTheAddAsideAndAnswersIt() throws Exception {
@@ -241,6 +242,7 @@ class MissedSignalDrainTest {
         ScheduledThreadPoolExecutor shutDown = new ScheduledThreadPoolExecutor(1);
         shutDown.shutdownNow();
         int forms = 0;
+        int throwingReceivers = 0;
         for (java.lang.reflect.Method hook : AgentConcurrencyUtilHooks.class.getMethods()) {
             String name = hook.getName();
             boolean invoke = name.equals("invokeAll") || name.equals("invokeAny");
@@ -274,9 +276,19 @@ class MissedSignalDrainTest {
                 Executor refusing = invoke ? shutDown : null;
                 assertThrows(RuntimeException.class, () -> callHook(hook, refusing, true), form);
                 assertGated(fresh, fresh, form + ": a refused call leaves the add for a fallback execute");
+            } else if (hook.getParameterCount() > 0
+                    && (hook.getParameterTypes()[0] == java.util.concurrent.CompletableFuture.class
+                    || hook.getParameterTypes()[0] == java.util.concurrent.CompletionStage.class)) {
+                // No executor argument to refuse with, but a receiver whose own call throws.
+                throwingReceivers++;
+                AtomicInteger fresh = new AtomicInteger();
+                add(fresh, 1, null);
+                assertThrows(IllegalStateException.class, () -> callHook(hook, null, true, true), form);
+                assertGated(fresh, fresh, form + ": a call its receiver threw from leaves the add for a fallback execute");
             }
         }
         assertEquals(64, forms, "56 stage forms, 4 runAsync and supplyAsync forms and 4 invoke forms");
+        assertEquals(28, throwingReceivers, "the 28 stage forms with no executor argument, on either receiver type");
     }
 
     /** An invokeAny whose tasks all failed ran them: the add before it is answered, not put back (#2105 review). */
@@ -430,10 +442,29 @@ class MissedSignalDrainTest {
      * {@code executor} wherever an executor goes. A throw from inside comes out unwrapped.
      */
     private static void callHook(java.lang.reflect.Method hook, Executor executor, boolean refused) throws Exception {
+        callHook(hook, executor, refused, false);
+    }
+
+    /**
+     * As {@link #callHook(java.lang.reflect.Method, Executor, boolean)}, with a {@link
+     * ThrowingStageFuture} receiver when {@code throwingReceiver} is set.
+     */
+    private static void callHook(java.lang.reflect.Method hook, Executor executor, boolean refused,
+            boolean throwingReceiver) throws Exception {
         java.util.concurrent.CompletableFuture<Object> done = java.util.concurrent.CompletableFuture.completedFuture("v");
         // An exceptionally form runs its function, on the executor, only after a failure.
-        java.util.concurrent.CompletableFuture<Object> receiver = hook.getName().startsWith("exceptionally")
-                ? java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("failed")) : done;
+        boolean failed = hook.getName().startsWith("exceptionally");
+        java.util.concurrent.CompletableFuture<Object> receiver;
+        if (throwingReceiver) {
+            receiver = new ThrowingStageFuture<>();
+            if (failed) {
+                receiver.completeExceptionally(new IllegalStateException("failed"));
+            } else {
+                receiver.complete("v");
+            }
+        } else {
+            receiver = failed ? java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("failed")) : done;
+        }
         Class<?>[] types = hook.getParameterTypes();
         Object[] args = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
@@ -475,6 +506,18 @@ class MissedSignalDrainTest {
                 throw cause;
             }
             throw e;
+        }
+    }
+
+    /**
+     * A future whose every stage method throws, as a subclass's may: each one makes its dependent
+     * with {@code newIncompleteFuture()} first. A refusing executor would not do, since the JDK's
+     * {@code *Async} forms fail the stage they return on a refusal and throw nothing.
+     */
+    private static final class ThrowingStageFuture<T> extends java.util.concurrent.CompletableFuture<T> {
+        @Override
+        public <U> java.util.concurrent.CompletableFuture<U> newIncompleteFuture() {
+            throw new IllegalStateException("this future makes no dependents");
         }
     }
 
