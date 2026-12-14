@@ -990,10 +990,63 @@ public class InterruptHandlingShapes {
         }
     }
 
-    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118). */
+    /**
+     * A thread that sets its own flag through {@code super::interrupt}, which javac compiles to a
+     * synthetic method's {@code invokespecial} (#2146).
+     */
+    public static final class SuperInterruptingThread extends Thread {
+        @Override
+        public void run() {
+            Runnable stop = super::interrupt;
+            stop.run();
+        }
+    }
+
+    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118, #2146). */
     public void interruptThroughAnUnboundReference() {
         java.util.function.Consumer<Thread> restore = Thread::interrupt;
         restore.accept(Thread.currentThread());
+    }
+
+    /**
+     * A thread whose {@code interrupt()} override ends in {@code super.interrupt()} (#2146 review):
+     * mode 0 calls {@code interrupt()} on itself, mode 1 applies an unbound
+     * {@code OverridingThread::interrupt} to itself, whose owner javac names as this class.
+     */
+    public static final class OverridingThread extends Thread {
+        private final int mode;
+
+        /** @param mode how {@link #run} interrupts this thread */
+        public OverridingThread(int mode) {
+            this.mode = mode;
+        }
+
+        @Override
+        public void interrupt() {
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            if (mode == 0) {
+                interrupt();
+            } else {
+                java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+                stop.accept(this);
+            }
+        }
+    }
+
+    /** Applies an unbound reference to an {@code interrupt()} override to a thread that is not this one (#2146 review). */
+    public void interruptAnOverridingThreadThroughAnUnboundReference() {
+        java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+        stop.accept(new OverridingThread(0)); // not started: sets nothing that outlives it
+    }
+
+    /** Applies an unbound {@code Thread::interrupt}, typed for a subclass, to a thread that is not this one (#2146 review). */
+    public void interruptAnotherThroughAnUnboundReference() {
+        java.util.function.Consumer<Waker> stop = Thread::interrupt;
+        stop.accept(new Waker()); // not started: sets nothing that outlives it
     }
 
     /** Interrupts a thread that is not this one (#2098). */

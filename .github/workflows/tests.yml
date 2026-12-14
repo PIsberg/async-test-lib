@@ -118,9 +118,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # The library's full lifecycle, so its own entries rather than setup-java's shared one (#1570);
+      # The library's full lifecycle, so its own entries rather than the maven-<os>-shared- one (#1570);
       # the coverage shards run JaCoCo and the others skip it, so they keep an entry each. The
-      # library itself is never cached.
+      # library itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -131,6 +131,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-${{ env.UPLOADS_COVERAGE == 'true' && 'coverage' || 'plain' }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Run the suite
         id: run-suite
@@ -317,6 +320,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-coverage-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Merge the shards' coverage and check it
         # -P coverage-merge merges each module's target/jacoco-SUITE.exec into target/jacoco.exec
@@ -482,10 +488,10 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: setup-java's shared entry
-      # was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
+      # Its own key, as consumer-fixture (#890) and junit-compat (#1405) have: the shared entry
+      # (setup-java's then, maven-<os>-shared- since #2128) was saved by a light job (42 MB on 2026-11-24), so the plugins only this full build runs came
       # from Central on every leg at once and Central answered 429 (#1570). The coverage leg runs
-      # JaCoCo and the others skip it, so it keeps an entry of its own. The library is never cached.
+      # JaCoCo and the others skip it, so it keeps an entry of its own. Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -496,6 +502,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Run library tests and install artifact
         # Up to 30 minutes on Windows and macOS; a starved runner took 59 and
@@ -561,7 +570,22 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Run the OS-sensitive tests
         # Quoted for PowerShell, which runs this step on Windows (#899).
@@ -583,6 +607,16 @@ jobs:
             echo "::error::-Dgroups=os-sensitive ran no test class"
             exit 1
           fi
+
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save the shared Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   build:
     name: Build Maven Project
@@ -653,6 +687,9 @@ jobs:
           key: maven-${{ runner.os }}-tests-plain-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-tests-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Build and run the static gates
         run: mvn -B clean install -DskipTests "-Djacoco.skip=true"
@@ -700,7 +737,22 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-          cache: maven
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Generate Javadoc
         # `javadoc:javadoc` alone is a bare goal: it does not build the sibling modules, so
@@ -719,4 +771,14 @@ jobs:
           name: javadoc-java-${{ matrix.java-version }}
           path: async-test-lib/target/reports/apidocs/
           retention-days: 30
+
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save the shared Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 

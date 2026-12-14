@@ -76,7 +76,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, and of interruptRetryingMethodEntered and interruptRetryingFlagRestored, which it inserts at the start of a method holding a handler that restores the flag and goes round its loop into the call it caught from, and right after each Thread.currentThread().interrupt() on such a path, or interrupt() on a local slot only ever stored from Thread.currentThread() (#2009, #2118), and of interruptCaught, interruptSetOnThisThread and interruptFlagCleared, which it inserts at the start of each catch of InterruptedException, Exception or Throwable and of each finally with what it caught, before each Thread.currentThread().interrupt() and after each Thread.interrupted() with what it returned (#1964), and of interruptSetOnThread, which it inserts before every other Thread.interrupt() with the receiver (#2098), and of interruptThroughAMethodReference, which it makes the target of a self::interrupt method reference bound to one thread and which must interrupt that thread (#2118), and of interruptCallProtected, which it inserts before each call inside a range a loop-leaving catch of InterruptedException protects (#2117), are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered and interruptRetryingMethodEntered replace nothing either, run on every entry of the method they were inserted into, and must cost one set lookup once a run has seen their locations; interruptRetryingFlagRestored replaces nothing and must not throw, nor may the three #1964 hooks, which run on every catch, restore and clear in woven code, nor interruptSetOnThread, which runs on every interrupt() of a thread and must cost one comparison when the receiver is another thread, nor interruptCallProtected, which runs before every call a loop-leaving catch protects and must cost one volatile read, and allocate nothing, while no record of a flag a thread set itself is counted (#2139). threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures of the hooks CollectionAccessWeaver.THREAD_ENTRIES substitutes (threadStart, threadJoin, threadIsAlive, threadSetDaemon, threadStartVirtual and the builder's threadBuilderStart, threadBuilderDaemon, threadBuilderUnstarted and threadBuilderFactory, and threadFactoryNewThread) and of threadConstructed, which ThreadConstructionWeaver inserts after each thread a woven class constructs, and threadTarget, which it inserts before a new Thread(Runnable) or new Thread(Runnable, String), with or without a leading ThreadGroup, or a new Thread(ThreadGroup, Runnable, String, long), and before a direct Thread subclass's super call to one of those, with the target (#1350, #1401), and of inheritThreadLocalsParked and inheritThreadLocalsUnparked, which it inserts around that hand-over for a new Thread(ThreadGroup, Runnable, String, long, boolean) to set the boolean aside and give it back (#1442), and of interruptSwallowingMethodEntered, which InterruptHandlerWeaver inserts at the start of a method holding an InterruptedException handler that neither rethrows nor restores the flag, and of interruptRetryingMethodEntered and interruptRetryingFlagRestored, which it inserts at the start of a method holding a handler that restores the flag and goes round its loop into the call it caught from, and right after each Thread.currentThread().interrupt() on such a path, or interrupt() on a local slot only ever stored from Thread.currentThread() (#2009, #2118), and of interruptCaught, interruptSetOnThisThread and interruptFlagCleared, which it inserts at the start of each catch of InterruptedException, Exception or Throwable and of each finally with what it caught, before each Thread.currentThread().interrupt() and after each Thread.interrupted() with what it returned (#1964), and of interruptSetOnThread, which it inserts before every other Thread.interrupt() with the receiver (#2098), super.interrupt() included (#2146), and of interruptThroughAMethodReference, which it makes the target of a self::interrupt method reference bound to one thread and which must interrupt that thread (#2118), and of interruptThroughAnUnboundReference, which it makes the target of an unbound Thread::interrupt with the location captured and which must interrupt the thread it is applied to (#2146), and of interruptCallProtected, which it inserts before each call inside a range a loop-leaving catch of InterruptedException protects (#2117), are matched at weave time, and threadWeavingInstalled is invoked by name from AsyncTestAgent after the transformer is installed; none of them can change independently of the agent. Every substituting hook must perform the original call on the receiver, or what the JDK does for it (a builder's start is unstarted then start), and propagate what it throws unchanged; threadFactoryNewThread returns what the factory returned, null included. threadConstructed, threadTarget and the two inheritThreadLocals hooks replace nothing and run inside user constructors, so they perform no call and must not throw, and inheritThreadLocalsUnparked must return exactly what inheritThreadLocalsParked was given; interruptSwallowingMethodEntered and interruptRetryingMethodEntered replace nothing either, run on every entry of the method they were inserted into, and must cost one set lookup once a run has seen their locations; interruptRetryingFlagRestored replaces nothing and must not throw, nor may the three #1964 hooks, which run on every catch, restore and clear in woven code, nor interruptSetOnThread, which runs on every interrupt() of a thread and must cost one comparison when the receiver is another thread, nor interruptCallProtected, which runs before every call a loop-leaving catch protects and must cost one volatile read, and allocate nothing, while no record of a flag a thread set itself is counted (#2139). threadSetDaemon records the decision only after setDaemon returned, so a call that throws (an already started thread) records nothing.")
 public final class AgentThreadHooks {
 
     /** Explicit {@code setDaemon} decisions seen by a woven call site, by thread identity. */
@@ -719,9 +719,10 @@ public final class AgentThreadHooks {
     /**
      * Where the woven method that called a hook sits in {@link #frames()}, called from a helper the
      * hook called: frames, the helper, the hook, the woven method. {@link #interruptSetOnThread}
-     * adds one frame above that, and {@link #interruptThroughAMethodReference} two, its own and the
-     * lambda's, with the woven method perhaps not on the stack at all (#2118); the check reads the
-     * frame's height from the bottom, so it holds.
+     * adds one frame above that, and {@link #interruptThroughAMethodReference} and
+     * {@link #interruptThroughAnUnboundReference} two, their own and the lambda's, with the woven
+     * method perhaps not on the stack at all (#2118, #2146); the check reads the frame's height from
+     * the bottom, so it holds.
      */
     private static final int WOVEN = 3;
 
@@ -826,7 +827,11 @@ public final class AgentThreadHooks {
      * is not {@code Thread.currentThread().interrupt()}, with its receiver (#2098). When the
      * receiver is the calling thread, as {@code self.interrupt()} on a {@code Thread} stored earlier
      * is, this is that thread setting its own flag, and {@link #interruptSetOnThisThread} takes it;
-     * an interrupt of any other thread costs one comparison. Replaces nothing and must not throw.
+     * an interrupt of any other thread costs one comparison. A self-interrupt that would be ignored
+     * (outside a run with nothing owed, or with the flag already set) allocates nothing after the
+     * thread's first call (#2152), and one made inside the
+     * calling thread's own {@code interrupt()} override is the override's caller's (#2150).
+     * Replaces nothing and must not throw.
      *
      * @param target   the thread about to be interrupted; {@code null} makes the call throw, not this
      * @param location the call, {@code Owner.method:line}
@@ -834,9 +839,88 @@ public final class AgentThreadHooks {
      */
     @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the calling thread itself
     public static void interruptSetOnThread(@Nullable Thread target, String location) {
-        if (target == Thread.currentThread()) {
+        if (target == Thread.currentThread() && aSetWouldCount() && !insideAnInterruptOverride()) {
             // Marked, since a call through a reference is often a shutdown() of the loop's own.
             interruptSetOnThisThread(location + InterruptMonitor.THROUGH_A_REFERENCE);
+        }
+    }
+
+    /**
+     * {@return whether {@link #interruptSetOnThisThread} would record a set this thread made now}
+     * Its early returns, taken first, so a self-interrupt it would ignore (outside a run with
+     * nothing owed, or with the flag already set) neither walks the stack nor builds the marked
+     * location (#2152).
+     */
+    private static boolean aSetWouldCount() {
+        return !Thread.currentThread().isInterrupted()
+                && (AsyncTestContext.currentInterruptMonitor() != null || INTERRUPT_ORIGIN.get() != null);
+    }
+
+    /** Kept classes let a frame be told to be the calling thread's own override; made on first use (#2150 review). */
+    private static volatile @Nullable StackWalker classFrames;
+
+    /**
+     * Whether a class, or one of its superclasses below {@code Thread}, may declare {@code interrupt()};
+     * held apart, so it is made only when a thread interrupting itself is first checked. A JDK class
+     * (one the bootstrap loader defined, {@code VirtualThread} for one) counts as not declaring it: no
+     * woven code runs under its override. A class whose methods cannot be listed, one naming a class
+     * that is absent, counts as declaring it, so the walk decides.
+     */
+    private static final class OverridesInterrupt {
+        static final ClassValue<Boolean> CACHE = new ClassValue<>() {
+            @Override
+            protected Boolean computeValue(Class<?> type) {
+                try {
+                    for (Class<?> c = type; c != null && c != Thread.class && c.getClassLoader() != null;
+                            c = c.getSuperclass()) {
+                        for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
+                            // A no-argument interrupt() declared here can only be the override.
+                            if ("interrupt".equals(method.getName()) && method.getParameterCount() == 0) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                } catch (RuntimeException | LinkageError e) {
+                    // A signature naming a class that is absent: the walk decides, as it did before.
+                    return true;
+                }
+            }
+        };
+    }
+
+    /**
+     * {@return whether the calling thread's own {@code interrupt()} override, one its class or a
+     * superclass of it declares, is on its stack} A {@code super.interrupt()} it reaches, directly
+     * or through a helper or a lambda, is the interrupt the call into the override stands for,
+     * followed at that call when it was woven; taken again here, it would see the flag still clear
+     * and record a restore that dispatched to the override as the thread's own set (#2146 review,
+     * #2150). Only an override of the calling thread's class counts: a worker that interrupts itself
+     * inside another thread's override, a supervisor interrupting its workers, made that set itself.
+     * Any override frame of a class the calling thread is an instance of still counts, so two
+     * threads of one overriding class, or of a class and its subclass, interrupting each other
+     * inside the override are taken for one. An interface's default {@code interrupt()} does not count
+     * either, though the thread may implement it. A thread whose class declares no override is answered
+     * without a walk; a walk that fails, a security manager refusing the walker for one, answers no.
+     */
+    private static boolean insideAnInterruptOverride() {
+        try {
+            Thread self = Thread.currentThread();
+            if (!OverridesInterrupt.CACHE.get(self.getClass())) {
+                return false;
+            }
+            StackWalker walker = classFrames;
+            if (walker == null) {
+                walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+                classFrames = walker;
+            }
+            return walker.walk(frames -> frames.anyMatch(frame -> "interrupt".equals(frame.getMethodName())
+                    && "()V".equals(frame.getDescriptor())
+                    && frame.getDeclaringClass() != Thread.class
+                    && Thread.class.isAssignableFrom(frame.getDeclaringClass()) // not an interface's default
+                    && frame.getDeclaringClass().isInstance(self)));
+        } catch (RuntimeException | LinkageError e) {
+            return false;
         }
     }
 
@@ -852,6 +936,23 @@ public final class AgentThreadHooks {
      * @since 1.15.3
      */
     public static void interruptThroughAMethodReference(Thread target, String location) {
+        interruptSetOnThread(target, location);
+        target.interrupt();
+    }
+
+    /**
+     * Inserted by {@code InterruptHandlerWeaver} as the target of an unbound
+     * {@code Thread::interrupt}, in place of {@code Thread.interrupt()} (#2146), as
+     * {@link #interruptThroughAMethodReference} for a bound one: the thread comes when the reference
+     * is applied, the location was captured where it was made. Capturing it makes the reference a
+     * capturing lambda: each evaluation of the site allocates one, where the JDK's non-capturing
+     * {@code Thread::interrupt} is one cached instance.
+     *
+     * @param location where the reference was made, {@code method:line}
+     * @param target   the thread the reference is applied to; {@code null} throws as the call would
+     * @since 1.15.3
+     */
+    public static void interruptThroughAnUnboundReference(String location, Thread target) {
         interruptSetOnThread(target, location);
         target.interrupt();
     }

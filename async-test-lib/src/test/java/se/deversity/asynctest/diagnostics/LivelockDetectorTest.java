@@ -496,8 +496,9 @@ public class LivelockDetectorTest {
         try {
             detector.roundTimedOut();
 
-            assertFalse(detector.analyze().livelockCandidates.contains("livelock-1960-select"),
-                    "the thread is RUNNABLE to Java but uses no CPU, so it is not spinning");
+            LivelockDetector.LivelockReport report = detector.analyze();
+            assertFalse(report.livelockCandidates.contains("livelock-1960-select"), "the thread is RUNNABLE to Java but uses no CPU, so it is not spinning");
+            assertTrue(report.noProgressThreads.contains("livelock-1960-select"), "still at the second look too: " + report);
         } finally {
             selector.close();
         }
@@ -505,25 +506,253 @@ public class LivelockDetectorTest {
 
     @Test
     void aSpinningWorkerIsStillALivelockCandidate() throws Exception {
-        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        assertSpinIsACandidate(new LivelockDetector(), "livelock-1960-spin");
+    }
+
+    /**
+     * A spinner whose CPU clock reads still over the sampling window, as a coarse clock does for a
+     * thread that got less than one tick on a loaded machine, and has moved by the second look, is a
+     * candidate (#2145).
+     */
+    @Test
+    void aSpinnerWhoseCpuClockStandsStillIsStillACandidate() throws Exception {
+        assertSpinIsACandidate(new LivelockDetector(stillThenTicking()), "livelock-2145-coarse-clock", () -> { });
+    }
+
+    /** A spinner that backs off with Thread.yield sits in a native frame, but is not waiting (#2145). */
+    @Test
+    void aYieldingSpinnerUnderAStillClockIsStillACandidate() throws Exception {
+        assertSpinIsACandidate(new LivelockDetector(stillThenTicking()), "livelock-2145-yield", Thread::yield);
+    }
+
+    /**
+     * A spinner busy-polling a native call sits in a native frame in nearly every sample, but is not
+     * waiting: no worker is excused on the sampling window alone (#2145 review).
+     */
+    @Test
+    void aSpinnerPollingANativeCallUnderAStillClockIsStillACandidate() throws Exception {
+        java.io.File absent = new java.io.File("livelock-2145-absent-file");
+        assertSpinIsACandidate(new LivelockDetector(stillThenTicking()), "livelock-2145-native-poll", absent::exists);
+    }
+
+    /** A spinner whose CPU clock never moves, by the second look either, makes no progress (#2145 review). */
+    @Test
+    void aSpinnerWhoseClockNeverMovesMakesNoProgress() throws Exception {
+        LivelockDetector.LivelockReport report = spinAndTimeOut(new LivelockDetector(thread -> 0L),
+                "livelock-2145-never-moves", () -> { }, false);
+        assertTrue(report.noProgressThreads.contains("livelock-2145-never-moves"), report.toString());
+        assertFalse(report.livelockCandidates.contains("livelock-2145-never-moves"));
+    }
+
+    /**
+     * A second look cut short by an interrupt cannot tell a still worker from a spinner, so the
+     * worker stays a candidate (#2145 review).
+     */
+    @Test
+    void aSecondLookCutShortByAnInterruptKeepsTheCandidate() throws Exception {
+        LivelockDetector.LivelockReport report = spinAndTimeOut(new LivelockDetector(thread -> 0L),
+                "livelock-2145-interrupted", () -> { }, true);
+        assertTrue(report.livelockCandidates.contains("livelock-2145-interrupted"), report.toString());
+    }
+
+    /**
+     * A worker waiting for another thread's class initialisation is RUNNABLE and uses no CPU: no
+     * progress, not a livelock (#2145 review). Reached through reflection, its top frame is
+     * {@code Unsafe.ensureClassInitialized0}; the rule reads no frames, so that does not matter. The class is defined afresh for each run, so
+     * the test also holds where one JVM runs it twice (pitest).
+     */
+    @Test
+    void aWorkerWaitingForAClassInitialisationMakesNoProgress() throws Exception {
+        slowInitStarted = new java.util.concurrent.CountDownLatch(1);
+        slowInitRelease = new java.util.concurrent.CountDownLatch(1);
+        java.lang.reflect.Method touch = freshSlowInit().getDeclaredMethod("touch");
+        Thread initialiser = new Thread(() -> invoke(touch), "livelock-2145-initialiser");
+        initialiser.setDaemon(true);
+        initialiser.start();
+        java.util.concurrent.CountDownLatch touching = new java.util.concurrent.CountDownLatch(1);
+        Thread waiter = new Thread(() -> {
+            touching.countDown();
+            invoke(touch);
+        }, "livelock-2145-init-waiter");
+        waiter.setDaemon(true);
+        try {
+            // The initialiser holds the class's initialisation first, so the waiter cannot run it.
+            assertTrue(slowInitStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            waiter.start();
+            assertTrue(touching.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            Thread.sleep(50); // into the class-initialisation wait
+            assertEquals(Thread.State.RUNNABLE, waiter.getState(), "a class-initialisation wait reads RUNNABLE");
+            LivelockDetector detector = new LivelockDetector();
+            detector.workerEnteredBody(waiter);
+
+            detector.roundTimedOut();
+
+            LivelockDetector.LivelockReport report = detector.analyze();
+            assertFalse(report.livelockCandidates.contains("livelock-2145-init-waiter"),
+                    "a thread waiting for a class initialisation spends no CPU");
+            assertTrue(report.noProgressThreads.contains("livelock-2145-init-waiter"), report.toString());
+        } finally {
+            slowInitRelease.countDown();
+        }
+    }
+
+    // Read by SlowInit's initialiser; set afresh by each run.
+    static volatile java.util.concurrent.CountDownLatch slowInitStarted;
+    static volatile java.util.concurrent.CountDownLatch slowInitRelease;
+
+    /** {@return SlowInit defined afresh as a hidden nestmate, not yet initialised} */
+    private static Class<?> freshSlowInit() throws Exception {
+        byte[] bytes;
+        try (java.io.InputStream in = LivelockDetectorTest.class.getResourceAsStream("LivelockDetectorTest$SlowInit.class")) {
+            bytes = in.readAllBytes();
+        }
+        return java.lang.invoke.MethodHandles.lookup()
+                .defineHiddenClass(bytes, false, java.lang.invoke.MethodHandles.Lookup.ClassOption.NESTMATE)
+                .lookupClass();
+    }
+
+    private static void invoke(java.lang.reflect.Method touch) {
+        try {
+            touch.invoke(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A class whose initialisation waits until the test releases it; only ever used as a fresh hidden copy. */
+    static final class SlowInit {
+        static final boolean READY;
+
+        static {
+            slowInitStarted.countDown();
+            try {
+                slowInitRelease.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            READY = true;
+        }
+
+        static boolean touch() {
+            return READY;
+        }
+    }
+
+    /**
+     * {@return a CPU clock that reads 0 for the first two reads, the window's start and end, and a
+     * second after}: a coarse clock whose tick lands after the sampling window.
+     */
+    private static java.util.function.ToLongFunction<Thread> stillThenTicking() {
+        return stillThenAt(1_000_000_000L);
+    }
+
+    /** {@return a CPU clock that reads 0 for the window's start and end, and {@code nanos} after} */
+    private static java.util.function.ToLongFunction<Thread> stillThenAt(long nanos) {
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        return thread -> reads.incrementAndGet() <= 2 ? 0L : nanos;
+    }
+
+    /**
+     * The second look asks whether the clock moved at all: one tick of a coarse clock, 15.6 ms, is a
+     * move, and 1 ms, under the 2 ms bar, is not (#2145 review).
+     */
+    @Test
+    void theSecondLookCountsOneTickAsAMove() throws Exception {
+        LivelockDetector.LivelockReport tick = spinAndTimeOut(new LivelockDetector(stillThenAt(15_625_000L)),
+                "livelock-2145-one-tick", () -> { }, false);
+        assertTrue(tick.livelockCandidates.contains("livelock-2145-one-tick"), tick.toString());
+        LivelockDetector.LivelockReport under = spinAndTimeOut(new LivelockDetector(stillThenAt(1_000_000L)),
+                "livelock-2145-under-the-bar", () -> { }, false);
+        assertTrue(under.noProgressThreads.contains("livelock-2145-under-the-bar"), under.toString());
+        assertFalse(under.livelockCandidates.contains("livelock-2145-under-the-bar"), under.toString());
+        LivelockDetector.LivelockReport atTheBar = spinAndTimeOut(new LivelockDetector(stillThenAt(2_000_000L)),
+                "livelock-2145-at-the-bar", () -> { }, false);
+        assertTrue(atTheBar.livelockCandidates.contains("livelock-2145-at-the-bar"),
+                "2 ms by the second look is a move, however long the look: " + atTheBar);
+    }
+
+    /** A thread waiting in the kernel is excused under a still clock: still at the second look too (#1960, #2145). */
+    @Test
+    void aSelectingWorkerIsExcusedUnderAStillClock() throws Exception {
+        java.nio.channels.Selector selector = java.nio.channels.Selector.open();
         Thread worker = new Thread(() -> {
+            try {
+                selector.select();
+            } catch (java.io.IOException e) {
+                // closed below
+            }
+        }, "livelock-2145-select");
+        worker.setDaemon(true);
+        worker.start();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (!inNativeCode(worker) && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        LivelockDetector detector = new LivelockDetector(thread -> 0L);
+        detector.workerEnteredBody(worker);
+        try {
+            detector.roundTimedOut();
+
+            LivelockDetector.LivelockReport report = detector.analyze();
+            assertFalse(report.livelockCandidates.contains("livelock-2145-select"), "the thread waits in the kernel, so it is not spinning");
+            assertTrue(report.noProgressThreads.contains("livelock-2145-select"), "still at the second look too: " + report);
+        } finally {
+            selector.close();
+        }
+    }
+
+    private static boolean inNativeCode(Thread thread) {
+        StackTraceElement[] stack = thread.getStackTrace();
+        return stack.length > 0 && stack[0].isNativeMethod();
+    }
+
+    /** Starts a spinner, waits until it is spinning, times a round out and asserts it is a candidate. */
+    private static void assertSpinIsACandidate(LivelockDetector detector, String name) throws InterruptedException {
+        assertSpinIsACandidate(detector, name, () -> { });
+    }
+
+    private static void assertSpinIsACandidate(LivelockDetector detector, String name, Runnable step)
+            throws InterruptedException {
+        LivelockDetector.LivelockReport report = spinAndTimeOut(detector, name, step, false);
+        assertTrue(report.livelockCandidates.contains(name), report.toString());
+    }
+
+    /**
+     * Starts a spinner that runs {@code step} each turn, waits until it spins, times a round out
+     * (with the calling thread interrupted first when asked) and returns the report.
+     */
+    private static LivelockDetector.LivelockReport spinAndTimeOut(LivelockDetector detector, String name, Runnable step,
+            boolean interruptCaller) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.CountDownLatch spinning = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            spinning.countDown();
             long x = 0;
             while (!stop.get()) {
                 x++;
+                step.run();
             }
             if (x == 42) {
                 System.out.print("");
             }
-        }, "livelock-1960-spin");
+        }, name);
         worker.setDaemon(true);
         worker.start();
-        LivelockDetector detector = new LivelockDetector();
+        // On a loaded machine the thread may not have run yet; the detector judges a body that is running.
+        assertTrue(spinning.await(10, java.util.concurrent.TimeUnit.SECONDS));
         detector.workerEnteredBody(worker);
-
         try {
-            detector.roundTimedOut();
-
-            assertTrue(detector.analyze().livelockCandidates.contains("livelock-1960-spin"));
+            if (interruptCaller) {
+                Thread.currentThread().interrupt();
+            }
+            boolean flagKept;
+            try {
+                detector.roundTimedOut();
+            } finally {
+                flagKept = Thread.interrupted();
+            }
+            assertEquals(interruptCaller, flagKept, "roundTimedOut() hands the caller's interrupt back, and sets none");
+            return detector.analyze();
         } finally {
             stop.set(true);
         }

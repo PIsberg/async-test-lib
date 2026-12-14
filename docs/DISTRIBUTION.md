@@ -292,7 +292,7 @@ sha1sum async-test-lib-1.9.1.jar
 ### Issue: Artifact not found
 **Solution**: Verify correct version, check repository URL, clear Maven cache:
 ```bash
-rm -rf ~/.m2/repository/se/deversity/asynctest/
+rm -rf ~/.m2/repository/se/deversity/async-test-lib/
 mvn clean install
 ```
 

@@ -66,7 +66,22 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Generate SBOM with CycloneDX
         # skipNotDeployed=false is required because cyclonedx-maven-plugin 2.9+
@@ -91,3 +106,13 @@ jobs:
             target/bom.xml
             target/bom.json
           retention-days: 30
+
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save the shared Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}

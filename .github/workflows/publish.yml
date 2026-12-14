@@ -55,12 +55,27 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
           # Generates ~/.m2/settings.xml with a <server id="central"> entry
           # used by central-publishing-maven-plugin to authenticate with the portal
           server-id: central
           server-username: MAVEN_CENTRAL_USERNAME
           server-password: MAVEN_CENTRAL_PASSWORD
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128). This workflow runs on tags only, so this job never runs on main and restores without saving.
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Import GPG key
         run: |

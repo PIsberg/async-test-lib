@@ -80,9 +80,9 @@ jobs:
         # recognising surefire's shape - the same failure mode as the demonstrations themselves.
         run: python3 .github/scripts/disabled_demo_report.py . --self-test
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so every example's dependencies came from Central on every
-      # run (#890). The library itself is never cached: each run installs it from source, and a
+      # run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run installs it from source, and a
       # cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
         id: maven-cache
@@ -94,6 +94,9 @@ jobs:
           key: maven-${{ runner.os }}-example-demos-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-example-demos-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install the library
         # The examples resolve async-test-lib from ~/.m2, not from the reactor, so this is not

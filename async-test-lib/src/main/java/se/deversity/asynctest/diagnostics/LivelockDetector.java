@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.ToLongFunction;
 
 import org.jspecify.annotations.Nullable;
 
@@ -28,8 +29,12 @@ import org.jspecify.annotations.Nullable;
  * {@value #TIMEOUT_SAMPLES} times, {@value #TIMEOUT_SAMPLE_GAP_MS} ms apart, through
  * {@link Thread#getState()}, which unlike a thread dump answers for a virtual thread too: RUNNABLE in
  * any sample is a livelock candidate (a spin, a retry that never succeeds, a long computation) unless
- * its CPU time stood still over the window, which is a thread waiting in the kernel, such as a
- * {@code Selector.select()}, and is no progress (#1960); every sample BLOCKED or WAITING is starvation, and anything else, such as a
+ * its CPU time stood still over the window and is still unmoved when it is looked at again
+ * {@value #STILL_RECHECK_MS} ms later: a thread waiting in the kernel, such as a
+ * {@code Selector.select()} (#1960), or for another thread's class initialisation, which is no
+ * progress. The second look is there because a coarse clock reads a spinner that got less than a
+ * tick as still (#2145). A virtual worker's CPU time cannot be read, so it is never excused. Every
+ * sample BLOCKED or WAITING is starvation, and anything else, such as a
  * retry loop asleep in TIMED_WAITING, is no progress. A round that finishes is never reported, and the
  * only threshold is the {@code timeoutMs} the test chose.
  *
@@ -63,11 +68,25 @@ public class LivelockDetector {
     /** How many times a worker still in its body is sampled when its round times out. */
     private static final int TIMEOUT_SAMPLES = 5;
 
-    /** CPU time below this over the sampling window is a thread waiting, not working: 2 ms of a 50 ms window. */
+    /**
+     * CPU time below this reads as still: 2 ms, over the 50 ms sampling window and again over the
+     * 250 ms to the second look, an absolute bar for whether the clock moved at all. A coarse clock
+     * moves in whole ticks (15.6 ms on Windows), so it can read a busy thread as still over the
+     * window, and a still thread is excused only after the second look (#2145); by then any tick
+     * clears the bar. A fine clock charges a spinner on 0.8% of a core or more 2 ms by the second look,
+     * which a share of the window would not (#2145 review).
+     */
     private static final long IDLE_CPU_NANOS = 2_000_000L;
 
     /** The gap between those samples, in milliseconds. */
     private static final long TIMEOUT_SAMPLE_GAP_MS = 10;
+
+    /**
+     * How long, in milliseconds, after the sampling window a RUNNABLE worker whose CPU time stood
+     * still is looked at again: with the window, 250 ms, sixteen ticks of the coarsest common CPU
+     * clock (#2145).
+     */
+    private static final long STILL_RECHECK_MS = 200;
 
     private static final Set<Thread.State> BLOCKED_OR_WAITING =
             EnumSet.of(Thread.State.BLOCKED, Thread.State.WAITING);
@@ -91,6 +110,10 @@ public class LivelockDetector {
      */
     private final Set<Long> observedThreads = ConcurrentHashMap.newKeySet();
     private final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
+
+    /** Reads a thread's CPU time; {@code null} reads it from {@link #threadMXBean}. */
+    private final @Nullable ToLongFunction<Thread> cpuClock;
+
     private volatile boolean enabled = true;
 
     /** The run's deadlock detector, whose cycles' threads are its finding, not starvation (#1387). */
@@ -113,6 +136,20 @@ public class LivelockDetector {
 
     /** Workers found in any other state when a round timed out, by name. */
     private final Set<String> timedOutElsewhere = ConcurrentHashMap.newKeySet();
+
+    /** A detector reading CPU time from the JVM. */
+    public LivelockDetector() {
+        this.cpuClock = null;
+    }
+
+    /**
+     * A detector reading CPU time through {@code cpuClock}; for tests that need a clock which stands
+     * still, as a coarse one does on a loaded machine (#2145).
+     */
+    LivelockDetector(ToLongFunction<Thread> cpuClock) {
+        this.cpuClock = cpuClock;
+    }
+
 
     /**
      * Marks a worker as inside the test body. The runner calls this after the round's barrier.
@@ -184,6 +221,7 @@ public class LivelockDetector {
                 break;
             }
         }
+        List<Thread> still = new ArrayList<>();
         for (Map.Entry<Thread, Set<Thread.State>> entry : seen.entrySet()) {
             // Finished while it was being sampled: the deadline was close, and it was not stuck.
             if (!workersInBody.contains(entry.getKey())) {
@@ -192,9 +230,11 @@ public class LivelockDetector {
             Set<Thread.State> states = entry.getValue();
             String name = entry.getKey().getName();
             if (states.contains(Thread.State.RUNNABLE) && !usedCpuSince(entry.getKey(), cpuAtStart)) {
-                // RUNNABLE to Java, but it spent none of the window on a processor: it waits in the
-                // kernel (a Selector.select, a socket read), which is no spin (#1960).
-                timedOutElsewhere.add(name);
+                // RUNNABLE to Java but no CPU time over the window: a wait in the kernel (a
+                // Selector.select, a socket read, #1960), a wait for another thread's class
+                // initialisation, or a spinner a coarse clock read as still because it got less than a
+                // tick on a loaded machine (#2145). The second look tells them apart.
+                still.add(entry.getKey());
             } else if (states.contains(Thread.State.RUNNABLE)) {
                 timedOutRunning.add(name);
             } else if (BLOCKED_OR_WAITING.containsAll(states)) {
@@ -208,10 +248,41 @@ public class LivelockDetector {
                 timedOutElsewhere.add(name);
             }
         }
+        judgeOverALongerWindow(still, cpuAtStart);
     }
-    
+
+    /**
+     * Looks again, {@value #STILL_RECHECK_MS} ms later, at RUNNABLE workers whose CPU time stood still
+     * over the sampling window (#2145): one whose time has moved since the window began was spinning
+     * on a coarse clock and is a livelock candidate; one still unmoved makes no progress. The wait is
+     * paid only when such a worker exists. Cut short by an interrupt, it cannot tell, and a worker it
+     * cannot judge stays a candidate, as one whose CPU time cannot be read does.
+     */
+    private void judgeOverALongerWindow(List<Thread> still, Map<Thread, Long> cpuAtStart) {
+        if (still.isEmpty()) {
+            return;
+        }
+        boolean lookedAgain = true;
+        try {
+            Thread.sleep(STILL_RECHECK_MS); // throws at once when the flag is already set
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            lookedAgain = false;
+        }
+        for (Thread worker : still) {
+            if (!workersInBody.contains(worker)) {
+                continue;
+            }
+            boolean moved = !lookedAgain || usedCpuSince(worker, cpuAtStart);
+            (moved ? timedOutRunning : timedOutElsewhere).add(worker.getName());
+        }
+    }
+
     /** {@return the thread's CPU time in nanoseconds, or -1 when it cannot be read (a virtual thread, or no support)} */
     private long cpuTimeOf(Thread thread) {
+        if (cpuClock != null) {
+            return cpuClock.applyAsLong(thread);
+        }
         if (thread.isVirtual() || !threadMXBean.isThreadCpuTimeSupported()) {
             return -1L;
         }
@@ -219,9 +290,9 @@ public class LivelockDetector {
     }
 
     /**
-     * {@return whether the thread may have used the processor during the sampling window}: true
-     * whenever that cannot be told, so only a thread whose CPU time provably stood still is
-     * excused. The margin covers a clock that ticks in milliseconds.
+     * {@return whether the thread may have used the processor since the sampling window began}:
+     * true whenever that cannot be told (a virtual thread, no CPU-time support), so only a thread
+     * whose CPU time provably stood still can be excused.
      */
     private boolean usedCpuSince(Thread thread, Map<Thread, Long> before) {
         long start = before.getOrDefault(thread, -1L);

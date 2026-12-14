@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
+  followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task
+  stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose
+  task was `super::interrupt` (or whose code called `super.interrupt()` on itself), still drew no
+  loop-stop finding. An unbound reference now links to a hook that captures where it was made and
+  takes the thread it is applied to; such a reference now captures a value, so each evaluation
+  allocates one. `super.interrupt()`, and the `invokespecial` javac compiles `super::interrupt`
+  to, take the receiver path a `self.interrupt()` takes, except inside an `interrupt()` override,
+  whose caller is followed at its site when that site is woven: hooking it again took a restore
+  that dispatched to an override ending in `super.interrupt()` for the thread's own set. An
+  override reaching `super.interrupt()` through a helper or a lambda is told apart at run time
+  (#2150): a thread interrupting itself records no own set while its own class's `interrupt()`
+  override is on its stack. Another thread's override does not count, so a worker that
+  interrupts itself inside its supervisor's `interrupt()` still made that set. Any override frame of a
+  class the calling thread is an instance of still counts, so two threads of one overriding class,
+  or of a class and its subclass, interrupting each other inside the override are taken for one. A thread whose
+  class declares no override is answered without a walk. A reference to such an
+  override, which javac names the subclass as the owner of, counts as `Thread::interrupt`.
+  `LoopStoppedByItsOwnInterruptTest` reports an own set through an unbound reference,
+  `super::interrupt`, a direct `super.interrupt()`, a reference to an override, an override with
+  a helper or a lambda, and a worker, of a plain or an overriding class, whose task interrupts its
+  supervisor's override, and stays silent for an unbound reference, `super.interrupt()` and an override, direct,
+  through a helper, a lambda or `super::interrupt`, run from another thread.
+  An `altMetafactory` link (a serializable or marker-interface reference) is still left alone.
+
+- **A spinning worker on a loaded machine is a livelock candidate again** (#2145). A RUNNABLE
+  worker whose CPU time grew by under 2 ms in the 50 ms sampling window was excused as a thread
+  waiting in the kernel (#1960). A thread CPU clock that ticks coarsely, such as Windows' scheduler
+  quantum, reads a spinner that got less than one tick as still, so a real livelock on a loaded
+  machine could go unreported, and `LivelockDetectorTest.aSpinningWorkerIsStillALivelockCandidate`
+  flaked. A still worker is now looked at again 200 ms later, which delays that timed-out round's
+  report by 200 ms, and excused only if its CPU time is still unmoved then, under 2 ms (a `Selector.select()`, a wait for another thread's class initialisation: no
+  progress); one whose time moved is a candidate, as is one whose second look an interrupt cut
+  short. The spin test also waits until its worker runs. The coarse clock is pinned for a plain,
+  a yielding and a native-polling spinner; `aSelectingWorkerIsExcusedUnderAStillClock` keeps the
+  #1960 case silent and `aWorkerWaitingForAClassInitialisationMakesNoProgress` the class-initialisation wait.
+
 - **A work-in-progress drain scheduled with `submit` or `schedule` is followed** (#2105). Only
   `Executor.execute` gated a drain, so the same stalled drain scheduled with
   `ExecutorService.submit(Runnable)` or `ScheduledExecutorService.schedule` drew no
@@ -16,9 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a delay of 0 or less now gate it ahead of the call and withdraw the gate when the call
   throws, as `execute` does. A positive delay gates nothing: a drain waiting out its delay is on
   no stack and would read as lost. It, a `Callable` submit or schedule, a periodic schedule,
-  `runAsync` and `supplyAsync` answer the add before them without opening, judging or withdrawing
+  `runAsync`, `supplyAsync`, the `*Async` stage methods, `invokeAll` and `invokeAny` answer the
+  add before them without opening, judging or withdrawing
   any gate once the call returned, so a later `execute` on the same thread is not taken as gated
-  by that add (a call that throws answers nothing, for a fallback `execute`), and a timeout
+  by that add (a call that throws answers nothing, for a fallback `execute`, except that an
+  `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
+  `InterruptedException` had accepted its tasks and answers it; an `invokeAll` of no tasks, or a
+  timed one whose timeout had already elapsed on `AbstractExecutorService`'s own `invokeAll`,
+  accepted none and answers nothing; a stage method
+  does not throw when its executor rejects the task), and a timeout
   scheduled after a publish neither evicts nor disqualifies the real drain's gate. A delayed
   `schedule` the scheduler accepted that re-arms a drain (its very task object, or a task declared
   in the drain's class after the scheduling thread took from that gate, with no add to a gated
@@ -319,6 +362,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   See docs/BUILDING.md#test-suites.
 
 ### Maintenance
+
+- **No workflow saves a Maven cache from a pull request** (#2128). Nine jobs (demo, guardrails,
+  javadoc, license-e2e, mutation, publish, sbom, and tests.yml's OS-Sensitive and publish-docs) used
+  setup-java's `cache: maven`, which saves in a post step on any branch whose pom hash has no
+  entry, so every pom-changing pull request saved PR-scoped entries into the 10 GB quota that #2124
+  reclaimed. They now restore one `maven-<os>-shared-` entry with `actions/cache/restore`; seven
+  save it from main only, and publish (tags only) and the locked-files guard (pull requests only)
+  restore without saving. `WorkflowMavenCacheTest.onlyMainSavesACache` fails on any `cache:` input
+  of setup-java, however spelled, and was red on the workflows before the change; the #890 check
+  also fails a job with a dependency set of its own that restores the shared entry.
+
+- **A thread interrupting itself through a reference allocates nothing when the interrupt is
+  ignored** (#2152). `interruptSetOnThread`, which runs before every woven `self.interrupt()`,
+  `self::interrupt`, unbound `Thread::interrupt` and `super.interrupt()`, built its marked location
+  before `interruptSetOnThisThread` returned early outside a run with nothing owed, or with the flag
+  already set, and #2150's stack walk would have run there too. Those checks now come first, so
+  after a thread's first call such a self-interrupt allocates nothing; one that pays back an
+  interrupt a catch outside the run took still records, and still pays for the walk.
+  `AgentInterruptHooksTest.anIgnoredSelfInterruptThroughAReferenceAllocatesNothing` measures
+  100,000 such calls on a warmed thread: 93 MB before, 7.6 MB with only the concatenation moved back
+  ahead of the checks, and under one byte a call after. `aClosedGateProbeAllocatesNothing` now
+  asserts under 136 bytes instead of zero: the thread that first asks for a method to be compiled
+  has the JIT resolve constants on it, once, a few dozen bytes that move with whatever
+  `AgentThreadHooks` holds (48 here, 80 in the first attempt at this change, which is what stopped
+  it), while the thread-local map a probe past the gate makes is 136 bytes (184 measured with the
+  gate removed).
+
+- **A restored Maven cache no longer carries a locally built copy of this library** (#2151). Every
+  cache path listed `!~/.m2/repository/se/deversity` to keep a cached build of the library from
+  standing in for the one built from the commit (#890), and the test pinned that line, but it
+  excluded nothing: actions/cache globs with `implicitDescendants: false`, so `~/.m2/repository` is
+  one match archived whole, and a negation removes only matches the glob itself yielded (reproduced
+  with `@actions/cache`'s own `resolvePaths`; the 6.1.0 the workflows pin carries the same code as
+  the 6.3.0 probed). Main's saved entries therefore held main's own build of the released version
+  number, which after the next bump would have been japicmp's baseline. The step after each of the
+  25 restores now runs `.github/scripts/drop-restored-library.sh` in bash, which deletes every
+  version directory of the group whose `_remote.repositories` records a local install (`>=`), or
+  that has no record; versions Maven downloaded stay cached. The paths stay as they are, since they
+  are part of every entry's cache version and a change would make every job miss at once.
+  `WorkflowMavenCacheTest` replaces the check on the inert line: `aRestoredCacheLosesTheLibrary`
+  (red on the workflows before the change, and red on a step with an `if:` or without
+  `shell: bash`), `theDropScriptDeletesWhatABuildInstalled`, which runs the script in bash on a
+  temporary repository (red with its condition inverted), and
+  `noCachedJobPublishesToMavenLocalWithGradle`, since Gradle's `publishToMavenLocal` writes no
+  install record. `docs/DISTRIBUTION.md`'s
+  cache-clearing command named a directory that does not exist (`se/deversity/asynctest`); it now
+  names the group's.
+
+- **InterruptInjectionTest no longer expects an interrupt in every round** (#2149): a round whose
+  drawn delay lands in the body's last moments can end before the injector finds the worker
+  waiting, as designed (1 run of 25 under CPU load). It asserts one per round at most, and at most
+  one round missing. Its "no leak into the next round" check could not fail, since the pool clears
+  a worker's flag between tasks; `InterruptInjectionFlagTest` now checks on the worker's own thread
+  that the round's end clears a restored flag.
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull

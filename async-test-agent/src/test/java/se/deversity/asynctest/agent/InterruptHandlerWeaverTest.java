@@ -92,6 +92,11 @@ class InterruptHandlerWeaverTest {
             target.interrupt();
         }
 
+        public static void interruptThroughAnUnboundReference(String location, Thread target) {
+            REFERENCED.add((target == Thread.currentThread() ? "self|" : "other|") + location);
+            target.interrupt();
+        }
+
         public static void interruptCallProtected() {
             PROBED.incrementAndGet();
         }
@@ -413,7 +418,7 @@ class InterruptHandlerWeaverTest {
     }
 
     @Test
-    @DisplayName("a self::interrupt method reference runs through the hook, which still interrupts; an unbound Thread::interrupt is left alone (#2118)")
+    @DisplayName("a self::interrupt method reference runs through the hook, which still interrupts, and so does an unbound Thread::interrupt (#2118, #2146)")
     void aBoundInterruptReferenceIsNamed() throws Exception {
         Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
         String owner = InterruptHandlingShapes.class.getName();
@@ -440,7 +445,52 @@ class InterruptHandlerWeaverTest {
         REFERENCED.clear();
         sample.getClass().getMethod("interruptThroughAnUnboundReference").invoke(sample);
         assertTrue(Thread.interrupted(), "the unbound reference still interrupts");
-        assertTrue(REFERENCED.isEmpty(), "an unbound Thread::interrupt captures no receiver to hand on: " + REFERENCED);
+        assertEquals(1, REFERENCED.size(), "an unbound Thread::interrupt reaches the hook: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("self|" + owner + ".interruptThroughAnUnboundReference:"),
+                "applied to this thread, and names where the reference was made: " + REFERENCED);
+
+        REFERENCED.clear();
+        sample.getClass().getMethod("interruptAnotherThroughAnUnboundReference").invoke(sample);
+        assertFalse(Thread.currentThread().isInterrupted(), "the other thread was interrupted, not this one");
+        assertEquals(1, REFERENCED.size(), "a reference typed for a subclass links and reaches the hook: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("other|" + owner + ".interruptAnotherThroughAnUnboundReference:"),
+                REFERENCED.toString());
+
+        SET_ON.clear();
+        Thread viaSuper = (Thread) woven(InterruptHandlingShapes.SuperInterruptingThread.class).getConstructor().newInstance();
+        viaSuper.start();
+        viaSuper.join(10_000);
+        assertEquals(1, SET_ON.size(), "super::interrupt's invokespecial reaches the receiver hook: " + SET_ON);
+        assertTrue(SET_ON.peek().startsWith("self|" + InterruptHandlingShapes.SuperInterruptingThread.class.getName() + "."),
+                SET_ON.toString());
+    }
+
+    @Test
+    @DisplayName("an interrupt() override's super.interrupt() is not hooked again, and a reference to the override is followed (#2146 review)")
+    void anInterruptOverrideIsFollowedOnce() throws Exception {
+        Class<?> type = woven(InterruptHandlingShapes.OverridingThread.class);
+        String owner = InterruptHandlingShapes.OverridingThread.class.getName();
+
+        Thread callsItself = (Thread) type.getConstructor(int.class).newInstance(0);
+        callsItself.start();
+        callsItself.join(10_000);
+        assertEquals(1, SET_ON.size(), "the call site is followed, the override's super.interrupt() is not: " + SET_ON);
+        assertTrue(SET_ON.peek().startsWith("self|" + owner + ".run:"), SET_ON.toString());
+
+        SET_ON.clear();
+        Thread throughAReference = (Thread) type.getConstructor(int.class).newInstance(1);
+        throughAReference.start();
+        throughAReference.join(10_000);
+        assertEquals(1, REFERENCED.size(), "OverridingThread::interrupt names the subclass and still links: " + REFERENCED);
+        assertTrue(REFERENCED.peek().startsWith("self|" + owner + ".run:"), REFERENCED.toString());
+        assertTrue(SET_ON.isEmpty(), "and the override it runs is not hooked again: " + SET_ON);
+
+        REFERENCED.clear();
+        Object sample = woven(InterruptHandlingShapes.class).getConstructor().newInstance();
+        sample.getClass().getMethod("interruptAnOverridingThreadThroughAnUnboundReference").invoke(sample);
+        assertFalse(Thread.currentThread().isInterrupted(), "the other thread was interrupted, not this one");
+        assertEquals(1, REFERENCED.size(), REFERENCED.toString());
+        assertTrue(REFERENCED.peek().startsWith("other|"), REFERENCED.toString());
     }
 
     @Test
@@ -616,6 +666,35 @@ class InterruptHandlerWeaverTest {
         IllegalStateException refused = assertThrows(IllegalStateException.class,
                 () -> InterruptHandlerWeaver.of(HooksWithoutTheProbe.class));
         assertTrue(refused.getMessage().contains(InterruptHandlerWeaver.PROBE_HOOK), refused.getMessage());
+    }
+
+    /** Hooks without the unbound-reference target, as a library older than the agent would have (#2146). */
+    public static class HooksWithoutTheUnboundReference {
+        public static void interruptSwallowingMethodEntered(String locations) { }
+
+        public static void interruptRetryingMethodEntered(String locations) { }
+
+        public static void interruptRetryingFlagRestored(String methodLocations, String location) { }
+
+        public static void interruptCaught(Throwable caught, String loopExit) { }
+
+        public static void interruptSetOnThisThread(String location) { }
+
+        public static void interruptFlagCleared(boolean wasSet) { }
+
+        public static void interruptSetOnThread(Thread target, String location) { }
+
+        public static void interruptThroughAMethodReference(Thread target, String location) { }
+
+        public static void interruptCallProtected() { }
+    }
+
+    @Test
+    @DisplayName("a hooks class without the unbound-reference target is refused (#2146)")
+    void hooksWithoutTheUnboundReferenceAreRefused() {
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> InterruptHandlerWeaver.of(HooksWithoutTheUnboundReference.class));
+        assertTrue(refused.getMessage().contains(InterruptHandlerWeaver.UNBOUND_REFERENCE_HOOK), refused.getMessage());
     }
 
     /** Hooks without the method-reference target, as a library older than the agent would have (#2118 review). */
