@@ -53,20 +53,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * neither step removes. The stores live under {@code target/}: a hung store keeps its files open,
  * and shutting it down would hang as well, so the defective run never shuts it down.
  *
- * <p>The writer lock belongs to an OS thread, so on virtual threads (the usefulness comparison's
- * {@code @AsyncTest} defaults mode) a write transaction can begin on one carrier and end on another:
- * the defective run then hangs at the first transaction after the load, in {@code mdb_txn_begin}
- * from {@code TripleStore.startTransaction}, before step 1 removes anything (thread dump on Windows
- * 11, JDK 25, #2158). That is the store's own writer lock, not the {@code PersistentSet} path this
- * test asserts, so that mode cannot exercise the defect and its 0 of 3 is not a miss (#2119), and
- * the twin hangs in its shutdown, so a run of that mode needs
- * {@code -Dtest=LmdbCommitHangTest#commitAfterRemovalsOnTwoThreadsNeverReturns} (the class alone still
- * runs the twin) or a surefire fork timeout.
+ * <p>In the usefulness comparison's {@code @AsyncTest} defaults mode the workers are virtual
+ * threads, and step 1 did not commit in 3 of 3 runs on Windows 11, JDK 25 (#2119): the first worker
+ * waits in {@code mdb_txn_begin} from {@code TripleStore.startTransaction}, the removal's own begin
+ * right after the load (a thread dump at 60 s, #2158). That is finding 3 in its never-returns form,
+ * the commit after a bulk load in a JVM using virtual threads (report 84; also #1922), whose load
+ * transaction runs on rdf4j's own virtual ingest thread. So that mode stopped on finding 3 before
+ * step 2 could reach finding 2, which this test asserts, and reads 0 of 3. The twin stops on finding
+ * 3 there too; its shutdown is bounded, so the class still ends, with the twin failed.
  */
 class LmdbCommitHangTest {
 
     private static final int MANY = 30_000;
     private static final long STUCK_MS = 15_000;
+    private static final long SHUTDOWN_MS = 30_000;
     private static final ValueFactory VF = SimpleValueFactory.getInstance();
     private static final IRI P = VF.createIRI("urn:x:p");
     private static final IRI O = VF.createIRI("urn:x:o");
@@ -178,7 +178,10 @@ class LmdbCommitHangTest {
                 assertEquals(2, c.size(), "statements left after removing 30,001 of 30,003");
             }
         } finally {
-            repository.shutDown();
+            // Bounded: where the twin stops on finding 3 (virtual workers, #2158) the shutdown waits for
+            // that commit forever, and would keep the test JVM from ever finishing.
+            Thread closer = Thread.ofPlatform().daemon().start(repository::shutDown);
+            closer.join(SHUTDOWN_MS);
         }
     }
 }

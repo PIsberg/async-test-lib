@@ -335,11 +335,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@EnabledOnOs(WINDOWS)`, so every Linux leg of `findings-regressions.yml` skipped it and the page
   listed it as not measured, 66 of 67 findings. It ran three times per runner on Windows 11 (JDK
   25.0.5.1, against the 1.15.2 release): one thread 0/3, plain threads 3/3, `@AsyncTest` defaults
-  0/3, as pinned 3/3. Defaults reads 0 because the store cannot run there: LMDB's writer lock belongs to
-  an OS thread, and on virtual threads a write transaction can begin and end on different carriers,
-  so the run hangs at the first transaction after the load, in `TripleStore.startTransaction`,
-  before the `PersistentSet` path #1922 is about (a thread dump, #2158). The mode cannot exercise
-  the defect, so its 0 of 3 is not a miss. `RegressionUsefulness` now reads a `<build>@<label>` row directory as
+  0/3, as pinned 3/3. Defaults reads 0 because with virtual workers step 1 never committed: a
+  thread dump shows the removal after the load waiting in `TripleStore.startTransaction`, report
+  84's finding 3 in its never-returns form (also #1922), so the run stops there before step 2 can
+  reach finding 2, which the test asserts (#2158). The twin stops on finding 3 there too, and its
+  shutdown is now bounded so a whole-class run of that mode ends. `RegressionUsefulness` now reads a `<build>@<label>` row directory as
   the build measured on another host: it counts only for a finding or twin the build's own
   directory skipped or wrote no row for (rdf4j's leg wrote none for #1922), never one the leg ran or
   could not start, and the first such directory in name order wins, so no two hosts' runs are ever
