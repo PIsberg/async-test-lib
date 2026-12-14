@@ -29,9 +29,13 @@ class RegressionUsefulnessTest {
     }
 
     private Path rows(String build, String mode, String... lines) throws Exception {
+        return rowsOn(HEADER, build, mode, lines);
+    }
+
+    private Path rowsOn(String header, String build, String mode, String... lines) throws Exception {
         Path dir = root.resolve("rows/usefulness-" + build + "/" + build); // as gh run download lays it out
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve(mode + "-1.tsv"), HEADER + String.join("\n", lines) + "\n");
+        Files.writeString(dir.resolve(mode + "-1.tsv"), header + String.join("\n", lines) + "\n");
         return root.resolve("rows");
     }
 
@@ -51,6 +55,31 @@ class RegressionUsefulnessTest {
         assertTrue(page.contains("Twins disabled or aborted in some run, so not counted there: b ATest.twin"), page);
         assertTrue(page.contains("1 row was cut short"), page);
         assertTrue(page.contains("JDK 27.0.1 for b"), page);
+    }
+
+    @Test
+    void aBuildMeasuredOnAnotherHostAddsOnlyWhatItsLegCouldNotRun() throws Exception {
+        // #2119: a test disabled on the CI runner's OS is measured elsewhere, in a <build>@<label> directory.
+        Path regressions = regressions();
+        rows("b", "single", "ATest\tdefect\t1\tFAIL\t5\t0\tmissed",
+                "ATest\tother\t2\tSKIP\t0\t0\tdisabled: windows only", "ATest\ttwin\ttwin\tPASS\t5\t0\t");
+        rows("b", "pinned", "ATest\tdefect\t1\tPASS\t5\t2\t",
+                "ATest\tother\t2\tSKIP\t0\t0\tdisabled: windows only", "ATest\ttwin\ttwin\tPASS\t5\t0\t");
+        String windows = "# mode=library jdk=25.0.5 cores=16 os=Windows 11\n";
+        rowsOn(windows, "b@windows", "single", "ATest\tdefect\t1\tPASS\t5\t1\t",
+                "ATest\tother\t2\tFAIL\t5\t0\tmissed", "ATest\ttwin\ttwin\tFAIL\t5\t0\tlost");
+        Path rows = rowsOn(windows, "b@windows", "pinned", "ATest\tdefect\t1\tPASS\t5\t1\t",
+                "ATest\tother\t2\tPASS\t5\t4\t", "ATest\ttwin\ttwin\tPASS\t5\t0\t");
+        String page = RegressionUsefulness.section(rows, regressions);
+        assertTrue(page.contains("| #1 | b | INVARIANT | 0/1 |"),
+                "the main leg's rows for a finding it ran are not summed with the other host's: " + page);
+        assertTrue(page.contains("| #2 | b | SPEC | 0/1 |") && page.contains("| 1/1 |"),
+                "a finding the main leg skipped is measured on the other host: " + page);
+        assertTrue(!page.contains("not counted: #2"), "a finding measured elsewhere is not listed as unmeasured: " + page);
+        assertTrue(!page.contains("ATest.twin"), "a twin the main leg ran keeps the main leg's runs: " + page);
+        assertTrue(page.contains("of the 1 regression builds") && page.contains("up to 1 runs per mode"), page);
+        assertTrue(page.contains("on Linux, 4 cores;") && page.contains("#2 (b) on Windows 11, 16 cores, JDK 25.0.5"),
+                "the host of each measurement is named: " + page);
     }
 
     @Test

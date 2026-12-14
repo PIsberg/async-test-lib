@@ -331,6 +331,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The usefulness page measures rdf4j's Windows-only finding #1922** (#2119). Its test is
+  `@EnabledOnOs(WINDOWS)`, so every Linux leg of `findings-regressions.yml` skipped it and the page
+  listed it as not measured, 66 of 67 findings. It ran three times per runner on Windows 11 (JDK
+  25.0.5.1, against the 1.15.2 release): one thread 0/3, plain threads 3/3, `@AsyncTest` defaults
+  0/3, as pinned 3/3. Defaults reads 0 because the writer lock belongs to an OS thread and virtual
+  threads move one body's steps between carriers, so the run hangs in step 1, which the test does
+  not count as the defect. `RegressionUsefulness` now reads a `<build>@<label>` row directory as
+  the build measured on another host: it counts only for a finding or twin the build's own
+  directory has no counted row for, so another host's runs are never summed with the leg's, and the
+  page names that host. Re-rendered from the CI artifacts plus these rows, the page changes only in
+  #1922's rows and the summary; without them it re-renders byte-identical.
+
 - **The precision table's four `@AfterAll`-thread rows are measured on the 1.15.2 release** (#2085).
   The jeromq, UnboundID, Ratis and Zipkin Reporter controls report `ThreadLeakDetector` as a
   `PROMPT` on 1.15.2, which carries #2084, so their wrong `VERDICT` rows drop out and the

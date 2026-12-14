@@ -8,7 +8,8 @@
 # Usage: async-findings/usefulness-compare.sh [RUNS]     (default 10)
 # MAVEN_ARGS is passed to mvn, e.g. a local repository holding this branch's library build.
 # REGRESSION_ROWS names the regression builds' rows (one directory per build, from the usefulness-<build>
-# artifacts of findings-regressions.yml dispatched with usefulness-runs; #2083), adding their section.
+# artifacts of findings-regressions.yml dispatched with usefulness-runs; #2083), adding their section. A
+# <build>@<label> directory holds the build measured on another host, for a test its leg's OS skips (#2119).
 # The library and agent resolve from the Maven repository, so install the branch first.
 set -euo pipefail
 
