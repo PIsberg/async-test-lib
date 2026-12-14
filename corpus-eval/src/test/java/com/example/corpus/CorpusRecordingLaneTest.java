@@ -4554,6 +4554,71 @@ class CorpusRecordingLaneTest {
         closeFromTwoThreads(true);
     }
 
+    /**
+     * A last-in-first-out pool, as most connection pools are; {@code refusesUnlent} decides whether
+     * a second release is accepted.
+     */
+    private static final class QueuePool {
+        private final se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector detector;
+        private final boolean refusesUnlent;
+        private final java.util.Deque<Object> idle = new java.util.concurrent.ConcurrentLinkedDeque<>();
+        private final Set<Object> lent = ConcurrentHashMap.newKeySet();
+
+        QueuePool(se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector detector,
+                  boolean refusesUnlent, int size) {
+            this.detector = detector;
+            this.refusesUnlent = refusesUnlent;
+            for (int i = 0; i < size; i++) {
+                idle.add(new Object());
+            }
+        }
+
+        Object borrow() {
+            Object o = idle.pollFirst();
+            lent.add(o);
+            detector.recordBorrowed(this, o);
+            return o;
+        }
+
+        void release(Object o) {
+            if (!lent.remove(o) && refusesUnlent) {
+                return;
+            }
+            detector.recordReturned(this, o);   // before the next borrower can take it
+            idle.addFirst(o);
+        }
+    }
+
+    /** One caller releases twice, then this worker and a second thread each borrow one. */
+    private static void doubleReleaseThenTwoBorrowers(boolean refusesUnlent) {
+        QueuePool pool = new QueuePool(AsyncTestContext.pooledObjectUseAfterReturnDetector(), refusesUnlent, 2);
+        Object c = pool.borrow();
+        pool.release(c);
+        pool.release(c);
+        Thread other = new Thread(pool::borrow, "second-borrower");
+        other.start();
+        pool.borrow();
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** A double release puts one object in the idle queue twice; two borrowers share it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_pooledObject_doubleReleaseLendsItTwice() {
+        CorpusRecorder.countBodyExecution();
+        doubleReleaseThenTwoBorrowers(false);
+    }
+
+    /** The same caller and borrowers against a pool that ignores a release it has no lease for. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_pooledObject_poolRefusesAnUnlentRelease() {
+        CorpusRecorder.countBodyExecution();
+        doubleReleaseThenTwoBorrowers(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

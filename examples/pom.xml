@@ -168,5 +168,6 @@
         <module>151-blocking-on-non-blocking-thread</module>
         <module>152-kotlin-mutex-reentrancy</module>
         <module>153-concurrent-close-race</module>
+        <module>154-pooled-object-use-after-return</module>
     </modules>
 </project>

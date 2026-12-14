@@ -380,5 +380,7 @@ public enum DetectorType {
     /** Detects a Kotlin coroutine Mutex locked again by the coroutine that holds it, directly or from a withContext, coroutineScope or withTimeout block it waits for - kotlinx Mutex is not reentrant, so the coroutine hangs. */
     KOTLIN_MUTEX_REENTRANCY,
     /** Detects a resource whose close() races its own operations or a second close() on another thread: a teardown run twice, an operation in flight during the close, or one started after it. */
-    CONCURRENT_CLOSE_RACE
+    CONCURRENT_CLOSE_RACE,
+    /** Detects a pooled object used after it went back to its pool, returned twice, or lent to two borrowers at once. */
+    POOLED_OBJECT_USE_AFTER_RETURN
 }

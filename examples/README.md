@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 152 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 153 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 152 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 153 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -191,6 +191,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 151 | [Blocking On A Non-Blocking Thread](151-blocking-on-non-blocking-thread/) | `BlockingOnNonBlockingThreadDetector` | a slow lookup on an event-loop thread answers one quote fine and stalls every quote queued behind it under load | 🟡 Medium |
 | 152 | [Kotlin Mutex Reentrancy](152-kotlin-mutex-reentrancy/) | `KotlinMutexReentrancyDetector` | a `withLock` inside the `withContext` block of the same `withLock` waits for the outer lock, which waits for the block - kotlinx `Mutex` is not reentrant, so the refresh never returns and nothing throws |
 | 153 | [Concurrent Close Race](153-concurrent-close-race/) | `ConcurrentCloseRaceDetector` | a `close()` guarded by a plain `boolean` returns a connection's buffer to the pool twice when two threads close it, and frees it under a reader that already passed the open check | 🔴 High |
+| 154 | [Pooled Object Use After Return](154-pooled-object-use-after-return/) | `PooledObjectUseAfterReturnDetector` | a connection released in both a `catch` and a `finally` sits on a last-in-first-out pool's idle stack twice, and the next two borrowers share one socket | 🔴 Critical |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

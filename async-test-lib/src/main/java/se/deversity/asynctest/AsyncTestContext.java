@@ -159,6 +159,7 @@ import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
+import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -493,6 +494,7 @@ public final class AsyncTestContext {
     final @Nullable BlockingOnNonBlockingThreadDetector blockingOnNonBlockingThreadDetector;
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
     final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
+    final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -658,6 +660,7 @@ public final class AsyncTestContext {
         blockingOnNonBlockingThreadDetector = registry.blockingOnNonBlockingThreadDetector;
         kotlinMutexReentrancyDetector = registry.kotlinMutexReentrancyDetector;
         concurrentCloseRaceDetector = registry.concurrentCloseRaceDetector;
+        pooledObjectUseAfterReturnDetector = registry.pooledObjectUseAfterReturnDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -3983,6 +3986,18 @@ public final class AsyncTestContext {
      */
     public static ConcurrentCloseRaceDetector concurrentCloseRaceDetector() {
         return require(DetectorType.CONCURRENT_CLOSE_RACE, c -> c.concurrentCloseRaceDetector);
+    }
+
+    /**
+     * Returns the {@link PooledObjectUseAfterReturnDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link PooledObjectUseAfterReturnDetector} for the active {@code @AsyncTest} context
+     */
+    public static PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector() {
+        return require(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, c -> c.pooledObjectUseAfterReturnDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

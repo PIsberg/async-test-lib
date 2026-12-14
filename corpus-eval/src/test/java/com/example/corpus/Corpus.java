@@ -4586,6 +4586,23 @@ final class Corpus {
                             + "by AtomicBoolean.compareAndSet: the loser returns before the "
                             + "teardown. The pair separates on whether the check is atomic"),
 
+            new RecordingSubject("recorded_pooledObject_doubleReleaseLendsItTwice", JDK,
+                    "java.util.concurrent.ConcurrentLinkedDeque",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a last-in-first-out pool whose release accepts any object, released twice by "
+                            + "one caller (finally plus error path) and then borrowed by two: the "
+                            + "idle stack held the object twice on top, so both borrowers got it",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("recorded_pooledObject_poolRefusesAnUnlentRelease", JDK,
+                    "java.util.concurrent.ConcurrentLinkedDeque",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same caller and the same two borrowers, with a release that ignores an "
+                            + "object the pool has not lent. The pair separates on whether the "
+                            + "pool accepts a return it has no lease for"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

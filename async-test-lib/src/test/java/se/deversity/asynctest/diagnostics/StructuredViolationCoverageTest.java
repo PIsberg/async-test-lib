@@ -342,6 +342,13 @@ class StructuredViolationCoverageTest {
                 d.recordCloseStart(resource);
                 return d.analyze();
             }),
+            new Path("PooledObjectUseAfterReturnDetector", "an object borrowed while still lent", () -> {
+                var d = new PooledObjectUseAfterReturnDetector();
+                Object pooled = new Object();
+                d.recordBorrowed(null, pooled);
+                d.recordBorrowed(null, pooled);
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

@@ -441,6 +441,8 @@ public final class AsyncTestConfig {
     public final boolean detectKotlinMutexReentrancy;
     /** Whether {@link DetectorType#CONCURRENT_CLOSE_RACE} is enabled for this run. */
     public final boolean detectConcurrentCloseRace;
+    /** Whether {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is enabled for this run. */
+    public final boolean detectPooledObjectUseAfterReturn;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -637,6 +639,7 @@ public final class AsyncTestConfig {
         detectBlockingOnNonBlockingThread = enabled.contains(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD);
         detectKotlinMutexReentrancy = enabled.contains(DetectorType.KOTLIN_MUTEX_REENTRANCY);
         detectConcurrentCloseRace = enabled.contains(DetectorType.CONCURRENT_CLOSE_RACE);
+        detectPooledObjectUseAfterReturn = enabled.contains(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1826,6 +1829,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectConcurrentCloseRace(boolean v) { return flag(DetectorType.CONCURRENT_CLOSE_RACE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectPooledObjectUseAfterReturn}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectPooledObjectUseAfterReturn(boolean v) { return flag(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 150 detectors and are therefore stated once here rather than restated as a
+These hold for all 151 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -101,6 +101,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.PlatformThreadPerTaskDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/PlatformThreadPerTaskDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/PooledObjectUseAfterReturnDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ProcessStreamStarvationDetectorTest.java
@@ -275,6 +278,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.PlatformThreadPerTaskDetector
 - **Strategy**: OTHER
 - **Note**: Created threads accumulate in a ConcurrentLinkedQueue; probe bookkeeping in ConcurrentHashMap; counters are AtomicInteger. analyze() reads a moment-in-time snapshot and is safe to call concurrently with recording.
+
+### se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Per-object state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each object's lease state and tallies change only under that state's own monitor, so a borrow, return or use is judged against the lease exactly as the previous record left it.
 
 ### se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector
 - **Strategy**: OTHER

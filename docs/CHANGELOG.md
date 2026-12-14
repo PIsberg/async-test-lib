@@ -493,6 +493,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`POOLED_OBJECT_USE_AFTER_RETURN`: a pooled object used after return, returned twice, or lent
+  twice** (#2163). A caller that releases a connection in both a `catch` and a `finally` leaves it
+  in a queue-backed pool's idle queue twice, and the next two borrowers share it; a caller that
+  reads a connection after releasing it interleaves with the next borrower.
+  `PooledObjectUseAfterReturnDetector` keeps each object's lease (`recordBorrowed`,
+  `recordReturned` once the pool accepted it, `recordUse`) and reports `dualActiveLease` and
+  `doubleReturn` (CRITICAL) and `useAfterReturn` (HIGH), FACT on `ASSERTED`. A helper the holder
+  hands the object to inside its lease, and a pool's own prefill, stay silent. Recording-only:
+  commons-pool2, the one pool the agent weaves, refuses both protocol violations itself (#2183).
+  Proven both ways in `DetectorAccuracyEvalTest` (a double release lends one connection to two
+  borrowers; the pool that refuses an unlent release stays silent), the corpus recording lane and
+  example 154. Catalog entry 151.
+
 - **`CONCURRENT_CLOSE_RACE`: a `close()` that races its own operations or a second `close()`**
   (#2162). A shared resource guarding its teardown with a plain `boolean closed` lets two
   closers both free what it owns (LmdbJava `Env.close()`, async-findings #1991), and lets a

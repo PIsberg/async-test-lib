@@ -40,3 +40,36 @@ shape fires, the correctly guarded twin stays silent.
   d.recordCloseStart(channel);               // inside close(), after winning the closed flag
   d.recordCloseEnd(channel);
   ```
+
+### 151. Pooled Object Use After Return
+* **Severity**: `CRITICAL` for a dual lease or a double return, `HIGH` for a use after return
+* **Trust tier**: **fact**: the detector judges the borrows, returns and uses the test recorded, so the evidence class is `ASSERTED` and the row cannot rise above FACT.
+* **Description**: Detects a pooled object used after it went back to its pool, returned twice, or lent to two borrowers at once (#2163). A pool lends each object to one borrower at a time, which is the only thing that makes the object safe to use without a lock. A caller that keeps using a connection after returning it interleaves with the next borrower; a caller that returns an object twice (once in a `finally`, once on an error path) leaves it in a queue-backed pool's idle queue twice, so the next two borrowers both get it. commons-pool2's `GenericObjectPool` refuses the second return itself; hand-rolled pools and the callers of any pool do not, and Agroal's session borrowing across rounds (async-findings #1896) was caught only by a hand-written invariant. Record `recordBorrowed(pool, x)` when a borrower takes the object, `recordReturned(pool, x)` once the pool has accepted it back (a pool that ignores a second return records nothing, which keeps it silent), and `recordUse(x, name)` where a thread operates on it. Each object's lease is advanced under the object's own lock as each record arrives and outlives a round, as the pool does, so record a return before the object goes back where the next borrower can take it: recorded after, a correct pool's next borrow can arrive first and read as a dual lease. `dualActiveLease` is a borrow while the object is still lent, `doubleReturn` a return while it is already back after a lease, `useAfterReturn` a use while it is back in the pool, or by the thread that returned it while a later borrower holds it. It errs toward silence: a use by a helper the holder handed the object to inside its lease is not reported, a first return with no borrow is a pool filling itself, and an object whose first record is a use is not tracked. There is no agent feed: the woven `borrowObject` and `returnObject` calls reach commons-pool2, which already refuses both protocol violations, and a use after return needs every access to the pooled object (#2183).
+* **Buggy Code**:
+  ```java
+  Connection c = pool.borrow();
+  try {
+      c.send(request);
+  } catch (IOException e) {
+      pool.release(c);       // released on the error path...
+      throw e;
+  } finally {
+      pool.release(c);       // ...and again here: the idle queue now holds c twice
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  Connection c = pool.borrow();
+  try {
+      c.send(request);
+  } finally {
+      pool.release(c);       // exactly once; and release() ignores an object it has not lent
+  }
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.pooledObjectUseAfterReturnDetector();
+  d.recordBorrowed(pool, c);       // after borrow() returned it
+  d.recordUse(c, "send");
+  d.recordReturned(pool, c);       // once the pool accepted it
+  ```

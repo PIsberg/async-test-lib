@@ -151,6 +151,7 @@ import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
+import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -376,6 +377,7 @@ final class DetectorRegistry {
     final @Nullable BlockingOnNonBlockingThreadDetector blockingOnNonBlockingThreadDetector;
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
     final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
+    final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -614,6 +616,7 @@ final class DetectorRegistry {
         blockingOnNonBlockingThreadDetector = create(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD, BlockingOnNonBlockingThreadDetector::new);
         kotlinMutexReentrancyDetector = create(DetectorType.KOTLIN_MUTEX_REENTRANCY, KotlinMutexReentrancyDetector::new);
         concurrentCloseRaceDetector = create(DetectorType.CONCURRENT_CLOSE_RACE, ConcurrentCloseRaceDetector::new);
+        pooledObjectUseAfterReturnDetector = create(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, PooledObjectUseAfterReturnDetector::new);
     }
 
     /**
@@ -1194,6 +1197,9 @@ final class DetectorRegistry {
         ifIssue(concurrentCloseRaceDetector,
                 ConcurrentCloseRaceDetector::analyze,
                 ConcurrentCloseRaceDetector.Report::hasIssues, out);
+        ifIssue(pooledObjectUseAfterReturnDetector,
+                PooledObjectUseAfterReturnDetector::analyze,
+                PooledObjectUseAfterReturnDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

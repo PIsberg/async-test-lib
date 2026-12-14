@@ -4133,4 +4133,83 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the close waits for the write lock until the read has ended: " + detector.analyze());
     }
+    // ---- PooledObjectUseAfterReturnDetector (#2163) ----
+
+    /**
+     * A last-in-first-out pool, as most connection pools are, with the release a caller can call
+     * twice: once in a {@code finally} and once on an error path. The unguarded pool accepts both,
+     * so the object sits on top of the idle stack twice and the next two borrowers both get it; the guarded pool keeps the set of objects it
+     * has lent and ignores a release of one it does not. Both record a return only once accepted.
+     */
+    private static final class QueuePool {
+        private final PooledObjectUseAfterReturnDetector detector;
+        private final boolean refusesUnlent;
+        private final java.util.Deque<Object> idle = new java.util.concurrent.ConcurrentLinkedDeque<>();
+        private final java.util.Set<Object> lent = ConcurrentHashMap.newKeySet();
+
+        QueuePool(PooledObjectUseAfterReturnDetector detector, boolean refusesUnlent, Object... objects) {
+            this.detector = detector;
+            this.refusesUnlent = refusesUnlent;
+            idle.addAll(List.of(objects));
+        }
+
+        Object borrow() {
+            Object o = idle.pollFirst();
+            if (o == null) {
+                throw new IllegalStateException("pool exhausted");
+            }
+            lent.add(o);
+            detector.recordBorrowed(this, o);
+            return o;
+        }
+
+        void release(Object o) {
+            if (!lent.remove(o) && refusesUnlent) {
+                return;
+            }
+            detector.recordReturned(this, o);   // before the next borrower can take it
+            idle.addFirst(o);
+        }
+    }
+
+    /**
+     * One caller releases its connection twice; then two threads collide on a barrier and each
+     * borrows. Unguarded, the idle stack holds the one connection twice on top, so both borrowers
+     * get it.
+     */
+    private static Object[] doubleReleaseThenTwoBorrowers(QueuePool pool) throws InterruptedException {
+        Object c = pool.borrow();
+        pool.release(c);                   // the finally
+        pool.release(c);                   // the error path, again
+        Object[] got = new Object[2];
+        onTwoThreads(() -> got[0] = pool.borrow(), () -> got[1] = pool.borrow());
+        return got;
+    }
+
+    @Test
+    @DisplayName("pooled object: a double release lends one object to two borrowers (true positive)")
+    void pooledObjectFiresOnADoubleReleaseAndTheDualLeaseItCauses() throws InterruptedException {
+        PooledObjectUseAfterReturnDetector detector = new PooledObjectUseAfterReturnDetector();
+        Object[] got = doubleReleaseThenTwoBorrowers(
+                new QueuePool(detector, false, new Object(), new Object()));
+
+        assertTrue(got[0] == got[1], "premise: both borrowers were handed the one connection");
+        List<Object> issues = detector.analyze().structuredViolations.stream()
+                .map(v -> v.attributes().get("issue")).toList();
+        assertTrue(issues.contains("doubleReturn") && issues.contains("dualActiveLease"),
+                "the second release put the connection in the idle queue twice, and the next two "
+                        + "borrowers both took it: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("pooled object: the same double release refused by the pool stays silent (true negative)")
+    void pooledObjectStaysSilentWhenThePoolRefusesAnUnlentRelease() throws InterruptedException {
+        PooledObjectUseAfterReturnDetector detector = new PooledObjectUseAfterReturnDetector();
+        Object[] got = doubleReleaseThenTwoBorrowers(
+                new QueuePool(detector, true, new Object(), new Object()));
+
+        assertTrue(got[0] != got[1], "premise: each borrower got its own connection");
+        assertFalse(detector.analyze().hasIssues(),
+                "the pool ignored the second release, so nothing was lent twice: " + detector.analyze());
+    }
 }
