@@ -282,6 +282,7 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Object window = drainGate != null ? MissedSignalDetector.agentPassStarting() : null;
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
@@ -291,7 +292,7 @@ final class AgentHandOffHooks {
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 if (drainGate != null) {
-                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
+                    MissedSignalDetector.agentPassEnded(window); // a drain pass's take window ends with it (#2148)
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
@@ -322,9 +323,6 @@ final class AgentHandOffHooks {
                 return ((Callable<?>) task).call();
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
-                if (drainGate != null) {
-                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
-                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();
@@ -354,9 +352,6 @@ final class AgentHandOffHooks {
                 return ((Supplier<?>) task).get();
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
-                if (drainGate != null) {
-                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
-                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();

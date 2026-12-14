@@ -1079,8 +1079,10 @@ class MissedSignalDrainTest {
             Thread.sleep(300);                           // past the 200 ms limit, still beating
             List<String> found = bounded.analyze().abandonedDrains;
             assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
-            assertEquals(MissedSignalDetector.DRAIN_STALLED_AFTER, MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
+            assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
                     "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
+            assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector(Duration.ZERO).drainPassDeferralLimitNanos,
+                    "a detector built without a limit takes the default");
         } finally {
             scheduler.shutdownNow();
         }
@@ -1226,6 +1228,79 @@ class MissedSignalDrainTest {
             assertEquals(1, found.size(), "the pass ended with its task; nothing re-armed the drain: " + found);
         } finally {
             scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A pass started by execute ends its take window with it, as a ReArm pass does (#2148 review 4):
+     * a later task of the same class on that pool thread, outside any pass, defers nothing.
+     */
+    @Test
+    void anExecutedPassEndsItsTakeWindowWithIt() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            CountDownLatch later = new CountDownLatch(1);
+            scheduler.execute(() -> {                    // not woven: no pass of its own
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 1, TimeUnit.HOURS);
+                later.countDown();
+            });
+            assertTrue(later.await(10, TimeUnit.SECONDS), "the later task never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "the pass's take window ended with it: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A pass that runs another pass of its gate inline (a pool worker helping in awaitQuiescence)
+     * keeps its own take window when the inner pass ends (#2148 review 4): its re-arm after a take
+     * still defers the gate for the whole delay. The run's pass limit is zero, so only the take
+     * window can keep it silent.
+     */
+    @Test
+    void aNestedInlinePassLeavesTheOuterTakeWindow() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch handled = new CountDownLatch(1);
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);                  // the take opens this pass's window
+                AgentConcurrencyUtilHooks.execute(pool, handled::countDown);
+                pool.awaitQuiescence(5, TimeUnit.SECONDS); // runs that item pass inline, here
+                AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            assertEquals(0, handled.getCount(), "the item pass ran");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the re-arm after the take still deferred the gate");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
         }
     }
 
@@ -1398,7 +1473,7 @@ class MissedSignalDrainTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void theRefusalProbeLeavesAMinimalStageAlone() {
+    void theRefusalProbeNeverThrowsOnAMinimalStage() {
         ThreadPoolExecutor shutDown = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         shutDown.shutdownNow();
         run();

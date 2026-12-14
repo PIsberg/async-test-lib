@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **On the JDK's own executors, a drain that backs off before taking anything gets the same 2 s
-  grace as one that took** (#2148; a back-off longer than that is still reported). A drain re-arming itself with a delay was deferred only when the
+- **On the JDK's own executors, a drain that backs off before taking anything is deferred up to
+  2 s past the gate's last take or add from 0** (#2148; a back-off longer than that is still
+  reported). A drain re-arming itself with a delay was deferred only when the
   delayed task was the gate's own object, or a task of its class scheduled right after the thread
   took from it. A pass that re-armed with a fresh lambda or `this::drain` before taking, or after
   handing its item to a gated downstream stage or scheduling a timeout of another class, matched
@@ -25,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own class cannot be told from a re-arm, so this deferral ends 2 s after the gate's last take or
   add from 0 (an abandoned drain beside a heartbeat is reported 4 s after its last take instead of
   2 s, and a correct drain backing off longer than that with nothing taken is reported as before,
-  which #2148 keeps open); a pass's take window now also ends with the pass, so a later task of the
-  drain's class on the same pool thread is no re-arm;
+  which #2148 keeps open); on those executors a pass's take window now also ends with the pass
+  (a pass run inline inside another leaves the outer one's window as it was), so a later task of
+  the drain's class on the same pool thread is no re-arm;
   and on other executors, a Netty event loop for one, nothing changes (#2156). The scheduler queues
   its own futures, so the wrapper never shows in `getQueue()` or `shutdownNow()`, and the returned
   future prints the caller's task; a subclass (whose `decorateTask` would see the wrapper) and
@@ -41,9 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   abandoned after the refusal went unreported. A stage that comes back failed by a
   `RejectedExecutionException` is now treated as a call that threw; the stage is probed only when an
   add was set aside, and never throws (a minimal stage from `completedStage` refuses the usual
-  probe and is read through `toCompletableFuture`). Two accepted calls read as refused and leave
-  the add too: a stage task that itself failed with that exception before the call returned, and a
-  stage whose upstream had already failed with it, run inline. `MissedSignalDrainTest` pins a
+  probe and is read through `toCompletableFuture`, which on a pending one allocates a copy and a
+  relay). Two other calls read as refused and leave the add too: a stage task that itself failed
+  with that exception before the call returned, and a stage whose upstream had already failed with
+  it (most forms then fail it without calling the executor; `whenCompleteAsync` and `handleAsync`
+  run it, inline on an inline executor). `MissedSignalDrainTest` pins a
   refused `thenRunAsync`, a refused `runAsync` (which throws), an accepted stage, and the minimal
   stages.
 

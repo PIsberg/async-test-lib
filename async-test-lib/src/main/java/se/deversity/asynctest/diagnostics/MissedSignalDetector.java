@@ -1119,7 +1119,7 @@ public class MissedSignalDetector implements RoundScoped {
     /** How long this run's analysis waits before calling a counted drain abandoned. */
     private final long drainStalledAfterNanos;
     /** See {@link #DRAIN_PASS_DEFERRAL_LIMIT}. */
-    private final long drainPassDeferralLimitNanos;
+    final long drainPassDeferralLimitNanos; // package-private: the default is pinned by a test
     /** The counters this run's threads added to: only those are judged here. */
     private final Set<DrainGate> watchedDrains = ConcurrentHashMap.newKeySet();
 
@@ -1365,12 +1365,24 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A pass of a followed drain ended on the calling thread (#2148 review): what it took opens no
-     * re-arm window for the next task the thread runs, which may be a task of the same class.
+     * A pass of a followed drain starts on the calling thread (#2148 review): {@return the take window
+     * it finds}, for {@link #agentPassEnded} to put back.
      */
-    public static void agentPassEnded() {
+    public static @Nullable Object agentPassStarting() {
+        return drainsFollowed ? TAKEN_FROM.get()[0] : null;
+    }
+
+    /**
+     * A pass of a followed drain ended on the calling thread (#2148 review): the take window is the
+     * one the pass found again, so what it took opens no re-arm window for the next task the thread
+     * runs, and a pass run inline inside another (a pool worker helping) leaves the outer pass's
+     * window as it was.
+     *
+     * @param before what {@link #agentPassStarting} returned when this pass started
+     */
+    public static void agentPassEnded(@Nullable Object before) {
         if (drainsFollowed) {
-            TAKEN_FROM.get()[0] = null;
+            TAKEN_FROM.get()[0] = before;
         }
     }
 

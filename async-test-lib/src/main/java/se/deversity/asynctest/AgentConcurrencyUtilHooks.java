@@ -8997,11 +8997,12 @@ public final class AgentConcurrencyUtilHooks {
             AtomicInteger[] slot = RE_ARMED_DRAIN.get();
             AtomicInteger outer = slot[0];
             slot[0] = gate;
+            Object window = MissedSignalDetector.agentPassStarting();
             try {
                 task.run();
             } finally {
                 slot[0] = outer;
-                MissedSignalDetector.agentPassEnded(); // a take in this pass is no re-arm window for the next task
+                MissedSignalDetector.agentPassEnded(window); // a take in this pass is no re-arm window after it
             }
         }
 
@@ -9692,9 +9693,9 @@ public final class AgentConcurrencyUtilHooks {
      * already failed by a {@code RejectedExecutionException} (#2154): the JDK catches an executor's
      * refusal and fails the stage rather than throw, so that stage is treated as a call that threw,
      * and the add is left for a fallback {@code execute}. The stage is probed only when an add was
-     * set aside for the call. Two accepted calls read the same and leave the add too: a task the
+     * set aside for the call. Two other calls read the same and leave the add too: a task the
      * executor ran that itself failed with that exception before this check, and a stage whose
-     * upstream had already failed with it, run inline.
+     * upstream had already failed with it (most forms fail it without calling the executor).
      */
     private static <F extends CompletableFuture<?>> F answered(F stage) {
         if (MissedSignalDetector.agentHasSetAside() && refused(stage)) {
@@ -9710,7 +9711,8 @@ public final class AgentConcurrencyUtilHooks {
      * Never throws: a minimal stage ({@code completedStage} and the stages derived from it) refuses
      * {@code isCompletedExceptionally} and {@code getNow}, so it is read through the copy
      * {@code toCompletableFuture} makes, and anything else a stage subclass throws reads as not
-     * refused (#2154 review).
+     * refused (#2154 review). That copy is not free: on a minimal stage still pending it allocates a
+     * future and adds a relay completion to the stage, once per such call made after an add.
      */
     private static boolean refused(CompletableFuture<?> stage) {
         try {
