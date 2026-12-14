@@ -1519,8 +1519,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /**
          * {@return whether an {@code invokedynamic} links an unbound {@code Thread::interrupt}}, a
          * reference that captures nothing and takes the thread when it is applied
-         * ({@code threads.forEach(Thread::interrupt)}, #2146): {@code LambdaMetafactory.metafactory}
-         * with a virtual {@code interrupt()V} target owned by {@code Thread} or a subclass that
+         * ({@code threads.forEach(Thread::interrupt)}, #2146): a {@link #retargetableLink} with a
+         * virtual {@code interrupt()V} target owned by {@code Thread} or a subclass that
          * overrides it, no captured value, and an instantiated type taking one thread and returning
          * nothing. A serializable link is left alone, as for a bound reference.
          */
