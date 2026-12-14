@@ -21,7 +21,8 @@ rerun on the current build.
   from Maven Central for the rest.
 - **After** is this repository at `40e0b42c7` (main plus PR #2070), and the 1.15.2 release for four
   [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) rows. A wrong row drops out when the
-  control that reproduced it is silent on that build, and turns right when the finding's text was
+  control that reproduced it no longer makes a `VERDICT` or `FACT` report on that build (it is
+  silent, or regraded to `PROMPT`, which this table does not count), and turns right when the finding's text was
   corrected; see [What was rerun](#what-was-rerun).
 - **Precision** is right over determined reports. A `VERDICT` says "the code is wrong", so a report
   on correct code that the reader called benign (an accurate pattern with no harm, almost always a
@@ -37,10 +38,10 @@ measurement; graded `PROMPT` on the working build after the fix, not yet rerun h
 ([#2080](https://github.com/PIsberg/async-test-lib/issues/2080), filed from this measurement). Four of
 them are rerun on the 1.15.2 release, which carries the fix: the jeromq, UnboundID, Ratis and Zipkin
 probes report `ThreadLeakDetector` as `PROMPT`, so those rows drop out
-([#2085](https://github.com/PIsberg/async-test-lib/issues/2085)). The Kafka Streams probe does not
-finish on Windows in either mode (fields and agent off both ran about 1,220 s, timed out a round and
-failed two of the probe's own count assertions, without a `ThreadLeakDetector` line), so its row
-still shows the measurement at `40e0b42c7`.
+([#2085](https://github.com/PIsberg/async-test-lib/issues/2085)). The Kafka Streams probe gave no valid
+run (measured on Windows only: fields mode and the agent off both ran about 1,220 s, timed out a
+round and failed two of the probe's own count assertions, without a `ThreadLeakDetector` line), so
+its row still shows the measurement at `40e0b42c7`.
 Fixing both would put the `VERDICT` row at 16 of 16 determined, which says more about how few
 `VERDICT` reports the hunt recorded than about a 100% rate.
 
@@ -87,7 +88,8 @@ Central): a repository that had installed this build would have served it under 
 | `BufferTwinTest`, `BufferTwinCtorTest` (californium) | [#1966](https://github.com/PIsberg/async-test-lib/issues/1966) | fields | VERDICT | VERDICT | silent |
 | `DaemonTest` (sentinel) | [#1963](https://github.com/PIsberg/async-test-lib/issues/1963) | off | VERDICT | VERDICT | silent |
 | `ClaimTest` (jeromq) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; `PROMPT` on 1.15.2 |
-| `LdapPoolProbeTest` (unboundid), `ClusterProbeTest` (ratis), `ReportTest` (zipkin-reporter) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | not run | `PROMPT` on 1.15.2 |
+| `LdapPoolProbeTest` (unboundid), `ClusterProbeTest` (ratis), `ReportTest` (zipkin-reporter) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; `PROMPT` on 1.15.2 |
+| `StreamsProbeTest` (kafkastreams) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; no valid run on 1.15.2, fields or off ([#2085](https://github.com/PIsberg/async-test-lib/issues/2085)) |
 | `MemoPlainControlTest` (E39), `MemoViaDefaultComputeControlTest` (E38) (controls-1150) | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | fields | VERDICT | not run | VERDICT |
 
 The first five were fixed before 1.15.0 shipped, which is why 1.15.0 is already silent; the reports
@@ -108,8 +110,8 @@ Recall, the other direction: four right rows were rerun on HEAD and still fire.
 ## Every report
 
 The summary above is derived from this table by `AsyncFindingsPrecisionTableTest`, which fails when
-a row changes and the summary does not. **After** is one of: `silent (measured)`, the control is
-silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe was not rerun;
+a row changes and the summary does not. **After** is one of: `silent (measured)`, the control makes
+no `VERDICT` or `FACT` report on the After build; `silent (closed, not rerun)`, the issue is closed and the probe was not rerun;
 `right (measured)`; `same (measured)`; `same (open)`, the issue is still open; `same (not rerun)`.
 
 | # | Report | Library | Detector | Tier | Outcome | Issue | After | Note |
@@ -193,7 +195,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 77 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `InterruptSwallowingDetector` | FACT | right | [#1990](https://github.com/PIsberg/async-test-lib/issues/1990) | same (not rerun) | fields mode named the interrupt catch |
 | 78 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `CompletableFutureCompletionLeakDetector` | VERDICT | wrong | [#1735](https://github.com/PIsberg/async-test-lib/issues/1735) | silent (measured) | never-published future reported as a leak (fixed on main after 1.15.0) |
 | 79 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | not determined |  | same (not rerun) | 5 maps, owner not identified |
-| 80 | [131](../../async-findings/reports/131-kafkastreams.md) | Kafka Streams | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | fixture StreamThreads alive at run end by design |
+| 80 | [131](../../async-findings/reports/131-kafkastreams.md) | Kafka Streams | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | fixture StreamThreads alive at run end by design; no valid run on 1.15.2 (#2085) |
 | 81 | [134](../../async-findings/reports/134-cxf.md) | Apache CXF | `InterruptSwallowingDetector` | FACT | right |  | same (not rerun) | waitForResponseCode:700 and setupConnection:482 (read) |
 | 82 | [134](../../async-findings/reports/134-cxf.md) | Apache CXF | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | benign | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | same (measured) | URITemplate cache filled with equal fresh templates |
 | 83 | [135](../../async-findings/reports/135-solr.md) | Apache Solr | `InterruptSwallowingDetector` | FACT | right | [#1996](https://github.com/PIsberg/async-test-lib/issues/1996) | same (not rerun) | all four lost-interrupt catches |
@@ -217,5 +219,5 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 
 When a probe report names a `VERDICT` or `FACT` report, add its row here with the outcome the
 report reached, and run `AsyncFindingsPrecisionTableTest`: it prints the summary table the rows now
-give. When an issue fixes a wrong row, rerun its control on the fixed build and change **After** to
-`silent (measured)`.
+give. When an issue fixes a wrong row, rerun its control on the fixed build and, when it makes no `VERDICT` or
+`FACT` report there, change **After** to `silent (measured)`.

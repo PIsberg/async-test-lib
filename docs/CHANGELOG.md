@@ -337,8 +337,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VERDICT` "after" row is 16 of 30 right (53%) instead of 16 of 34 (47%). They ran against the
   release resolved from Maven Central into an empty local repository, since a repository holding a
   local install of this build serves that build under the same version. The Kafka Streams control
-  does not finish on Windows with fields mode or the agent off, so its row keeps the earlier
-  measurement.
+  gave no valid run with fields mode or the agent off (measured on Windows only), so its row keeps
+  the earlier measurement.
 
 - **A restore through a stored reference to the current thread counts on a retry path** (#2118).
   The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a
