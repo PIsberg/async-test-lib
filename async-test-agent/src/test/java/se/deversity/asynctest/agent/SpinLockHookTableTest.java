@@ -107,6 +107,26 @@ class SpinLockHookTableTest {
                 "but not through a subclass, which may override it");
     }
 
+    /** {@link #everyAtomicIntegerFormSubstitutedThroughASubclassIsFinal} for {@code AtomicLong} (#2105). */
+    @Test
+    @DisplayName("every AtomicLong form substituted through a subclass is final")
+    void everyAtomicLongFormSubstitutedThroughASubclassIsFinal() {
+        int onSubclasses = 0;
+        for (Method method : java.util.concurrent.atomic.AtomicLong.class.getMethods()) {
+            String descriptor = Type.getMethodDescriptor(method);
+            if (Modifier.isStatic(method.getModifiers())
+                    || !FieldAccessWeaver.substitutedOnLongSubclasses(method.getName(), descriptor)) {
+                continue;
+            }
+            onSubclasses++;
+            assertTrue(Modifier.isFinal(method.getModifiers()), "AtomicLong." + method.getName()
+                    + " is substituted through a subclass, so it must be final");
+        }
+        assertTrue(onSubclasses > 10, "only " + onSubclasses + " forms are substituted through a subclass");
+        assertFalse(FieldAccessWeaver.substitutedOnLongSubclasses("longValue", "()J"),
+                "longValue is not substituted through a subclass, which may override it");
+    }
+
     @Test
     @DisplayName("every substituted int VarHandle call names a registry hook, for int and void call sites")
     void everyVarHandleSubstitutionResolvesToARegistryHook() {

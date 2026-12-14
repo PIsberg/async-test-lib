@@ -1128,6 +1128,27 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Weaves {@code AtomicLongFieldUpdater.weakCompareAndSet}, which has plain semantics: it releases
+     * nothing, and is woven so a work-in-progress drain taking through it is seen (#2105).
+     *
+     * @param updater  the updater the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param expected the value the field must hold
+     * @param update   the value to store
+     * @return whether the swap happened
+     */
+    public static boolean weakCompareAndSetLongUpdater(AtomicLongFieldUpdater<?> updater, Object receiver,
+                                                       long expected, long update) {
+        AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
+        ControlledSchedule.point();
+        boolean won = erasedLong(updater).weakCompareAndSet(receiver, expected, update);
+        if (won) {
+            drainLongFieldSwapped(receiver, updater, expected, update);
+        }
+        return won;
+    }
+
+    /**
      * Weaves {@code AtomicLongFieldUpdater.getAndSet}: the store releases and the previous value acquires (#1275, #1317).
      *
      * @param updater  the updater the call site invoked
@@ -3759,6 +3780,27 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         boolean won = count.weakCompareAndSetPlain(expected, update);
+        if (won) {
+            drainSwapped(count, expected, update);
+        }
+        return won;
+    }
+
+    /**
+     * Weaves the deprecated {@code AtomicLong.weakCompareAndSet}, which has plain semantics: it
+     * orders and publishes nothing, and is woven so a work-in-progress drain taking through it is
+     * seen (#2105), as {@link #weakCompareAndSetPlainAtomicLong}.
+     *
+     * @param count the atomic
+     * @param expected the expected value
+     * @param update the new value
+     * @return whether it swapped
+     */
+    @SuppressWarnings("deprecation") // the woven call is the deprecated form, made unchanged
+    public static boolean weakCompareAndSetAtomicLong(AtomicLong count, long expected, long update) {
+        ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicSwapped(count);
+        boolean won = count.weakCompareAndSet(expected, update);
         if (won) {
             drainSwapped(count, expected, update);
         }

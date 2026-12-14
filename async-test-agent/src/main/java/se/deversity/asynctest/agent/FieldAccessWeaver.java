@@ -138,14 +138,16 @@ final class FieldAccessWeaver {
 
     /**
      * The {@code AtomicLongFieldUpdater} calls substituted; the hook is the name plus
-     * {@code LongUpdater} (#1275, #1317). Every form that orders or checks something: the deprecated
-     * {@code weakCompareAndSet} has plain semantics and is left alone.
+     * {@code LongUpdater} (#1275, #1317). Every form that orders or checks something, and
+     * {@code weakCompareAndSet}, whose plain semantics its hook keeps (it releases nothing), so a drain
+     * taking through it reaches the drain gate (#2105).
      */
     private static final Map<String, String> LONG_UPDATER_FORMS = Map.ofEntries(
             Map.entry("get", "(Ljava/lang/Object;)J"),
             Map.entry("set", "(Ljava/lang/Object;J)V"),
             Map.entry("lazySet", "(Ljava/lang/Object;J)V"),
             Map.entry("compareAndSet", "(Ljava/lang/Object;JJ)Z"),
+            Map.entry("weakCompareAndSet", "(Ljava/lang/Object;JJ)Z"),
             Map.entry("getAndSet", "(Ljava/lang/Object;J)J"),
             Map.entry("getAndAdd", "(Ljava/lang/Object;J)J"),
             Map.entry("addAndGet", "(Ljava/lang/Object;J)J"),
@@ -281,6 +283,8 @@ final class FieldAccessWeaver {
             Map.entry("lazySet", "(J)V"),
             Map.entry("setRelease", "(J)V"),
             Map.entry("compareAndSet", "(JJ)Z"),
+            // The deprecated plain swap, woven for the drain gate only (#2105): it orders nothing.
+            Map.entry("weakCompareAndSet", "(JJ)Z"),
             Map.entry("weakCompareAndSetPlain", "(JJ)Z"),
             Map.entry("weakCompareAndSetVolatile", "(JJ)Z"),
             Map.entry("incrementAndGet", "()J"),
@@ -680,6 +684,14 @@ final class FieldAccessWeaver {
     }
 
     /**
+     * {@return whether a call of {@code AtomicLong.name(descriptor)} through a subclass is
+     * substituted (#2105)}; for tests, which pin that every such form is {@code final}
+     */
+    static boolean substitutedOnLongSubclasses(String name, String descriptor) {
+        return FieldAccessMethodVisitor.substitutedOnLongSubclasses(name, descriptor);
+    }
+
+    /**
      * {@return the substitution the weaver makes for an {@code invokevirtual} of
      * {@code owner.name(descriptor)}, or {@code null} when the call is left alone}
      *
@@ -935,8 +947,8 @@ final class FieldAccessWeaver {
         private final Map<String, String> atomicIntegerOwners = new java.util.HashMap<>();
 
         /**
-         * {@return {@code AtomicInteger} when this call is one of its {@code final} substituted forms
-         * made through a subclass, else {@code owner}}
+         * {@return {@code AtomicInteger} or {@code AtomicLong} when this call is one of its
+         * {@code final} substituted forms made through a subclass, else {@code owner}}
          *
          * <p>javac names a call by the static type of its receiver, so {@code this.getAndIncrement()}
          * in a class that extends {@code AtomicInteger} (RxJava's {@code BasicIntQueueDisposable}, a
@@ -946,20 +958,25 @@ final class FieldAccessWeaver {
          * {@code final} is substituted this way: no subclass can override it, so the hook runs exactly
          * the code the call would have. {@code intValue} and {@code longValue} are not final, and an
          * override in a subclass of the call's owner is invisible here, so those calls stay as they
-         * are ({@code SpinLockHookTableTest} pins the split). A JDK owner and an owner the pool cannot
-         * resolve keep the instruction's owner, which leaves the call alone.
+         * are ({@code SpinLockHookTableTest} pins the split). A class that extends {@code AtomicLong}
+         * is resolved the same way, against {@code AtomicLong}'s own {@code final} forms (#2105). A
+         * JDK owner and an owner the pool cannot resolve keep the instruction's owner, which leaves the
+         * call alone.
          */
         private String atomicIntegerOwner(int opcode, String owner, String name, String descriptor) {
-            if (opcode != Opcodes.INVOKEVIRTUAL || ATOMIC_INTEGER.equals(owner) || owner.startsWith("java/")
-                    || owner.startsWith("[") || !substitutedOnSubclasses(name, descriptor)) {
+            boolean onInt = substitutedOnSubclasses(name, descriptor);
+            boolean onLong = substitutedOnLongSubclasses(name, descriptor);
+            if (opcode != Opcodes.INVOKEVIRTUAL || ATOMIC_INTEGER.equals(owner) || ATOMIC_LONG.equals(owner)
+                    || owner.startsWith("java/") || owner.startsWith("[") || !(onInt || onLong)) {
                 return owner;
             }
-            return atomicIntegerOwners.computeIfAbsent(owner, key -> {
+            String base = atomicIntegerOwners.computeIfAbsent(owner, key -> {
                 try {
                     TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
                     for (TypeDefinition current = type; current != null; current = current.getSuperClass()) {
-                        if (ATOMIC_INTEGER.equals(current.asErasure().getInternalName())) {
-                            return ATOMIC_INTEGER;
+                        String internal = current.asErasure().getInternalName();
+                        if (ATOMIC_INTEGER.equals(internal) || ATOMIC_LONG.equals(internal)) {
+                            return internal;
                         }
                     }
                 } catch (RuntimeException e) { // NOPMD - an unresolvable type keeps the instruction's owner
@@ -967,6 +984,10 @@ final class FieldAccessWeaver {
                 }
                 return owner;
             });
+            if ((ATOMIC_INTEGER.equals(base) && onInt) || (ATOMIC_LONG.equals(base) && onLong)) {
+                return base;
+            }
+            return owner;
         }
 
         /** {@link #staticOwner} answers already given in this method, keyed by owner and name. */
@@ -1357,6 +1378,12 @@ final class FieldAccessWeaver {
         static boolean substitutedOnSubclasses(String name, String descriptor) {
             return !"intValue".equals(name) && !"longValue".equals(name)
                     && atomicHook(ATOMIC_INTEGER_FORMS, name, descriptor, "") != null;
+        }
+
+        /** {@link #substitutedOnSubclasses} for a class that extends {@code AtomicLong} (#2105). */
+        static boolean substitutedOnLongSubclasses(String name, String descriptor) {
+            return !"intValue".equals(name) && !"longValue".equals(name)
+                    && atomicHook(ATOMIC_LONG_FORMS, name, descriptor, "") != null;
         }
 
         /**
