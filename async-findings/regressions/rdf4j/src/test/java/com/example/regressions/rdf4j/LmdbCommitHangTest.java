@@ -54,9 +54,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and shutting it down would hang as well, so the defective run never shuts it down.
  *
  * <p>The writer lock belongs to an OS thread, so on virtual threads (the usefulness comparison's
- * {@code @AsyncTest} defaults mode) one body's steps can land on two carriers: the defective run
- * then hangs in step 1, which this test does not count as the defect (0 of 3 on Windows, #2119),
- * and the twin hangs in its shutdown, so a run of that mode needs
+ * {@code @AsyncTest} defaults mode) a write transaction can begin on one carrier and end on another:
+ * the defective run then hangs at the first transaction after the load, in {@code mdb_txn_begin}
+ * from {@code TripleStore.startTransaction}, before step 1 removes anything (thread dump on Windows
+ * 11, JDK 25, #2158). That is the store's own writer lock, not the {@code PersistentSet} path this
+ * test asserts, so that mode cannot exercise the defect and its 0 of 3 is not a miss (#2119), and
+ * the twin hangs in its shutdown, so a run of that mode needs
  * {@code -Dtest=LmdbCommitHangTest#commitAfterRemovalsOnTwoThreadsNeverReturns} (the class alone still
  * runs the twin) or a surefire fork timeout.
  */
