@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.3] - 2026-12-14
+
+### Upgrading
+
+1.15.3 is a patch release carrying minor content: new public methods the agent and the runner call
+(`AgentThreadHooks.interruptThroughAMethodReference`, `interruptThroughAnUnboundReference` and
+`interruptCallProtected`; `TelemetryRegistry.ownershipOfferedToPool` and
+`ownershipTakenFromPool`; round and emptiness hooks on `LockLeakDetector`,
+`SemaphoreMisuseDetector`, `LockOrderValidator` and `NonAtomicConcurrentMapUpdateDetector`;
+`AsyncTestContext.takeEndedSpawnedThreads`; none is test-author API) and new detections. These
+can turn a green build red, on a real defect:
+
+- With the agent, `MISSED_SIGNAL` follows more work-in-progress drains: a counter in a
+  `volatile int` or `long` field moved by a field updater, an `AtomicLong`, a class extending
+  `AtomicInteger`, a take through `compareAndSet`, `getAndSet`, an update form or a `set`, a
+  drain scheduled with `submit` or an immediate `schedule`, and a fallback `execute` after a
+  refused `*Async` stage (#2105, #2154).
+- With the agent, the loop-stop rule follows a thread that sets its own flag through
+  `self::interrupt`, an unbound `Thread::interrupt`, `super::interrupt`, `super.interrupt()`, a
+  reference cast to a marker interface, or a `Thread` subclass's own `interrupt()` (#2118, #2146,
+  #2150).
+- With the agent and `collections=true`, an offer lost by `if (q.isEmpty()) map.remove(key, q)` is
+  reported (#2115), and so is a member lost from a collection held in a `Hashtable` or a
+  `synchronizedMap` (#2103).
+- With `fields=true,collections=true`, a thread blocked entering a monitor a waiter holds through
+  its wait is reported (#2099).
+- A spinning worker on a loaded machine is a livelock candidate again (#2145).
+
+These change a result or the shape of the output:
+
+- `NonAtomicConcurrentMapUpdateDetector` grades a cache filled with new instances on a miss
+  `PROMPT` instead of `VERDICT` when nothing changed the values after the put, and a multimap
+  whose callers put equal empty lists and then add to them `VERDICT` instead of `PROMPT` (#1693).
+- When a run times out, `LockLeakDetector` leaves out holds a still-alive worker opened in that
+  round, and `SemaphoreMisuseDetector` now excuses only permits taken in that round, so a permit a
+  pool worker leaked in an earlier round is reported again (#1849).
+- A livelock report for a timed-out round arrives 200 ms later (#2145).
+- On the console, near-identical lines that differ only in numbers, and numbered findings, are
+  counted instead of repeated ("7 more"); listeners and report files still get every line (#1794).
+
+Most Fixed entries below go the other way: pool hand-offs through the `ObjectPool` interface, keyed
+and soft reference pools, pool subclasses and Tomcat's copy (#2121, #2140), a lock-free stack
+(#2127, #1330), a drain backing off on a JDK executor (#2148), and an interrupt cleared in unwoven
+code (#2117) no longer draw false positives.
+
 ### Fixed
 
 - **CI: the pull-request Gradle examples shards restore main's examples cache** (#2159). setup-gradle
@@ -475,8 +520,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ThreadStarvationDetector`) are counted like the ones that start with a dash, so eight leaked
   pool threads print as one with "7 more". Listeners and report files still get every line. How
   often either shape appears in the corpus log was not counted.
-### Changed
-
 - **CI runs the test suites side by side.** On PR #2122 the longest path through the checks was
   about 40 minutes: `Gradle Test Suite (21)` ran the whole suite in one 26-minute step, each
   `Test Suite` leg ran it in 15 to 22 minutes, and `Build Maven Project` waited for all four legs
@@ -561,6 +604,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one round missing. Its "no leak into the next round" check could not fail, since the pool clears
   a worker's flag between tasks; `InterruptInjectionFlagTest` now checks on the worker's own thread
   that the round's end clears a restored flag.
+
+- **`MissedSignalDrainTest`'s heartbeat-limit test looks again when its first look lands on a beat.**
+  On Windows its `Thread.sleep(300)` and the 25 ms heartbeat woke on the same timer tick, so the one
+  `analyze()` caught the scheduler running a task of the drain's class, which excuses the drain as
+  running, and the test failed in 3 of 4 runs of the class on JDK 21 (the 1.15.3 release verify
+  among them). It now analyses again every few milliseconds for up to 2 s until a look falls
+  between beats: 8 of 8 runs passed, and with the 200 ms limit raised 1,000-fold it still fails.
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
