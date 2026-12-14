@@ -53,6 +53,11 @@ final class RegressionUsefulness {
     /**
      * {@return the page section for the rows under {@code rows} (one directory per build, each holding
      * {@code <mode>-<run>.tsv}), with each finding's kind and build read from {@code regressions}}
+     * A directory named {@code <build>@<label>} holds the same build measured on another host, for a
+     * test its leg skips there (rdf4j's #1922 runs on Windows only, #2119): its rows count only for a
+     * finding or twin the build's own directory skipped or has no row for (not one it ran, or one whose
+     * class failed first), the first such directory in name order wins, the section names each one's
+     * host, and the rows it did not count are listed.
      */
     static String section(Path rows, Path regressions) throws IOException {
         Map<String, String> kinds = new TreeMap<>();
@@ -68,12 +73,23 @@ final class RegressionUsefulness {
         int truncated = 0;
         List<Path> buildDirs = buildDirs(rows);
         Map<String, Path> seen = new TreeMap<>();
+        java.util.Set<String> ranOnItsLeg = new java.util.HashSet<>();
+        java.util.Set<String> erroredOnItsLeg = new java.util.HashSet<>();
+        java.util.Set<String> ownDirectories = new java.util.HashSet<>();
+        Map<String, String> claimedBy = new java.util.HashMap<>();
+        Map<String, java.util.Set<String>> measuredElsewhere = new TreeMap<>();
+        java.util.Set<String> notCountedElsewhere = new java.util.TreeSet<>();
         for (Path dir : buildDirs) {
-            String build = dir.getFileName().toString();
-            Path twice = seen.put(build, dir);
+            String dirName = dir.getFileName().toString();
+            String build = buildOf(dir);
+            boolean elsewhere = !build.equals(dirName); // its own directory's name is a prefix, so it was read first
+            if (!elsewhere) {
+                ownDirectories.add(build);
+            }
+            Path twice = seen.put(dirName, dir);
             if (twice != null) {
                 // A leg measured again sits beside the lost one; summing both counts the lost runs.
-                throw new IllegalArgumentException("two row directories for " + build + ": " + twice + " and " + dir
+                throw new IllegalArgumentException("two row directories for " + dirName + ": " + twice + " and " + dir
                         + "; delete the one from the run that lost the leg");
             }
             List<Path> files;
@@ -86,12 +102,18 @@ final class RegressionUsefulness {
                     continue;
                 }
                 String mode = name.group(1);
-                runs.merge(build + "/" + mode, 1, Integer::sum);
+                runs.merge(dirName + "/" + mode, 1, Integer::sum);
+                String elsewhereHost = "";
                 Map<String, List<String[]>> byFinding = new TreeMap<>();
                 for (String line : Files.readAllLines(f)) {
                     if (line.startsWith("# ")) {
                         Matcher h = HEADER.matcher(line);
-                        if (h.find()) {
+                        if (!h.find()) {
+                            continue;
+                        }
+                        if (elsewhere) {
+                            elsewhereHost = h.group(3) + ", " + h.group(2) + " cores, JDK " + h.group(1);
+                        } else {
                             jdkOf.put(build, h.group(1));
                             host = h.group(3) + ", " + h.group(2) + " cores";
                         }
@@ -101,6 +123,25 @@ final class RegressionUsefulness {
                     if (cell.length != 7 || !OUTCOMES.contains(cell[3]) || !cell[5].matches("\\d+")) {
                         truncated++; // a row cut short, as by a full disk, or glued to the next one
                         continue;
+                    }
+                    boolean twin = "twin".equals(cell[2]);
+                    String key = twin ? build + "/" + cell[0] + "." + cell[1] : cell[2];
+                    if (!elsewhere) {
+                        if ("ERROR".equals(cell[3])) {
+                            erroredOnItsLeg.add(key);
+                        } else if (!"SKIP".equals(cell[3])) {
+                            ranOnItsLeg.add(key);
+                        }
+                    } else if (!ownDirectories.contains(build) || ranOnItsLeg.contains(key) || erroredOnItsLeg.contains(key)
+                            || !claimedBy.computeIfAbsent(key, k -> dirName).equals(dirName)) {
+                        // Only a test its own leg skipped or wrote no row for (disabled on its OS), measured by
+                        // the first host that ran it: another host's runs are never summed with the leg's or with
+                        // a third host's, and a test the leg could not start is not taken as skipped.
+                        notCountedElsewhere.add(dirName + " " + (twin ? cell[0] + "." + cell[1] : "#" + cell[2]));
+                        continue;
+                    } else if (!"SKIP".equals(cell[3]) && !"ERROR".equals(cell[3])) {
+                        measuredElsewhere.computeIfAbsent(elsewhereHost, k -> new java.util.TreeSet<>())
+                                .add(twin ? build + " " + cell[0] + "." + cell[1] : "#" + cell[2] + " (" + build + ")");
                     }
                     if ("ERROR".equals(cell[3])) {
                         errored.add("twin".equals(cell[2]) ? build + " " + cell[0] + "." + cell[1] : "#" + cell[2]);
@@ -155,10 +196,13 @@ final class RegressionUsefulness {
         jdkOf.forEach((b, jdk) -> byJdk.computeIfAbsent(jdk, k -> new ArrayList<>()).add(b));
         String machine = host + "; " + String.join(", ", byJdk.entrySet().stream()
                 .map(e -> "JDK " + e.getKey() + " for " + (e.getValue().size() > 3 ? e.getValue().size() + " builds"
-                        : String.join(" and ", e.getValue()))).toList());
+                        : String.join(" and ", e.getValue()))).toList())
+                + String.join("", measuredElsewhere.entrySet().stream().map(e -> "; " + String.join(", ", e.getValue())
+                        + " on " + e.getKey() + ", by hand with the same script, since its leg's OS skips the test").toList());
+        long buildCount = buildDirs.stream().map(RegressionUsefulness::buildOf).distinct().count();
 
         StringBuilder md = new StringBuilder();
-        md.append("## The regression builds\n\nThe tagged tests of the ").append(buildDirs.size())
+        md.append("## The regression builds\n\nThe tagged tests of the ").append(buildCount)
           .append(" regression builds under `async-findings/regressions/`, up to ").append(perMode)
           .append(" runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs")
           .append(" `async-findings/usefulness-regressions.sh` per build) on ").append(machine)
@@ -259,6 +303,10 @@ final class RegressionUsefulness {
               .append(String.join(", ", unmeasured.stream().map(f -> "#" + f + " (" + builds.get(f) + ")").toList()))
               .append(".\n");
         }
+        if (!notCountedElsewhere.isEmpty()) {
+            md.append("\nRows from another host not counted (the build's own leg ran the test or could not start it,")
+              .append(" the build has no leg of its own, or an earlier host measured it): ").append(String.join(", ", notCountedElsewhere)).append(".\n");
+        }
         return md.toString();
     }
 
@@ -286,6 +334,13 @@ final class RegressionUsefulness {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
+    }
+
+    /** {@return the build a row directory measured: its name, up to an {@code @} that labels another host} */
+    private static String buildOf(Path dir) {
+        String name = dir.getFileName().toString();
+        int at = name.indexOf('@');
+        return at < 0 ? name : name.substring(0, at);
     }
 
     private static long median(List<Long> values) {

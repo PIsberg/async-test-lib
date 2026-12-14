@@ -503,7 +503,15 @@ keys past their cap are dropped without a count.
 
 A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
 `AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
-`getAndDecrement`, `addAndGet`, `getAndAdd`) and `collections=true` weaves `Executor.execute`,
+`getAndDecrement`, `addAndGet`, `getAndAdd`). On a counter one of those already gates, its swaps
+and updates count too (#2105): a `compareAndSet`, `weakCompareAndSet*` or `compareAndExchange*`
+that landed moves it from `expected` to `update`, `getAndSet` from the value it returned, and
+`getAndUpdate`, `updateAndGet` and the accumulate forms from the value they replaced, so a drain
+that takes its work off through a `compareAndSet` loop or `updateAndGet` is judged. A swap opens
+no gate and is not remembered for the schedule after it: swaps are how a state machine (NEW,
+SCHEDULED, RUNNING, DONE), a flag, a spin lock or a one-shot guard moves, none of which owes a
+drain, so a counter moved only by swaps is not followed. A failed swap, and one that stores the
+value it found, moves nothing. And `collections=true` weaves `Executor.execute`,
 both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
 (#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
 stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
@@ -518,14 +526,36 @@ and an `invokeAll` of no tasks, or a timed one whose timeout had already elapsed
 one (`ForkJoinPool`, the virtual-thread executor and other delegating wrappers count as handing
 every task over first), accepted none and answers nothing.
 A stage method whose executor rejects the task does not throw: the JDK completes the returned
-stage exceptionally, so the call answers the add and a later `execute` is not gated by it. A delayed
+stage exceptionally. A stage that comes back already failed by a `RejectedExecutionException` is
+treated as a call that threw, so the add stays for a fallback `execute` (#2154). Two other calls
+read the same: a stage task that itself failed with that exception before the call returned, and a
+stage whose upstream had already failed with it and that ends failed with it (`thenApply`,
+`thenAccept`, `thenRun`, `thenCompose` and the either-forms fail it without calling the executor;
+`whenComplete`, `handle`, `exceptionally`, `exceptionallyCompose` and the both-forms hand it to
+the executor first). A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or
 other delayed schedule since; that gate is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed. Another drain of the
-same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A pass that
-re-arms with a fresh object before taking anything is not matched (#2148), and a delayed task of
-the drain's class scheduled after a take, with neither between, is taken for a re-arm.
+same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A delayed task
+of the drain's class scheduled after a take, with neither between, is taken for a re-arm. So is one
+scheduled from inside a pass of the drain, taken or not, after a gated hand-off or a timeout of
+another class (#2148). The pass knows its gate only on the JDK's own executors: a task the woven
+`execute` or `submit(Runnable)` wraps carries it (`ForkJoinPool`, `ScheduledThreadPoolExecutor`,
+the virtual-thread executor, a `ThreadPoolExecutor` inside a run, and `Executors` wrappers of
+them), and on the exact `ScheduledThreadPoolExecutor`, directly or behind `Executors` wrappers, an
+immediate `schedule` and every re-arm carry it to the pass they start; a hand-off that opens no
+gate of its own (a timer handing the drain to a pool, a re-trigger while the counter is above 0)
+passes the running pass's gate on. On any other executor, a Netty event loop for one, a pass that
+backs off before taking is still reported (#2156). Such a deferral ends 2 s after the gate's last
+take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
+re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s, and a
+correct drain backing off for longer than 2 s with nothing taken is reported as before (#2148
+stays open for that). On those executors a pass's take window ends with the pass (a pass run
+inline inside another puts back the outer pass's window, or keeps its own take when both run for
+one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
+outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule
+or delayed schedule, or the next such pass it runs at top level, which starts with no window.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before
@@ -539,8 +569,36 @@ counter is no gate. A counter class that extends `AtomicInteger` (RxJava's `Basi
 followed too (#2105): the weaver resolves a call's owner through the type pool and substitutes the
 `final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
 are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
-is not followed, so its own operators still draw no finding. Not followed: `AtomicLong` and field-updater counters, `compareAndSet`, the update and
-accumulate forms, `getAndSet` and `set`, a `Callable` or a scheduler outside the JDK's interfaces
+is not followed, so its own operators still draw no finding. A `volatile int` field an
+`AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators and
+hand-rolled drains keep `WIP`: the object and the updater together are the counter, so two
+counter fields of one object are two counters, and the updater's add, swap and update forms count
+as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). An `AtomicLong` and a `volatile long`
+field an `AtomicLongFieldUpdater` moves are counters the same way, with the same add, swap and
+update forms (#2105); a gate reads a `long` count clamped to the `int` range, which decides
+nothing it judges (whether work is still counted) and caps only the count a finding prints. Three
+`long` forms are not woven, so a drain taking only through them draws no finding: the deprecated
+`AtomicLong.weakCompareAndSet`, `AtomicLongFieldUpdater.weakCompareAndSet`, and any call on a class
+that extends `AtomicLong`. A Reactive Streams demand counter kept in a `long` (`requested`) that
+schedules its emitter on the request that finds 0 and is lowered as items go out has the same shape:
+a source that ends with demand left leaves it above 0, which may be reported as a drain that stopped
+with work counted, the family of #2157 (not measured on a real library). Reactor's own schedulers (parallel,
+single, boundedElastic, `fromExecutorService`, and `fromExecutor` given an `ExecutorService`)
+hand work over through `submit(Callable)` and `schedule(Callable)`, which open no gate, so its
+operators on them still draw no finding; only `Schedulers.fromExecutor` given an `Executor` that
+is not an `ExecutorService` reaches `execute`. There, an operator that completes or is cancelled
+returns from its drain without taking its counter back to 0 (`publishOn` does), which reads as a
+drain that stopped with work counted and may be reported 2 s after its last take (#2157, read from
+bytecode; a probe on Reactor 3.9.0 drew no finding). Each woven
+thread remembers the counter of its last add until its next add or schedule, so an idle pool
+thread keeps that object (for a field counter, the whole object that holds the field) reachable
+until then: a test asserting that such an object is collected can fail only with the agent. A reference count that starts a task on its first acquire
+(`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
+`compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
+class, and is reported if it rests above 0 for 2 s; the same code released with
+`decrementAndGet` already was. Not followed: a counter that only swaps move (a `compareAndSet` loop on the producer side too),
+`set` and its ordered forms, which return no previous value, a `Callable` or a
+scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
 one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
 reported.

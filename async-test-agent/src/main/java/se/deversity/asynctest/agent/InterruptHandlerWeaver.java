@@ -19,6 +19,7 @@ import net.bytebuddy.jar.asm.TypePath;
 import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.pool.TypePool;
 
+import java.lang.invoke.LambdaMetafactory;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -1473,15 +1474,14 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
          * with a virtual {@code Thread.interrupt()V} target and the receiver, a {@code Thread} of any
          * subclass, as the one captured value. javac names {@code Thread} as the target's owner for
          * {@code w::interrupt} on a subclass that does not override {@code interrupt()}, and the
-         * subclass for one that does, which counts as for a call (#2146 review). Left alone: any {@code altMetafactory} link (a
-         * serializable reference, whose target a deserializer checks, or one with a marker
-         * interface). An unbound {@code Thread::interrupt} is {@link #unboundInterruptReference}, and
+         * subclass for one that does, which counts as for a call (#2146 review). The link may be an
+         * {@code altMetafactory} one with marker interfaces or bridges (#2146), but not a serializable
+         * one ({@link #retargetableLink}). An unbound {@code Thread::interrupt} is {@link #unboundInterruptReference}, and
          * {@code super::interrupt} compiles to a synthetic method's {@code invokespecial}, which the
          * call path follows (#2146).
          */
         private boolean boundInterruptReference(String descriptor, Handle bootstrap, Object[] arguments) {
-            if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
-                    || !"metafactory".equals(bootstrap.getName()) || arguments.length != 3
+            if (!retargetableLink(bootstrap, arguments)
                     || !(arguments[1] instanceof Handle target) || target.getTag() != Opcodes.H_INVOKEVIRTUAL
                     || !"interrupt".equals(target.getName()) || !"()V".equals(target.getDesc())) {
                 return false;
@@ -1489,6 +1489,26 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             Type[] captured = Type.getArgumentTypes(descriptor);
             return interruptsAThread(target.getOwner())
                     && captured.length == 1 && captured[0].getSort() == Type.OBJECT;
+        }
+
+        /**
+         * {@return whether an {@code invokedynamic} is a {@code LambdaMetafactory} link whose target
+         * may be swapped for a hook} {@code metafactory}, or {@code altMetafactory} without
+         * {@code FLAG_SERIALIZABLE}: marker interfaces and bridges keep their meaning with any target
+         * (#2146). A serializable reference is left alone: its class's {@code $deserializeLambda$}
+         * reads it back only when the target it names is the one javac linked, so a reference
+         * retargeted to a hook would no longer deserialize.
+         */
+        private static boolean retargetableLink(Handle bootstrap, Object[] arguments) {
+            if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())) {
+                return false;
+            }
+            if ("metafactory".equals(bootstrap.getName())) {
+                return arguments.length == 3;
+            }
+            return "altMetafactory".equals(bootstrap.getName()) && arguments.length >= 4
+                    && arguments[3] instanceof Integer flags
+                    && (flags & LambdaMetafactory.FLAG_SERIALIZABLE) == 0;
         }
 
         /** {@return whether a reference's {@code interrupt()V} target, owned by {@code owner}, is {@code Thread}'s} */
@@ -1499,15 +1519,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         /**
          * {@return whether an {@code invokedynamic} links an unbound {@code Thread::interrupt}}, a
          * reference that captures nothing and takes the thread when it is applied
-         * ({@code threads.forEach(Thread::interrupt)}, #2146): {@code LambdaMetafactory.metafactory}
-         * with a virtual {@code interrupt()V} target owned by {@code Thread} or a subclass that
+         * ({@code threads.forEach(Thread::interrupt)}, #2146): a {@link #retargetableLink} with a
+         * virtual {@code interrupt()V} target owned by {@code Thread} or a subclass that
          * overrides it, no captured value, and an instantiated type taking one thread and returning
-         * nothing. An {@code altMetafactory} link is left alone,
-         * as for a bound reference.
+         * nothing. A serializable link is left alone, as for a bound reference.
          */
         private boolean unboundInterruptReference(String descriptor, Handle bootstrap, Object[] arguments) {
-            if (!"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
-                    || !"metafactory".equals(bootstrap.getName()) || arguments.length != 3
+            if (!retargetableLink(bootstrap, arguments)
                     || !(arguments[1] instanceof Handle target) || target.getTag() != Opcodes.H_INVOKEVIRTUAL
                     || !"interrupt".equals(target.getName()) || !"()V".equals(target.getDesc())
                     || !interruptsAThread(target.getOwner()) || !(arguments[2] instanceof Type instantiated)) {

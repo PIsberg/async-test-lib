@@ -22,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -151,6 +152,12 @@ final class AgentHandOffHooks {
         /** The perturbed round of the submitting thread (#2073), or {@code null}: the task pauses where it runs. */
         final @Nullable Object perturbed;
 
+        /**
+         * The token of the drain gate this task was scheduled for, or {@code null} (#2148): a
+         * delayed re-arm made while it runs re-arms that gate, whatever object each schedule made.
+         */
+        @Nullable Object drainGate;
+
         HandedTask(Object task) {
             this.task = task;
             this.submitted = HappensBefore.handOff();
@@ -171,6 +178,12 @@ final class AgentHandOffHooks {
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
+            return this;
+        }
+
+        /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
+        HandedTask drains(@Nullable Object gate) {
+            drainGate = gate;
             return this;
         }
 
@@ -268,6 +281,16 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Object window = null;
+            boolean nestedPass = false;
+            Object sameGate = null;
+            if (drainGate != null) {
+                Object reArmed = AgentConcurrencyUtilHooks.reArmedGate();
+                nestedPass = outerRunning != null || reArmed != null;
+                Object outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
+                sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
+                window = MissedSignalDetector.agentPassStarting(nestedPass);
+            }
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
@@ -276,6 +299,10 @@ final class AgentHandOffHooks {
                 throw thrown;
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                if (drainGate != null) {
+                    // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
+                    MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
+                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();

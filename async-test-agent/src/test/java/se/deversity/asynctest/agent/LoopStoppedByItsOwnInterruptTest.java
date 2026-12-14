@@ -94,6 +94,28 @@ class LoopStoppedByItsOwnInterruptTest {
     }
 
     @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughAMarkedReference() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughAMarkedReference(), "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void aTaskSetsTheFlagThroughAMarkedUnboundReference() throws InterruptedException {
+        assertEquals(0, Dispatchers.ownTaskThroughAMarkedUnboundReference(),
+                "the dispatcher ended before the second task");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
+    void theDispatcherIsShutDownThroughAMarkedReference() throws InterruptedException {
+        assertTrue(Dispatchers.shutDownThroughAMarkedReference(), "the interrupt from outside stopped the dispatcher");
+    }
+
+    /** A serializable reference is left as javac linked it, so it still reads back (#2146). */
+    @org.junit.jupiter.api.Test
+    void aSerializableReferenceStillReadsBack() throws Exception {
+        assertTrue(Dispatchers.serializableReferenceRoundTrips(), "the deserialized Thread::interrupt interrupted");
+    }
+
+    @AsyncTest(threads = 1, invocations = 1, detectAll = true)
     void theDispatcherIsShutDownThroughAnUnboundReference() throws InterruptedException {
         assertTrue(Dispatchers.shutDownThroughAnUnboundReference(), "the interrupt from outside stopped the dispatcher");
     }
@@ -199,6 +221,15 @@ class LoopStoppedByItsOwnInterruptTest {
             assertTrue(loopExitReportedOn("stopsOnAnUnboundReference"),
                     "the dispatcher ended on a flag its task set through an unbound Thread::interrupt (#2146); "
                             + "findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnAMarkedReference"),
+                    "the dispatcher ended on a flag it set through self::interrupt cast to a marker interface, an "
+                            + "altMetafactory link (#2146); findings were: " + findings.violations());
+            assertTrue(loopExitReportedOn("stopsOnAMarkedUnboundReference"),
+                    "the dispatcher ended on a flag its task set through a marked unbound Thread::interrupt (#2146); "
+                            + "findings were: " + findings.violations());
+            assertFalse(loopExitReportedOn("stopsWhenShutDownByAMarkedReference"),
+                    "a marked dispatcher::interrupt run on another thread is the stop signal (#2146); findings were: "
+                            + findings.violations());
             assertTrue(loopExitReportedOn("stopsOnASuperReference"),
                     "the dispatcher ended on a flag it set through super::interrupt (#2146); findings were: "
                             + findings.violations());

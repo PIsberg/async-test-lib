@@ -397,7 +397,11 @@ names five of its threads and counts the rest.
 The same detector reports a lost wakeup with no monitor in it (#1950): the work-in-progress
 drain, where only the add that finds a counter at 0 schedules the drain and every other add trusts
 the running drain to come back for its work. With `fields=true` the `AtomicInteger` add forms are
-woven, also on a class that extends `AtomicInteger` (#2105), and with `collections=true` `Executor.execute`,
+woven, also on a class that extends `AtomicInteger` (#2105), and so are an
+`AtomicIntegerFieldUpdater`'s on a `volatile int` field, the `WIP` of hand-rolled drains (#2105), and the
+same forms on an `AtomicLong` and on a `volatile long` field an `AtomicLongFieldUpdater` moves (#2105); on a counter
+they gate, its swaps and updates count as the add they make, so a drain taking through a
+`compareAndSet` loop or `updateAndGet` is judged, but a swap opens no gate (#2105), and with `collections=true` `Executor.execute`,
 a `Runnable` `submit` and an immediate `schedule` are (#2105), so an add from 0 followed on the same
 thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter
@@ -405,7 +409,9 @@ is above 0, nothing has taken from it and no add has found it at 0 for 2 s, and 
 the task: the drain returned with work counted and nothing scheduled it again before the analysis.
 A delayed `schedule` that re-arms the drain (its task object, or a task of its class after the
 thread took from it, with no add to a gated counter, gated or delayed schedule between) defers that judgement until the delay, at most 10 minutes, and the 2 s have
-passed.
+passed. A task of its class scheduled from inside a pass of the drain defers it too, taken or not,
+up to 2 s past the last take or add from 0, on the JDK's own executors only (#2148); on others,
+such as a Netty event loop, a pass that backs off before taking is still reported (#2156).
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
 rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
@@ -605,8 +611,9 @@ finding then says such a call may be the loop's own shutdown. A subclass's stati
 subclasses only `ForkJoinWorkerThread` is matched. A `self::interrupt` method reference bound to
 the thread, of any subclass, counts too (#2118), wherever it runs, as do an unbound
 `Thread::interrupt` applied to the thread, a reference to a subclass's own `interrupt()` override,
-and `super.interrupt()` or `super::interrupt` in a `Thread` subclass (#2146); a serializable or
-marker-interface reference is not seen. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
+and `super.interrupt()` or `super::interrupt` in a `Thread` subclass (#2146), a reference cast to
+a marker interface included; a serializable reference is not seen, since retargeting it would stop
+it deserializing. The retry walk of #2009 counts `Thread.currentThread().interrupt()` as a restore, and
 `self.interrupt()` on a local slot every store to which is `Thread.currentThread()` (#2118), not a
 parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
 counted. A loop stopped from outside, a stop in a `run()` included, stays silent.

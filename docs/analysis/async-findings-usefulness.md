@@ -156,16 +156,16 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 
 ## The regression builds
 
-The tagged tests of the 49 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 44 builds, JDK 25.0.5.1 for 4 builds, JDK 27.0.1.1 for helidon. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
+The tagged tests of the 49 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 44 builds, JDK 25.0.5.1 for 4 builds, JDK 27.0.1.1 for helidon; #1922 (rdf4j) on Windows 11, 16 cores, JDK 25.0.5.1, by hand with the same script, since its leg's OS skips the test. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
 
 ### Summary of the regression builds
 
 | Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |
 |---|---|---|---|---|---|
-| 1 thread | 20 | 0 | 46 | 0 | 162 of 222 |
-| Plain threads | 53 | 3 | 10 | 0 | 6 of 222 |
-| @AsyncTest defaults | 64 | 0 | 2 | 0 | 9 of 222 |
-| As pinned | 66 | 0 | 0 | 0 | 0 of 222 |
+| 1 thread | 20 | 0 | 47 | 0 | 162 of 222 |
+| Plain threads | 54 | 3 | 10 | 0 | 6 of 222 |
+| @AsyncTest defaults | 64 | 0 | 3 | 0 | 9 of 222 |
+| As pinned | 67 | 0 | 0 | 0 | 0 of 222 |
 
 ### Every regression finding
 
@@ -193,6 +193,7 @@ The tagged tests of the 49 regression builds under `async-findings/regressions/`
 | #1919 | paimon | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1920 | hudi | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1921 | rdf4j | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1922 | rdf4j | INVARIANT | 0/3 | 3/3 | 0/3 | 3/3 |
 | #1923 | rdf4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1924 | rdf4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #1925 | rdf4j-milestone | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
@@ -266,6 +267,7 @@ As above: the median over the runs that caught it, here the fewest bodies any of
 | #1919 | - | 16 | 16 | 16 |
 | #1920 | - | 8 | 8 | 8 |
 | #1921 | 1 | 8 | 8 | 8 |
+| #1922 | - | 2 | - | 2 |
 | #1923 | - | 72 | 8 | 96 |
 | #1924 | - | 16 | 16 | 56 |
 | #1925 | - | 8 | 8 | 8 |
@@ -371,8 +373,6 @@ Twins with a failed run in some mode; a cell is how many runs passed. Every othe
 | thrift | InterruptedServeTest.stoppingAfterAnInterruptedServeEndsItsIoThreads | 0/3 | 3/3 | 3/3 | 3/3 |
 | thrift | StopBeforeServingTest.aStopAfterTheServerIsServingEndsServe | 0/3 | 3/3 | 3/3 | 3/3 |
 | tupl | ReopenAfterRollbackTest.withoutRollbacksEveryRoundReopens | 0/3 | 3/3 | 3/3 | 3/3 |
-
-Not measured (no rows: the build's leg failed or did not run, or the test is disabled on the CI runner's OS): #1922 (rdf4j).
 
 ## Does the printed seed replay the failing round
 

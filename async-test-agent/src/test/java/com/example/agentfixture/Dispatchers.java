@@ -1,5 +1,11 @@
 package com.example.agentfixture;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -438,6 +444,142 @@ public final class Dispatchers {
                 return;
             }
         }
+    }
+
+    /** A marker interface: a reference cast to it links through {@code altMetafactory} (#2146). */
+    public interface Marked {
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughAMethodReference},
+     * with {@code self::interrupt} cast to a marker interface as well, which javac links through
+     * {@code LambdaMetafactory.altMetafactory} (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughAMarkedReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        Thread dispatcher = new Thread(() -> stopsOnAMarkedReference(tasks, () -> ran[0]++),
+                "dispatcher-marked-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsOnAMarkedReference(BlockingQueue<Runnable> tasks, Runnable second) {
+        Thread self = Thread.currentThread();
+        tasks.add((Runnable & Marked) self::interrupt);
+        tasks.add(second);
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return how many of the two queued tasks ran} As {@link #ownTaskThroughAnUnboundReference},
+     * with the unbound {@code Thread::interrupt} cast to a marker interface as well (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static int ownTaskThroughAMarkedUnboundReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        int[] ran = new int[1];
+        Thread dispatcher = new Thread(() -> stopsOnAMarkedUnboundReference(tasks, () -> ran[0]++),
+                "dispatcher-marked-unbound-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        dispatcher.join(10_000);
+        return ran[0];
+    }
+
+    private static void stopsOnAMarkedUnboundReference(BlockingQueue<Runnable> tasks, Runnable second) {
+        Consumer<Thread> stop = (Consumer<Thread> & Marked) Thread::interrupt;
+        Thread self = Thread.currentThread();
+        tasks.add(() -> stop.accept(self));
+        tasks.add(second);
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return whether the dispatcher stopped} As {@link #shutDownThroughAMethodReference}, with
+     * {@code dispatcher::interrupt} cast to a marker interface as well: still the stop signal (#2146).
+     *
+     * @throws InterruptedException when the join is interrupted
+     */
+    public static boolean shutDownThroughAMarkedReference() throws InterruptedException {
+        BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        tasks.add(() -> { });
+        Thread dispatcher = new Thread(() -> stopsWhenShutDownByAMarkedReference(tasks),
+                "dispatcher-shut-down-by-marked-reference");
+        dispatcher.setDaemon(true);
+        dispatcher.start();
+        awaitWaiting(dispatcher, tasks::isEmpty);
+        Runnable stop = (Runnable & Marked) dispatcher::interrupt;
+        stop.run();
+        dispatcher.join(10_000);
+        return !dispatcher.isAlive();
+    }
+
+    private static void stopsWhenShutDownByAMarkedReference(BlockingQueue<Runnable> tasks) {
+        while (true) {
+            try {
+                tasks.take().run();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * {@return whether a serializable {@code Thread::interrupt}, written out and read back,
+     * interrupts the thread it is applied to} The weaver leaves a serializable reference alone
+     * (#2146): the class's {@code $deserializeLambda$} checks the target a deserialized reference
+     * names, and a reference retargeted to a hook would no longer read back.
+     *
+     * @throws IOException when the round trip fails
+     * @throws ClassNotFoundException when the round trip fails
+     * @throws InterruptedException when the join is interrupted
+     */
+    @SuppressWarnings("unchecked")
+    public static boolean serializableReferenceRoundTrips()
+            throws IOException, ClassNotFoundException, InterruptedException {
+        Consumer<Thread> stop = (Consumer<Thread> & Serializable) Thread::interrupt;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(stop);
+        }
+        Consumer<Thread> read;
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            read = (Consumer<Thread>) in.readObject();
+        }
+        boolean[] woken = new boolean[1];
+        Thread sleeper = new Thread(() -> {
+            try {
+                Thread.sleep(10_000);
+            } catch (InterruptedException e) {
+                woken[0] = true;
+            }
+        }, "serializable-reference-sleeper");
+        sleeper.setDaemon(true);
+        sleeper.start();
+        read.accept(sleeper);
+        sleeper.join(10_000);
+        return woken[0];
     }
 
     /**

@@ -9,6 +9,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `Thread::interrupt` reference cast to a marker interface is followed by the loop-stop rule**
+  (#2146). javac links `(Runnable & Marker) self::interrupt` through
+  `LambdaMetafactory.altMetafactory`, which the weaver left alone, so a dispatcher stopped by its
+  own task through such a reference drew no finding. An `altMetafactory` link without
+  `FLAG_SERIALIZABLE` is now retargeted like a `metafactory` one, bound or unbound. A
+  serializable reference stays as javac linked it: retargeted, its class's `$deserializeLambda$`
+  refuses it ("Invalid lambda deserialization", seen by breaking the check on purpose).
+  `LoopStoppedByItsOwnInterruptTest` reports both marked dispatchers, stays silent on a marked
+  reference used as an outside shutdown, and reads a serializable `Thread::interrupt` back and
+  applies it.
+- **A work-in-progress counter kept in a `volatile int` field and moved by an
+  `AtomicIntegerFieldUpdater` gates its drain** (#2105). Hand-rolled drains keep their `WIP` this
+  way, as Reactor's operators do (`WIP.getAndIncrement(this) == 0` schedules the drain,
+  `WIP.addAndGet(this, -missed)` takes), and only an `AtomicInteger` was followed, so such a drain
+  returning with work counted drew no finding. Reactor's own schedulers hand work over through
+  `submit(Callable)` and `schedule(Callable)`, which open no gate, so its operators on them still
+  draw none, and so does `Schedulers.fromExecutor` given an `ExecutorService`; given a plain
+  `Executor`, an operator that completes while its counter is above 0 may be reported (#2157; read
+  from bytecode, and a probe on Reactor 3.9.0 drew no finding). The object and the updater together are the counter,
+  so two counter fields of one object stay two counters; the updater's add, swap and update forms
+  count as an `AtomicInteger`'s do, also where the agent cannot read the updater's field.
+  `AbandonedDrainSwapWeavingTest` reports each of two stalled field-counter publishers once (one
+  taking through `addAndGet`, one through `updateAndGet`), and their twins, whose acknowledgement
+  reschedules the drain, stay silent; `MissedSignalDrainTest` pins the take
+  through `addAndGet`, a `compareAndSet` or `weakCompareAndSet` loop, `getAndSet` and
+  `updateAndGet`, the swap that opens nothing, an add set aside for a schedule that threw coming
+  back with its updater, and a take from another field that is no take. The library's own
+  `agentTaskScheduled`, `agentWatch` and `agentScheduleRefused` keep their 1.15.2 signatures; the
+  token forms sit beside them.
+- **A work-in-progress counter kept in an `AtomicLong`, or in a `volatile long` field an
+  `AtomicLongFieldUpdater` moves, gates its drain** (#2105). The drain gate followed only `int`
+  counters, so a drain counting its work in a `long` returned with work counted and drew no
+  finding. The same add, swap and update forms now reach the gate; it reads a `long` count clamped
+  to the `int` range, which changes no verdict and caps only the count a finding prints.
+  `AbandonedDrainSwapWeavingTest` reports a stalled `AtomicLong` publisher and a stalled
+  `long`-field publisher once each, and their twins stay silent; `MissedSignalDrainTest` pins
+  the take through `addAndGet`, a `compareAndSet` loop, `getAndSet` and `updateAndGet` on both,
+  and a swap from 0 that opens no gate, and each of the 13 woven `AtomicLong` swap and update forms
+  taking inside the drain. Not woven, so not followed: the deprecated `weakCompareAndSet` of
+  `AtomicLong` and of `AtomicLongFieldUpdater`, and a class that extends `AtomicLong`. A `long`
+  demand counter (Reactive Streams `requested`) that schedules its emitter on the request that
+  finds 0 may be reported when a source ends with demand left, as #2157 describes for a drain that
+  terminates with its counter above 0.
+- **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
+  judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
+  drain gate, so a drain opened by `getAndIncrement` that took through a `compareAndSet` loop or
+  `updateAndGet` was never seen taking, stayed unjudged, and returned with work counted without a
+  finding. On a counter an add form already gates, every `AtomicInteger` swap or update that
+  lands now counts as the add it made: from `expected` to `update` for `compareAndSet`, its weak
+  forms and `compareAndExchange`, from the replaced value for `getAndSet`, the update and the
+  accumulate forms, with the difference taken in `long` so a swap to `Integer.MIN_VALUE` stays a
+  take. A swap opens no gate and is not remembered for the schedule after it: a state machine
+  moved by `compareAndSet` (NEW, SCHEDULED, RUNNING, DONE), a one-shot guard or a flag would
+  otherwise have read as a drain and been reported, and a fresh guard per task would have evicted
+  real drains from the 64 followed gates. `AbandonedDrainSwapWeavingTest` reports both stalled
+  publishers once and finds nothing on twins whose acknowledgement reschedules the drain;
+  `MissedSignalDrainTest` pins every form as a take on a gate, a swap from 0 opening nothing, the
+  state machine and the guard staying silent, a failed swap moving nothing, and the sentinel.
+  A counter only swaps move, `AtomicLong` counters and `set` are still not followed.
+- **On the JDK's own executors, a drain that backs off before taking anything is deferred up to
+  2 s past the gate's last take or add from 0** (#2148; a back-off longer than that is still
+  reported). A drain re-arming itself with a delay was deferred only when the
+  delayed task was the gate's own object, or a task of its class scheduled right after the thread
+  took from it. A pass that re-armed with a fresh lambda or `this::drain` before taking, or after
+  handing its item to a gated downstream stage or scheduling a timeout of another class, matched
+  neither, and after 2 s with work counted a correct drain was reported. Now the pass knows its
+  gate: the task the woven `execute` or `submit(Runnable)` wraps on a JDK executor carries the
+  gate's counter, and on the exact `ScheduledThreadPoolExecutor` (directly or behind `Executors`
+  wrappers) so do an immediate `schedule` and every re-arm. A hand-off that opens no gate of its
+  own,
+  a timer handing the drain to a pool or a re-trigger while the counter is above 0, passes the
+  running pass's gate on. A delayed schedule of a task of the drain's class made from inside that
+  pass defers exactly that gate, taken or not; a sibling of the same class has a counter of its
+  own, and a timeout of another class does not count. Limits: a timeout or heartbeat of the drain's
+  own class cannot be told from a re-arm, so this deferral ends 2 s after the gate's last take or
+  add from 0 (an abandoned drain beside a heartbeat is reported 4 s after its last take instead of
+  2 s, and a correct drain backing off longer than that with nothing taken is reported as before,
+  which #2148 keeps open); on those executors a pass's take window now also ends with the pass (a
+  pass run inline inside another puts back the outer pass's window, or keeps its own take when both
+  run for one gate), so a later task of the drain's class on the same pool thread is no re-arm;
+  and on other executors, a Netty event loop for one, nothing changes (#2156). The scheduler queues
+  its own futures, so the wrapper never shows in `getQueue()` or `shutdownNow()`, and the returned
+  future prints the caller's task; a subclass (whose `decorateTask` would see the wrapper) and
+  `ForkJoinPool` are not wrapped. `MissedSignalDrainTest` pins each shape: a new object each round,
+  a gated hand-off or another class's timeout before the re-arm, a timeout alone (reported), a
+  sibling (reported), the heartbeat bound, starts by execute, both submits and an immediate
+  schedule, a timer handing the drain to a pool, nested `Executors` wrappers, a subclass's
+  `decorateTask`, and a pass that ends with its task.
+- **A refused `*Async` stage leaves the add for a fallback** (#2154). The JDK catches an executor's
+  refusal in the `CompletableFuture` `*Async` stage forms and returns a stage already failed, so the
+  hooks counted the call as answered and a fallback `execute` in the caller was not gated: a drain
+  abandoned after the refusal went unreported. A stage that comes back failed by a
+  `RejectedExecutionException` is now treated as a call that threw; the stage is probed only when an
+  add was set aside, and never throws (a minimal stage from `completedStage` refuses the usual
+  probe and is read through `toCompletableFuture`, which allocates a copy, and on a pending one
+  also adds a relay to it). Two other calls read as refused and leave the add too: a stage task that
+  itself failed with that exception before the call returned, and a stage whose upstream had already
+  failed with it and that ends failed with it (`thenApply`, `thenAccept`, `thenRun`, `thenCompose`
+  and the either-forms fail it without calling the executor; `whenComplete`, `handle`,
+  `exceptionally`, `exceptionallyCompose` and the both-forms hand it to the executor first).
+  `MissedSignalDrainTest` pins a refused `thenRunAsync`, a refused `runAsync` (which throws), an
+  accepted stage, and the minimal
+  stages.
+
 - **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
   followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task
   stopped it through `Consumer<Thread> stop = Thread::interrupt`, or a `Thread` subclass whose
@@ -240,6 +344,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off it knew 245 (BodyStartedThreadRetirementTest).
 
 ### Changed
+
+- **The usefulness page measures rdf4j's Windows-only finding #1922** (#2119). Its test is
+  `@EnabledOnOs(WINDOWS)`, so every Linux leg of `findings-regressions.yml` skipped it and the page
+  listed it as not measured, 66 of 67 findings. It ran three times per runner on Windows 11 (JDK
+  25.0.5.1, against the 1.15.2 release): one thread 0/3, plain threads 3/3, `@AsyncTest` defaults
+  0/3, as pinned 3/3. Defaults reads 0 because with virtual workers step 1 never committed: a
+  thread dump shows the removal after the load waiting in `TripleStore.startTransaction`, report
+  84's finding 3 in its never-returns form (also #1922), so the run stops there before step 2 can
+  reach finding 2, which the test asserts (#2158). The twin stops on finding 3 there too, and its
+  shutdown is now bounded so a whole-class run of that mode ends. `RegressionUsefulness` now reads a `<build>@<label>` row directory as
+  the build measured on another host: it counts only for a finding or twin the build's own
+  directory skipped or wrote no row for (rdf4j's leg wrote none for #1922), never one the leg ran or
+  could not start, and the first such directory in name order wins, so no two hosts' runs are ever
+  summed; the page names each host and lists the rows it did not count. Re-rendered from the CI
+  artifacts plus these rows, the page changes only in #1922's rows, its bodies row, the summary and
+  the host sentence, and loses its "Not measured" line; without them it re-renders byte-identical.
+
+- **The precision table's four `@AfterAll`-thread rows are measured on the 1.15.2 release** (#2085).
+  The jeromq, UnboundID, Ratis and Zipkin Reporter controls report `ThreadLeakDetector` as a
+  `PROMPT` on 1.15.2, which carries #2084, so their wrong `VERDICT` rows drop out and the
+  `VERDICT` "after" row is 16 of 30 right (53%) instead of 16 of 34 (47%). They ran against the
+  release resolved from Maven Central into an empty local repository, since a repository holding a
+  local install of this build serves that build under the same version. The Kafka Streams control
+  gave no valid run with fields mode or the agent off (measured on Windows only), so its row keeps
+  the earlier measurement.
 
 - **A restore through a stored reference to the current thread counts on a retry path** (#2118).
   The #2009 retry walk took only `Thread.currentThread().interrupt()` as restoring the flag before a

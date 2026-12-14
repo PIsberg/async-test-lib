@@ -11,17 +11,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
  * A drain that gave up its turn with work still counted (#1950), fed exactly as the woven
@@ -75,10 +79,14 @@ class MissedSignalDrainTest {
      * use of a counter can come before its analysis, and a collection then would drop the gate.
      * The object owning a real counter keeps it reachable the same way.
      */
-    private static final Set<AtomicInteger> KEPT = ConcurrentHashMap.newKeySet();
+    private static final Set<Object> KEPT = ConcurrentHashMap.newKeySet();
 
+    /**
+     * A run that judges a stall at once, with a pass deferral limit long enough that no assertion of
+     * silence depends on how quickly this machine runs; the default limit is pinned on its own.
+     */
     private static MissedSignalDetector run() {
-        return new MissedSignalDetector(Duration.ZERO);
+        return new MissedSignalDetector(Duration.ZERO, Duration.ofMinutes(10));
     }
 
     /** An add as a woven {@code getAndAdd} hands it over; the run watches a gated counter it adds to. */
@@ -92,7 +100,7 @@ class MissedSignalDrainTest {
 
     /** A schedule as the woven {@code Executor.execute} hands it over. */
     static void schedule(Runnable task, MissedSignalDetector run) {
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, task);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, task);
         if (gated != null && run != null) {
             run.agentWatch(gated);
         }
@@ -252,9 +260,9 @@ class MissedSignalDrainTest {
             forms++;
             String form = name + java.util.Arrays.toString(hook.getParameterTypes());
             AtomicInteger counter = new AtomicInteger();
-            AtomicReference<AtomicInteger> gatedInline = new AtomicReference<>();
+            AtomicReference<Object> gatedInline = new AtomicReference<>();
             Executor inline = task -> {
-                AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+                Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
                 if (gated != null) {
                     gatedInline.set(gated);
                     MissedSignalDetector.agentScheduleRefused(gated);
@@ -426,7 +434,7 @@ class MissedSignalDrainTest {
 
     /** Asserts which counter an execute of a drain on {@code counter} is gated by now, and withdraws that gate. */
     private static void assertGated(AtomicInteger expected, AtomicInteger counter, String message) {
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
         try {
             assertEquals(expected, gated, message);
         } finally {
@@ -750,7 +758,7 @@ class MissedSignalDrainTest {
             Drain drain = new Drain(counter, 1, new CountDownLatch(0));
             add(counter, 1, null);
             assertThrows(RuntimeException.class, form.getValue()::run, form.getKey());
-            AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+            Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
             try {
                 assertEquals(counter, gated, form.getKey() + ": the fallback execute is gated by the add");
             } finally {
@@ -793,7 +801,7 @@ class MissedSignalDrainTest {
     void aTaskRunInlineDuringASubmitDoesNotTakeTheAddBeforeIt() {
         run();
         AtomicInteger counter = new AtomicInteger();
-        AtomicReference<AtomicInteger> gatedInside = new AtomicReference<>();
+        AtomicReference<Object> gatedInside = new AtomicReference<>();
         java.util.concurrent.ExecutorService inline = new java.util.concurrent.AbstractExecutorService() {
             @Override public void execute(Runnable command) { command.run(); }
             @Override public void shutdown() { }
@@ -835,6 +843,1141 @@ class MissedSignalDrainTest {
         }
     }
 
+    /**
+     * Waits until {@code scheduler}'s one thread has left the task it runs, so a pass that counted
+     * down its latch is no longer on a stack when the run is analysed: a thread inside a lambda of
+     * this class keeps any lambda gate of it from being judged.
+     */
+    static void settled(ScheduledThreadPoolExecutor scheduler) {
+        try {
+            scheduler.submit(() -> { }).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * A drain whose later pass backs off before taking anything, re-arming with a fresh lambda each
+     * time (#2148). Pass 1 is started by execute, takes one and re-arms after 50 ms; pass 2, that
+     * re-arm, takes nothing and re-arms for an hour.
+     */
+    static Runnable backingOffDrain(ScheduledExecutorService scheduler, AtomicInteger counter, AtomicInteger passes,
+            CountDownLatch backedOff, AtomicReference<ScheduledFuture<?>> lastReArm) {
+        Runnable[] drain = new Runnable[1];
+        drain[0] = () -> {
+            if (passes.incrementAndGet() == 1) {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 50, TimeUnit.MILLISECONDS);
+            } else {
+                lastReArm.set(AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS));
+                backedOff.countDown();
+            }
+        };
+        return drain[0];
+    }
+
+    /** A pass that backs off before taking anything still defers its own gate (#2148). */
+    @Test
+    void aPassThatBacksOffBeforeTakingDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            AtomicReference<ScheduledFuture<?>> lastReArm = new AtomicReference<>();
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, lastReArm);
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);                       // past pass 1's 50 ms deferral
+            assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour before taking anything");
+            assertTrue(String.valueOf(lastReArm.get()).contains("MissedSignalDrainTest$$Lambda"),
+                    "the re-arm's future still names the caller's task: " + lastReArm.get());
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * The same, beside a sibling of the same lambda expression that was abandoned: the sibling is
+     * still reported, so the deferral follows the pass's own drain, not its class (#2148).
+     */
+    @Test
+    void aSiblingStaysJudgedBesideAPassThatBacksOffBeforeTaking() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger abandonedCounter = new AtomicInteger();
+            // Pass 1 takes one and re-arms on a scheduler that drops it: the sibling never comes back.
+            Runnable abandoned = backingOffDrain(queuesNothing, abandonedCounter, new AtomicInteger(),
+                    new CountDownLatch(1), new AtomicReference<>());
+            add(abandonedCounter, 1, run);
+            schedule(abandoned, run);
+            for (int i = 0; i < 3; i++) {
+                add(abandonedCounter, 1, run);
+            }
+            onAnotherThread(abandoned);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "only the abandoned sibling: " + found);
+            assertTrue(found.get(0).contains(" holds 3,"), found.get(0));
+        } finally {
+            scheduler.shutdownNow();
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /** A timeout made in another class, which a drain's pass may schedule beside its re-arm. */
+    static final class Timeouts {
+        private Timeouts() {
+        }
+
+        static Runnable timeout() {
+            return () -> { };
+        }
+    }
+
+    /** Each round's pass is scheduled with a new lambda object, as {@code execute(this::drain)} does (#2148 review). */
+    @Test
+    void aDrainScheduledWithANewObjectEachRoundKeepsItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch firstRound = new CountDownLatch(1);
+            CountDownLatch backedOff = new CountDownLatch(1);
+            AtomicInteger rounds = new AtomicInteger();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (rounds.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // round 1 drains all
+                    // and schedules a timeout of another class, which ends this thread's take window
+                    AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                    firstRound.countDown();
+                } else {                                 // round 2 backs off before taking
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                    backedOff.countDown();
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, () -> drain[0].run());
+            run.agentWatch(counter);
+            assertTrue(firstRound.await(10, TimeUnit.SECONDS), "round 1 never ran");
+            add(counter, 1, run);                        // finds 0: round 2, through another new object
+            AgentConcurrencyUtilHooks.execute(scheduler, () -> drain[0].run());
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "round 2 never ran");
+            settled(scheduler);
+            assertEquals(List.of(), findings(run), "round 2 re-armed the drain before taking");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, hands its item to a gated downstream counter, then re-arms (#2148). */
+    @Test
+    void aPassThatHandsItsItemDownstreamThenReArmsDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger downstream = new AtomicInteger();
+            add(downstream, 1, run);
+            schedule(lambdaDrain(downstream), run);      // downstream is a gate already
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);
+                add(downstream, 1, null);                // an add to a gated counter: ends the take window
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            settled(scheduler);
+            assertEquals(List.of(), findings(run), "the pass re-armed the drain after a gated hand-off");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, schedules a timeout declared elsewhere, then re-arms (#2148). */
+    @Test
+    void aPassThatSchedulesATimeoutThenReArmsDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            settled(scheduler);
+            assertEquals(List.of(), findings(run), "the pass re-armed the drain after scheduling a timeout");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A heartbeat declared in the drain's class, rescheduling itself, beside a drain that took once
+     * and was abandoned: it cannot be told from a re-arm, so it defers the gate, but only up to the
+     * run's pass deferral limit past the last take (#2148 review). Under the default 2 s it hides
+     * the drain for that long, the false negative the limit bounds.
+     */
+    @Test
+    void aHeartbeatOfTheDrainsClassDefersAnAbandonedDrainOnlyUpToTheLimit() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector bounded = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch beating = new CountDownLatch(8);
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                beating.countDown();
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), 25, TimeUnit.MILLISECONDS);
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 25, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, bounded);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            bounded.agentWatch(counter);
+            add(counter, 1, bounded);
+            add(counter, 1, bounded);
+            assertTrue(beating.await(10, TimeUnit.SECONDS), "the heartbeat never ran");
+            Thread.sleep(300);                           // past the 200 ms limit, still beating
+            List<String> found = bounded.analyze().abandonedDrains;
+            assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
+            assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
+                    "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
+            assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector().drainPassDeferralLimitNanos,
+                    "the detector the registry builds takes the default");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A pass started by an immediate schedule knows its gate too, the #2105 shape (#2148 review). */
+    @Test
+    void aPassStartedByAnImmediateScheduleDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour before taking anything");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A pass started by either Runnable submit knows its gate, as one started by execute does
+     * (#2148 review): it takes, ends its take window with a timeout of another class, and re-arms,
+     * which only the gate its submit handed it matches.
+     */
+    @Test
+    void aPassStartedBySubmitDefersItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger resulted = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(2);
+            Runnable drain = takeThenTimeoutThenReArm(scheduler, counter, passed);
+            Runnable other = takeThenTimeoutThenReArm(scheduler, resulted, passed);
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.submit(scheduler, drain);
+            add(resulted, 1, run);
+            AgentConcurrencyUtilHooks.submit(scheduler, other, "r");
+            run.agentWatch(counter);
+            run.agentWatch(resulted);
+            add(counter, 2, run);
+            add(resulted, 2, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "a pass never ran");
+            settled(scheduler);
+            assertEquals(List.of(), findings(run), "both passes re-armed their drains");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** A drain whose pass takes one, schedules a timeout of another class, then re-arms for an hour. */
+    static Runnable takeThenTimeoutThenReArm(ScheduledExecutorService scheduler, AtomicInteger counter,
+            CountDownLatch passed) {
+        Runnable[] drain = new Runnable[1];
+        drain[0] = () -> {
+            add(counter, -1, null);
+            AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+            AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 1, TimeUnit.HOURS);
+            passed.countDown();
+        };
+        return drain[0];
+    }
+
+    /**
+     * A timer that hands the drain to a worker pool, schedule(() -> pool.execute(drain)): the
+     * worker's pass, started with no add from 0, keeps the gate the timer's pass carried (#2148 review).
+     */
+    @Test
+    void aDrainHandedOnThroughATimerKeepsItsGate() throws InterruptedException {
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                Runnable trampoline = () -> AgentConcurrencyUtilHooks.execute(pool, () -> drain[0].run());
+                if (passes.incrementAndGet() == 1) {
+                    add(counter, -1, null);
+                    AgentConcurrencyUtilHooks.schedule(timer, trampoline, 50, TimeUnit.MILLISECONDS);
+                } else {                                 // backs off before taking, through the timer again
+                    AgentConcurrencyUtilHooks.schedule(timer, trampoline, 1, TimeUnit.HOURS);
+                    backedOff.countDown();
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, () -> drain[0].run());
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            settled(pool);
+            settled(timer);
+            assertEquals(List.of(), findings(run), "the worker's pass 2 re-armed the drain through the timer");
+        } finally {
+            timer.shutdownNow();
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * A ReArm restores the thread's pass when it ends, and the pass's take window ends with it
+     * (#2148 review): a later task of the same class
+     * the scheduler's thread runs outside any pass, scheduling a delayed task of that class, defers
+     * nothing, and the drain that took once and was abandoned is reported.
+     */
+    @Test
+    void aReArmedPassEndsWithItsTask() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                passed.countDown();                      // its take window ends with the pass
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            CountDownLatch later = new CountDownLatch(1);
+            scheduler.execute(() -> {                    // not woven: no pass of its own
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 1, TimeUnit.HOURS);
+                later.countDown();
+            });
+            assertTrue(later.await(10, TimeUnit.SECONDS), "the later task never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "the pass ended with its task; nothing re-armed the drain: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A pass started by execute ends its take window with it, as a ReArm pass does (#2148 review 4):
+     * a later task of the same class on that pool thread, outside any pass, defers nothing.
+     */
+    @Test
+    void anExecutedPassEndsItsTakeWindowWithIt() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            CountDownLatch later = new CountDownLatch(1);
+            scheduler.execute(() -> {                    // not woven: no pass of its own
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 1, TimeUnit.HOURS);
+                later.countDown();
+            });
+            assertTrue(later.await(10, TimeUnit.SECONDS), "the later task never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "the pass's take window ended with it: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A pass that runs another pass of its gate inline (a pool worker helping in awaitQuiescence)
+     * keeps its own take window when the inner pass ends (#2148 review 4): its re-arm after a take
+     * still defers the gate for the whole delay. The run's pass limit is zero, so only the take
+     * window can keep it silent.
+     */
+    @Test
+    void aNestedInlinePassLeavesTheOuterTakeWindow() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch handled = new CountDownLatch(1);
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
+            drain[0] = () -> {
+                add(counter, -1, null);                  // the take opens this pass's window
+                AgentConcurrencyUtilHooks.execute(pool, handled::countDown);
+                pool.awaitQuiescence(5, TimeUnit.SECONDS); // runs that item pass inline, here
+                ranInline.set(handled.getCount() == 0);
+                AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            assertTrue(ranInline.get(), "the item pass ran inline, before the re-arm");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the re-arm after the take still deferred the gate");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
+        }
+    }
+
+    /**
+     * An inner pass of the same gate that takes, run inline in an outer pass that took nothing,
+     * leaves its take for the outer pass (#2148 review 5): the outer re-arm defers the gate for its
+     * whole delay. The run's pass limit is zero, so only the take window can keep it silent.
+     */
+    @Test
+    void anInnerPassOfTheSameGateLeavesItsTakeForTheOuterPass() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {     // the outer pass takes nothing itself
+                    AgentConcurrencyUtilHooks.execute(pool, () -> drain[0].run());
+                    pool.awaitQuiescence(5, TimeUnit.SECONDS); // the inner pass runs here and takes
+                    ranInline.set(passes.get() == 2);
+                    AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                    passed.countDown();
+                } else {
+                    add(counter, -1, null);
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the outer pass never ran");
+            assertTrue(ranInline.get(), "the inner pass ran inline, before the re-arm");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the inner pass's take is the outer drain's progress");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
+        }
+    }
+
+    /**
+     * A take outside any pass leaves a window on the pool thread; a top-level pass ends it rather
+     * than putting it back (#2148 review 5), so a heartbeat of the drain's class the pass starts,
+     * whose last beat re-schedules it for an hour, does not defer an abandoned drain through it. The
+     * run's pass limit is zero, so only a take window could keep it silent.
+     */
+    @Test
+    void aTopLevelPassDoesNotPutBackAnEarlierTasksWindow() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch beaten = new CountDownLatch(3);
+            scheduler.execute(() -> {                    // not woven: a take outside any pass
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                add(counter, -1, null);
+            });
+            AtomicInteger beats = new AtomicInteger();
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                beaten.countDown();
+                long delay = beats.incrementAndGet() < 3 ? 10 : TimeUnit.HOURS.toMillis(1);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), delay, TimeUnit.MILLISECONDS);
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 10, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 2, run);                        // from 0: the execute below is gated
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            release.countDown();
+            assertTrue(beaten.await(10, TimeUnit.SECONDS), "the heartbeat never beat three times");
+            Thread.sleep(100);
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "no earlier window deferred the abandoned drain: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * An inner pass of another gate, run inline in an outer pass that took, puts the outer pass's
+     * window back when it ends (#2148 review 6): the outer re-arm still defers its own gate for the
+     * whole delay. The inner drain is a Drain object, a class the outer gate does not declare, so it
+     * carries its own gate; the run's pass limit is zero, so only the take window keeps it silent.
+     */
+    @Test
+    void anInnerPassOfAnotherGatePutsTheOuterWindowBack() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            Drain inner = produce(new AtomicInteger(), 1, 1, run); // its own gate, drained to 0 inline
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                add(counter, -1, null);                  // the take opens this pass's window
+                AgentConcurrencyUtilHooks.execute(pool, inner);
+                pool.awaitQuiescence(5, TimeUnit.SECONDS); // the inner pass runs here and takes from its gate
+                ranInline.set(inner.took.getCount() == 0);
+                AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the outer pass never ran");
+            assertTrue(ranInline.get(), "the inner pass ran inline, before the re-arm");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the outer pass's take window came back after the inner pass");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
+        }
+    }
+
+    /**
+     * A take outside any pass, made between a drain's pass and a re-armed beat of it, is no re-arm
+     * window inside that beat (#2148 review 6): the beat, taking nothing and re-scheduling itself
+     * for an hour, does not defer the abandoned drain through it. Pass limit zero, as above.
+     */
+    @Test
+    void aTopLevelPassStartsWithNoWindow() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch beaten = new CountDownLatch(1);
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), 1, TimeUnit.HOURS);
+                beaten.countDown();
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 20, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 2, run);
+            scheduler.execute(() -> add(counter, -1, null)); // not woven: a take outside any pass
+            assertTrue(beaten.await(10, TimeUnit.SECONDS), "the beat never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "the earlier task's window did not defer the drain: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** Each woven swap or update of an {@code AtomicInteger}, moving it from {@code from} to {@code to}. */
+    @SuppressWarnings("deprecation") // weakCompareAndSet is one of the forms woven
+    static Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> swaps() {
+        Map<String, java.util.function.BiConsumer<AtomicInteger, int[]>> forms = new LinkedHashMap<>();
+        forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSet", (c, v) -> TelemetryRegistry.weakCompareAndSetAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetPlain", (c, v) -> TelemetryRegistry.weakCompareAndSetPlainAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetVolatile", (c, v) -> TelemetryRegistry.weakCompareAndSetVolatileAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetAcquire", (c, v) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicInteger(c, v[0], v[1]));
+        forms.put("weakCompareAndSetRelease", (c, v) -> TelemetryRegistry.weakCompareAndSetReleaseAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchange", (c, v) -> TelemetryRegistry.compareAndExchangeAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchangeAcquire", (c, v) -> TelemetryRegistry.compareAndExchangeAcquireAtomicInteger(c, v[0], v[1]));
+        forms.put("compareAndExchangeRelease", (c, v) -> TelemetryRegistry.compareAndExchangeReleaseAtomicInteger(c, v[0], v[1]));
+        forms.put("getAndSet", (c, v) -> TelemetryRegistry.getAndSetAtomicInteger(c, v[1]));
+        forms.put("getAndUpdate", (c, v) -> TelemetryRegistry.getAndUpdateAtomicInteger(c, x -> v[1]));
+        forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicInteger(c, x -> v[1]));
+        forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicInteger(c, v[1], (x, y) -> y));
+        forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicInteger(c, v[1], (x, y) -> y));
+        return forms;
+    }
+
+    /**
+     * A swap or update opens no gate (#2105 review): swaps are how a state machine, a flag, a
+     * spin lock or a one-shot guard moves, and none of them owes a drain. Each form moves a fresh
+     * counter from 0 to 1 and the schedule after it gates nothing.
+     */
+    @Test
+    void aSwapOrUpdateFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        Map<String, Object> gated = new LinkedHashMap<>();
+        swaps().forEach((name, swap) -> {
+            AtomicInteger counter = new AtomicInteger();
+            KEPT.add(counter);
+            while (counter.get() == 0) {
+                swap.accept(counter, new int[] {0, 1});
+            }
+            Object opened = MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(counter, 1, new CountDownLatch(0)));
+            if (opened != null) {
+                gated.put(name, opened);
+            }
+        });
+        assertEquals(Map.of(), gated, "a swap from 0 opened a gate");
+    }
+
+    /**
+     * A swap remembers nothing for the schedule after it (#2105 review): an add from 0 on one
+     * counter, then a swap of another counter, then the schedule, still gates the first.
+     */
+    @Test
+    void aSwapBetweenTheAddAndTheScheduleKeepsTheAdd() {
+        run(); // follows drains, whichever test ran before
+        AtomicInteger wip = new AtomicInteger();
+        AtomicInteger epoch = new AtomicInteger(5);
+        KEPT.add(wip);
+        KEPT.add(epoch);
+        add(wip, 1, null);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(epoch, 5, 6));
+        assertEquals(wip, MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(wip, 1, new CountDownLatch(0))),
+                "the swap of another counter took the add's place");
+    }
+
+    /** The drain of the swap tests: it applies one swap form to its counter, inside its own run. */
+    static final class SwappingDrain implements Runnable {
+        private final AtomicInteger counter;
+        private final java.util.function.BiConsumer<AtomicInteger, int[]> swap;
+        private final int from;
+        private final int to;
+
+        SwappingDrain(AtomicInteger counter, java.util.function.BiConsumer<AtomicInteger, int[]> swap, int from, int to) {
+            this.counter = counter;
+            this.swap = swap;
+            this.from = from;
+            this.to = to;
+        }
+
+        @Override
+        public void run() {
+            swap.accept(counter, new int[] {from, to});
+        }
+    }
+
+    /**
+     * On a counter an add form gates, every swap or update form that lowers it is the drain taking
+     * work off (#2105): three adds, then a swap from 3 to 2 inside the drain, leaves two counted
+     * and is reported; before #2105 the gate was never taken from and stayed unjudged.
+     */
+    @Test
+    void aSwapOnAGatedCounterIsATake() throws InterruptedException {
+        Map<String, Integer> missed = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            SwappingDrain drain = new SwappingDrain(counter, form.getValue(), 3, 2);
+            add(counter, 1, run);
+            schedule(drain, run);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            for (int i = 0; i < 100 && counter.get() == 3; i++) { // a weak swap may fail spuriously
+                onAnotherThread(drain);
+            }
+            int found = findings(run).size();
+            if (found != 1) {
+                missed.put(form.getKey(), found);
+            }
+        }
+        assertEquals(Map.of(), missed, "these forms took one of three inside the drain and were not reported once");
+    }
+
+    /**
+     * A swap that failed, or stored the value it found, moved nothing (#2105): a failed attempt to
+     * lower a gated counter, made inside the drain, is no take, so the gate stays unjudged.
+     */
+    @Test
+    void aFailedOrUnchangedSwapIsNoTake() throws InterruptedException {
+        Map<String, Integer> reported = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<AtomicInteger, int[]>> form : swaps().entrySet()) {
+            boolean update = form.getKey().startsWith("getAnd") || form.getKey().endsWith("AndGet");
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            // An update form always lands, so it stores the value it found; a swap expects 5 of a 3.
+            SwappingDrain drain = new SwappingDrain(counter, form.getValue(), update ? 3 : 5, update ? 3 : 4);
+            add(counter, 1, run);
+            schedule(drain, run);
+            add(counter, 2, run);
+            onAnotherThread(drain);
+            assertEquals(3, counter.get(), form.getKey());
+            if (!findings(run).isEmpty()) {
+                reported.put(form.getKey(), findings(run).size());
+            }
+        }
+        assertEquals(Map.of(), reported, "a swap that moved nothing was read as a take");
+    }
+
+    /**
+     * A swap to a sentinel keeps its direction (#2105 review): getAndSet(Integer.MIN_VALUE) from 1
+     * is a take, not an add of Integer.MAX_VALUE, and leaves what it stored. Once the counter is put
+     * back to 2 behind the hooks' back, the gate that was taken from is judged and reported.
+     */
+    @Test
+    void aSwapToASentinelIsATake() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        SwappingDrain drain = new SwappingDrain(counter, swaps().get("getAndSet"), 0, Integer.MIN_VALUE);
+        add(counter, 1, run);
+        schedule(drain, run);
+        onAnotherThread(drain);
+        counter.set(2); // not woven: a value only the analysis reads
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), "the swap to MIN_VALUE was not read as a take: " + found);
+        assertTrue(found.get(0).contains("the last take from it left " + Integer.MIN_VALUE), found.get(0));
+    }
+
+    /**
+     * A swap that raises a gated counter is an add (#2105 review): one from 0 opens the gate again
+     * and one above 0 counts toward the adds since the last take, which the finding reports, and
+     * the swapping thread is told to have its run watch the gate. A drain that took everything, then
+     * a compareAndSet from 0 to 1 and one from 1 to 2, reports two adds since the take.
+     */
+    @Test
+    void aRaiseBySwapOnAGateCountsAsAnAdd() throws InterruptedException {
+        MissedSignalDetector run = run();
+        AtomicInteger counter = new AtomicInteger();
+        SwappingDrain drain = new SwappingDrain(counter, swaps().get("getAndSet"), 0, 0);
+        add(counter, 1, run);
+        schedule(drain, run);
+        onAnotherThread(drain);
+        assertEquals(0, counter.get());
+        assertTrue(counter.compareAndSet(0, 1));
+        assertTrue(MissedSignalDetector.agentCounterSwapped(counter, 0, 1), "a raise from 0 on a gate is to be watched");
+        assertTrue(counter.compareAndSet(1, 2));
+        assertTrue(MissedSignalDetector.agentCounterSwapped(counter, 1, 2), "a raise on a gate is to be watched");
+        List<String> found = findings(run);
+        assertEquals(1, found.size(), found.toString());
+        assertTrue(found.get(0).contains("the 2 adds since"), found.get(0));
+    }
+
+    /**
+     * A state machine moved by swaps opens no gate (#2105 review): NEW 0, SCHEDULED 1, RUNNING 2,
+     * DONE 3, with a retry from RUNNING back to SCHEDULED inside the job, rests at DONE and is
+     * never reported; so does a pause and resume (STOPPED 0, RUNNING 1, PAUSED 2) that rests at
+     * RUNNING after the job's pass.
+     */
+    @Test
+    void aStateMachineMovedBySwapsIsNeverReported() throws InterruptedException {
+        MissedSignalDetector run = run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        AtomicInteger state = new AtomicInteger();
+        KEPT.add(state);
+        Runnable job = () -> {
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 1, 2);
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 2, 1); // a retry
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 1, 2);
+            TelemetryRegistry.compareAndSetAtomicInteger(state, 2, 3);
+        };
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(state, 0, 1));
+        schedule(job, run);
+        run.agentWatch(state);
+        onAnotherThread(job);
+        AtomicInteger paused = new AtomicInteger();
+        KEPT.add(paused);
+        Runnable resume = () -> TelemetryRegistry.compareAndSetAtomicInteger(paused, 2, 1);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(paused, 0, 1));
+        schedule(resume, run);
+        run.agentWatch(paused);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(paused, 1, 2));
+        onAnotherThread(resume);
+        assertEquals(List.of(), findings(run));
+        assertFalse(MissedSignalDetector.gates(state) || MissedSignalDetector.gates(paused), "a swap opened a gate");
+    }
+
+    /**
+     * A flag a compareAndSet raises from 0 to 1 before it schedules the task (the actor-mailbox
+     * shape, or a one-shot guard) opens no gate (#2105 review), so a fresh guard per task never
+     * evicts a real drain's gate.
+     */
+    @Test
+    void aFlagRaisedBySwapIsNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        for (int i = 0; i < 3; i++) {
+            AtomicInteger scheduled = new AtomicInteger();
+            KEPT.add(scheduled);
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(scheduled, 0, 1));
+            assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, () -> { }), "guard " + i + " opened a gate");
+        }
+    }
+
+    /**
+     * A drain whose work-in-progress counter is an {@code int} field moved by an
+     * {@code AtomicIntegerFieldUpdater}, as Reactor's operators keep {@code WIP}: it takes
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop or
+     * {@code updateAndGet} on {@code wip}, or, to show the two fields apart, from {@code other}.
+     */
+    static final class WipDrain implements Runnable {
+        enum Take { ADD, SWAP, WEAK, SET, UPDATE, OTHER }
+
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> WIP =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "wip");
+        static final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<WipDrain> OTHER =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(WipDrain.class, "other");
+        volatile int wip;
+        volatile int other;
+        private final int take;
+        private final Take via;
+
+        WipDrain(int take, Take via) {
+            this.take = take;
+            this.via = via;
+        }
+
+        @Override
+        public void run() {
+            switch (via) {
+                case ADD -> TelemetryRegistry.addAndGetIntUpdater(WIP, this, -take);
+                case OTHER -> TelemetryRegistry.addAndGetIntUpdater(OTHER, this, -take);
+                case UPDATE -> TelemetryRegistry.updateAndGetIntUpdater(WIP, this, v -> v - take);
+                case SWAP -> {
+                    int seen;
+                    do {
+                        seen = WIP.get(this);
+                    } while (!TelemetryRegistry.compareAndSetIntUpdater(WIP, this, seen, seen - take));
+                }
+                case WEAK -> {
+                    int seen;
+                    do {
+                        seen = WIP.get(this);
+                    } while (!TelemetryRegistry.weakCompareAndSetIntUpdater(WIP, this, seen, seen - take));
+                }
+                case SET -> TelemetryRegistry.getAndSetIntUpdater(WIP, this, WIP.get(this) - take); // one thread takes
+            }
+        }
+    }
+
+    /**
+     * A counter kept in an {@code int} field and moved by an {@code AtomicIntegerFieldUpdater} gates
+     * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
+     * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
+     * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
+     * getAndSet or updateAndGet.
+     */
+    @Test
+    void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
+        Map<String, String> wrong = new LinkedHashMap<>();
+        for (WipDrain.Take via : List.of(WipDrain.Take.ADD, WipDrain.Take.SWAP, WipDrain.Take.WEAK, WipDrain.Take.SET,
+                WipDrain.Take.UPDATE)) {
+            for (int take : new int[] {1, 3}) {
+                MissedSignalDetector run = run();
+                WipDrain drain = new WipDrain(take, via);
+                KEPT.add(drain);
+                TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+                Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+                assertTrue(gated != null, "the add from 0 through the updater gated the drain");
+                run.agentWatch(gated);
+                TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);
+                TelemetryRegistry.getAndAddIntUpdater(WipDrain.WIP, drain, 1);
+                onAnotherThread(drain);
+                List<String> found = findings(run);
+                boolean right = take == 1
+                        ? found.size() == 1 && found.get(0).contains("WipDrain stopped draining with work still counted")
+                                && found.get(0).contains("the int field of WipDrain") && found.get(0).contains(" holds 2,")
+                        : found.isEmpty();
+                if (!right) {
+                    wrong.put(via + " take " + take, found.toString());
+                }
+            }
+        }
+        assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A swap through the updater opens no gate (#2105 review), as on an {@code AtomicInteger}: a
+     * flag field raised from 0 to 1 by compareAndSet or getAndSet before the schedule gates nothing.
+     */
+    @Test
+    void aFieldUpdaterSwapFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+        WipDrain cas = new WipDrain(1, WipDrain.Take.ADD);
+        WipDrain set = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(cas);
+        KEPT.add(set);
+        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(WipDrain.WIP, cas, 0, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, cas), "compareAndSet from 0 opened a gate");
+        assertEquals(0, TelemetryRegistry.getAndSetIntUpdater(WipDrain.WIP, set, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, set), "getAndSet from 0 opened a gate");
+    }
+
+    /**
+     * A field counter's add and swap hand back the gate's token (#2105 review), which is what a run
+     * watches when its threads only add to a gate opened outside it: the same token for both, and
+     * watching it is what makes the stalled drain reported.
+     */
+    @Test
+    void aFieldCounterAddOrSwapHandsBackItsGatesToken() throws InterruptedException {
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        assertTrue(MissedSignalDetector.agentTaskGated(LOOP, drain) != null, "the add from 0 gated the drain");
+        WipDrain.WIP.set(drain, 2);
+        Object added = MissedSignalDetector.agentUpdaterAdded(drain, WipDrain.WIP, 1, 1);
+        assertTrue(added != null, "an add on a field gate hands back its token");
+        WipDrain.WIP.set(drain, 3);
+        assertEquals(added, MissedSignalDetector.agentUpdaterSwapped(drain, WipDrain.WIP, 2, 3));
+        onAnotherThread(drain);
+        assertEquals(List.of(), findings(run), "nothing watched yet");
+        run.agentWatch(added);
+        assertEquals(1, findings(run).size(), "the watched token names the stalled drain");
+    }
+
+    /**
+     * The three entry points 1.15.2 published keep their descriptors (#2105 review): the token forms
+     * sit beside them, and removing an overload would rebind every caller here silently.
+     */
+    @Test
+    void theEntryPointsOf1152KeepTheirDescriptors() throws NoSuchMethodException {
+        assertEquals(AtomicInteger.class, MissedSignalDetector.class
+                .getMethod("agentTaskScheduled", java.util.concurrent.Executor.class, Runnable.class).getReturnType());
+        assertEquals(void.class, MissedSignalDetector.class.getMethod("agentScheduleRefused", AtomicInteger.class).getReturnType());
+        assertEquals(void.class, MissedSignalDetector.class.getMethod("agentWatch", AtomicInteger.class).getReturnType());
+    }
+
+    /**
+     * A field counter's add set aside for a schedule call that threw is put back with its updater
+     * (#2105 review): the fallback execute in the catch is still gated by it.
+     */
+    @Test
+    void aFieldCounterAddSetAsideComesBackWithItsUpdater() {
+        run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.ADD);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        MissedSignalDetector.agentScheduleCalling();
+        MissedSignalDetector.agentScheduleThrew();
+        assertTrue(MissedSignalDetector.agentTaskGated(LOOP, drain) != null, "the add put back did not gate the fallback");
+        assertTrue(MissedSignalDetector.gates(drain, WipDrain.WIP));
+    }
+
+    /**
+     * Two counter fields of one object are two counters (#2105): a take from {@code other} is no
+     * take from the gate {@code wip} opened, so that gate, never taken from, stays unjudged.
+     */
+    @Test
+    void anotherFieldOfTheSameObjectIsAnotherCounter() throws InterruptedException {
+        MissedSignalDetector run = run();
+        WipDrain drain = new WipDrain(1, WipDrain.Take.OTHER);
+        KEPT.add(drain);
+        TelemetryRegistry.getAndIncrementIntUpdater(WipDrain.WIP, drain);
+        Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+        assertTrue(gated != null, "the add from 0 gated the drain");
+        run.agentWatch(gated);
+        TelemetryRegistry.incrementAndGetIntUpdater(WipDrain.WIP, drain);
+        drain.other = 5;
+        onAnotherThread(drain);
+        assertEquals(List.of(), findings(run), "a take from another field was read as the drain's");
+        assertTrue(MissedSignalDetector.gates(drain, WipDrain.WIP) && !MissedSignalDetector.gates(drain, WipDrain.OTHER));
+    }
+
+    /** A scheduler that remembers the task its decorateTask was handed. */
+    static final class Decorating extends ScheduledThreadPoolExecutor {
+        final AtomicReference<Runnable> decorated = new AtomicReference<>();
+
+        Decorating() {
+            super(1);
+        }
+
+        @Override
+        protected <V> java.util.concurrent.RunnableScheduledFuture<V> decorateTask(Runnable runnable,
+                java.util.concurrent.RunnableScheduledFuture<V> task) {
+            decorated.set(runnable);
+            return task;
+        }
+    }
+
+    /**
+     * Behind an {@code Executors.unconfigurableScheduledExecutorService} wrapper the re-arm is
+     * carried on the JDK's own scheduler, and never handed to a subclass's decorateTask (#2148 review).
+     */
+    @Test
+    void aReArmBehindAnExecutorsWrapperIsCarriedOnlyOnTheJdksOwnScheduler() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        Decorating decorating = new Decorating();
+        try {
+            ScheduledExecutorService wrapped = AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(scheduler);
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(1);
+            Runnable drain = backingOffDrain(wrapped, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran");
+            Thread.sleep(100);
+            assertEquals(List.of(), findings(run), "the wrapper's scheduler carried the drain to pass 2");
+
+            // Nested wrappers resolve layer by layer. A factory-built wrapper (Executors$Delegated...)
+            // resolves through the delegate() read executesInvisibly uses, which needs the package
+            // the agent opens; the agent suite exercises that read (#1269) but asserts no carry.
+            ScheduledExecutorService nested = AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(
+                    AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(scheduler));
+            AtomicInteger viaNested = new AtomicInteger();
+            CountDownLatch nestedBackedOff = new CountDownLatch(1);
+            Runnable nestedDrain = backingOffDrain(nested, viaNested, new AtomicInteger(), nestedBackedOff,
+                    new AtomicReference<>());
+            add(viaNested, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, nestedDrain);
+            run.agentWatch(viaNested);
+            add(viaNested, 2, run);
+            assertTrue(nestedBackedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran behind two wrappers");
+            Thread.sleep(100);
+            settled(scheduler);
+            assertEquals(List.of(), findings(run), "two wrappers deep the scheduler still carried the drain");
+
+            ScheduledExecutorService wrappedSubclass =
+                    AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(decorating);
+            AtomicInteger other = new AtomicInteger();
+            CountDownLatch scheduled = new CountDownLatch(1);
+            Runnable[] reArm = new Runnable[1];
+            Runnable subclassDrain = () -> {
+                add(other, -1, null);
+                reArm[0] = () -> { };
+                AgentConcurrencyUtilHooks.schedule(wrappedSubclass, reArm[0], 1, TimeUnit.HOURS);
+                scheduled.countDown();
+            };
+            add(other, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, subclassDrain);
+            run.agentWatch(other);
+            assertTrue(scheduled.await(10, TimeUnit.SECONDS), "the subclass drain never ran");
+            assertTrue(decorating.decorated.get() == reArm[0], // NOPMD CompareObjectsWithEquals - the very task
+                    "a subclass's decorateTask is handed the caller's task: " + decorating.decorated.get());
+        } finally {
+            scheduler.shutdownNow();
+            decorating.shutdownNow();
+        }
+    }
+
+    /** A pass that takes, schedules only a timeout declared elsewhere and stops is still judged (#2148 review). */
+    @Test
+    void aPassThatSchedulesOnlyAnotherClasssTimeoutStaysJudged() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = run();
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
+                passed.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "a timeout of another class is no re-arm: " + found);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
     /** A delayed schedule the scheduler refuses leaves the add for a fallback execute (#2105 review). */
     @Test
     void aRefusedDelayedScheduleLeavesTheAddForAFallback() {
@@ -846,9 +1989,82 @@ class MissedSignalDrainTest {
         add(counter, 1, null);
         assertThrows(java.util.concurrent.RejectedExecutionException.class,
                 () -> AgentConcurrencyUtilHooks.schedule(shutDown, drain, 1, TimeUnit.MILLISECONDS));
-        AtomicInteger gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
         try {
             assertEquals(counter, gated, "the fallback execute in the catch is gated by the add");
+        } finally {
+            if (gated != null) {
+                MissedSignalDetector.agentScheduleRefused(gated);
+            }
+        }
+    }
+
+    /**
+     * A stage whose executor refuses its task comes back already failed, since the JDK catches the
+     * refusal (#2154): the add before it is left for a fallback, as a refused execute leaves it, and
+     * an accepted stage still answers it. The static runAsync throws the refusal instead, which
+     * leaves the add the same way.
+     */
+    @Test
+    void aRefusedStageLeavesTheAddForAFallback() {
+        ThreadPoolExecutor shutDown = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        shutDown.shutdownNow();
+        run();
+        CompletableFuture<Object> done = CompletableFuture.completedFuture(null);
+        AtomicInteger counter = new AtomicInteger();
+        Drain drain = new Drain(counter, 1, new CountDownLatch(0));
+        add(counter, 1, null);
+        CompletableFuture<Void> refused = AgentConcurrencyUtilHooks.thenRunAsync(done, drain, shutDown);
+        assertTrue(refused.isCompletedExceptionally(), "the JDK fails the stage rather than throw");
+        assertFallbackGated(counter, drain, "a refused thenRunAsync");
+
+        AtomicInteger direct = new AtomicInteger();
+        Drain directDrain = new Drain(direct, 1, new CountDownLatch(0));
+        add(direct, 1, null);
+        assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                () -> AgentConcurrencyUtilHooks.runAsync(directDrain, shutDown), "runAsync throws the refusal");
+        assertFallbackGated(direct, directDrain, "a refused runAsync");
+
+        AtomicInteger accepted = new AtomicInteger();
+        add(accepted, 1, null);
+        AgentConcurrencyUtilHooks.thenRunAsync(done, () -> { }, Runnable::run).join();
+        assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(accepted, 1, new CountDownLatch(0))),
+                "an accepted stage answered the add");
+    }
+
+    /**
+     * A minimal stage (CompletableFuture.completedStage and the stages derived from it) refuses
+     * isCompletedExceptionally with UnsupportedOperationException; the refusal probe of #2154 must
+     * not turn that into a throw out of a woven *Async call (#2154 review), and still reads a
+     * refused minimal stage.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void theRefusalProbeNeverThrowsOnAMinimalStage() {
+        ThreadPoolExecutor shutDown = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        shutDown.shutdownNow();
+        run();
+        CompletableFuture<Object> minimal = (CompletableFuture<Object>) (Object) CompletableFuture.completedStage((Object) 1);
+        AtomicInteger counter = new AtomicInteger();
+        add(counter, 1, null);                           // an add set aside, so the probe runs
+        assertEquals(1, AgentConcurrencyUtilHooks.thenApplyAsync(minimal, x -> x).toCompletableFuture().join());
+        add(counter, 1, null);
+        assertEquals(1, AgentConcurrencyUtilHooks.handleAsync(minimal, (x, e) -> x, Runnable::run)
+                .toCompletableFuture().join());
+        add(counter, 1, null);
+        AgentConcurrencyUtilHooks.thenRunAsync(minimal, () -> { }, Runnable::run).toCompletableFuture().join();
+
+        AtomicInteger refusedCounter = new AtomicInteger();
+        Drain drain = new Drain(refusedCounter, 1, new CountDownLatch(0));
+        add(refusedCounter, 1, null);
+        AgentConcurrencyUtilHooks.thenRunAsync(minimal, drain, shutDown);
+        assertFallbackGated(refusedCounter, drain, "a refused thenRunAsync on a minimal stage");
+    }
+
+    private static void assertFallbackGated(AtomicInteger counter, Drain drain, String after) {
+        Object gated = MissedSignalDetector.agentTaskScheduled(LOOP, drain);
+        try {
+            assertEquals(counter, gated, "the fallback execute after " + after + " is gated by the add");
         } finally {
             if (gated != null) {
                 MissedSignalDetector.agentScheduleRefused(gated);
@@ -1204,5 +2420,203 @@ class MissedSignalDrainTest {
         onAnotherThread(first);
 
         assertEquals(List.of(), findings(run));
+    }
+    /**
+     * A drain whose work-in-progress counter is a {@code long}, an {@code AtomicLong} or a field an
+     * {@code AtomicLongFieldUpdater} moves, as some hand-rolled drains count requests: it takes
+     * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop,
+     * {@code getAndSet} or {@code updateAndGet}.
+     */
+    static final class LongDrain implements Runnable {
+        enum Take { ADD, SWAP, SET, UPDATE }
+
+        static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
+        final java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
+        volatile long wip;
+        private final long take;
+        private final Take via;
+        private final boolean field;
+
+        LongDrain(long take, Take via, boolean field) {
+            this.take = take;
+            this.via = via;
+            this.field = field;
+        }
+
+        /** An add through the woven hook of this drain's counter: {@code getAndAdd}, or {@code getAndIncrement} for 1. */
+        void add(long delta) {
+            if (field) {
+                if (delta == 1) {
+                    TelemetryRegistry.getAndIncrementLongUpdater(WIP, this);
+                } else {
+                    TelemetryRegistry.getAndAddLongUpdater(WIP, this, delta);
+                }
+            } else if (delta == 1) {
+                TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            } else {
+                TelemetryRegistry.getAndAddAtomicLong(counter, delta);
+            }
+        }
+
+        @Override
+        public void run() {
+            if (field) {
+                switch (via) {
+                    case ADD -> TelemetryRegistry.addAndGetLongUpdater(WIP, this, -take);
+                    case UPDATE -> TelemetryRegistry.updateAndGetLongUpdater(WIP, this, v -> v - take);
+                    case SET -> TelemetryRegistry.getAndSetLongUpdater(WIP, this, WIP.get(this) - take); // one thread takes
+                    case SWAP -> {
+                        long seen;
+                        do {
+                            seen = WIP.get(this);
+                        } while (!TelemetryRegistry.compareAndSetLongUpdater(WIP, this, seen, seen - take));
+                    }
+                }
+                return;
+            }
+            switch (via) {
+                case ADD -> TelemetryRegistry.addAndGetAtomicLong(counter, -take);
+                case UPDATE -> TelemetryRegistry.updateAndGetAtomicLong(counter, v -> v - take);
+                case SET -> TelemetryRegistry.getAndSetAtomicLong(counter, counter.get() - take);
+                case SWAP -> {
+                    long seen;
+                    do {
+                        seen = counter.get();
+                    } while (!TelemetryRegistry.compareAndSetAtomicLong(counter, seen, seen - take));
+                }
+            }
+        }
+    }
+
+    /**
+     * A {@code long} counter gates its drain like an {@code int} one (#2105), on an {@code AtomicLong}
+     * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
+     * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
+     * through addAndGet, a compareAndSet loop, getAndSet or updateAndGet.
+     */
+    @Test
+    void aLongCounterGatesItsDrain() throws InterruptedException {
+        Map<String, String> wrong = new LinkedHashMap<>();
+        for (boolean field : new boolean[] {false, true}) {
+            for (LongDrain.Take via : LongDrain.Take.values()) {
+                for (long take : new long[] {1, 3}) {
+                    MissedSignalDetector run = run();
+                    MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+                    LongDrain drain = new LongDrain(take, via, field);
+                    KEPT.add(drain);
+                    drain.add(1);
+                    Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+                    String name = (field ? "field " : "AtomicLong ") + via + " take " + take;
+                    if (gated == null) {
+                        wrong.put(name, "the add from 0 gated nothing");
+                        continue;
+                    }
+                    run.agentWatch(gated);
+                    drain.add(1);
+                    drain.add(1);
+                    onAnotherThread(drain);
+                    List<String> found = findings(run);
+                    String counter = field ? "the long field of LongDrain that an AtomicLongFieldUpdater moves"
+                            : "the AtomicLong";
+                    boolean right = take == 1
+                            ? found.size() == 1 && found.get(0).contains("LongDrain stopped draining with work still counted")
+                                    && found.get(0).contains(counter) && found.get(0).contains(" holds 2,")
+                            : found.isEmpty();
+                    if (!right) {
+                        wrong.put(name, found.toString());
+                    }
+                }
+            }
+        }
+        assertEquals(Map.of(), wrong);
+    }
+
+    /**
+     * A swap of a {@code long} counter from 0 opens no gate (#2105), as on an {@code int} one: a flag
+     * raised by compareAndSet or getAndSet before the schedule is no work-in-progress counter.
+     */
+    @Test
+    void aLongSwapFromZeroOpensNoGate() {
+        run();
+        MissedSignalDetector.agentScheduleAnswered();
+        LongDrain atomic = new LongDrain(1, LongDrain.Take.ADD, false);
+        LongDrain field = new LongDrain(1, LongDrain.Take.ADD, true);
+        KEPT.add(atomic);
+        KEPT.add(field);
+        assertTrue(TelemetryRegistry.compareAndSetAtomicLong(atomic.counter, 0, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, atomic), "compareAndSet from 0 opened a gate");
+        assertEquals(0L, TelemetryRegistry.getAndSetLongUpdater(LongDrain.WIP, field, 1));
+        assertNull(MissedSignalDetector.agentTaskGated(LOOP, field), "getAndSet from 0 opened a gate");
+    }
+    /** Each woven swap or update of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
+    static Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> longSwaps() {
+        Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> forms = new LinkedHashMap<>();
+        forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetPlain", (c, v) -> TelemetryRegistry.weakCompareAndSetPlainAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetVolatile", (c, v) -> TelemetryRegistry.weakCompareAndSetVolatileAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetAcquire", (c, v) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetRelease", (c, v) -> TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchange", (c, v) -> TelemetryRegistry.compareAndExchangeAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchangeAcquire", (c, v) -> TelemetryRegistry.compareAndExchangeAcquireAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchangeRelease", (c, v) -> TelemetryRegistry.compareAndExchangeReleaseAtomicLong(c, v[0], v[1]));
+        forms.put("getAndSet", (c, v) -> TelemetryRegistry.getAndSetAtomicLong(c, v[1]));
+        forms.put("getAndUpdate", (c, v) -> TelemetryRegistry.getAndUpdateAtomicLong(c, x -> v[1]));
+        forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicLong(c, x -> v[1]));
+        forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicLong(c, v[1], (x, y) -> y));
+        forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicLong(c, v[1], (x, y) -> y));
+        return forms;
+    }
+
+    /** A drain that takes one off an {@code AtomicLong} from 3 through one woven swap or update form. */
+    static final class LongSwappingDrain implements Runnable {
+        private final java.util.concurrent.atomic.AtomicLong counter;
+        private final java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]> swap;
+
+        LongSwappingDrain(java.util.concurrent.atomic.AtomicLong counter,
+                java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]> swap) {
+            this.counter = counter;
+            this.swap = swap;
+        }
+
+        @Override
+        public void run() {
+            swap.accept(counter, new long[] {3, 2});
+        }
+    }
+
+    /**
+     * On an {@code AtomicLong} an add form gates, every woven swap or update form that lowers it is
+     * the drain taking work off (#2105), as {@link #aSwapOnAGatedCounterIsATake} pins for an
+     * {@code AtomicInteger}: three adds, then a swap from 3 to 2 inside the drain, is reported once.
+     */
+    @Test
+    void aLongSwapOnAGatedCounterIsATake() throws InterruptedException {
+        Map<String, Integer> missed = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> form
+                : longSwaps().entrySet()) {
+            MissedSignalDetector run = run();
+            MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+            java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
+            KEPT.add(counter);
+            LongSwappingDrain drain = new LongSwappingDrain(counter, form.getValue());
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+            if (gated == null) {
+                missed.put(form.getKey(), -1);
+                continue;
+            }
+            run.agentWatch(gated);
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            for (int i = 0; i < 100 && counter.get() == 3; i++) { // a weak swap may fail spuriously
+                onAnotherThread(drain);
+            }
+            int found = findings(run).size();
+            if (found != 1) {
+                missed.put(form.getKey(), found);
+            }
+        }
+        assertEquals(Map.of(), missed, "these forms took one of three inside the drain and were not reported once");
     }
 }
