@@ -1079,7 +1079,16 @@ class MissedSignalDrainTest {
             add(counter, 1, bounded);
             assertTrue(beating.await(10, TimeUnit.SECONDS), "the heartbeat never ran");
             Thread.sleep(300);                           // past the 200 ms limit, still beating
+            // A look that catches the scheduler inside a beat, a task of the drain's class, finds the
+            // drain running and excuses it. On Windows the sleep and the 25 ms beats wake on one timer
+            // tick, so that look came first in 3 of 4 runs: look again until one falls between beats.
+            // Without the limit every look defers, since the beats keep re-arming.
             List<String> found = bounded.analyze().abandonedDrains;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (found.isEmpty() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(7);
+                found = bounded.analyze().abandonedDrains;
+            }
             assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
             assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
                     "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
