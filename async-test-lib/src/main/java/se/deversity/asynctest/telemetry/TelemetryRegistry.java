@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -345,6 +346,7 @@ public final class TelemetryRegistry {
     public static void volatileStore(@Nullable Object owner, int value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        drainFieldWritten(owner, field, value);
     }
 
     /**
@@ -358,6 +360,46 @@ public final class TelemetryRegistry {
     public static void volatileStore(@Nullable Object owner, long value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        drainFieldWritten(owner, field, value);
+    }
+
+    /**
+     * The fields a field updater's add from 0 moved, by {@code declaringClass.field}, each with its
+     * updater (#2105): a direct volatile write to one is a store of that counter. Bounded, since an
+     * entry holds its updater, and so its class, for the life of the JVM.
+     */
+    private static final Map<String, Object> COUNTER_FIELDS = new ConcurrentHashMap<>();
+
+    /** The most fields {@link #COUNTER_FIELDS} remembers; past it, a new field's direct writes go unseen. */
+    private static final int MAX_COUNTER_FIELDS = 256;
+
+    /** Remembers that {@code updater}'s add from 0 moved {@code field}, so a direct write to it is a store. */
+    private static void counterFieldAdded(@Nullable String field, Object updater, long seen, long delta) {
+        if (field != null && seen == 0 && delta > 0 && COUNTER_FIELDS.size() < MAX_COUNTER_FIELDS) {
+            COUNTER_FIELDS.putIfAbsent(field, updater);
+        }
+    }
+
+    /**
+     * A direct volatile write to a field a field updater moves as a work-in-progress counter
+     * (#2105), seen before the write instruction runs: on a field that gates a drain, it counts as
+     * a store, from the value the updater reads now to {@code value}, as {@code wip = 0} after a
+     * drain emptied its queue takes everything. Any other field is one map lookup.
+     */
+    private static void drainFieldWritten(@Nullable Object owner, String field, long value) {
+        if (owner == null || COUNTER_FIELDS.isEmpty()) {
+            return;
+        }
+        Object updater = COUNTER_FIELDS.get(field);
+        try {
+            if (updater instanceof AtomicIntegerFieldUpdater<?> ints) {
+                drainFieldSwapped(owner, ints, erased(ints).get(owner), (int) value);
+            } else if (updater instanceof AtomicLongFieldUpdater<?> longs) {
+                drainLongFieldSwapped(owner, longs, erasedLong(longs).get(owner), value);
+            }
+        } catch (RuntimeException e) { // NOPMD EmptyCatchBlock - the user's own write runs after this hook
+            // and must still run: a field the updater cannot read is simply not followed
+        }
     }
 
     /**
@@ -1373,6 +1415,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                counterFieldAdded(field, target, seen, delta);
                 AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }
@@ -2843,6 +2886,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                counterFieldAdded(field, target, seen, delta);
                 AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
             }

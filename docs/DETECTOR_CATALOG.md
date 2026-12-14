@@ -401,7 +401,7 @@ woven, also on a class that extends `AtomicInteger` (#2105), and so are an
 `AtomicIntegerFieldUpdater`'s on a `volatile int` field, the `WIP` of hand-rolled drains (#2105), and the
 same forms on an `AtomicLong`, a class that extends it, and a `volatile long` field an `AtomicLongFieldUpdater` moves (#2105); on a counter
 they gate, its swaps, updates and stores count as the add they make, so a drain taking through a
-`compareAndSet` loop, `updateAndGet` or `set` is judged, but a swap opens no gate (#2105), and with `collections=true` `Executor.execute`,
+`compareAndSet` loop, `updateAndGet`, `set` or a direct write to an updater's field is judged, but a swap opens no gate (#2105), and with `collections=true` `Executor.execute`,
 a `Runnable` `submit` and an immediate `schedule` are (#2105), so an add from 0 followed on the same
 thread by a schedule marks the counter as that task's gate, and a negative add on it is the drain
 taking work off. A run whose threads added to the counter reports it when, at analysis, the counter

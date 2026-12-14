@@ -21,7 +21,9 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
  * {@code updateAndGet} ({@code LONG_FIELD}), each also taken by a {@code weakCompareAndSet} loop
  * ({@code LONG_WEAK}, {@code LONG_FIELD_WEAK}), or an {@code AtomicInteger} the drain takes with
  * {@code set} ({@code STORE}), its adds and the take under one lock, since a store would otherwise
- * lose an add made between its read and its write. The drain logic, the window and the fix are the same.
+ * lose an add made between its read and its write; or a field counter the drain takes with a direct
+ * write ({@code wip = left}, {@code FIELD_WRITE}, {@code LONG_FIELD_WRITE}), under the same lock. The
+ * drain logic, the window and the fix are the same.
  */
 public final class SwappingPublisher implements Runnable {
 
@@ -29,7 +31,7 @@ public final class SwappingPublisher implements Runnable {
      * The form the drain takes through, or a field counter taken by {@code addAndGet}
      * ({@code FIELD}) or {@code updateAndGet} ({@code FIELD_UPDATE}).
      */
-    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE, LONG, LONG_FIELD, LONG_WEAK, LONG_FIELD_WEAK, STORE }
+    public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE, LONG, LONG_FIELD, LONG_WEAK, LONG_FIELD_WEAK, STORE, FIELD_WRITE, LONG_FIELD_WRITE }
 
     private static final long HELD_ACK_MILLIS = 300;
 
@@ -74,6 +76,8 @@ public final class SwappingPublisher implements Runnable {
             case LONG_FIELD, LONG_FIELD_WEAK -> LONG_WIP.getAndIncrement(this);
             case CAS, UPDATE -> queued.getAndIncrement();
             case STORE -> storeAdd();
+            case FIELD_WRITE -> fieldWriteAdd();
+            case LONG_FIELD_WRITE -> longFieldWriteAdd();
         };
         if (before == 0) {
             loop.execute(this);
@@ -84,9 +88,9 @@ public final class SwappingPublisher implements Runnable {
     /** {@return the work still counted} */
     private long counted() {
         return switch (via) {
-            case FIELD, FIELD_UPDATE -> wip;
+            case FIELD, FIELD_UPDATE, FIELD_WRITE -> wip;
             case LONG, LONG_WEAK -> queuedLong.get();
-            case LONG_FIELD, LONG_FIELD_WEAK -> longWip;
+            case LONG_FIELD, LONG_FIELD_WEAK, LONG_FIELD_WRITE -> longWip;
             case CAS, UPDATE, STORE -> queued.get();
         };
     }
@@ -95,6 +99,38 @@ public final class SwappingPublisher implements Runnable {
     private int storeAdd() {
         synchronized (storeLock) {
             return queued.getAndIncrement();
+        }
+    }
+
+    /** {@return the count before this add through the updater, under the lock the direct write holds} */
+    private int fieldWriteAdd() {
+        synchronized (storeLock) {
+            return WIP.getAndIncrement(this);
+        }
+    }
+
+    /** {@link #fieldWriteAdd} for the long field. */
+    private long longFieldWriteAdd() {
+        synchronized (storeLock) {
+            return LONG_WIP.getAndIncrement(this);
+        }
+    }
+
+    /** {@return the value left after taking {@code taken} with a direct write to the field} */
+    private int takeByFieldWrite(int taken) {
+        synchronized (storeLock) {
+            int left = wip - taken;
+            wip = left;
+            return left;
+        }
+    }
+
+    /** {@link #takeByFieldWrite} for the long field. */
+    private long takeByLongFieldWrite(int taken) {
+        synchronized (storeLock) {
+            long left = longWip - taken;
+            longWip = left;
+            return left;
         }
     }
 
@@ -160,6 +196,8 @@ public final class SwappingPublisher implements Runnable {
             case LONG_FIELD_WEAK -> takeFieldByWeakSwap(taken);
             case CAS -> takeBySwap(taken);
             case STORE -> takeByStore(taken);
+            case FIELD_WRITE -> takeByFieldWrite(taken);
+            case LONG_FIELD_WRITE -> takeByLongFieldWrite(taken);
         };
         if (taken > 0 && left > 0) {
             loop.execute(this);

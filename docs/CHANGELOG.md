@@ -74,7 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   store, so a drain that takes with `wip.set(0)` alone is judged too: `set`, `lazySet`,
   `setPlain`, `setOpaque` and `setRelease` on `AtomicInteger` and `AtomicLong` (whose
   `setPlain` and `setOpaque` are woven for this, ordering nothing), and `set` and `lazySet` on
-  both field updaters (`AbandonedDrainSwapWeavingTest`'s set-taking publisher). A swap opens no gate and is not remembered for the schedule after it: a state machine
+  both field updaters (`AbandonedDrainSwapWeavingTest`'s set-taking publisher). A direct write to
+  the `volatile` field an updater moves (`this.wip = 0`) counts the same way once an add through
+  that updater found the field at 0 (its direct-write publishers). A swap opens no gate and is not remembered for the schedule after it: a state machine
   moved by `compareAndSet` (NEW, SCHEDULED, RUNNING, DONE), a one-shot guard or a flag would
   otherwise have read as a drain and been reported, and a fresh guard per task would have evicted
   real drains from the 64 followed gates. `AbandonedDrainSwapWeavingTest` reports both stalled

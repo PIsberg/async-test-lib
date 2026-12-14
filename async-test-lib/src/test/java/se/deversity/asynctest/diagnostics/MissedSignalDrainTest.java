@@ -1765,7 +1765,8 @@ class MissedSignalDrainTest {
      * its drain like an {@code AtomicInteger} (#2105): three adds, the first from 0 through
      * getAndIncrement and scheduling the drain, then a take of one is reported, a take of all three
      * is not, whether the drain takes through addAndGet, a compareAndSet or weakCompareAndSet loop,
-     * getAndSet, updateAndGet, set or lazySet.
+     * getAndSet, updateAndGet, set or lazySet. A direct write to the field needs the agent to resolve
+     * the updater's field, so {@code AbandonedDrainSwapWeavingTest} pins that one.
      */
     @Test
     void aFieldUpdaterCounterGatesItsDrain() throws InterruptedException {
