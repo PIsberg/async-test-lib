@@ -64,7 +64,8 @@ class DetectorCoverageTest {
         Phase24Jdk26StructuredConcurrencyFixtureTest.class,
         Phase25ProcessStreamFixtureTest.class,
         Phase26NonBlockingThreadFixtureTest.class,
-        Phase26KotlinMutexFixtureTest.class);
+        Phase26KotlinMutexFixtureTest.class,
+        Phase27ConcurrentCloseFixtureTest.class);
 
     /** detector -> the fixture methods that enable it, as {@code Class#method}. */
     private static Map<DetectorType, List<String>> collectCoverage() {

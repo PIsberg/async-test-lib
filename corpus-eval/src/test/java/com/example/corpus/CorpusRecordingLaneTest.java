@@ -4492,6 +4492,68 @@ class CorpusRecordingLaneTest {
         detector.recordScopeClosed(scopeId);
     }
 
+    /**
+     * A handle that frees something on close, guarded by a plain flag or by a compare-and-set.
+     * The latch holds each closer just past its check until the other has made its own, so the
+     * checks always interleave: the plain flag lets both closers through, the gate lets one.
+     */
+    private static final class ClosableHandle implements AutoCloseable {
+        private final se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector detector;
+        private final boolean gated;
+        private final AtomicBoolean gate = new AtomicBoolean();
+        private boolean closed;
+        private final CountDownLatch bothChecked = new CountDownLatch(2);
+
+        ClosableHandle(se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector detector, boolean gated) {
+            this.detector = detector;
+            this.gated = gated;
+        }
+
+        @Override
+        public void close() {
+            boolean won = gated ? gate.compareAndSet(false, true) : !closed;
+            bothChecked.countDown();
+            if (!won) {
+                return;
+            }
+            try {
+                bothChecked.await(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            detector.recordCloseStart(this);
+            closed = true;
+            detector.recordCloseEnd(this);
+        }
+    }
+
+    /** Closes one fresh handle from this worker and from a second thread it starts. */
+    private static void closeFromTwoThreads(boolean gated) {
+        ClosableHandle handle = new ClosableHandle(AsyncTestContext.concurrentCloseRaceDetector(), gated);
+        Thread other = new Thread(handle::close, "second-closer");
+        other.start();
+        handle.close();
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Two closers past a plain flag both run the teardown. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_closeRace_plainFlagLetsBothClosersTearDown() {
+        CorpusRecorder.countBodyExecution();
+        closeFromTwoThreads(false);
+    }
+
+    /** The same two closers behind a compare-and-set: one tears down, the other returns. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_closeRace_compareAndSetGateLetsOneCloserThrough() {
+        CorpusRecorder.countBodyExecution();
+        closeFromTwoThreads(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

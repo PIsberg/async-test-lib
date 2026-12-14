@@ -183,16 +183,18 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="RepeatedLines">
   <title>RepeatedLines [CLASS]</title>
-  <rect class="node-rect" x="224.0" y="204.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="224.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="314.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RepeatedLines</text>
   <line x1="224.0" y1="248.0" x2="404.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="232.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PLACE: Pattern</text>
-  <line x1="224.0" y1="275.0" x2="404.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="232.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">collapse(String): String</text>
-  <text x="232.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">print(List&lt;Block&gt;, List&lt;St…</text>
-  <text x="232.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">alike(List&lt;String&gt;): Colle…</text>
-  <text x="232.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">more(int): String</text>
-  <text x="232.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shapeOf(String): String</text>
+  <text x="232.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NUMBERED: Pattern</text>
+  <text x="232.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SAME_PARTS: Pattern</text>
+  <line x1="224.0" y1="305.0" x2="404.0" y2="305.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="232.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">collapse(String): String</text>
+  <text x="232.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">print(List&lt;Block&gt;, List&lt;St…</text>
+  <text x="232.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">alike(List&lt;String&gt;): Colle…</text>
+  <text x="232.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">more(int): String</text>
+  <text x="232.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shapeOf(String): String</text>
 </g>
 <g id="RunOverlap">
   <title>RunOverlap [CLASS]</title>

@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 149 detectors and are therefore stated once here rather than restated as a
+These hold for all 150 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -53,6 +53,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureObtrudeDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConcurrentCloseRaceDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConfinedArenaThreadEscapeDetectorTest.java
@@ -208,6 +211,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap stores state per CF instance.
+
+### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
+- **Strategy**: OTHER
+- **Note**: Per-resource state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; records go on a ConcurrentLinkedQueue bounded by an AtomicInteger, each numbered from one AtomicLong, and are replayed in that order only after the round's workers have finished (markInvocationStart) or on a copy (analyze), so pairing never depends on a clock.
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER

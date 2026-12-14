@@ -158,6 +158,7 @@ import se.deversity.asynctest.diagnostics.LazyCollectionMisuseDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -491,6 +492,7 @@ public final class AsyncTestContext {
     final @Nullable ProcessStreamStarvationDetector processStreamStarvationDetector;
     final @Nullable BlockingOnNonBlockingThreadDetector blockingOnNonBlockingThreadDetector;
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
+    final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -655,6 +657,7 @@ public final class AsyncTestContext {
         processStreamStarvationDetector = registry.processStreamStarvationDetector;
         blockingOnNonBlockingThreadDetector = registry.blockingOnNonBlockingThreadDetector;
         kotlinMutexReentrancyDetector = registry.kotlinMutexReentrancyDetector;
+        concurrentCloseRaceDetector = registry.concurrentCloseRaceDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -3968,6 +3971,18 @@ public final class AsyncTestContext {
      */
     public static KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector() {
         return require(DetectorType.KOTLIN_MUTEX_REENTRANCY, c -> c.kotlinMutexReentrancyDetector);
+    }
+
+    /**
+     * Returns the {@link ConcurrentCloseRaceDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CONCURRENT_CLOSE_RACE} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link ConcurrentCloseRaceDetector} for the active {@code @AsyncTest} context
+     */
+    public static ConcurrentCloseRaceDetector concurrentCloseRaceDetector() {
+        return require(DetectorType.CONCURRENT_CLOSE_RACE, c -> c.concurrentCloseRaceDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

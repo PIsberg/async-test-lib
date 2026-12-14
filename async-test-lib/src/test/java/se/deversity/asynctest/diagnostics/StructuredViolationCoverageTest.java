@@ -328,6 +328,20 @@ class StructuredViolationCoverageTest {
                         d.holderAmong(mutex, List.of(new Object(), holder)), Thread.currentThread());
                 return d.analyze();
             }),
+            new Path("ConcurrentCloseRaceDetector", "a teardown started while another thread's was running", () -> {
+                var d = new ConcurrentCloseRaceDetector();
+                Object resource = new Object();
+                Thread first = new Thread(() -> d.recordCloseStart(resource), "closer-1");
+                first.start();
+                try {
+                    first.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                d.recordCloseStart(resource);
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

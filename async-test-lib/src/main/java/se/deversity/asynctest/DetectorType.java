@@ -378,5 +378,7 @@ public enum DetectorType {
     /** Detects a blocking call (a sleep, a join or get of a pending future, a latch await, a take) on a thread that must not block: a Reactor non-blocking scheduler thread, a Netty or Vert.x event loop, or a Kotlin Dispatchers.Default worker. */
     BLOCKING_ON_NON_BLOCKING_THREAD,
     /** Detects a Kotlin coroutine Mutex locked again by the coroutine that holds it, directly or from a withContext, coroutineScope or withTimeout block it waits for - kotlinx Mutex is not reentrant, so the coroutine hangs. */
-    KOTLIN_MUTEX_REENTRANCY
+    KOTLIN_MUTEX_REENTRANCY,
+    /** Detects a resource whose close() races its own operations or a second close() on another thread: a teardown run twice, an operation in flight during the close, or one started after it. */
+    CONCURRENT_CLOSE_RACE
 }

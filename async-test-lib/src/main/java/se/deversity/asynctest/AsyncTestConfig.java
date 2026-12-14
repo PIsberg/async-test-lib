@@ -439,6 +439,8 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingOnNonBlockingThread;
     /** Whether {@link DetectorType#KOTLIN_MUTEX_REENTRANCY} is enabled for this run. */
     public final boolean detectKotlinMutexReentrancy;
+    /** Whether {@link DetectorType#CONCURRENT_CLOSE_RACE} is enabled for this run. */
+    public final boolean detectConcurrentCloseRace;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -634,6 +636,7 @@ public final class AsyncTestConfig {
         detectProcessStreamStarvation = enabled.contains(DetectorType.PROCESS_STREAM_STARVATION);
         detectBlockingOnNonBlockingThread = enabled.contains(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD);
         detectKotlinMutexReentrancy = enabled.contains(DetectorType.KOTLIN_MUTEX_REENTRANCY);
+        detectConcurrentCloseRace = enabled.contains(DetectorType.CONCURRENT_CLOSE_RACE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1816,6 +1819,13 @@ public final class AsyncTestConfig {
          * @return this builder
          */
         public Builder detectKotlinMutexReentrancy(boolean v) { return flag(DetectorType.KOTLIN_MUTEX_REENTRANCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectConcurrentCloseRace}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectConcurrentCloseRace(boolean v) { return flag(DetectorType.CONCURRENT_CLOSE_RACE, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

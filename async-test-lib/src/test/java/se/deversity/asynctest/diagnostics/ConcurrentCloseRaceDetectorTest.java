@@ -1,0 +1,269 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.report.Violation;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Unit tests for {@link ConcurrentCloseRaceDetector} (#2162). Each step runs on a named thread
+ * that is joined before the next starts, so the order the detector sees is the order written
+ * here and every overlap is between two live, distinct threads. The racing pair with real
+ * contention is in {@code DetectorAccuracyEvalTest}.
+ */
+class ConcurrentCloseRaceDetectorTest {
+
+    private final Object resource = new Object();
+
+    /** Runs {@code step} on a fresh thread called {@code name} and waits for it. */
+    private static void on(String name, Runnable step) throws InterruptedException {
+        AtomicReference<Throwable> died = new AtomicReference<>();
+        Thread t = new Thread(() -> {
+            try {
+                step.run();
+            } catch (Throwable e) {
+                died.set(e);
+            }
+        }, name);
+        t.start();
+        t.join();
+        if (died.get() != null) {
+            throw new AssertionError("step on " + name + " failed", died.get());
+        }
+    }
+
+    private static List<String> issues(ConcurrentCloseRaceDetector.Report report) {
+        return report.structuredViolations.stream()
+                .map(v -> String.valueOf(v.attributes().get("issue")))
+                .toList();
+    }
+
+    @Test
+    @DisplayName("nothing recorded is clean")
+    void cleanWhenNothingRecorded() {
+        ConcurrentCloseRaceDetector.Report report = new ConcurrentCloseRaceDetector().analyze();
+        assertFalse(report.hasIssues());
+        assertTrue(report.toString().contains("clean"));
+    }
+
+    @Test
+    @DisplayName("two threads inside the teardown at once is a concurrent close")
+    void overlappingClosesFire() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer-1", () -> d.recordCloseStart(resource));
+        on("closer-2", () -> d.recordCloseStart(resource));
+        on("closer-1", () -> d.recordCloseEnd(resource));
+        on("closer-2", () -> d.recordCloseEnd(resource));
+
+        var report = d.analyze();
+        assertEquals(List.of("concurrentClose"), issues(report), report::toString);
+        Violation v = report.structuredViolations.get(0);
+        assertEquals(IssueSeverity.HIGH, v.severity());
+        assertTrue(v.message().contains("closer-1") && v.message().contains("closer-2"), v::message);
+    }
+
+    @Test
+    @DisplayName("a second thread running the teardown after the first finished is a double close")
+    void sequentialTeardownByAnotherThreadFires() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer-1", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("closer-2", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        assertEquals(List.of("doubleClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("a close that starts while another thread's operation is in flight fires")
+    void closeDuringAnOperationFires() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("reader", () -> d.recordOperationStart(resource, "read"));
+        on("closer", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("reader", () -> d.recordOperationEnd(resource));
+
+        var report = d.analyze();
+        assertEquals(List.of("useDuringClose"), issues(report), report::toString);
+        assertEquals("read", report.structuredViolations.get(0).attributes().get("operation"));
+    }
+
+    @Test
+    @DisplayName("an operation that starts while another thread is closing fires")
+    void operationDuringACloseFires() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer", () -> d.recordCloseStart(resource));
+        on("writer", () -> {
+            d.recordOperationStart(resource, "write");
+            d.recordOperationEnd(resource);
+        });
+        on("closer", () -> d.recordCloseEnd(resource));
+        assertEquals(List.of("useDuringClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("an operation that starts after another thread's close returned fires")
+    void operationAfterACloseFires() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("writer", () -> {
+            d.recordOperationStart(resource, "write");
+            d.recordOperationEnd(resource);
+        });
+        var report = d.analyze();
+        assertEquals(List.of("useAfterClose"), issues(report), report::toString);
+        assertTrue(report.toString().contains("Fix:"), report::toString);
+    }
+
+    @Test
+    @DisplayName("operations that all end before the close, and a close gated to one thread, are clean")
+    void orderedUseAndAGatedCloseAreClean() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("reader-1", () -> {
+            d.recordOperationStart(resource, "read");
+            d.recordOperationEnd(resource);
+        });
+        on("reader-2", () -> {
+            d.recordOperationStart(resource, "read");
+            d.recordOperationEnd(resource);
+        });
+        // Only the thread that won the closed flag runs the teardown; the loser records nothing.
+        on("closer-1", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues());
+    }
+
+    @Test
+    @DisplayName("a close that calls the resource's own operations on its thread is clean")
+    void closeOnItsOwnThreadIsClean() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("owner", () -> {
+            d.recordOperationStart(resource, "read");
+            d.recordCloseStart(resource);        // a read that hits the end closes the stream
+            d.recordOperationStart(resource, "flush");
+            d.recordOperationEnd(resource);
+            d.recordCloseEnd(resource);
+            d.recordOperationEnd(resource);
+            d.recordCloseStart(resource);        // and the same thread closing again is not a race
+            d.recordCloseEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    @DisplayName("a close in one round and a use in the next are ordered by the runner")
+    void roundsDoNotPair() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        d.markInvocationStart();
+        on("writer", () -> {
+            d.recordOperationStart(resource, "write");
+            d.recordOperationEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    @DisplayName("a finding from a closed round survives the next round start, and analyze is idempotent")
+    void findingsSurviveTheirRound() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer-1", () -> d.recordCloseStart(resource));
+        on("closer-2", () -> d.recordCloseStart(resource));
+        d.markInvocationStart();
+        on("closer-1", () -> d.recordCloseStart(resource));
+        on("closer-2", () -> d.recordCloseStart(resource));
+        var first = d.analyze();
+        var second = d.analyze();
+        assertEquals(List.of("concurrentClose"), issues(first));
+        assertEquals(2, first.structuredViolations.get(0).attributes().get("count"));
+        assertEquals(first.violations, second.violations);
+    }
+
+    @Test
+    @DisplayName("each resource is judged on its own")
+    void resourcesAreSeparate() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        Object other = new Object();
+        on("closer", () -> {
+            d.recordCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("writer", () -> {
+            d.recordOperationStart(other, "write");
+            d.recordOperationEnd(other);
+        });
+        assertFalse(d.analyze().hasIssues());
+    }
+
+    @Test
+    @DisplayName("an end without a start, and null arguments, record nothing")
+    void unbalancedAndNullAreIgnored() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("a", () -> {
+            d.recordOperationEnd(resource);
+            d.recordCloseEnd(resource);
+            d.recordOperationStart(null, "read");
+            d.recordOperationEnd(null);
+            d.recordCloseStart(null);
+            d.recordCloseEnd(null);
+        });
+        on("b", () -> {
+            d.recordOperationStart(resource, null);
+            d.recordOperationEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    @DisplayName("past the per-round cap, events are counted as dropped rather than kept")
+    void eventsPastTheCapAreDropped() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("busy", () -> {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+                d.recordOperationStart(resource, "read");
+            }
+        });
+        on("closer", () -> d.recordCloseStart(resource));
+        assertFalse(d.analyze().hasIssues(), "the close past the cap was dropped, so nothing pairs");
+        assertEquals(1, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("reset forgets every resource")
+    void resetClears() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer-1", () -> d.recordCloseStart(resource));
+        on("closer-2", () -> d.recordCloseStart(resource));
+        d.reset();
+        assertFalse(d.analyze().hasIssues());
+    }
+
+    @Test
+    @DisplayName("a recorded resource is not kept alive by the detector")
+    void resourceIsNotRetained() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        AbstractInstanceDetectorTest.assertNotRetained(r -> {
+            d.recordOperationStart(r, "read");
+            d.recordOperationEnd(r);
+        });
+    }
+}

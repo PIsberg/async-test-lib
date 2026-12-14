@@ -3989,4 +3989,148 @@ class DetectorAccuracyEvalTest {
                         + "wrote between the read and the check, so the snapshot is consistent: "
                         + detector.analyze().violations);
     }
+    // ---- ConcurrentCloseRaceDetector (#2162) ----
+
+    /**
+     * A handle that frees something on close, guarded the way the findings in #2162 were: by a
+     * plain {@code boolean} both closers can read as {@code false}, or by the fix, a
+     * compare-and-set only one closer wins. Both record the teardown where it actually runs. The
+     * latch holds each closer just past its check until the other has made its own, so the two
+     * checks always interleave: the plain flag lets both through, the gate lets one through.
+     */
+    private static final class ClosableHandle {
+        private final ConcurrentCloseRaceDetector detector;
+        private final boolean gated;
+        private final AtomicBoolean gate = new AtomicBoolean();
+        private boolean closed;
+        private final AtomicInteger frees = new AtomicInteger();
+        private final CountDownLatch bothChecked = new CountDownLatch(2);
+
+        ClosableHandle(ConcurrentCloseRaceDetector detector, boolean gated) {
+            this.detector = detector;
+            this.gated = gated;
+        }
+
+        void close() {
+            boolean won;
+            if (gated) {
+                won = gate.compareAndSet(false, true);
+            } else {
+                won = !closed;
+            }
+            bothChecked.countDown();
+            if (!won) {
+                return;
+            }
+            awaitQuietly(bothChecked, 1_000);
+            detector.recordCloseStart(this);
+            frees.incrementAndGet();
+            closed = true;
+            detector.recordCloseEnd(this);
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch, long millis) {
+        try {
+            latch.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("close race: two closers past a plain closed flag both tear down (true positive)")
+    void closeRaceFiresOnAnUnguardedDoubleTeardown() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        ClosableHandle handle = new ClosableHandle(detector, false);
+        onTwoThreads(handle::close, handle::close);
+
+        assertEquals(2, handle.frees.get(), "premise: both closers passed the plain flag and freed");
+        // Overlapping teardowns are concurrentClose, one finished before the other began is
+        // doubleClose; the scheduler decides which, and both are the double free.
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .anyMatch(v -> "concurrentClose".equals(v.attributes().get("issue"))
+                                || "doubleClose".equals(v.attributes().get("issue"))),
+                "two threads both ran the teardown, which is the native double free of "
+                        + "LmdbJava's Env.close() (#1991): " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("close race: the same two closers behind a compare-and-set gate stay silent (true negative)")
+    void closeRaceStaysSilentBehindACompareAndSetGate() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        ClosableHandle handle = new ClosableHandle(detector, true);
+        onTwoThreads(handle::close, handle::close);
+
+        assertEquals(1, handle.frees.get(), "premise: exactly one closer won the gate");
+        assertFalse(detector.analyze().hasIssues(),
+                "the loser of the gate returns without tearing down, so nothing overlaps: "
+                        + detector.analyze());
+    }
+
+    /**
+     * A reader and a closer on one resource. The reader holds its operation open until the
+     * closer has started (or 200 ms pass); the closer waits for the read to be in flight before
+     * it starts. Unguarded, the close lands inside the read. With a read-write lock, the read
+     * holds the read lock and the close waits for the write lock, so the read times out its wait
+     * and ends first.
+     */
+    private static void readBesideAClose(ConcurrentCloseRaceDetector detector, boolean locked)
+            throws InterruptedException {
+        Object resource = new Object();
+        java.util.concurrent.locks.ReadWriteLock lock = new java.util.concurrent.locks.ReentrantReadWriteLock();
+        CountDownLatch readInFlight = new CountDownLatch(1);
+        CountDownLatch closeStarted = new CountDownLatch(1);
+        onTwoThreads(
+                () -> {
+                    if (locked) {
+                        lock.readLock().lock();
+                    }
+                    try {
+                        detector.recordOperationStart(resource, "read");
+                        readInFlight.countDown();
+                        awaitQuietly(closeStarted, 200);
+                        detector.recordOperationEnd(resource);
+                    } finally {
+                        if (locked) {
+                            lock.readLock().unlock();
+                        }
+                    }
+                },
+                () -> {
+                    awaitQuietly(readInFlight, 1_000);
+                    if (locked) {
+                        lock.writeLock().lock();
+                    }
+                    try {
+                        detector.recordCloseStart(resource);
+                        closeStarted.countDown();
+                        detector.recordCloseEnd(resource);
+                    } finally {
+                        if (locked) {
+                            lock.writeLock().unlock();
+                        }
+                    }
+                });
+    }
+
+    @Test
+    @DisplayName("close race: a close that lands inside another thread's read fires (true positive)")
+    void closeRaceFiresOnACloseDuringARead() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        readBesideAClose(detector, false);
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .anyMatch(v -> "useDuringClose".equals(v.attributes().get("issue"))),
+                "the close started while the read was in flight, the shape of CXF's "
+                        + "contentLength() racing close() (#1995): " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("close race: the same read and close under a read-write lock stay silent (true negative)")
+    void closeRaceStaysSilentUnderAReadWriteLock() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        readBesideAClose(detector, true);
+        assertFalse(detector.analyze().hasIssues(),
+                "the close waits for the write lock until the read has ended: " + detector.analyze());
+    }
 }

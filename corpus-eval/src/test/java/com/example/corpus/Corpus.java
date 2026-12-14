@@ -4568,6 +4568,24 @@ final class Corpus {
                             + "is the only window the API defines it in. The pair separates on "
                             + "which side of the close the read sits"),
 
+            new RecordingSubject("recorded_closeRace_plainFlagLetsBothClosersTearDown", JDK,
+                    "java.lang.AutoCloseable",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a handle whose close() is guarded by a plain boolean, closed from two "
+                            + "threads whose checks interleave: both read the flag as false and "
+                            + "both run the teardown, the native double free of LmdbJava's "
+                            + "Env.close() (async-findings #1991)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_closeRace_compareAndSetGateLetsOneCloserThrough", JDK,
+                    "java.lang.AutoCloseable",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same handle and the same interleaved schedule, with the flag replaced "
+                            + "by AtomicBoolean.compareAndSet: the loser returns before the "
+                            + "teardown. The pair separates on whether the check is atomic"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

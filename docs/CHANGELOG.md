@@ -493,6 +493,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`CONCURRENT_CLOSE_RACE`: a `close()` that races its own operations or a second `close()`**
+  (#2162). A shared resource guarding its teardown with a plain `boolean closed` lets two
+  closers both free what it owns (LmdbJava `Env.close()`, async-findings #1991), and lets a
+  close land inside an operation another thread is running (Apache CXF, #1995) or before one it
+  is about to start (Axon, #1893). `ConcurrentCloseRaceDetector` takes four records,
+  `recordOperationStart/End` and `recordCloseStart/End`, numbers them from one sequence and
+  replays each round in that order, so the verdict never reads a clock: `concurrentClose`,
+  `doubleClose`, `useDuringClose` and `useAfterClose`, all HIGH, trust tier FACT
+  (`ASSERTED`). Records on one thread never pair, and neither do records from two rounds, so a
+  close that flushes through its own operations, a thread closing twice and the loser of an
+  `AtomicBoolean` gate stay silent. Recording-only: a woven `close()` call site cannot tell a
+  gated close from an unguarded one. Proven both ways: `DetectorAccuracyEvalTest` races a
+  plain-flag handle against a compare-and-set twin and a read against a close with and without a
+  read-write lock, the corpus recording lane pairs
+  `recorded_closeRace_plainFlagLetsBothClosersTearDown` with
+  `recorded_closeRace_compareAndSetGateLetsOneCloserThrough`, and example 153 runs the guarded
+  connection clean under `@AsyncTest`. Catalog entry 150, in the new
+  `docs/detector-catalog/13-lifecycle-and-io.md`.
+
 - **Test suites: `-Dsuite=core|detectors|agent|governance` in Maven, `-Psuite=` in Gradle.** The
   full suite is 744 classes and 1,057 s on a 16-core box under `-P fast,e2e`. A detector change
   needed all of it to get any answer, and CI could only run it as one job per JDK. The suites are
