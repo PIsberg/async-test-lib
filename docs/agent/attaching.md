@@ -518,7 +518,9 @@ and an `invokeAll` of no tasks, or a timed one whose timeout had already elapsed
 one (`ForkJoinPool`, the virtual-thread executor and other delegating wrappers count as handing
 every task over first), accepted none and answers nothing.
 A stage method whose executor rejects the task does not throw: the JDK completes the returned
-stage exceptionally, so the call answers the add and a later `execute` is not gated by it. A delayed
+stage exceptionally. A stage that comes back already failed by a `RejectedExecutionException` is
+treated as a call that threw, so the add stays for a fallback `execute` (#2154); a stage task that
+was accepted and itself failed with that exception before the call returned reads the same. A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or
@@ -526,11 +528,17 @@ other delayed schedule since; that gate is not judged stalled until the delay, a
 same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A delayed task
 of the drain's class scheduled after a take, with neither between, is taken for a re-arm. So is one
 scheduled from inside a pass of the drain, taken or not, after a gated hand-off or a timeout of
-another class (#2148): the pass started by the woven `execute`, `submit(Runnable)` or immediate
-`schedule` knows its gate, and on the JDK's own `ScheduledThreadPoolExecutor` (directly or behind an
-`Executors` wrapper) the re-arm carries it to the pass it starts. Such a deferral ends 30 s after
-the gate's last take or add from 0, since a timeout or heartbeat of the drain's own class cannot be
-told from a re-arm: an abandoned drain beside one is reported that much later.
+another class (#2148). The pass knows its gate only on the JDK's own executors: a task the woven
+`execute` or `submit(Runnable)` wraps carries it (`ForkJoinPool`, `ScheduledThreadPoolExecutor`,
+the virtual-thread executor, a `ThreadPoolExecutor` inside a run, and `Executors` wrappers of
+them), and on the exact `ScheduledThreadPoolExecutor`, directly or behind `Executors` wrappers, an
+immediate `schedule` and every re-arm carry it to the pass they start; a hand-off that opens no
+gate of its own (a timer handing the drain to a pool, a re-trigger while the counter is above 0)
+passes the running pass's gate on. On any other executor, a Netty event loop for one, a pass that
+backs off before taking is still reported (#2156). Such a deferral ends 2 s after the gate's last
+take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
+re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s, and a
+correct drain backing off for longer than 2 s with nothing taken is reported as before.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

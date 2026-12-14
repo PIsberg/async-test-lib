@@ -9,26 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A drain that backs off before taking anything is no longer reported as stalled** (#2148). A
-  drain re-arming itself with a delay was deferred only when the delayed task was the gate's own
-  object, or a task of its class scheduled right after the thread took from it. A pass that
-  re-armed with a fresh lambda or `this::drain` before taking, or after handing its item to a gated
-  downstream stage or scheduling a timeout of another class, matched neither, and after 2 s with
-  work counted a correct drain was reported. Now the pass knows its gate: the task the woven
-  `execute` or `submit(Runnable)` wraps, and on the JDK's own `ScheduledThreadPoolExecutor` (directly
-  or behind an `Executors` wrapper) an immediate `schedule` and every re-arm, carry the gate's
-  counter, so a drain scheduled with a new object each time keeps its gate. A delayed schedule of a
-  task of the drain's class made from inside that pass defers exactly that gate, taken or not; a
-  sibling of the same class has a counter of its own, and a timeout of another class does not
-  count. A timeout or heartbeat of the drain's own class cannot be told from a re-arm, so this
-  deferral ends 30 s after the gate's last take or add from 0: an abandoned drain beside one is
-  reported that much later, and missed by a shorter run. The scheduler queues its own futures, so
-  the wrapper never shows in `getQueue()` or `shutdownNow()`, and the returned future prints the
-  caller's task; a subclass (whose `decorateTask` would see the wrapper), `ForkJoinPool` and
-  schedulers outside the JDK keep the earlier matching. `MissedSignalDrainTest` pins each shape the
-  issue lists, a sibling that stays reported, a timeout of another class that defers nothing, the
-  30 s bound on a heartbeat (and that it still hides the drain within it), the immediate-schedule
-  and `Executors`-wrapper paths, and that a subclass's `decorateTask` sees the caller's task.
+- **On the JDK's own executors, a drain that backs off before taking anything is no longer
+  reported as stalled** (#2148). A drain re-arming itself with a delay was deferred only when the
+  delayed task was the gate's own object, or a task of its class scheduled right after the thread
+  took from it. A pass that re-armed with a fresh lambda or `this::drain` before taking, or after
+  handing its item to a gated downstream stage or scheduling a timeout of another class, matched
+  neither, and after 2 s with work counted a correct drain was reported. Now the pass knows its
+  gate: the task the woven `execute` or `submit(Runnable)` wraps on a JDK executor carries the
+  gate's counter, and on the exact `ScheduledThreadPoolExecutor` (directly or behind `Executors`
+  wrappers) so do an immediate `schedule` and every re-arm. A hand-off that opens no gate of its own,
+  a timer handing the drain to a pool or a re-trigger while the counter is above 0, passes the
+  running pass's gate on. A delayed schedule of a task of the drain's class made from inside that
+  pass defers exactly that gate, taken or not; a sibling of the same class has a counter of its
+  own, and a timeout of another class does not count. Limits: a timeout or heartbeat of the drain's
+  own class cannot be told from a re-arm, so this deferral ends 2 s after the gate's last take or
+  add from 0 (an abandoned drain beside a heartbeat is reported 4 s after its last take instead of
+  2 s, and a correct drain backing off longer than that with nothing taken is reported as before);
+  and on other executors, a Netty event loop for one, nothing changes (#2156). The scheduler queues
+  its own futures, so the wrapper never shows in `getQueue()` or `shutdownNow()`, and the returned
+  future prints the caller's task; a subclass (whose `decorateTask` would see the wrapper) and
+  `ForkJoinPool` are not wrapped. `MissedSignalDrainTest` pins each shape: a new object each round,
+  a gated hand-off or another class's timeout before the re-arm, a timeout alone (reported), a
+  sibling (reported), the heartbeat bound, starts by execute, both submits and an immediate
+  schedule, a timer handing the drain to a pool, nested `Executors` wrappers, a subclass's
+  `decorateTask`, and a pass that ends with its task.
+- **A refused `*Async` stage leaves the add for a fallback** (#2154). The JDK catches an executor's
+  refusal in the `CompletableFuture` `*Async` stage forms and returns a stage already failed, so the
+  hooks counted the call as answered and a fallback `execute` in the caller was not gated: a drain
+  abandoned after the refusal went unreported. A stage that comes back failed by a
+  `RejectedExecutionException` is now treated as a call that threw. `MissedSignalDrainTest` pins a
+  refused `thenRunAsync`, a refused `runAsync` (which throws) and an accepted stage.
 
 - **A thread that sets its own flag through an unbound `Thread::interrupt` or `super::interrupt` is
   followed** (#2146). #2118 followed a bound `self::interrupt`; a dispatcher whose own task

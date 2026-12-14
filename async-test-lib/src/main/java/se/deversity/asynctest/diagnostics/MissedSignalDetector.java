@@ -892,11 +892,13 @@ public class MissedSignalDetector implements RoundScoped {
     static final long MAX_DEFERRAL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
     /**
      * How far past a gate's last take or add from 0 a re-arm from inside one of its passes defers
-     * it (#2148). Such a re-arm is matched by its class, and a timeout or heartbeat declared in the
-     * drain's class matches too; the bound keeps one, rescheduling itself, from hiding an abandoned
-     * drain for longer than this. A drain backing off for longer with nothing taken is reported.
+     * it (#2148), the stall threshold itself. Such a re-arm is matched by its class, and a timeout or
+     * heartbeat declared in the drain's class matches too; the bound keeps one, rescheduling itself,
+     * from hiding an abandoned drain for more than one stall period, so it is reported 4 s after its
+     * last take rather than 2 s. A correct drain backing off for longer than this with nothing taken
+     * is reported too, as every such drain was before #2148: a false negative costs more here.
      */
-    static final Duration DRAIN_PASS_DEFERRAL_LIMIT = Duration.ofSeconds(30);
+    static final Duration DRAIN_PASS_DEFERRAL_LIMIT = DRAIN_STALLED_AFTER;
     /** The counters whose add from 0 was followed by a schedule; replaced whole, read lock-free. */
     private static volatile List<DrainGate> drainGates = List.of();
     private static final Object DRAIN_GATES_LOCK = new Object();
@@ -1352,28 +1354,56 @@ public class MissedSignalDetector implements RoundScoped {
         agentScheduleDeferred(task, delayNanos, null);
     }
 
-    /** {@return whether any run follows drains}, so a hook can skip its per-thread lookups when none does */
-    public static boolean agentFollowsDrains() {
-        return drainsFollowed;
+    /** {@return whether any drain gate is open}, so a hook can skip its per-thread lookups when none is */
+    public static boolean agentHasGates() {
+        return drainsFollowed && !drainGates.isEmpty();
     }
 
     /**
-     * {@return whether a delayed schedule of {@code task}, made on a thread running a pass of the
-     * drain {@code pass} gates, re-arms that drain} (#2148): {@code task} is declared in the gate's
-     * task class, as a fresh lambda, method reference or task object made for the re-arm is. It
-     * holds whether or not the pass took anything, so a pass that backs off before taking is
-     * matched, and only that drain's gate: a sibling of the same class has a counter of its own. A
-     * timeout declared in another class is no re-arm; one declared in the drain's class cannot be
-     * told from one, which is why such a deferral is bounded (see {@link #DRAIN_PASS_DEFERRAL_LIMIT}).
+     * {@return the counter of the gate a schedule of {@code task} hands on, or {@code null}} (#2148):
+     * the gate {@code pass} names when {@code task} is declared in its drain's class (see
+     * {@link #reArmed}), else the gate the calling thread took from with nothing since when
+     * {@code task} is declared in that drain's class, else the gate whose own task {@code task} is.
+     * The take window is read, not consumed: the schedule's own answer does that once it returned.
      *
      * @param pass the counter of the gate the calling thread's pass runs for, or {@code null}
-     * @param task the task being scheduled with a delay
+     * @param task the task being scheduled or executed
      */
-    public static boolean agentReArms(@Nullable AtomicInteger pass, Runnable task) {
-        return reArmed(pass, task) != null;
+    public static @Nullable AtomicInteger agentReArmedGate(@Nullable AtomicInteger pass, Runnable task) {
+        if (!drainsFollowed) {
+            return null;
+        }
+        if (reArmed(pass, task) != null) {
+            return pass;
+        }
+        List<DrainGate> gates = drainGates;
+        if (gates.isEmpty()) {
+            return null;
+        }
+        AtomicInteger taken = TAKEN_FROM.get()[0] instanceof WeakReference<?> ref
+                && ref.get() instanceof AtomicInteger c ? c : null;
+        DrainGate takenFrom = taken == null ? null : drainGate(gates, taken);
+        if (takenFrom != null && takenFrom.declares(task)) {
+            return taken;
+        }
+        for (int i = 0; i < gates.size(); i++) { // NOPMD ForLoopCanBeForeach - no iterator per schedule
+            DrainGate gate = gates.get(i);
+            AtomicInteger counter = gate.counter.get();
+            if (counter != null && gate.isOwn(task)) {
+                return counter;
+            }
+        }
+        return null;
     }
 
-    /** {@return the gate {@link #agentReArms} matches, or {@code null}} */
+    /**
+     * {@return the gate whose drain {@code pass} runs, when {@code task} is declared in that
+     * drain's class, or {@code null}} (#2148): such a delayed schedule re-arms the drain whether or
+     * not the pass took anything, as a fresh lambda, method reference or task object made for the
+     * re-arm is. Only that drain's gate: a sibling of the same class has a counter of its own. A
+     * timeout declared in another class is no re-arm; one declared in the drain's class cannot be
+     * told from one, which is why such a deferral is bounded (see {@link #DRAIN_PASS_DEFERRAL_LIMIT}).
+     */
     private static @Nullable DrainGate reArmed(@Nullable AtomicInteger pass, Runnable task) {
         if (!drainsFollowed || pass == null) {
             return null;
@@ -1384,7 +1414,7 @@ public class MissedSignalDetector implements RoundScoped {
 
     /**
      * As {@link #agentScheduleDeferred(Runnable, long)}, from a thread running a pass of the drain
-     * {@code pass} gates: when {@link #agentReArms} matches, that gate is deferred too, whether or not
+     * {@code pass} gates: when {@link #reArmed} matches, that gate is deferred too, whether or not
      * the pass took anything, but only up to the run's pass deferral limit past the gate's last
      * take or add from 0 (#2148).
      *
