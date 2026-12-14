@@ -24,6 +24,8 @@ public final class SwappingPublisher implements Runnable {
      */
     public enum Via { CAS, UPDATE, FIELD, FIELD_UPDATE }
 
+    private static final long HELD_ACK_MILLIS = 300;
+
     private static final AtomicIntegerFieldUpdater<SwappingPublisher> WIP =
             AtomicIntegerFieldUpdater.newUpdater(SwappingPublisher.class, "wip");
 
@@ -93,7 +95,27 @@ public final class SwappingPublisher implements Runnable {
             loop.execute(this);
         }
         for (CompletableFuture<Void> message : sent) {
-            acks.execute(() -> loop.execute(() -> acknowledged(message)));
+            acks.execute(() -> {
+                holdBack();
+                loop.execute(() -> acknowledged(message));
+            });
+        }
+    }
+
+    /**
+     * A publisher that never reopens holds each acknowledgement back {@value #HELD_ACK_MILLIS} ms, so
+     * its window is still full when the rest of a round publishes, however the threads are spread
+     * out. Without it, a 2-core runner let threads publish one at a time, each acknowledged before
+     * the next, so a publisher drained everything and never stalled (20 of 24 timeouts in CI).
+     */
+    private void holdBack() {
+        if (reopenOnAck) {
+            return;
+        }
+        try {
+            Thread.sleep(HELD_ACK_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
