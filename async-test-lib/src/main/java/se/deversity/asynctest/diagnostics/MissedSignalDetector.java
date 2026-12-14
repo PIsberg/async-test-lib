@@ -985,15 +985,15 @@ public class MissedSignalDetector implements RoundScoped {
         volatile long activeNanos;
         /** Until when the drain waits out a delayed schedule of its own task (#2105): no stall before. */
         volatile long deferredUntilNanos;
-        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> DEFERRED_UNTIL =
-                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "deferredUntilNanos");
+        private static final AtomicLongFieldUpdater<DrainGate> DEFERRED_UNTIL =
+                AtomicLongFieldUpdater.newUpdater(DrainGate.class, "deferredUntilNanos");
         /**
          * Until when a re-arm from inside one of the drain's passes defers it (#2148); bounded at
          * judgement by the run's pass deferral limit past the last take or add from 0.
          */
         volatile long passDeferredUntilNanos;
-        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<DrainGate> PASS_DEFERRED_UNTIL =
-                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(DrainGate.class, "passDeferredUntilNanos");
+        private static final AtomicLongFieldUpdater<DrainGate> PASS_DEFERRED_UNTIL =
+                AtomicLongFieldUpdater.newUpdater(DrainGate.class, "passDeferredUntilNanos");
 
         DrainGate(Object counter, @Nullable Object updater, Executor executor, Runnable task) {
             this.counter = new WeakReference<>(counter);
