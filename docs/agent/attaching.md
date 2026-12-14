@@ -577,9 +577,11 @@ as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). An `AtomicLong` an
 field an `AtomicLongFieldUpdater` moves are counters the same way, with the same add, swap and
 update forms (#2105); a gate reads a `long` count clamped to the `int` range, which decides
 nothing it judges (whether work is still counted) and caps only the count a finding prints. The
-deprecated plain `weakCompareAndSet` of both is woven too, its hook releasing nothing, so a drain
-taking through it is judged, and a class that extends `AtomicLong` is followed like one that
-extends `AtomicInteger`, through the `final` forms it inherits (`AbandonedDrainLongSubclassWeavingTest`). A Reactive Streams demand counter kept in a `long` (`requested`) that
+plain `weakCompareAndSet` of both (deprecated on `AtomicLong`) is woven too, its hook releasing
+nothing, so a drain taking through it is judged, and a class that extends `AtomicLong` is followed
+like one that extends `AtomicInteger`, through the `final` forms it inherits
+(`AbandonedDrainLongSubclassWeavingTest`). Through such a subclass every store and arithmetic
+update makes no check-then-act claim: `if (get() == 0) set(1)` on `this` is not judged as one. A Reactive Streams demand counter kept in a `long` (`requested`) that
 schedules its emitter on the request that finds 0 and is lowered as items go out has the same shape:
 a source that ends with demand left leaves it above 0, which may be reported as a drain that stopped
 with work counted, the family of #2157 (not measured on a real library). Reactor's own schedulers (parallel,

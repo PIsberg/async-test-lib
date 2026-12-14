@@ -943,7 +943,7 @@ final class FieldAccessWeaver {
             });
         }
 
-        /** {@link #atomicIntegerOwner} answers already given in this method, keyed by owner and call. */
+        /** {@link #atomicIntegerOwner} answers already given in this method: the base type an owner resolves to, keyed by owner. */
         private final Map<String, String> atomicIntegerOwners = new java.util.HashMap<>();
 
         /**

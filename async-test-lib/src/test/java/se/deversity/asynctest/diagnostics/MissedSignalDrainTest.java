@@ -2425,10 +2425,10 @@ class MissedSignalDrainTest {
      * A drain whose work-in-progress counter is a {@code long}, an {@code AtomicLong} or a field an
      * {@code AtomicLongFieldUpdater} moves, as some hand-rolled drains count requests: it takes
      * {@code take} through the woven {@code addAndGet}, a {@code compareAndSet} loop,
-     * {@code getAndSet} or {@code updateAndGet}.
+     * {@code getAndSet}, {@code updateAndGet} or a loop of the plain {@code weakCompareAndSet}.
      */
     static final class LongDrain implements Runnable {
-        enum Take { ADD, SWAP, SET, UPDATE }
+        enum Take { ADD, SWAP, SET, UPDATE, WEAK }
 
         static final java.util.concurrent.atomic.AtomicLongFieldUpdater<LongDrain> WIP =
                 java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(LongDrain.class, "wip");
@@ -2472,6 +2472,12 @@ class MissedSignalDrainTest {
                             seen = WIP.get(this);
                         } while (!TelemetryRegistry.compareAndSetLongUpdater(WIP, this, seen, seen - take));
                     }
+                    case WEAK -> {
+                        long seen;
+                        do {
+                            seen = WIP.get(this);
+                        } while (!TelemetryRegistry.weakCompareAndSetLongUpdater(WIP, this, seen, seen - take));
+                    }
                 }
                 return;
             }
@@ -2485,6 +2491,12 @@ class MissedSignalDrainTest {
                         seen = counter.get();
                     } while (!TelemetryRegistry.compareAndSetAtomicLong(counter, seen, seen - take));
                 }
+                case WEAK -> {
+                    long seen;
+                    do {
+                        seen = counter.get();
+                    } while (!TelemetryRegistry.weakCompareAndSetAtomicLong(counter, seen, seen - take));
+                }
             }
         }
     }
@@ -2493,7 +2505,7 @@ class MissedSignalDrainTest {
      * A {@code long} counter gates its drain like an {@code int} one (#2105), on an {@code AtomicLong}
      * and on a field an {@code AtomicLongFieldUpdater} moves: three adds, the first from 0 scheduling
      * the drain, then a take of one is reported, a take of all three is not, whether the drain takes
-     * through addAndGet, a compareAndSet loop, getAndSet or updateAndGet.
+     * through addAndGet, a compareAndSet loop, getAndSet, updateAndGet or a weakCompareAndSet loop.
      */
     @Test
     void aLongCounterGatesItsDrain() throws InterruptedException {
@@ -2553,6 +2565,7 @@ class MissedSignalDrainTest {
     static Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> longSwaps() {
         Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> forms = new LinkedHashMap<>();
         forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSet", (c, v) -> TelemetryRegistry.weakCompareAndSetAtomicLong(c, v[0], v[1]));
         forms.put("weakCompareAndSetPlain", (c, v) -> TelemetryRegistry.weakCompareAndSetPlainAtomicLong(c, v[0], v[1]));
         forms.put("weakCompareAndSetVolatile", (c, v) -> TelemetryRegistry.weakCompareAndSetVolatileAtomicLong(c, v[0], v[1]));
         forms.put("weakCompareAndSetAcquire", (c, v) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicLong(c, v[0], v[1]));

@@ -46,8 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AbandonedDrainSwapWeavingTest` reports a stalled `AtomicLong` publisher and a stalled
   `long`-field publisher once each, and their twins stay silent; `MissedSignalDrainTest` pins
   the take through `addAndGet`, a `compareAndSet` loop, `getAndSet` and `updateAndGet` on both,
-  and a swap from 0 that opens no gate, and each of the 13 woven `AtomicLong` swap and update forms
-  taking inside the drain. The deprecated plain `weakCompareAndSet` of `AtomicLong` and of
+  and a swap from 0 that opens no gate, and each of the 14 woven `AtomicLong` swap and update forms
+  taking inside the drain. The plain `weakCompareAndSet` of `AtomicLong` (deprecated) and of
   `AtomicLongFieldUpdater` is woven for this, its hook releasing nothing, and a class that extends
   `AtomicLong` is followed through the `final` forms it inherits, as an `AtomicInteger` subclass is
   (`AbandonedDrainLongSubclassWeavingTest`; `SpinLockHookTableTest` pins that every form substituted
