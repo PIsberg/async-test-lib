@@ -70,7 +70,6 @@ import java.util.PrimitiveIterator;
 import java.util.Iterator;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
@@ -9002,6 +9001,7 @@ public final class AgentConcurrencyUtilHooks {
                 task.run();
             } finally {
                 slot[0] = outer;
+                MissedSignalDetector.agentPassEnded(); // a take in this pass is no re-arm window for the next task
             }
         }
 
@@ -9037,7 +9037,9 @@ public final class AgentConcurrencyUtilHooks {
      * {@return the gate a hand-off of {@code task} that opened none carries on, or {@code null}}
      * (#2148): the one the running pass re-arms with it, or the one the thread just took from, so a
      * drain re-triggered while its counter is above 0, or handed on through a timer, keeps its gate.
-     * Two thread-local reads, made only while a gate is open.
+     * Three thread-local reads and up to three scans of the gates (at most 64), no allocation, made
+     * only while a gate is open; a dead gate is pruned only when another opens, so this holds from
+     * the first gate on.
      */
     private static @Nullable AtomicInteger carried(@Nullable Runnable task) {
         if (task == null || !MissedSignalDetector.agentHasGates()) {
@@ -9689,11 +9691,13 @@ public final class AgentConcurrencyUtilHooks {
      * the call is answered then, as {@link #answered(Object)} answers it, unless the stage came back
      * already failed by a {@code RejectedExecutionException} (#2154): the JDK catches an executor's
      * refusal and fails the stage rather than throw, so that stage is treated as a call that threw,
-     * and the add is left for a fallback {@code execute}. A task the executor accepted, ran and that
-     * itself failed with that exception before this check reads the same, and leaves the add too.
+     * and the add is left for a fallback {@code execute}. The stage is probed only when an add was
+     * set aside for the call. Two accepted calls read the same and leave the add too: a task the
+     * executor ran that itself failed with that exception before this check, and a stage whose
+     * upstream had already failed with it, run inline.
      */
     private static <F extends CompletableFuture<?>> F answered(F stage) {
-        if (refused(stage)) {
+        if (MissedSignalDetector.agentHasSetAside() && refused(stage)) {
             MissedSignalDetector.agentScheduleThrew();
         } else {
             MissedSignalDetector.agentScheduleAnswered();
@@ -9701,17 +9705,31 @@ public final class AgentConcurrencyUtilHooks {
         return stage;
     }
 
-    /** {@return whether {@code stage} is already failed by a {@code RejectedExecutionException}} */
+    /**
+     * {@return whether {@code stage} is already failed by a {@code RejectedExecutionException}}
+     * Never throws: a minimal stage ({@code completedStage} and the stages derived from it) refuses
+     * {@code isCompletedExceptionally} and {@code getNow}, so it is read through the copy
+     * {@code toCompletableFuture} makes, and anything else a stage subclass throws reads as not
+     * refused (#2154 review).
+     */
     private static boolean refused(CompletableFuture<?> stage) {
-        if (!stage.isCompletedExceptionally()) {
-            return false;
-        }
         try {
-            stage.getNow(null);
+            CompletableFuture<?> probed = stage;
+            try {
+                if (!probed.isCompletedExceptionally()) {
+                    return false;
+                }
+            } catch (UnsupportedOperationException minimal) {
+                probed = stage.toCompletableFuture();
+                if (!probed.isCompletedExceptionally()) {
+                    return false;
+                }
+            }
+            probed.getNow(null);
             return false;
         } catch (CompletionException e) {
             return e.getCause() instanceof RejectedExecutionException;
-        } catch (CancellationException e) {
+        } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a probe must not change the call's outcome
             return false;
         }
     }

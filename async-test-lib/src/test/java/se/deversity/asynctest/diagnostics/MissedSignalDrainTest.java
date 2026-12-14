@@ -80,8 +80,12 @@ class MissedSignalDrainTest {
      */
     private static final Set<AtomicInteger> KEPT = ConcurrentHashMap.newKeySet();
 
+    /**
+     * A run that judges a stall at once, with a pass deferral limit long enough that no assertion of
+     * silence depends on how quickly this machine runs; the default limit is pinned on its own.
+     */
     private static MissedSignalDetector run() {
-        return new MissedSignalDetector(Duration.ZERO);
+        return new MissedSignalDetector(Duration.ZERO, Duration.ofMinutes(10));
     }
 
     /** An add as a woven {@code getAndAdd} hands it over; the run watches a gated counter it adds to. */
@@ -1055,7 +1059,6 @@ class MissedSignalDrainTest {
         ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
         try {
             MissedSignalDetector bounded = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
-            MissedSignalDetector byDefault = run();
             AtomicInteger counter = new AtomicInteger();
             CountDownLatch beating = new CountDownLatch(8);
             Runnable[] beat = new Runnable[1];
@@ -1070,15 +1073,14 @@ class MissedSignalDrainTest {
             add(counter, 1, bounded);
             AgentConcurrencyUtilHooks.execute(scheduler, drain);
             bounded.agentWatch(counter);
-            byDefault.agentWatch(counter);
             add(counter, 1, bounded);
             add(counter, 1, bounded);
             assertTrue(beating.await(10, TimeUnit.SECONDS), "the heartbeat never ran");
             Thread.sleep(300);                           // past the 200 ms limit, still beating
             List<String> found = bounded.analyze().abandonedDrains;
             assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
-            assertEquals(List.of(), byDefault.analyze().abandonedDrains,
-                    "within the default 2 s the heartbeat still hides it: the bound, not a cure");
+            assertEquals(MissedSignalDetector.DRAIN_STALLED_AFTER, MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
+                    "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
         } finally {
             scheduler.shutdownNow();
         }
@@ -1191,7 +1193,8 @@ class MissedSignalDrainTest {
     }
 
     /**
-     * A ReArm restores the thread's pass when it ends (#2148 review): a later task of the same class
+     * A ReArm restores the thread's pass when it ends, and the pass's take window ends with it
+     * (#2148 review): a later task of the same class
      * the scheduler's thread runs outside any pass, scheduling a delayed task of that class, defers
      * nothing, and the drain that took once and was abandoned is reported.
      */
@@ -1204,9 +1207,7 @@ class MissedSignalDrainTest {
             CountDownLatch passed = new CountDownLatch(1);
             Runnable drain = () -> {
                 add(counter, -1, null);                  // takes 1 of 3 and never comes back
-                // a timeout of another class ends this thread's take window
-                AgentConcurrencyUtilHooks.schedule(scheduler, Timeouts.timeout(), 1, TimeUnit.HOURS);
-                passed.countDown();
+                passed.countDown();                      // its take window ends with the pass
             };
             add(counter, 1, run);
             AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS);
@@ -1267,9 +1268,9 @@ class MissedSignalDrainTest {
             Thread.sleep(100);
             assertEquals(List.of(), findings(run), "the wrapper's scheduler carried the drain to pass 2");
 
-            // Nested wrappers resolve layer by layer; a factory-built wrapper (Executors$Delegated...)
-            // resolves through the same delegate() read executesInvisibly uses, which needs the
-            // package the agent opens, so the agent suite covers that one.
+            // Nested wrappers resolve layer by layer. A factory-built wrapper (Executors$Delegated...)
+            // resolves through the delegate() read executesInvisibly uses, which needs the package
+            // the agent opens; the agent suite exercises that read (#1269) but asserts no carry.
             ScheduledExecutorService nested = AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(
                     AgentConcurrencyUtilHooks.unconfigurableScheduledExecutorService(scheduler));
             AtomicInteger viaNested = new AtomicInteger();
@@ -1387,6 +1388,35 @@ class MissedSignalDrainTest {
         AgentConcurrencyUtilHooks.thenRunAsync(done, () -> { }, Runnable::run).join();
         assertNull(MissedSignalDetector.agentTaskScheduled(LOOP, new Drain(accepted, 1, new CountDownLatch(0))),
                 "an accepted stage answered the add");
+    }
+
+    /**
+     * A minimal stage (CompletableFuture.completedStage and the stages derived from it) refuses
+     * isCompletedExceptionally with UnsupportedOperationException; the refusal probe of #2154 must
+     * not turn that into a throw out of a woven *Async call (#2154 review), and still reads a
+     * refused minimal stage.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void theRefusalProbeLeavesAMinimalStageAlone() {
+        ThreadPoolExecutor shutDown = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        shutDown.shutdownNow();
+        run();
+        CompletableFuture<Object> minimal = (CompletableFuture<Object>) (Object) CompletableFuture.completedStage((Object) 1);
+        AtomicInteger counter = new AtomicInteger();
+        add(counter, 1, null);                           // an add set aside, so the probe runs
+        assertEquals(1, AgentConcurrencyUtilHooks.thenApplyAsync(minimal, x -> x).toCompletableFuture().join());
+        add(counter, 1, null);
+        assertEquals(1, AgentConcurrencyUtilHooks.handleAsync(minimal, (x, e) -> x, Runnable::run)
+                .toCompletableFuture().join());
+        add(counter, 1, null);
+        AgentConcurrencyUtilHooks.thenRunAsync(minimal, () -> { }, Runnable::run).toCompletableFuture().join();
+
+        AtomicInteger refusedCounter = new AtomicInteger();
+        Drain drain = new Drain(refusedCounter, 1, new CountDownLatch(0));
+        add(refusedCounter, 1, null);
+        AgentConcurrencyUtilHooks.thenRunAsync(minimal, drain, shutDown);
+        assertFallbackGated(refusedCounter, drain, "a refused thenRunAsync on a minimal stage");
     }
 
     private static void assertFallbackGated(AtomicInteger counter, Drain drain, String after) {

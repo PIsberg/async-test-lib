@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -289,6 +290,9 @@ final class AgentHandOffHooks {
                 throw thrown;
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                if (drainGate != null) {
+                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
+                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();
@@ -318,6 +322,9 @@ final class AgentHandOffHooks {
                 return ((Callable<?>) task).call();
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                if (drainGate != null) {
+                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
+                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();
@@ -347,6 +354,9 @@ final class AgentHandOffHooks {
                 return ((Supplier<?>) task).get();
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                if (drainGate != null) {
+                    MissedSignalDetector.agentPassEnded(); // a drain pass's take window ends with it (#2148)
+                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 finished = HappensBefore.handOff();

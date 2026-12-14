@@ -1285,8 +1285,9 @@ public class MissedSignalDetector implements RoundScoped {
      * {@code ExecutionException}, {@code TimeoutException} or {@code InterruptedException}) answers
      * it; an {@code invokeAll} of no tasks, or a timed one whose timeout had already elapsed on
      * {@code AbstractExecutorService}'s own {@code invokeAll} (not {@code ForkJoinPool}'s or the
-     * virtual-thread executor's, which hand every task over first), accepted none and does not; and a stage method whose executor rejects the task returns a stage
-     * completed exceptionally, so it answers too.
+     * virtual-thread executor's, which hand every task over first), accepted none and does not. A
+     * stage method whose executor rejects the task returns a stage the JDK already failed, which the
+     * hook reports as a throw instead (#2154).
      */
     public static void agentScheduleAnswered() {
         if (drainsFollowed) {
@@ -1352,6 +1353,25 @@ public class MissedSignalDetector implements RoundScoped {
      */
     public static void agentScheduleDeferred(Runnable task, long delayNanos) {
         agentScheduleDeferred(task, delayNanos, null);
+    }
+
+    /** {@return whether the calling thread set an add aside for the schedule call it is in} (#2154) */
+    public static boolean agentHasSetAside() {
+        if (!drainsFollowed) {
+            return false;
+        }
+        AtomicInteger[] last = LAST_ADD.get();
+        return last[2] != null || last[3] != null;
+    }
+
+    /**
+     * A pass of a followed drain ended on the calling thread (#2148 review): what it took opens no
+     * re-arm window for the next task the thread runs, which may be a task of the same class.
+     */
+    public static void agentPassEnded() {
+        if (drainsFollowed) {
+            TAKEN_FROM.get()[0] = null;
+        }
     }
 
     /** {@return whether any drain gate is open}, so a hook can skip its per-thread lookups when none is */
