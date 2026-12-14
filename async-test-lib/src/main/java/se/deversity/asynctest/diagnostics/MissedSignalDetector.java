@@ -915,8 +915,9 @@ public class MissedSignalDetector implements RoundScoped {
 
     /**
      * Per thread, the weak reference of the gate it took from since it last added to a gated
-     * counter, scheduled a gated task or made a delayed schedule; a delayed re-arm of the drain
-     * defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
+     * counter, scheduled a gated task or made a delayed schedule, and, for a take made in a drain
+     * pass the JDK's own executors run, until that pass ends (#2148, see {@link #agentPassEnded});
+     * a delayed re-arm of the drain defers that gate (#2105 review). Weak, as the gate holds it, so this slot does not keep a
      * counter, or the class loader of a counter subclass, alive; {@link #LAST_ADD} still holds the
      * counter of an add until the thread's next add or schedule.
      */
@@ -1373,16 +1374,25 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * A pass of a followed drain ended on the calling thread (#2148 review): the take window is the
-     * one the pass found again, so what it took opens no re-arm window for the next task the thread
-     * runs, and a pass run inline inside another (a pool worker helping) leaves the outer pass's
-     * window as it was.
+     * A pass of a followed drain ended on the calling thread (#2148 review). A pass at top level ends
+     * its take window, so neither what it took nor a window left by an earlier task opens a re-arm
+     * window for the next task the thread runs. A pass run inline inside another (a pool worker
+     * helping, a caller-runs pool) puts back the window the outer pass had, unless both passes run
+     * for one gate and the inner one took from it: that take is the outer drain's progress too.
      *
-     * @param before what {@link #agentPassStarting} returned when this pass started
+     * @param before   what {@link #agentPassStarting} returned when this pass started
+     * @param nested   whether the pass ran inside another task the hooks handed or re-armed
+     * @param sameGate the gate when the outer pass runs for the same one, else {@code null}
      */
-    public static void agentPassEnded(@Nullable Object before) {
-        if (drainsFollowed) {
-            TAKEN_FROM.get()[0] = before;
+    public static void agentPassEnded(@Nullable Object before, boolean nested, @Nullable AtomicInteger sameGate) {
+        if (!drainsFollowed) {
+            return;
+        }
+        Object[] slot = TAKEN_FROM.get();
+        if (!nested) {
+            slot[0] = null;
+        } else if (sameGate == null || !(slot[0] instanceof WeakReference<?> ref && sameGate.equals(ref.get()))) {
+            slot[0] = before;
         }
     }
 

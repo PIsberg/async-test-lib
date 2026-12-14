@@ -521,8 +521,10 @@ A stage method whose executor rejects the task does not throw: the JDK completes
 stage exceptionally. A stage that comes back already failed by a `RejectedExecutionException` is
 treated as a call that threw, so the add stays for a fallback `execute` (#2154). Two other calls
 read the same: a stage task that itself failed with that exception before the call returned, and a
-stage whose upstream had already failed with it (most forms then fail it without calling the
-executor; `whenCompleteAsync` and `handleAsync` run it, inline on an inline executor). A delayed
+stage whose upstream had already failed with it and that ends failed with it (`thenApply`,
+`thenAccept`, `thenRun`, `thenCompose` and the either-forms fail it without calling the executor;
+`whenComplete`, `handle`, `exceptionally`, `exceptionallyCompose` and the both-forms hand it to
+the executor first). A delayed
 `schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
 gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
 and the scheduling thread took from that gate with no add to a gated counter, gated schedule or
@@ -541,10 +543,11 @@ backs off before taking is still reported (#2156). Such a deferral ends 2 s afte
 take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
 re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s, and a
 correct drain backing off for longer than 2 s with nothing taken is reported as before (#2148
-stays open for that). On those executors a pass's take window ends with the pass, and a pass run
-inline inside another leaves the outer one's window as it was, so a later task of the drain's class
-on the same pool thread is no re-arm; elsewhere the window lasts until the thread's next add or
-schedule.
+stays open for that). On those executors a pass's take window ends with the pass (a pass run
+inline inside another puts back the outer pass's window, or keeps its own take when both run for
+one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
+outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule
+or delayed schedule, or the end of the next such pass it runs.
 An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
 or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
 any thread, so a Netty event loop started before the run still counts. The schedule is noted before

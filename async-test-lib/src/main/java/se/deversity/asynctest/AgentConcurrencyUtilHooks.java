@@ -8996,13 +8996,17 @@ public final class AgentConcurrencyUtilHooks {
         public void run() {
             AtomicInteger[] slot = RE_ARMED_DRAIN.get();
             AtomicInteger outer = slot[0];
+            HandedTask handed = RUNNING_HANDED.get();
+            boolean nested = outer != null || handed != null;
+            AtomicInteger outerGate = handed != null ? handed.drainGate : outer;
             slot[0] = gate;
             Object window = MissedSignalDetector.agentPassStarting();
             try {
                 task.run();
             } finally {
                 slot[0] = outer;
-                MissedSignalDetector.agentPassEnded(window); // a take in this pass is no re-arm window after it
+                // a take in this pass is no re-arm window after it, unless an outer pass of this gate goes on
+                MissedSignalDetector.agentPassEnded(window, nested, gate.equals(outerGate) ? gate : null);
             }
         }
 
@@ -9032,6 +9036,11 @@ public final class AgentConcurrencyUtilHooks {
             behind = unwrapped != null ? unwrapped : delegate(behind);
         }
         return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+    }
+
+    /** {@return the gate of the {@link ReArm} the calling thread runs, or {@code null}} */
+    static @Nullable AtomicInteger reArmedGate() {
+        return RE_ARMED_DRAIN.get()[0];
     }
 
     /**
@@ -9695,7 +9704,9 @@ public final class AgentConcurrencyUtilHooks {
      * and the add is left for a fallback {@code execute}. The stage is probed only when an add was
      * set aside for the call. Two other calls read the same and leave the add too: a task the
      * executor ran that itself failed with that exception before this check, and a stage whose
-     * upstream had already failed with it (most forms fail it without calling the executor).
+     * upstream had already failed with it and that ends failed with it (the success-only forms
+     * fail it without calling the executor; whenComplete, handle, exceptionally and the both-forms
+     * hand it to the executor first).
      */
     private static <F extends CompletableFuture<?>> F answered(F stage) {
         if (MissedSignalDetector.agentHasSetAside() && refused(stage)) {
@@ -9711,8 +9722,8 @@ public final class AgentConcurrencyUtilHooks {
      * Never throws: a minimal stage ({@code completedStage} and the stages derived from it) refuses
      * {@code isCompletedExceptionally} and {@code getNow}, so it is read through the copy
      * {@code toCompletableFuture} makes, and anything else a stage subclass throws reads as not
-     * refused (#2154 review). That copy is not free: on a minimal stage still pending it allocates a
-     * future and adds a relay completion to the stage, once per such call made after an add.
+     * refused (#2154 review). That copy is not free: it allocates a future, and on a minimal stage
+     * still pending also adds a relay completion to the stage, once per such call made after an add.
      */
     private static boolean refused(CompletableFuture<?> stage) {
         try {

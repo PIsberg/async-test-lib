@@ -1081,8 +1081,8 @@ class MissedSignalDrainTest {
             assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
             assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
                     "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
-            assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector(Duration.ZERO).drainPassDeferralLimitNanos,
-                    "a detector built without a limit takes the default");
+            assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector().drainPassDeferralLimitNanos,
+                    "the detector the registry builds takes the default");
         } finally {
             scheduler.shutdownNow();
         }
@@ -1282,10 +1282,12 @@ class MissedSignalDrainTest {
             CountDownLatch handled = new CountDownLatch(1);
             CountDownLatch passed = new CountDownLatch(1);
             Runnable[] drain = new Runnable[1];
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
             drain[0] = () -> {
                 add(counter, -1, null);                  // the take opens this pass's window
                 AgentConcurrencyUtilHooks.execute(pool, handled::countDown);
                 pool.awaitQuiescence(5, TimeUnit.SECONDS); // runs that item pass inline, here
+                ranInline.set(handled.getCount() == 0);
                 AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
                 passed.countDown();
             };
@@ -1295,12 +1297,102 @@ class MissedSignalDrainTest {
             add(counter, 1, run);
             add(counter, 1, run);
             assertTrue(passed.await(10, TimeUnit.SECONDS), "the pass never ran");
-            assertEquals(0, handled.getCount(), "the item pass ran");
+            assertTrue(ranInline.get(), "the item pass ran inline, before the re-arm");
             assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
             assertEquals(List.of(), findings(run), "the re-arm after the take still deferred the gate");
         } finally {
             pool.shutdownNow();
             timer.shutdownNow();
+        }
+    }
+
+    /**
+     * An inner pass of the same gate that takes, run inline in an outer pass that took nothing,
+     * leaves its take for the outer pass (#2148 review 5): the outer re-arm defers the gate for its
+     * whole delay. The run's pass limit is zero, so only the take window can keep it silent.
+     */
+    @Test
+    void anInnerPassOfTheSameGateLeavesItsTakeForTheOuterPass() throws InterruptedException {
+        java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(1);
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch passed = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean ranInline = new java.util.concurrent.atomic.AtomicBoolean();
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {     // the outer pass takes nothing itself
+                    AgentConcurrencyUtilHooks.execute(pool, () -> drain[0].run());
+                    pool.awaitQuiescence(5, TimeUnit.SECONDS); // the inner pass runs here and takes
+                    ranInline.set(passes.get() == 2);
+                    AgentConcurrencyUtilHooks.schedule(timer, () -> drain[0].run(), 1, TimeUnit.HOURS);
+                    passed.countDown();
+                } else {
+                    add(counter, -1, null);
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(pool, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(passed.await(10, TimeUnit.SECONDS), "the outer pass never ran");
+            assertTrue(ranInline.get(), "the inner pass ran inline, before the re-arm");
+            assertTrue(pool.awaitQuiescence(10, TimeUnit.SECONDS));
+            assertEquals(List.of(), findings(run), "the inner pass's take is the outer drain's progress");
+        } finally {
+            pool.shutdownNow();
+            timer.shutdownNow();
+        }
+    }
+
+    /**
+     * A take outside any pass leaves a window on the pool thread; a top-level pass ends it rather
+     * than putting it back (#2148 review 5), so a heartbeat of the drain's class the pass starts,
+     * whose last beat re-schedules it for an hour, does not defer an abandoned drain through it. The
+     * run's pass limit is zero, so only a take window could keep it silent.
+     */
+    @Test
+    void aTopLevelPassDoesNotPutBackAnEarlierTasksWindow() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ZERO);
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch beaten = new CountDownLatch(3);
+            scheduler.execute(() -> {                    // not woven: a take outside any pass
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                add(counter, -1, null);
+            });
+            AtomicInteger beats = new AtomicInteger();
+            Runnable[] beat = new Runnable[1];
+            beat[0] = () -> {
+                beaten.countDown();
+                long delay = beats.incrementAndGet() < 3 ? 10 : TimeUnit.HOURS.toMillis(1);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> beat[0].run(), delay, TimeUnit.MILLISECONDS);
+            };
+            Runnable drain = () -> {
+                add(counter, -1, null);
+                AgentConcurrencyUtilHooks.schedule(scheduler, beat[0], 10, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 2, run);                        // from 0: the execute below is gated
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            release.countDown();
+            assertTrue(beaten.await(10, TimeUnit.SECONDS), "the heartbeat never beat three times");
+            Thread.sleep(100);
+            settled(scheduler);
+            List<String> found = findings(run);
+            assertEquals(1, found.size(), "no earlier window deferred the abandoned drain: " + found);
+        } finally {
+            scheduler.shutdownNow();
         }
     }
 

@@ -282,7 +282,16 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
-            Object window = drainGate != null ? MissedSignalDetector.agentPassStarting() : null;
+            Object window = null;
+            boolean nestedPass = false;
+            AtomicInteger sameGate = null;
+            if (drainGate != null) {
+                AtomicInteger reArmed = AgentConcurrencyUtilHooks.reArmedGate();
+                nestedPass = outerRunning != null || reArmed != null;
+                AtomicInteger outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
+                sameGate = drainGate.equals(outerGate) ? drainGate : null; // AtomicInteger equals is identity
+                window = MissedSignalDetector.agentPassStarting();
+            }
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
@@ -292,7 +301,8 @@ final class AgentHandOffHooks {
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 if (drainGate != null) {
-                    MissedSignalDetector.agentPassEnded(window); // a drain pass's take window ends with it (#2148)
+                    // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
+                    MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
