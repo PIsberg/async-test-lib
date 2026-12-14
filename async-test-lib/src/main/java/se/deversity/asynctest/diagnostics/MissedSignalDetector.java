@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -943,15 +942,16 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * One work-in-progress counter: an {@code AtomicInteger}, or an {@code int} field an
-     * {@code AtomicIntegerFieldUpdater} moves (#2105), that a producer adds to and that
+     * One work-in-progress counter: an {@code AtomicInteger} or {@code AtomicLong}, or an {@code int}
+     * or {@code long} field an {@code AtomicIntegerFieldUpdater} or {@code AtomicLongFieldUpdater}
+     * moves (#2105), that a producer adds to and that
      * schedules a drain only when the add found it at 0. Held weakly, so an object the run dropped
      * is not kept alive by the detector. Written from any thread without a lock: each field is
      * read on its own, and a stale read only shifts a time by one add.
      *
      * <p>What the hooks pass around for a gate (a handed task's, a re-arm's, a take window's) is its
-     * token: the {@code AtomicInteger} itself, which every caller already holds, or for a field the
-     * gate, since an object and an updater are two things.
+     * token: the {@code AtomicInteger} or {@code AtomicLong} itself, which every caller already holds,
+     * or for a field the gate, since an object and an updater are two things.
      */
     private static final class DrainGate {
         /** The {@code AtomicInteger} or {@code AtomicLong}, or the object whose field {@link #updater} moves. */
@@ -1181,7 +1181,10 @@ public class MissedSignalDetector implements RoundScoped {
     /** The counters this run's threads added to: only those are judged here. */
     private final Set<DrainGate> watchedDrains = ConcurrentHashMap.newKeySet();
 
-    /** {@return the gate of {@code counter} and {@code updater}, {@code null} for an {@code AtomicInteger}} */
+    /**
+     * {@return the gate of {@code counter} and {@code updater}}, the updater {@code null} for an
+     * {@code AtomicInteger} or {@code AtomicLong}
+     */
     @SuppressWarnings("ReferenceEquality") // the counter's identity is the key, not its value
     private static @Nullable DrainGate drainGate(List<DrainGate> gates, Object counter,
             @Nullable Object updater) {
@@ -1194,7 +1197,7 @@ public class MissedSignalDetector implements RoundScoped {
         return null;
     }
 
-    /** {@return the gate {@code token} stands for: an {@code AtomicInteger} counter's, or the gate itself} */
+    /** {@return the gate {@code token} stands for: an {@code AtomicInteger} or {@code AtomicLong} counter's, or the gate itself} */
     @SuppressWarnings("ReferenceEquality") // a gate is its own token
     private static @Nullable DrainGate drainGateOf(List<DrainGate> gates, @Nullable Object token) {
         if (token instanceof DrainGate own) {
@@ -1209,8 +1212,8 @@ public class MissedSignalDetector implements RoundScoped {
     }
 
     /**
-     * {@return the token of {@code gate}}: its {@code AtomicInteger} while that is alive, else
-     * {@code null}; a field gate is its own token, held as long as the gate is.
+     * {@return the token of {@code gate}}: its {@code AtomicInteger} or {@code AtomicLong} while that
+     * is alive, else {@code null}; a field gate is its own token, held as long as the gate is.
      */
     private static @Nullable Object token(DrainGate gate) {
         return gate.tokenRef.get();
@@ -1455,8 +1458,8 @@ public class MissedSignalDetector implements RoundScoped {
 
     /**
      * {@return the token of the gate the schedule answers, or {@code null}}: {@link
-     * #agentTaskScheduled} for any counter (#2105). The token is the {@code AtomicInteger} itself, or
-     * a gate's own for a field an {@code AtomicIntegerFieldUpdater} moves, and is what {@link
+     * #agentTaskScheduled} for any counter (#2105). The token is the {@code AtomicInteger} or
+     * {@code AtomicLong} itself, or a gate's own for a field an updater moves, and is what {@link
      * #agentWatch(Object)} and {@link #agentScheduleRefused(Object)} take.
      *
      * @param executor the executor the task is handed to

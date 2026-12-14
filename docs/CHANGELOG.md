@@ -46,7 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AbandonedDrainSwapWeavingTest` reports a stalled `AtomicLong` publisher and a stalled
   `long`-field publisher once each, and their twins stay silent; `MissedSignalDrainTest` pins
   the take through `addAndGet`, a `compareAndSet` loop, `getAndSet` and `updateAndGet` on both,
-  and a swap from 0 that opens no gate.
+  and a swap from 0 that opens no gate, and each of the 13 woven `AtomicLong` swap and update forms
+  taking inside the drain. Not woven, so not followed: the deprecated `weakCompareAndSet` of
+  `AtomicLong` and of `AtomicLongFieldUpdater`, and a class that extends `AtomicLong`. A `long`
+  demand counter (Reactive Streams `requested`) that schedules its emitter on the request that
+  finds 0 may be reported when a source ends with demand left, as #2157 describes for a drain that
+  terminates with its counter above 0.
 - **A drain that takes its work off through `compareAndSet`, `getAndSet` or an update form is
   judged** (#2105). Only the add forms (`getAndIncrement`, `addAndGet` and the rest) reached the
   drain gate, so a drain opened by `getAndIncrement` that took through a `compareAndSet` loop or

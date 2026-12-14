@@ -576,7 +576,13 @@ counter fields of one object are two counters, and the updater's add, swap and u
 as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). An `AtomicLong` and a `volatile long`
 field an `AtomicLongFieldUpdater` moves are counters the same way, with the same add, swap and
 update forms (#2105); a gate reads a `long` count clamped to the `int` range, which decides
-nothing it judges (whether work is still counted) and caps only the count a finding prints. Reactor's own schedulers (parallel,
+nothing it judges (whether work is still counted) and caps only the count a finding prints. Three
+`long` forms are not woven, so a drain taking only through them draws no finding: the deprecated
+`AtomicLong.weakCompareAndSet`, `AtomicLongFieldUpdater.weakCompareAndSet`, and any call on a class
+that extends `AtomicLong`. A Reactive Streams demand counter kept in a `long` (`requested`) that
+schedules its emitter on the request that finds 0 and is lowered as items go out has the same shape:
+a source that ends with demand left leaves it above 0, which may be reported as a drain that stopped
+with work counted, the family of #2157 (not measured on a real library). Reactor's own schedulers (parallel,
 single, boundedElastic, `fromExecutorService`, and `fromExecutor` given an `ExecutorService`)
 hand work over through `submit(Callable)` and `schedule(Callable)`, which open no gate, so its
 operators on them still draw no finding; only `Schedulers.fromExecutor` given an `Executor` that

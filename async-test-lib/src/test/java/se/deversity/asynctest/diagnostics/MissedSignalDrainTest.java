@@ -2549,4 +2549,74 @@ class MissedSignalDrainTest {
         assertEquals(0L, TelemetryRegistry.getAndSetLongUpdater(LongDrain.WIP, field, 1));
         assertNull(MissedSignalDetector.agentTaskGated(LOOP, field), "getAndSet from 0 opened a gate");
     }
+    /** Each woven swap or update of an {@code AtomicLong}, moving it from {@code v[0]} to {@code v[1]} (#2105). */
+    static Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> longSwaps() {
+        Map<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> forms = new LinkedHashMap<>();
+        forms.put("compareAndSet", (c, v) -> TelemetryRegistry.compareAndSetAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetPlain", (c, v) -> TelemetryRegistry.weakCompareAndSetPlainAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetVolatile", (c, v) -> TelemetryRegistry.weakCompareAndSetVolatileAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetAcquire", (c, v) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicLong(c, v[0], v[1]));
+        forms.put("weakCompareAndSetRelease", (c, v) -> TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchange", (c, v) -> TelemetryRegistry.compareAndExchangeAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchangeAcquire", (c, v) -> TelemetryRegistry.compareAndExchangeAcquireAtomicLong(c, v[0], v[1]));
+        forms.put("compareAndExchangeRelease", (c, v) -> TelemetryRegistry.compareAndExchangeReleaseAtomicLong(c, v[0], v[1]));
+        forms.put("getAndSet", (c, v) -> TelemetryRegistry.getAndSetAtomicLong(c, v[1]));
+        forms.put("getAndUpdate", (c, v) -> TelemetryRegistry.getAndUpdateAtomicLong(c, x -> v[1]));
+        forms.put("updateAndGet", (c, v) -> TelemetryRegistry.updateAndGetAtomicLong(c, x -> v[1]));
+        forms.put("getAndAccumulate", (c, v) -> TelemetryRegistry.getAndAccumulateAtomicLong(c, v[1], (x, y) -> y));
+        forms.put("accumulateAndGet", (c, v) -> TelemetryRegistry.accumulateAndGetAtomicLong(c, v[1], (x, y) -> y));
+        return forms;
+    }
+
+    /** A drain that takes one off an {@code AtomicLong} from 3 through one woven swap or update form. */
+    static final class LongSwappingDrain implements Runnable {
+        private final java.util.concurrent.atomic.AtomicLong counter;
+        private final java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]> swap;
+
+        LongSwappingDrain(java.util.concurrent.atomic.AtomicLong counter,
+                java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]> swap) {
+            this.counter = counter;
+            this.swap = swap;
+        }
+
+        @Override
+        public void run() {
+            swap.accept(counter, new long[] {3, 2});
+        }
+    }
+
+    /**
+     * On an {@code AtomicLong} an add form gates, every woven swap or update form that lowers it is
+     * the drain taking work off (#2105), as {@link #aSwapOnAGatedCounterIsATake} pins for an
+     * {@code AtomicInteger}: three adds, then a swap from 3 to 2 inside the drain, is reported once.
+     */
+    @Test
+    void aLongSwapOnAGatedCounterIsATake() throws InterruptedException {
+        Map<String, Integer> missed = new LinkedHashMap<>();
+        for (Map.Entry<String, java.util.function.BiConsumer<java.util.concurrent.atomic.AtomicLong, long[]>> form
+                : longSwaps().entrySet()) {
+            MissedSignalDetector run = run();
+            MissedSignalDetector.agentScheduleAnswered(); // no add left over from another test on this thread
+            java.util.concurrent.atomic.AtomicLong counter = new java.util.concurrent.atomic.AtomicLong();
+            KEPT.add(counter);
+            LongSwappingDrain drain = new LongSwappingDrain(counter, form.getValue());
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            Object gated = MissedSignalDetector.agentTaskGated(LOOP, drain);
+            if (gated == null) {
+                missed.put(form.getKey(), -1);
+                continue;
+            }
+            run.agentWatch(gated);
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            TelemetryRegistry.getAndIncrementAtomicLong(counter);
+            for (int i = 0; i < 100 && counter.get() == 3; i++) { // a weak swap may fail spuriously
+                onAnotherThread(drain);
+            }
+            int found = findings(run).size();
+            if (found != 1) {
+                missed.put(form.getKey(), found);
+            }
+        }
+        assertEquals(Map.of(), missed, "these forms took one of three inside the drain and were not reported once");
+    }
 }
