@@ -36,7 +36,7 @@ class AbandonedDrainWeavingTest {
 
     private static AsyncFindings findings;
     private static ExecutorService loop;
-    private static ExecutorService acks;
+    private static HeldAcks acks;
     private static ExecutorService fixedLoop;
     private static ExecutorService fixedAcks;
     private static WindowedPublisher stalled;
@@ -59,23 +59,17 @@ class AbandonedDrainWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         loop = Executors.newSingleThreadExecutor();
-        acks = Executors.newSingleThreadExecutor();
+        acks = new HeldAcks(THREADS);
         fixedLoop = Executors.newSingleThreadExecutor();
         fixedAcks = Executors.newSingleThreadExecutor();
-        // Acknowledgements come back half a second late, as a broker's would over a slow link: a
-        // round's burst of publishes then always fills the first window before an acknowledgement
-        // could reopen it, so exactly two are sent however the threads are scheduled. Immediate
-        // acknowledgements let a publish that arrived after one came back through as well, and a
-        // JDK 25 CI run counted 6 timeouts instead of the expected count (2026-12-15).
-        stalled = new WindowedPublisher(loop,
-                java.util.concurrent.CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS, acks), 2, false);
+        stalled = new WindowedPublisher(loop, acks, 2, false);
         fixed = new WindowedPublisher(fixedLoop, fixedAcks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void publishesPastAFullWindowWaitForADrainThatNeverComes() throws Exception {
         try {
-            stalled.publish().get(1_500, TimeUnit.MILLISECONDS);
+            acks.published(stalled.publish()).get(1_500, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             TIMED_OUT.incrementAndGet();
         }

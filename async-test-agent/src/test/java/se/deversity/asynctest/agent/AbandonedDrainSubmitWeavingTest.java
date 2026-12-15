@@ -46,6 +46,8 @@ class AbandonedDrainSubmitWeavingTest {
 
     private static AsyncFindings findings;
     private static ExecutorService acks;
+    private static HeldAcks submittedAcks;
+    private static HeldAcks scheduledAcks;
     private static ScheduledExecutorService submitLoop;
     private static ScheduledExecutorService scheduleLoop;
     private static ScheduledExecutorService fixedLoop;
@@ -71,30 +73,25 @@ class AbandonedDrainSubmitWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         acks = Executors.newSingleThreadExecutor();
+        submittedAcks = new HeldAcks(THREADS);
+        scheduledAcks = new HeldAcks(THREADS);
         submitLoop = new SubmitLoop();
         scheduleLoop = new ScheduleLoop();
         fixedLoop = Executors.newSingleThreadScheduledExecutor();
-        // Acknowledgements come back half a second late, as a broker's would over a slow link: a
-        // round's burst of publishes then always fills the first window before an acknowledgement
-        // could reopen it, so exactly two are sent however the threads are scheduled. Immediate
-        // acknowledgements let a publish that arrived after one came back through as well, and a
-        // JDK 25 CI run counted 6 timeouts instead of 12 (2026-12-15).
-        java.util.concurrent.Executor lateAcks =
-                java.util.concurrent.CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS, acks);
-        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, lateAcks, 2, false);
-        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, lateAcks, 2, false);
+        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, submittedAcks, 2, false);
+        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, scheduledAcks, 2, false);
         fixedSubmitted = new SubmittingPublisher(fixedLoop, Via.SUBMIT, acks, 2, true);
         fixedScheduled = new SubmittingPublisher(fixedLoop, Via.SCHEDULE, acks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aSubmittedDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(submitted);
+        awaitOrCount(submitted, submittedAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aScheduledDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(scheduled);
+        awaitOrCount(scheduled, scheduledAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -109,9 +106,9 @@ class AbandonedDrainSubmitWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
-    private static void awaitOrCount(SubmittingPublisher publisher) throws Exception {
+    private static void awaitOrCount(SubmittingPublisher publisher, HeldAcks acks) throws Exception {
         try {
-            publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
+            acks.published(publisher.publish()).get(1_500, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             TIMED_OUT.incrementAndGet();
         }
@@ -143,6 +140,8 @@ class AbandonedDrainSubmitWeavingTest {
         } finally {
             findings.close();
             acks.shutdownNow();
+            submittedAcks.shutdownNow();
+            scheduledAcks.shutdownNow();
             submitLoop.shutdownNow();
             scheduleLoop.shutdownNow();
             fixedLoop.shutdownNow();

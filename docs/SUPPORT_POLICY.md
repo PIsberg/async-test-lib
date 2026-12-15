@@ -63,6 +63,10 @@ no longer match, listed under Upgrading in [its changelog entry](CHANGELOG.md). 
 `SequentialSpec` and `OperationHistory`, and detectors that now fire on cases they missed, listed
 under Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for 1.15.2 on 2026-12-12.
 
+**The 1.15.3 exception.** 1.15.3 is a patch release carrying minor content again: new public hook
+methods the agent and the runner call, and detectors that now fire on cases they missed, listed
+under Upgrading in [its changelog entry](CHANGELOG.md). The owner asked for 1.15.3 on 2026-12-14.
+
 **What is not covered.** Anything in a package containing `internal`,
 the exact text of a report or an assertion message, and the `async-test-agent` and
 `async-test-analysis` artifacts' internals. The agent's `-javaagent` contract and the analysis
