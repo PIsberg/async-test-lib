@@ -388,5 +388,7 @@ public enum DetectorType {
     /** Detects blocking network, database, DNS or disk I/O made while the calling thread holds a lock. */
     BLOCKING_IO_UNDER_LOCK,
     /** Detects a task that writes shared state after the deadline its caller waited on has passed. */
-    DEADLINE_OUTLIVED_MUTATION
+    DEADLINE_OUTLIVED_MUTATION,
+    /** Detects context a task reads on its worker thread and finds missing or stale after an unstructured hand-off. */
+    ASYNC_CONTEXT_PROPAGATION_LOSS
 }

@@ -4652,6 +4652,22 @@ final class Corpus {
                             + "future before writing. The pair separates on whether a timed-out "
                             + "attempt still applies its write"),
 
+            new RecordingSubject("recorded_asyncContext_auditTaskLosesTheTenant", JDK,
+                    "java.util.concurrent.ExecutorService",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker binds its own tenant in a ThreadLocal and hands an audit task to a "
+                            + "shared pool: the pool thread has no tenant when the task reads it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_asyncContext_wrapperRestoresTheTenant", JDK,
+                    "java.util.concurrent.ExecutorService",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same tenant, pool and probes, with the task wrapped to restore the "
+                            + "submitter's tenant around it. The pair separates on whether the "
+                            + "context travels with the task"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

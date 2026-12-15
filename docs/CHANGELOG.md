@@ -493,6 +493,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ASYNC_CONTEXT_PROPAGATION_LOSS`: context a task finds missing or stale after an async
+  hand-off** (#2175). A tenant in a `ThreadLocal` or `MDC` does not travel with
+  `Executor.execute`, and an `InheritableThreadLocal` on a pre-started pool holds another
+  request's value. `AsyncContextPropagationLossDetector` compares the submitter's value at
+  `recordHandOff` with what the task sees at `recordRead` (`ThreadLocal` overloads read the
+  real thread locals on each side): `contextLost` and `contextStale` (HIGH) per key, FACT on
+  `ASSERTED`; a propagating wrapper stays silent, and no value is ever printed. The agent feed is
+  #2187. Proven both ways in `DetectorAccuracyEvalTest` (two requests' audit tasks on a shared
+  pool find no tenant; the propagating wrapper stays silent), the corpus recording lane and example
+  158. Catalog entry 155.
+
 - **`DEADLINE_OUTLIVED_MUTATION`: a timed-out attempt that still writes shared state**
   (#2169). `orTimeout` and a timed `get` bound only the caller's wait, so a retry and its zombie
   predecessor can both commit. `DeadlineOutlivedMutationDetector` watches an attempt's bounded

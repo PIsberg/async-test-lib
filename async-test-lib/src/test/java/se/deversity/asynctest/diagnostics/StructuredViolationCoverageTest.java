@@ -374,6 +374,13 @@ class StructuredViolationCoverageTest {
                 d.recordMutation(attempt, "ledger");
                 return d.analyze();
             }),
+            new Path("AsyncContextPropagationLossDetector", "a task that finds its submitter's tenant missing", () -> {
+                var d = new AsyncContextPropagationLossDetector();
+                Object task = new Object();
+                d.recordHandOff(task, "tenantId", "acme");
+                d.recordRead(task, "tenantId", null);
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

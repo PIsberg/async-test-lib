@@ -172,5 +172,6 @@
         <module>155-alien-call-under-lock</module>
         <module>156-blocking-io-under-lock</module>
         <module>157-deadline-outlived-mutation</module>
+        <module>158-async-context-propagation-loss</module>
     </modules>
 </project>

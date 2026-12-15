@@ -449,6 +449,8 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingIoUnderLock;
     /** Whether {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is enabled for this run. */
     public final boolean detectDeadlineOutlivedMutation;
+    /** Whether {@link DetectorType#ASYNC_CONTEXT_PROPAGATION_LOSS} is enabled for this run. */
+    public final boolean detectAsyncContextPropagationLoss;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -649,6 +651,7 @@ public final class AsyncTestConfig {
         detectAlienCallUnderLock = enabled.contains(DetectorType.ALIEN_CALL_UNDER_LOCK);
         detectBlockingIoUnderLock = enabled.contains(DetectorType.BLOCKING_IO_UNDER_LOCK);
         detectDeadlineOutlivedMutation = enabled.contains(DetectorType.DEADLINE_OUTLIVED_MUTATION);
+        detectAsyncContextPropagationLoss = enabled.contains(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1866,6 +1869,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectDeadlineOutlivedMutation(boolean v) { return flag(DetectorType.DEADLINE_OUTLIVED_MUTATION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAsyncContextPropagationLoss}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAsyncContextPropagationLoss(boolean v) { return flag(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

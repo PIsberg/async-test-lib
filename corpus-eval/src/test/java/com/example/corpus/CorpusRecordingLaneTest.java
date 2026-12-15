@@ -4772,6 +4772,53 @@ class CorpusRecordingLaneTest {
         chargeWithRetry(true);
     }
 
+    private static final ThreadLocal<String> AUDIT_TENANT = new ThreadLocal<>();
+    private static final java.util.concurrent.ExecutorService AUDIT_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "audit-pool");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** Binds this worker's tenant and hands an audit task to the shared pool. */
+    private static void auditOnTheSharedPool(boolean propagate) {
+        var detector = AsyncTestContext.asyncContextPropagationLossDetector();
+        AUDIT_TENANT.set("tenant-" + Thread.currentThread().threadId());
+        try {
+            Object handOff = new Object();
+            detector.recordThreadLocalHandOff(handOff, "tenant", AUDIT_TENANT);
+            String captured = AUDIT_TENANT.get();
+            Runnable audit = () -> detector.recordThreadLocalRead(handOff, "tenant", AUDIT_TENANT);
+            Runnable submitted = !propagate ? audit : () -> {
+                AUDIT_TENANT.set(captured);
+                try {
+                    audit.run();
+                } finally {
+                    AUDIT_TENANT.remove();
+                }
+            };
+            AUDIT_POOL.submit(submitted).get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        } finally {
+            AUDIT_TENANT.remove();
+        }
+    }
+
+    /** The audit task reads the tenant on a pool thread that never had it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_asyncContext_auditTaskLosesTheTenant() {
+        CorpusRecorder.countBodyExecution();
+        auditOnTheSharedPool(false);
+    }
+
+    /** The same task, wrapped to restore the submitter's tenant. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_asyncContext_wrapperRestoresTheTenant() {
+        CorpusRecorder.countBodyExecution();
+        auditOnTheSharedPool(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

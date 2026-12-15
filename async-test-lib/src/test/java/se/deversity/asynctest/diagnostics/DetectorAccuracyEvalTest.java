@@ -4448,4 +4448,67 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the first attempt saw its deadline and wrote nothing: " + detector.analyze());
     }
+    // ---- AsyncContextPropagationLossDetector (#2175) ----
+
+    /**
+     * Two request threads, each with its own tenant in a ThreadLocal, hand an audit task to one
+     * shared pool. The plain executor runs the task with whatever the pool thread has (nothing);
+     * the propagating wrapper captures the tenant at submission and restores it around the task,
+     * as a context-propagating executor does. Both carry the same probes.
+     */
+    private static void twoRequestsAuditOnASharedPool(AsyncContextPropagationLossDetector detector,
+                                                      boolean propagate) throws Exception {
+        ThreadLocal<String> tenant = new ThreadLocal<>();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.function.Function<String, Runnable> request = name -> () -> {
+                tenant.set(name);
+                try {
+                    Object handOff = new Object();
+                    detector.recordThreadLocalHandOff(handOff, "tenant", tenant);
+                    String captured = tenant.get();
+                    Runnable audit = () -> detector.recordThreadLocalRead(handOff, "tenant", tenant);
+                    Runnable submitted = !propagate ? audit : () -> {
+                        tenant.set(captured);
+                        try {
+                            audit.run();
+                        } finally {
+                            tenant.remove();
+                        }
+                    };
+                    pool.submit(submitted).get(10, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    tenant.remove();
+                }
+            };
+            onTwoThreads(request.apply("acme"), request.apply("globex"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("async context: an audit task on a shared pool finds its submitter's tenant missing (true positive)")
+    void asyncContextFiresWhenThePoolThreadHasNoTenant() throws Exception {
+        AsyncContextPropagationLossDetector detector = new AsyncContextPropagationLossDetector();
+        twoRequestsAuditOnASharedPool(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "contextLost".equals(v.attributes().get("issue"))
+                                && Integer.valueOf(2).equals(v.attributes().get("tasks"))),
+                "both audit tasks ran on pool threads with no tenant bound: " + report);
+    }
+
+    @Test
+    @DisplayName("async context: the same tasks through a propagating wrapper stay silent (true negative)")
+    void asyncContextStaysSilentThroughAPropagatingWrapper() throws Exception {
+        AsyncContextPropagationLossDetector detector = new AsyncContextPropagationLossDetector();
+        twoRequestsAuditOnASharedPool(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the wrapper restored each submitter's tenant around its task: " + detector.analyze());
+    }
 }

@@ -163,6 +163,7 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
+import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -501,6 +502,7 @@ public final class AsyncTestContext {
     final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
     final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
     final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
+    final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -670,6 +672,7 @@ public final class AsyncTestContext {
         alienCallUnderLockDetector = registry.alienCallUnderLockDetector;
         blockingIoUnderLockDetector = registry.blockingIoUnderLockDetector;
         deadlineOutlivedMutationDetector = registry.deadlineOutlivedMutationDetector;
+        asyncContextPropagationLossDetector = registry.asyncContextPropagationLossDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4043,6 +4046,18 @@ public final class AsyncTestContext {
      */
     public static DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector() {
         return require(DetectorType.DEADLINE_OUTLIVED_MUTATION, c -> c.deadlineOutlivedMutationDetector);
+    }
+
+    /**
+     * Returns the {@link AsyncContextPropagationLossDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ASYNC_CONTEXT_PROPAGATION_LOSS} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link AsyncContextPropagationLossDetector} for the active {@code @AsyncTest} context
+     */
+    public static AsyncContextPropagationLossDetector asyncContextPropagationLossDetector() {
+        return require(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, c -> c.asyncContextPropagationLossDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

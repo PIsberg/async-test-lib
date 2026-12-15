@@ -164,3 +164,31 @@ shape fires, the correctly guarded twin stays silent.
   d.watch(bounded, attempt);
   d.recordMutation(attempt, "ledger");    // inside the attempt, where it writes
   ```
+
+### 155. Async Context Propagation Loss
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the detector compares the values the test recorded at hand-off and at read (the `ThreadLocal` overloads read the real thread locals on each side), so the evidence class is `ASSERTED` and the row cannot rise above FACT.
+* **Description**: Detects request, tenant or trace context that a task reads on its worker thread and finds missing, or holding another request's value, after an unstructured hand-off (#2175). A thread with a tenant in a `ThreadLocal`, a trace id in SLF4J's `MDC` or a user in a `ScopedValue` that hands work to `Executor.execute`, `submit` or a `CompletableFuture.*Async` does not hand the context with it: on the worker the `ThreadLocal` is empty, `MDC.get` returns `null`, a `ScopedValue.orElse` picks the default tenant, and an `InheritableThreadLocal` on a pre-started pool holds the value of whichever thread created the worker. `MDC_CONTEXT_LEAK` and the `ThreadLocal` detectors look at what a task leaves behind, not at what it was missing. On the submitter call `recordHandOff(handOff, key, value)` (or `recordThreadLocalHandOff`), inside the task `recordRead(handOff, key, observed)` (or `recordThreadLocalRead`). `contextLost` is a value the submitter had and the task does not see; `contextStale` is a different one. A propagating wrapper or `StructuredTaskScope` restores the value before the read, so the same probes stay silent. A key the submitter did not have, and a task that never reads it, are not reported. The report names keys and threads, never values, since tenant and user ids are what it would print. The agent feed is #2187.
+* **Buggy Code**:
+  ```java
+  MDC.put("tenantId", tenant);
+  executor.execute(() -> audit.write(MDC.get("tenantId")));   // null on the pool thread
+  ```
+* **Fixed Code**:
+  ```java
+  Map<String, String> context = MDC.getCopyOfContextMap();
+  executor.execute(() -> {
+      MDC.setContextMap(context);
+      try {
+          audit.write(MDC.get("tenantId"));
+      } finally {
+          MDC.clear();
+      }
+  });
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.asyncContextPropagationLossDetector();
+  d.recordHandOff(handOff, "tenantId", MDC.get("tenantId"));      // on the submitter
+  d.recordRead(handOff, "tenantId", MDC.get("tenantId"));         // inside the task
+  ```
