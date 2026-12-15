@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 158 detectors and are therefore stated once here rather than restated as a
+These hold for all 159 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -104,6 +104,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/MappedByteBufferLifecycleRaceDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioAsyncChannelConcurrencyDetectorTest.java
@@ -303,6 +306,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
+
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Strategy**: OTHER
+- **Note**: Per-buffer state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; a view points at its root's state, and a root's unmap and truncation are changed and read under that root's own lock object. Findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
 - **Strategy**: SYNCHRONIZED

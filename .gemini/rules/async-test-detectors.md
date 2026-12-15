@@ -81,6 +81,9 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/MappedByteBufferLifecycleRaceDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioAsyncChannelConcurrencyDetectorTest.java
 
@@ -279,6 +282,10 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
+
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Strategy**: OTHER
+- **Note**: Per-buffer state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; a view points at its root's state, and a root's unmap and truncation are changed and read under that root's own lock object. Findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
 - **Strategy**: SYNCHRONIZED

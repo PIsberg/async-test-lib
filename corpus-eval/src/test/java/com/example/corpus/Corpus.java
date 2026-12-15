@@ -4719,6 +4719,23 @@ final class Corpus {
                             + "written only when no write is in flight. The pair separates on "
                             + "whether a second write is submitted while one is pending"),
 
+            new RecordingSubject("recorded_mappedBuffer_readerPassesTheClosedFlagThenReadsUnmapped", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker reads a slice of a mapped log segment behind a volatile closed "
+                            + "flag while a closer flips the flag and unmaps between the check and "
+                            + "the read: the slice is read at an unmapped address",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("recorded_mappedBuffer_readWriteLockHoldsTheCloser", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same segment, reader and closer, with the read under a read lock and the "
+                            + "unmap under the write lock. The pair separates on whether the unmap "
+                            + "can land between the check and the read"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

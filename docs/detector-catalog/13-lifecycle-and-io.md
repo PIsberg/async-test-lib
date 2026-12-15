@@ -272,3 +272,30 @@ shape fires, the correctly guarded twin stays silent.
   f.get();
   d.recordCompleted(channel, buf);
   ```
+
+### 159. Mapped Byte Buffer Lifecycle Race
+* **Severity**: `CRITICAL` for a mapped buffer or a view of it used after its unmap, or past the size its file was truncated to; `HIGH` for a file truncated below a live mapping
+* **Trust tier**: **fact**: every finding is decided from the recorded map, view, use, unmap and truncate calls, so the evidence class is `ASSERTED`; the calls are recorded, not woven (#2191).
+* **Description**: Detects a mapped buffer, or a slice or duplicate of one, used after its mapping was unmapped, and a file truncated below a mapping that is still live (#2174). A `MappedByteBuffer` has no `close()`, so storage engines unmap with `Unsafe.invokeCleaner`; a slice or duplicate shares the root's address and, used after the unmap, crashes the JVM with `SIGSEGV` or reads whatever was mapped there next. Truncating the file below a live mapping turns any later access past the new end into `SIGBUS` on Linux (Windows refuses the truncate). Neither is an exception a test can catch, so the detector judges the recorded sequence before the access runs. Call `recordMapped(path, buffer, position)` after `FileChannel.map`, `recordView(parent, view, offset)` for each slice or duplicate, `recordAccess` before using a buffer, `recordUnmap` before the cleaner runs and `recordTruncate(path, newSize)` before a truncate. `useAfterUnmap` and `accessPastTruncation` are CRITICAL, `truncatedUnderMapping` HIGH. Concurrent reads of a live mapping, disjoint slices included, are silent, and so is an unmap after the last use; a mapping the garbage collector dropped is no longer live. An unmap that runs while a use recorded before it is still in progress is not reported yet (#2191).
+* **Buggy Code**:
+  ```java
+  if (!closed) {                       // the closer flips closed and unmaps here
+      return slice.getLong(0);         // SIGSEGV, or another mapping's bytes
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  lock.readLock().lock();              // the closer takes the write lock to unmap
+  try {
+      if (!closed) return slice.getLong(0);
+  } finally {
+      lock.readLock().unlock();
+  }
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.mappedByteBufferLifecycleRaceDetector();
+  d.recordMapped(path, segment, 0);
+  d.recordView(segment, slice, 0);
+  d.recordAccess(slice);
+  ```

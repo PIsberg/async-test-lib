@@ -159,6 +159,7 @@ import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -392,6 +393,7 @@ final class DetectorRegistry {
     final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
     final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
     final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
+    final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -638,6 +640,7 @@ final class DetectorRegistry {
         nioFileLockConcurrencyDetector = create(DetectorType.NIO_FILE_LOCK_CONCURRENCY, NioFileLockConcurrencyDetector::new);
         nioSelectorConcurrencyDetector = create(DetectorType.NIO_SELECTOR_CONCURRENCY, NioSelectorConcurrencyDetector::new);
         nioAsyncChannelConcurrencyDetector = create(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, NioAsyncChannelConcurrencyDetector::new);
+        mappedByteBufferLifecycleRaceDetector = create(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, MappedByteBufferLifecycleRaceDetector::new);
     }
 
     /**
@@ -1242,6 +1245,9 @@ final class DetectorRegistry {
         ifIssue(nioAsyncChannelConcurrencyDetector,
                 NioAsyncChannelConcurrencyDetector::analyze,
                 NioAsyncChannelConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(mappedByteBufferLifecycleRaceDetector,
+                MappedByteBufferLifecycleRaceDetector::analyze,
+                MappedByteBufferLifecycleRaceDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

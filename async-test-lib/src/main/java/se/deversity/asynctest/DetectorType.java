@@ -396,5 +396,7 @@ public enum DetectorType {
     /** Detects a Selector's key set used off its event loop, channels registered off the loop with no wakeup, and selectors left open. */
     NIO_SELECTOR_CONCURRENCY,
     /** Detects overlapping reads or writes on an asynchronous socket channel, buffers used while an async operation owns them, and channel groups left running. */
-    NIO_ASYNC_CHANNEL_CONCURRENCY
+    NIO_ASYNC_CHANNEL_CONCURRENCY,
+    /** Detects a mapped buffer or a view of it used after its mapping was unmapped, and a file truncated below a live mapping. */
+    MAPPED_BYTE_BUFFER_LIFECYCLE_RACE
 }

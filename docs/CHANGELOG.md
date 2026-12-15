@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`MAPPED_BYTE_BUFFER_LIFECYCLE_RACE`: mapped buffers used after unmap or past truncation** (#2174).
+  A slice of a `MappedByteBuffer` used after `Unsafe.invokeCleaner` crashes the JVM or reads
+  another mapping, and a truncate below a live mapping makes later accesses fault; neither is an
+  exception a test can catch. `MappedByteBufferLifecycleRaceDetector` follows each mapping and its
+  views (with their file regions) and judges each recorded call: `useAfterUnmap` and
+  `accessPastTruncation` (CRITICAL), `truncatedUnderMapping` (HIGH). Concurrent reads of a live
+  mapping and an unmap after the last use are silent. FACT on `ASSERTED` evidence; the agent feed
+  and unmaps racing a use in progress are #2191. Proven both ways in `DetectorAccuracyEvalTest`
+  on a real mapping (a reader passing a closed-flag check and reading after the unmap fires; the
+  same pair under a read-write lock stays silent), the corpus recording lane and example 162.
+  Catalog entry 159.
+
 - **`NIO_ASYNC_CHANNEL_CONCURRENCY`: overlapping async socket operations and buffers in flight** (#2173).
   An `AsynchronousSocketChannel` allows one pending read and one pending write, and the proactor
   owns a buffer until its operation completes. `NioAsyncChannelConcurrencyDetector` tracks

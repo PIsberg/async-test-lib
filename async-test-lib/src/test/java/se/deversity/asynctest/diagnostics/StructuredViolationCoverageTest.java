@@ -381,6 +381,14 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("MappedByteBufferLifecycleRaceDetector", "a mapping used after its unmap", () -> {
+                var d = new MappedByteBufferLifecycleRaceDetector();
+                java.nio.ByteBuffer mapping = java.nio.ByteBuffer.allocateDirect(64);
+                d.recordMapped(java.nio.file.Path.of("segment.log"), mapping, 0);
+                d.recordUnmap(mapping);
+                d.recordAccess(mapping);
+                return d.analyze();
+            }),
             new Path("NioAsyncChannelConcurrencyDetector", "a second write while one is pending", () -> {
                 var d = new NioAsyncChannelConcurrencyDetector();
                 Object channel = new Object();

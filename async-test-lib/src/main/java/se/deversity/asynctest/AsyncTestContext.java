@@ -167,6 +167,7 @@ import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -509,6 +510,7 @@ public final class AsyncTestContext {
     final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
     final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
     final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
+    final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -682,6 +684,7 @@ public final class AsyncTestContext {
         nioFileLockConcurrencyDetector = registry.nioFileLockConcurrencyDetector;
         nioSelectorConcurrencyDetector = registry.nioSelectorConcurrencyDetector;
         nioAsyncChannelConcurrencyDetector = registry.nioAsyncChannelConcurrencyDetector;
+        mappedByteBufferLifecycleRaceDetector = registry.mappedByteBufferLifecycleRaceDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4103,6 +4106,18 @@ public final class AsyncTestContext {
      */
     public static NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector() {
         return require(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, c -> c.nioAsyncChannelConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link MappedByteBufferLifecycleRaceDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#MAPPED_BYTE_BUFFER_LIFECYCLE_RACE} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link MappedByteBufferLifecycleRaceDetector} for the active {@code @AsyncTest} context
+     */
+    public static MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector() {
+        return require(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, c -> c.mappedByteBufferLifecycleRaceDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

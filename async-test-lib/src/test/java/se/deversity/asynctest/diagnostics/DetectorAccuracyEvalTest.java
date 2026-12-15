@@ -4740,4 +4740,95 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the buffer was reused only after its write completed: " + detector.analyze());
     }
+    // ---- MappedByteBufferLifecycleRaceDetector (#2174) ----
+
+    /**
+     * A log segment is a real mapping of a real file; a reader reads a slice of it while a closer
+     * unmaps it. Guarded by a volatile closed flag, the reader checks the flag, the closer flips it
+     * and unmaps, and the reader then reads an unmapped address (forced here with latches). Guarded
+     * by a read-write lock, the closer waits for the reader. The cleaner is recorded, not run, so the
+     * buggy read does not crash the test JVM.
+     */
+    private static boolean readerRacingAnUnmap(MappedByteBufferLifecycleRaceDetector detector, boolean rwLock)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("segment", ".log");
+        file.toFile().deleteOnExit();
+        java.util.concurrent.locks.ReentrantReadWriteLock lock = new java.util.concurrent.locks.ReentrantReadWriteLock();
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        CountDownLatch readerChecked = new CountDownLatch(1);
+        CountDownLatch closerDone = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean closerFinishedFirst = new java.util.concurrent.atomic.AtomicBoolean();
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(file,
+                java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+            java.nio.MappedByteBuffer segment = ch.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 4096);
+            detector.recordMapped(file, segment, 0);
+            java.nio.ByteBuffer slice = segment.slice(0, 512);
+            detector.recordView(segment, slice, 0);
+            Runnable reader = () -> {
+                if (rwLock) {
+                    lock.readLock().lock();
+                }
+                try {
+                    if (!closed.get()) {
+                        readerChecked.countDown();
+                        closerFinishedFirst.set(closerDone.await(200, TimeUnit.MILLISECONDS));
+                        detector.recordAccess(slice);
+                        slice.get(0);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    if (rwLock) {
+                        lock.readLock().unlock();
+                    }
+                }
+            };
+            Runnable closer = () -> {
+                try {
+                    readerChecked.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (rwLock) {
+                    lock.writeLock().lock();
+                }
+                try {
+                    closed.set(true);
+                    detector.recordUnmap(segment);        // Unsafe.invokeCleaner(segment)
+                } finally {
+                    if (rwLock) {
+                        lock.writeLock().unlock();
+                    }
+                }
+                closerDone.countDown();
+            };
+            onTwoThreads(reader, closer);
+        }
+        return closerFinishedFirst.get();
+    }
+
+    @Test
+    @DisplayName("mapped buffer: a reader passes a closed-flag check, then reads after the unmap (true positive)")
+    void mappedBufferFiresWhenASliceIsReadAfterTheUnmap() throws Exception {
+        MappedByteBufferLifecycleRaceDetector detector = new MappedByteBufferLifecycleRaceDetector();
+        boolean closerFirst = readerRacingAnUnmap(detector, false);
+
+        assertTrue(closerFirst, "premise: the closer unmapped between the reader's check and its read");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "useAfterUnmap".equals(v.attributes().get("issue"))),
+                "the slice was read after its mapping was unmapped: " + report);
+    }
+
+    @Test
+    @DisplayName("mapped buffer: the same reader and closer under a read-write lock stay silent (true negative)")
+    void mappedBufferStaysSilentWhenTheCloserWaitsForTheReader() throws Exception {
+        MappedByteBufferLifecycleRaceDetector detector = new MappedByteBufferLifecycleRaceDetector();
+        boolean closerFirst = readerRacingAnUnmap(detector, true);
+
+        assertFalse(closerFirst, "premise: the write lock held the closer until the read finished");
+        assertFalse(detector.analyze().hasIssues(),
+                "the unmap came after the read: " + detector.analyze());
+    }
 }

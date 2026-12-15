@@ -176,5 +176,6 @@
         <module>159-nio-file-lock-concurrency</module>
         <module>160-nio-selector-concurrency</module>
         <module>161-nio-async-channel-concurrency</module>
+        <module>162-mapped-byte-buffer-lifecycle-race</module>
     </modules>
 </project>

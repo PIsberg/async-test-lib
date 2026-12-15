@@ -5015,6 +5015,92 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
+    private static final java.nio.file.Path SEGMENT_FILE = segmentFile();
+
+    private static java.nio.file.Path segmentFile() {
+        try {
+            java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-segment", ".log");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Maps a 4 KB segment, reads a slice of it while a closer thread unmaps it. The cleaner is
+     * recorded, not run, so the unsafe read in the buggy row does not crash the JVM.
+     */
+    private static void readSegmentWhileItCloses(boolean rwLock) {
+        var detector = AsyncTestContext.mappedByteBufferLifecycleRaceDetector();
+        var lock = new java.util.concurrent.locks.ReentrantReadWriteLock();
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        var readerChecked = new java.util.concurrent.CountDownLatch(1);
+        var closerDone = new java.util.concurrent.CountDownLatch(1);
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(SEGMENT_FILE,
+                java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+            java.nio.MappedByteBuffer segment = ch.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 4096);
+            detector.recordMapped(SEGMENT_FILE, segment, 0);
+            java.nio.ByteBuffer slice = segment.slice(0, 512);
+            detector.recordView(segment, slice, 0);
+            Thread closer = new Thread(() -> {
+                try {
+                    readerChecked.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (rwLock) {
+                    lock.writeLock().lock();
+                }
+                try {
+                    closed.set(true);
+                    detector.recordUnmap(segment);
+                } finally {
+                    if (rwLock) {
+                        lock.writeLock().unlock();
+                    }
+                }
+                closerDone.countDown();
+            }, "segment-closer");
+            closer.start();
+            if (rwLock) {
+                lock.readLock().lock();
+            }
+            try {
+                if (!closed.get()) {
+                    readerChecked.countDown();
+                    closerDone.await(rwLock ? 20 : 5_000, TimeUnit.MILLISECONDS);
+                    detector.recordAccess(slice);
+                    slice.get(0);
+                }
+            } finally {
+                if (rwLock) {
+                    lock.readLock().unlock();
+                }
+            }
+            closer.join();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The closer unmaps between the reader's closed-flag check and its read. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_mappedBuffer_readerPassesTheClosedFlagThenReadsUnmapped() {
+        CorpusRecorder.countBodyExecution();
+        readSegmentWhileItCloses(false);
+    }
+
+    /** The same reader and closer under a read-write lock. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_mappedBuffer_readWriteLockHoldsTheCloser() {
+        CorpusRecorder.countBodyExecution();
+        readSegmentWhileItCloses(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */
