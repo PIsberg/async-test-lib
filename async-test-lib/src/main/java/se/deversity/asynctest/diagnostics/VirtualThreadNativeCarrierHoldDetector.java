@@ -153,12 +153,16 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
         long now = System.nanoTime();
         long held = now - e[0];
         long longHold = TimeUnit.MILLISECONDS.toNanos(LONG_HOLD_MILLIS);
-        inside.remove(Thread.currentThread());
         if (held < longHold) {
+            inside.remove(Thread.currentThread());
             return;
         }
         String name = call == null ? "native call" : call;
+        // Counted before this thread leaves: two holds returning at once, each removing itself
+        // first, could each miss the other and report no exhaustion at all. This way the one that
+        // counts last still finds the other inside.
         raisePeak(now, longHold, name);
+        inside.remove(Thread.currentThread());
         Tally t = tallies.computeIfAbsent(name, Tally::new);
         int r = round.get();
         synchronized (t) {
@@ -178,8 +182,9 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
      */
     private void raisePeak(long now, long longHold, String call) {
         int held = 1;
-        for (long[] other : inside.values()) {
-            if (now - other[0] >= longHold) {
+        Thread self = Thread.currentThread();
+        for (Map.Entry<Thread, long[]> other : inside.entrySet()) {
+            if (other.getKey() != self && now - other.getValue()[0] >= longHold) {
                 held++;
             }
         }

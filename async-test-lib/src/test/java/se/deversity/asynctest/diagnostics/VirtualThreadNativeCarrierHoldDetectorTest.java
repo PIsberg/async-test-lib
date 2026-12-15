@@ -198,4 +198,32 @@ class VirtualThreadNativeCarrierHoldDetectorTest {
         assertFalse(d.analyze().hasIssues());
         assertTrue(d.analyze().toString().contains("clean"));
     }
+
+    @Test
+    void twoLongHoldsReturningTogetherStillCountAsExhaustion() throws Exception {
+        for (int attempt = 0; attempt < 40; attempt++) {
+            VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector(2);
+            java.util.concurrent.CyclicBarrier inside = new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.CyclicBarrier leaving = new java.util.concurrent.CyclicBarrier(2);
+            Runnable call = () -> {
+                try {
+                    detector.recordNativeEnter("rocksdb_get");
+                    inside.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    Thread.sleep(12);
+                    leaving.await(5, java.util.concurrent.TimeUnit.SECONDS); // both return at once
+                    detector.recordNativeExit("rocksdb_get");
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            Thread a = Thread.ofVirtual().start(call);
+            Thread b = Thread.ofVirtual().start(call);
+            a.join();
+            b.join();
+            assertTrue(detector.analyze().structuredViolations.stream()
+                            .anyMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
+                    "attempt " + attempt + ": both carriers were held, and both calls returned at the same "
+                            + "moment; each must still see the other: " + detector.analyze());
+        }
+    }
 }
