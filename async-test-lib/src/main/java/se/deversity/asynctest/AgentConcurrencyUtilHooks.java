@@ -1731,6 +1731,10 @@ public final class AgentConcurrencyUtilHooks {
             completionObserved(receiver);
             failureRead(receiver);
             throw failed;
+        } catch (TimeoutException late) {
+            // The caller stops waiting: what the task writes from here on outlives its deadline (#2186).
+            AgentDeadlineHooks.missed(receiver);
+            throw late;
         } finally {
             siblingWaitEnds(siblingPool);
         }
@@ -4233,6 +4237,46 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         return Submissions.remember(receiver.copy(),
                 new HandedAll(new CompletableFuture<?>[] {receiver}));
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.orTimeout(long, TimeUnit)}: when a woven submission on this
+     * thread made the future, its task gets a deadline, so a write it makes to state it was handed
+     * after the timeout fired is reported on {@code DEADLINE_OUTLIVED_MUTATION} (#2186).
+     *
+     * @param receiver the future to bound
+     * @param timeout  how long before it completes with a {@code TimeoutException}
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code orTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> orTimeout(CompletableFuture<Object> receiver, long timeout,
+                                                      TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.orTimeout(timeout, unit);
+        AgentDeadlineHooks.bound(bounded, false);
+        return bounded;
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.completeOnTimeout(Object, long, TimeUnit)}, as
+     * {@link #orTimeout}: the substituted value cannot be told from the task's own, so the deadline
+     * counts as passed once the future is done while its task still runs (#2186).
+     *
+     * @param receiver the future to bound
+     * @param value    the value it completes with on timeout
+     * @param timeout  how long before it does
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code completeOnTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> completeOnTimeout(CompletableFuture<Object> receiver,
+                                                              @Nullable Object value, long timeout,
+                                                              TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.completeOnTimeout(value, timeout, unit);
+        AgentDeadlineHooks.bound(bounded, true);
+        return bounded;
     }
 
     /**

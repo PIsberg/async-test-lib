@@ -2,6 +2,7 @@ package se.deversity.asynctest.telemetry;
 
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.AgentCoroutineHooks;
+import se.deversity.asynctest.AgentDeadlineHooks;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import se.deversity.asynctest.AgentMonitorHooks;
@@ -297,6 +298,10 @@ public final class TelemetryRegistry {
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, 0);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+        if (isWrite) {
+            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
+            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
+        }
     }
 
     /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
@@ -623,6 +628,10 @@ public final class TelemetryRegistry {
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, storedIdentity);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+        if (isWrite) {
+            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
+            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
+        }
         if (isWrite && !volatileField) {
             // A store over an object this thread loaded from the field under a lock it still
             // holds takes that object: every use of it under the lock came first (#1814).

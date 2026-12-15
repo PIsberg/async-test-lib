@@ -59,7 +59,7 @@ required.
 ## How long a test job may run
 
 On Ubuntu each suite runs as a `Test Shard` job in `tests.yml`, which stops after 75 minutes, and
-its "Run the suite" step after 60; the Windows and macOS legs run the whole suite unsplit, and
+its "Run the suite" step after 60; the Windows legs run the whole suite unsplit, and
 their `Test Suite` job stops after 90 minutes and its "Run library tests and install artifact" step
 after 75 (#1516). A shard is at most about a third of the whole suite, so it keeps the whole suite's
 margin. Without a bound, a test that hangs holds the runner for GitHub's

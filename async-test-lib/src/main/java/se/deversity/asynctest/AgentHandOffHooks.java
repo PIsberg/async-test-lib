@@ -133,6 +133,12 @@ final class AgentHandOffHooks {
         @Nullable Object executor;
 
         /**
+         * The deadline a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get} put
+         * on this task, or {@code null} (#2186). Set on the submitting thread, read on the running one.
+         */
+        volatile AgentDeadlineHooks.@Nullable Deadline deadline;
+
+        /**
          * The executor this task ran on, given by a woven submit or execute, or {@code null}: the
          * task releases into it when it ends, which a woven {@code awaitTermination} or
          * {@code close} that saw the pool terminated acquires (#1266). Apart from

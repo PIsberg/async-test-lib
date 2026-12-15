@@ -45,6 +45,14 @@ import java.util.concurrent.TimeoutException;
  * write. A {@code completeOnTimeout} cannot be told from an in-time completion by its value, so it
  * counts only when {@link #recordDeadlineExpired(Object)} says so.
  *
+ * <p>With the agent attached ({@code collections=true}, {@code fields=true} for field writes) the
+ * common shape needs no recording (#2186): a woven {@code orTimeout}, {@code completeOnTimeout} or
+ * timed-out {@code get} puts the deadline on the task a woven {@code supplyAsync} or
+ * {@code runAsync} handed over, and the woven writes it makes afterwards reach
+ * {@link #recordMutation} when their target is state the task was handed: a static field, or an
+ * object its function captured or reaches within three references. What the task allocates for
+ * itself is never judged.
+ *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.DEADLINE_OUTLIVED_MUTATION)}:
  * <pre>{@code
  * var d = AsyncTestContext.deadlineOutlivedMutationDetector();

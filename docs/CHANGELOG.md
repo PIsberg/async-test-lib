@@ -634,8 +634,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   future (`watch(future, attempt)`, or `recordDeadlineExpired(attempt)` after a timed `get`) and
   reports `recordMutation(attempt, target)` calls made after the deadline, read from the future
   at the write so the verdict does not depend on callback order: `mutationAfterDeadline` (HIGH)
-  per target, FACT on `ASSERTED`. An attempt that checks its deadline and stops is silent. The
-  agent feed is #2186. Proven both ways in `DetectorAccuracyEvalTest` (a charge whose first
+  per target, FACT on `OBSERVED` (the bounded future is asked at each write). An attempt that checks its deadline and stops is silent. With
+  the agent the common shape needs no recording (#2186): a woven `orTimeout`, `completeOnTimeout`
+  or timed-out `get` puts the deadline on the task a woven `supplyAsync` or `runAsync` handed over,
+  and its woven field writes and collection mutations afterwards are judged, but only on state it
+  was handed (a static field, or an object its function captured or reaches within three
+  references), so an object it allocates for itself is never judged. Seen failing first:
+  `AgentDeadlineHooksTest` had three red cases before the write taps existed, and
+  `DeadlineOutlivedMutationWeavingTest` reported nothing without the `orTimeout` row. Proven both ways in `DetectorAccuracyEvalTest` (a charge whose first
   attempt outlives `orTimeout` and writes beside its retry fires; the attempt that checks its
   bounded future stays silent), the corpus recording lane and example 157. Catalog entry 154.
 

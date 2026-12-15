@@ -2433,6 +2433,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link DeadlineOutlivedMutationDetector} for the run the calling thread works for,
+     * or {@code null}}: a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get}
+     * puts a deadline on a handed task here (#2186).
+     */
+    static @Nullable DeadlineOutlivedMutationDetector currentDeadlineOutlivedMutationDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.deadlineOutlivedMutationDetector;
+    }
+
+    /**
      * {@return the {@link MappedByteBufferLifecycleRaceDetector} for the run the calling thread
      * works for, or {@code null}}: the woven map, view, access, truncate and cleaner calls in
      * {@link AgentIoHooks} record here (#2191).

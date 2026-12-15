@@ -1169,6 +1169,10 @@ final class CollectionAccessWeaver {
             // one on a copy after the future copied.
             Entry.staticCall(CompletableFuture.class, "anyOf", "anyOf", CompletableFuture[].class),
             Entry.call(CompletableFuture.class, "copy", "copy"),
+            // The deadline a caller puts on a task a woven supplyAsync or runAsync handed over (#2186).
+            Entry.call(CompletableFuture.class, "orTimeout", "orTimeout", long.class, TimeUnit.class),
+            Entry.call(CompletableFuture.class, "completeOnTimeout", "completeOnTimeout", Object.class,
+                    long.class, TimeUnit.class),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class)
                     .whenResultDiscarded("asyncResultDiscarded"),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class,

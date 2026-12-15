@@ -410,7 +410,8 @@ to the library. So are the `Selector` calls, `SelectableChannel.register` and th
 interest setters, for `NIO_SELECTOR_CONCURRENCY` (#2189), and the asynchronous channel reads,
 writes and group factories, for `NIO_ASYNC_CHANNEL_CONCURRENCY` (#2190), and the mapped buffer
 map, view, accessor, truncate and cleaner calls, for `MAPPED_BYTE_BUFFER_LIFECYCLE_RACE` (#2191), and the
-functional-interface calls made under a lock, for `ALIEN_CALL_UNDER_LOCK` (#2184).
+functional-interface calls made under a lock, for `ALIEN_CALL_UNDER_LOCK` (#2184), and
+`CompletableFuture.orTimeout` and `completeOnTimeout`, for `DEADLINE_OUTLIVED_MUTATION` (#2186).
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread

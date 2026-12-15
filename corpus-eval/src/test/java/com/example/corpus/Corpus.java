@@ -1219,6 +1219,23 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_deadline_attemptWritesAfterItsOrTimeout", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a payment attempt bounded by orTimeout outlives its deadline and merges into the "
+                            + "ledger it was handed after the caller gave up, so a retry and the "
+                            + "timed-out attempt can both apply. The woven orTimeout puts the deadline "
+                            + "on the task the woven supplyAsync handed over (#2186)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_deadline_attemptChecksItsFutureFirst", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same attempt asks its bounded future before writing and stops once the "
+                            + "caller gave up: the cooperative-cancellation fix"),
+
             new RecordingSubject("agent_alienCall_listenerNotifiedUnderTheBusMonitor", JDK,
                     "java.util.function.Consumer",
                     DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.NOT_THREAD_SAFE,

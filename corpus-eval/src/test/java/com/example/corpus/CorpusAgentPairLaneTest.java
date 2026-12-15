@@ -785,6 +785,59 @@ class CorpusAgentPairLaneTest {
         });
     }
 
+    // --- An attempt that writes after its deadline (#2186) ------------------------------------
+
+    /** The ledger the bounded attempts are handed. */
+    private static final java.util.Map<String, Integer> PAYMENTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Charges through an attempt bounded by a 2 ms {@code orTimeout} that takes 40 ms, waits for the
+     * attempt to finish, and lets it write the ledger unless {@code checks} and its future is done.
+     */
+    private static void chargeBounded(boolean checks) {
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<String>> self =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<String> bounded = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                Thread.sleep(40);
+                boolean late = self.get() != null && self.get().isDone();
+                if (!checks || !late) {
+                    PAYMENTS.merge(Thread.currentThread().getName(), 1, Integer::sum);
+                }
+                return "charged";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted";
+            } finally {
+                finished.countDown();
+            }
+        }).orTimeout(2, java.util.concurrent.TimeUnit.MILLISECONDS);
+        self.set(bounded);
+        try {
+            bounded.join();
+        } catch (java.util.concurrent.CompletionException timedOut) {
+            // The caller gives up; the attempt runs on.
+        }
+        try {
+            finished.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Every thread's attempt merges into the ledger it was handed after its caller gave up. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_deadline_attemptWritesAfterItsOrTimeout() {
+        counted(() -> chargeBounded(false));
+    }
+
+    /** The same attempt asks its bounded future first and skips the write once the caller gave up. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_deadline_attemptChecksItsFutureFirst() {
+        counted(() -> chargeBounded(true));
+    }
+
     // --- A listener from another class notified under the dispatcher's monitor (#2184) --------
 
     /** The bus every thread of the alien-call pair publishes on, with a listener from another package. */

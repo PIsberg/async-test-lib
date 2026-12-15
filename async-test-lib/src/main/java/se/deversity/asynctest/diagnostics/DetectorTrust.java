@@ -366,7 +366,7 @@ public final class DetectorTrust {
             row(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, "PooledObjectUseAfterReturnDetector", "PooledObjectUseAfterReturn", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.ALIEN_CALL_UNDER_LOCK, "AlienCallUnderLockDetector", "AlienCallUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
             row(DetectorType.BLOCKING_IO_UNDER_LOCK, "BlockingIoUnderLockDetector", "BlockingIoUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
-            row(DetectorType.DEADLINE_OUTLIVED_MUTATION, "DeadlineOutlivedMutationDetector", "DeadlineOutlivedMutation", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.DEADLINE_OUTLIVED_MUTATION, "DeadlineOutlivedMutationDetector", "DeadlineOutlivedMutation", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, "AsyncContextPropagationLossDetector", "AsyncContextPropagationLoss", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.NIO_FILE_LOCK_CONCURRENCY, "NioFileLockConcurrencyDetector", "NioFileLockConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
             row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),

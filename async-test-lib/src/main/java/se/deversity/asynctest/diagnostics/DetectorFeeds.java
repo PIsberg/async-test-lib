@@ -212,7 +212,11 @@ public final class DetectorFeeds {
             DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
             // The functional-interface dispatches made under a lock open its callback frames, and
             // the woven lock acquisitions and blocking calls inside reach it (#2184).
-            DetectorType.ALIEN_CALL_UNDER_LOCK);
+            DetectorType.ALIEN_CALL_UNDER_LOCK,
+            // A woven orTimeout, completeOnTimeout or timed get puts a deadline on the task a woven
+            // supplyAsync or runAsync handed over, and its woven writes to state it was handed reach
+            // it (#2186).
+            DetectorType.DEADLINE_OUTLIVED_MUTATION);
 
     /**
      * Fed by the JVM and the harness with no recording call.

@@ -118,6 +118,10 @@ final class LibraryReach {
                 "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
                         + "firing library row needs a library method that does blocking I/O under "
                         + "a lock it holds, and no corpus library reads a file or a socket there");
+        unreached(DetectorType.DEADLINE_OUTLIVED_MUTATION,
+                "agent-fed since #2186 through the woven orTimeout, completeOnTimeout and timed get; no "
+                        + "corpus library bounds a task it submitted with a deadline and then lets the "
+                        + "task write state it was handed after that deadline");
         unreached(DetectorType.ALIEN_CALL_UNDER_LOCK,
                 "agent-fed since #2184 through the woven functional-interface dispatches; no corpus "
                         + "library calls a listener from another class under its own lock while that "
