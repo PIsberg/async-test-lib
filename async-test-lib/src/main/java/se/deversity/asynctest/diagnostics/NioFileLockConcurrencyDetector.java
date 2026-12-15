@@ -8,7 +8,6 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 
 import java.nio.channels.FileLock;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -302,10 +301,8 @@ public final class NioFileLockConcurrencyDetector implements RoundScoped {
             attributes.put("file", t.fileName);
             attributes.put("count", (int) Math.min(Integer.MAX_VALUE, t.count));
             attributes.put("last", t.last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("NioFileLockConcurrency",
-                    leaked ? IssueSeverity.MEDIUM : IssueSeverity.HIGH, msg, List.of(),
-                    Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "NioFileLockConcurrency",
+                    leaked ? IssueSeverity.MEDIUM : IssueSeverity.HIGH, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -334,15 +331,7 @@ public final class NioFileLockConcurrencyDetector implements RoundScoped {
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "NIO FILE LOCK CONCURRENCY - clean";
-            }
-            StringBuilder sb = new StringBuilder("NIO FILE LOCK CONCURRENCY DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("NIO FILE LOCK CONCURRENCY", violations, REMEDY);
         }
     }
 }

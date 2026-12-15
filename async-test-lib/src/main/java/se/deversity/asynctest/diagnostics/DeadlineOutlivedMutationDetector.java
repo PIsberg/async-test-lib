@@ -7,7 +7,6 @@ import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
 import java.lang.ref.WeakReference;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -212,9 +211,8 @@ public final class DeadlineOutlivedMutationDetector
             attributes.put("count", count);
             attributes.put("attempts", attempts);
             attributes.put("last", last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("DeadlineOutlivedMutation", IssueSeverity.HIGH, msg,
-                    List.of(), Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "DeadlineOutlivedMutation",
+                    IssueSeverity.HIGH, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -241,15 +239,7 @@ public final class DeadlineOutlivedMutationDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "DEADLINE OUTLIVED MUTATION - clean";
-            }
-            StringBuilder sb = new StringBuilder("DEADLINE OUTLIVED MUTATION DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("DEADLINE OUTLIVED MUTATION", violations, REMEDY);
         }
     }
 }

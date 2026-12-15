@@ -12,7 +12,6 @@ import java.io.CharArrayReader;
 import java.io.CharArrayWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -233,10 +232,8 @@ public final class BlockingIoUnderLockDetector
                 attributes.put("operation", operations);
             }
             attributes.put("last", last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("BlockingIoUnderLock",
-                    shared ? IssueSeverity.HIGH : IssueSeverity.MEDIUM, msg, List.of(),
-                    Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "BlockingIoUnderLock",
+                    shared ? IssueSeverity.HIGH : IssueSeverity.MEDIUM, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -262,15 +259,7 @@ public final class BlockingIoUnderLockDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "BLOCKING I/O UNDER LOCK - clean";
-            }
-            StringBuilder sb = new StringBuilder("BLOCKING I/O UNDER LOCK DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("BLOCKING I/O UNDER LOCK", violations, REMEDY);
         }
     }
 }

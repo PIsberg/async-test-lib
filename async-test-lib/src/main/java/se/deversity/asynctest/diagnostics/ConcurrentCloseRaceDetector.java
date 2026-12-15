@@ -432,15 +432,7 @@ public final class ConcurrentCloseRaceDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "CONCURRENT CLOSE RACE - clean";
-            }
-            StringBuilder sb = new StringBuilder("CONCURRENT CLOSE RACE DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("CONCURRENT CLOSE RACE", violations, REMEDY);
         }
     }
 }

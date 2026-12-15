@@ -9,7 +9,6 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -316,9 +315,8 @@ public final class MappedByteBufferLifecycleRaceDetector
             attributes.put("file", src.fileName);
             attributes.put("count", (int) Math.min(Integer.MAX_VALUE, count));
             attributes.put("last", last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("MappedByteBufferLifecycleRace", severity, msg, List.of(),
-                    Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "MappedByteBufferLifecycleRace",
+                    severity, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -345,15 +343,7 @@ public final class MappedByteBufferLifecycleRaceDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "MAPPED BYTE BUFFER LIFECYCLE RACE - clean";
-            }
-            StringBuilder sb = new StringBuilder("MAPPED BYTE BUFFER LIFECYCLE RACE DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("MAPPED BYTE BUFFER LIFECYCLE RACE", violations, REMEDY);
         }
     }
 }

@@ -6,7 +6,6 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -249,10 +248,8 @@ public final class PooledObjectUseAfterReturnDetector
                 if (operation[i] != null) {
                     attributes.put("operation", operation[i]);
                 }
-                r.violations.add(msg);
-                r.structuredViolations.add(new Violation("PooledObjectUseAfterReturn",
-                        i == USE_AFTER_RETURN ? IssueSeverity.HIGH : IssueSeverity.CRITICAL,
-                        msg, List.of(), Map.copyOf(attributes), Instant.now()));
+                ReportSections.addFinding(r.violations, r.structuredViolations, "PooledObjectUseAfterReturn",
+                    i == USE_AFTER_RETURN ? IssueSeverity.HIGH : IssueSeverity.CRITICAL, msg, attributes);
             }
         }
         return DetectorFailurePolicy.checkedReport(this, r);
@@ -295,15 +292,7 @@ public final class PooledObjectUseAfterReturnDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "POOLED OBJECT USE AFTER RETURN - clean";
-            }
-            StringBuilder sb = new StringBuilder("POOLED OBJECT USE AFTER RETURN DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("POOLED OBJECT USE AFTER RETURN", violations, REMEDY);
         }
     }
 }

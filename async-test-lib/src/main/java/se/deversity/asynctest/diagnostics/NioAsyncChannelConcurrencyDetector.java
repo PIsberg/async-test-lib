@@ -9,7 +9,6 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousChannelGroup;
 import java.nio.channels.AsynchronousFileChannel;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -311,9 +310,8 @@ public final class NioAsyncChannelConcurrencyDetector implements RoundScoped {
             attributes.put("operation", t.operation);
             attributes.put("count", (int) Math.min(Integer.MAX_VALUE, t.count));
             attributes.put("last", t.last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("NioAsyncChannelConcurrency", severity, msg, List.of(),
-                    Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "NioAsyncChannelConcurrency",
+                    severity, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -344,15 +342,7 @@ public final class NioAsyncChannelConcurrencyDetector implements RoundScoped {
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "NIO ASYNC CHANNEL CONCURRENCY - clean";
-            }
-            StringBuilder sb = new StringBuilder("NIO ASYNC CHANNEL CONCURRENCY DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("NIO ASYNC CHANNEL CONCURRENCY", violations, REMEDY);
         }
     }
 }

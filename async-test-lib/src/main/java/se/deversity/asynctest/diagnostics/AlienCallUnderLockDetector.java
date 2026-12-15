@@ -6,7 +6,6 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.ArrayList;
@@ -306,9 +305,8 @@ public final class AlienCallUnderLockDetector
         if (operation != null) {
             attributes.put("operation", operation);
         }
-        r.violations.add(msg);
-        r.structuredViolations.add(new Violation("AlienCallUnderLock", IssueSeverity.HIGH, msg,
-                List.of(), Map.copyOf(attributes), Instant.now()));
+        ReportSections.addFinding(r.violations, r.structuredViolations, "AlienCallUnderLock",
+                    IssueSeverity.HIGH, msg, attributes);
     }
 
     private static String headline(String issue) {
@@ -350,15 +348,7 @@ public final class AlienCallUnderLockDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "ALIEN CALL UNDER LOCK - clean";
-            }
-            StringBuilder sb = new StringBuilder("ALIEN CALL UNDER LOCK DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("ALIEN CALL UNDER LOCK", violations, REMEDY);
         }
     }
 }

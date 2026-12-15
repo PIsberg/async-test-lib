@@ -6,7 +6,6 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -219,9 +218,8 @@ public final class AsyncContextPropagationLossDetector
             attributes.put("count", count);
             attributes.put("tasks", tasks);
             attributes.put("last", last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("AsyncContextPropagationLoss", IssueSeverity.HIGH,
-                    msg, List.of(), Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "AsyncContextPropagationLoss",
+                    IssueSeverity.HIGH, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -248,15 +246,7 @@ public final class AsyncContextPropagationLossDetector
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "ASYNC CONTEXT PROPAGATION LOSS - clean";
-            }
-            StringBuilder sb = new StringBuilder("ASYNC CONTEXT PROPAGATION LOSS DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("ASYNC CONTEXT PROPAGATION LOSS", violations, REMEDY);
         }
     }
 }

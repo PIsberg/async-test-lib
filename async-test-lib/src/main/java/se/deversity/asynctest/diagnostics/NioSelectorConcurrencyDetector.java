@@ -8,7 +8,6 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 
 import java.nio.channels.ClosedSelectorException;
 import java.nio.channels.Selector;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -373,9 +372,8 @@ public final class NioSelectorConcurrencyDetector implements RoundScoped {
             attributes.put("selector", t.selector);
             attributes.put("count", (int) Math.min(Integer.MAX_VALUE, t.count));
             attributes.put("last", t.last);
-            r.violations.add(msg);
-            r.structuredViolations.add(new Violation("NioSelectorConcurrency", severity, msg, List.of(),
-                    Map.copyOf(attributes), Instant.now()));
+            ReportSections.addFinding(r.violations, r.structuredViolations, "NioSelectorConcurrency",
+                    severity, msg, attributes);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -404,15 +402,7 @@ public final class NioSelectorConcurrencyDetector implements RoundScoped {
 
         @Override
         public String toString() {
-            if (violations.isEmpty()) {
-                return "NIO SELECTOR CONCURRENCY - clean";
-            }
-            StringBuilder sb = new StringBuilder("NIO SELECTOR CONCURRENCY DETECTED:\n");
-            for (String v : violations) {
-                sb.append("  - ").append(v).append('\n');
-            }
-            sb.append("  Fix: ").append(REMEDY).append('\n');
-            return sb.toString();
+            return ReportSections.findingsText("NIO SELECTOR CONCURRENCY", violations, REMEDY);
         }
     }
 }
