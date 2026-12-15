@@ -62,7 +62,13 @@ class AbandonedDrainWeavingTest {
         acks = Executors.newSingleThreadExecutor();
         fixedLoop = Executors.newSingleThreadExecutor();
         fixedAcks = Executors.newSingleThreadExecutor();
-        stalled = new WindowedPublisher(loop, acks, 2, false);
+        // Acknowledgements come back half a second late, as a broker's would over a slow link: a
+        // round's burst of publishes then always fills the first window before an acknowledgement
+        // could reopen it, so exactly two are sent however the threads are scheduled. Immediate
+        // acknowledgements let a publish that arrived after one came back through as well, and a
+        // JDK 25 CI run counted 6 timeouts instead of the expected count (2026-12-15).
+        stalled = new WindowedPublisher(loop,
+                java.util.concurrent.CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS, acks), 2, false);
         fixed = new WindowedPublisher(fixedLoop, fixedAcks, 2, true);
     }
 

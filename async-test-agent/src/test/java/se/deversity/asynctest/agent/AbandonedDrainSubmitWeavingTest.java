@@ -74,8 +74,15 @@ class AbandonedDrainSubmitWeavingTest {
         submitLoop = new SubmitLoop();
         scheduleLoop = new ScheduleLoop();
         fixedLoop = Executors.newSingleThreadScheduledExecutor();
-        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, acks, 2, false);
-        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, acks, 2, false);
+        // Acknowledgements come back half a second late, as a broker's would over a slow link: a
+        // round's burst of publishes then always fills the first window before an acknowledgement
+        // could reopen it, so exactly two are sent however the threads are scheduled. Immediate
+        // acknowledgements let a publish that arrived after one came back through as well, and a
+        // JDK 25 CI run counted 6 timeouts instead of 12 (2026-12-15).
+        java.util.concurrent.Executor lateAcks =
+                java.util.concurrent.CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS, acks);
+        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, lateAcks, 2, false);
+        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, lateAcks, 2, false);
         fixedSubmitted = new SubmittingPublisher(fixedLoop, Via.SUBMIT, acks, 2, true);
         fixedScheduled = new SubmittingPublisher(fixedLoop, Via.SCHEDULE, acks, 2, true);
     }
