@@ -458,6 +458,44 @@ class CorpusAgentPairLaneTest {
         Thread.sleep(1);
     }
 
+    /** A small file the blocking I/O pair reads (#2185). */
+    private static final Path SETTINGS_FILE = settingsFile();
+
+    private static Path settingsFile() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-settings", ".properties");
+            java.nio.file.Files.writeString(file, "timeout=30\n");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String lastSettings = "";
+
+    /** Reads the settings file with this class's monitor held, which is the finding. */
+    private static synchronized void readSettingsHoldingTheClassMonitor() {
+        try {
+            lastSettings = java.nio.file.Files.readString(SETTINGS_FILE);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The same read before the monitor is taken, only to publish what was read. */
+    private static void readSettingsThenPublish() {
+        String text;
+        try {
+            text = java.nio.file.Files.readString(SETTINGS_FILE);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        synchronized (CorpusAgentPairLaneTest.class) {
+            lastSettings = text;
+        }
+    }
+
     // --- Semaphore ---------------------------------------------------------------------------
 
     /**
@@ -654,6 +692,25 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_sleep_holdingNothing() {
         counted(CorpusAgentPairLaneTest::sleepHoldingNothing);
+    }
+
+    // --- Blocking I/O under a lock (#2185) ------------------------------------------------------
+
+    /**
+     * Reads a file inside a synchronized method, so every other caller waits on the disk.
+     *
+     * <p>As with the sleep pair, the two rows differ only in where the monitor is taken: the woven
+     * {@code Files.readString} is the same call site in both.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_blockingIo_fileReadHoldingTheMonitor() {
+        counted(CorpusAgentPairLaneTest::readSettingsHoldingTheClassMonitor);
+    }
+
+    /** The same read made before the monitor is taken to publish it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_blockingIo_fileReadBeforeTheMonitor() {
+        counted(CorpusAgentPairLaneTest::readSettingsThenPublish);
     }
 
     // --- A JCTools hand-off, through netty's shaded copy (#692) --------------------------------

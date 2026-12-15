@@ -257,4 +257,13 @@
         <Class name="se.deversity.asynctest.AgentMonitorHooks"/>
     </Match>
 
+    <!-- AgentIoHooks stands in for the Statement.execute* call the agent substituted (#2185), so
+         each hook passes the caller's SQL text to that call unchanged. The SQL comes from the woven
+         caller, not from this class, and building it safely is the caller's business; refusing or
+         rewriting it here would change the behaviour of the code under test. Scoped to the class. -->
+    <Match>
+        <Bug pattern="SQL_INJECTION_JDBC"/>
+        <Class name="se.deversity.asynctest.AgentIoHooks"/>
+    </Match>
+
 </FindBugsFilter>

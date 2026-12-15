@@ -194,7 +194,10 @@ public final class DetectorFeeds {
             DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD,
             // Every woven kotlinx Mutex lock, unlock and tryLock, matched by name, since kotlinx may
             // not be on the agent's class path (#1007).
-            DetectorType.KOTLIN_MUTEX_REENTRANCY);
+            DetectorType.KOTLIN_MUTEX_REENTRANCY,
+            // File, socket, HTTP, DNS and JDBC calls woven in AgentIoHooks (#2185), judged against
+            // the lockset the woven monitors and Lock calls already kept.
+            DetectorType.BLOCKING_IO_UNDER_LOCK);
 
     /**
      * Fed by the JVM and the harness with no recording call.

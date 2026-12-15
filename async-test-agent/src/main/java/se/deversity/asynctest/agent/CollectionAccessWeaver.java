@@ -209,6 +209,7 @@ final class CollectionAccessWeaver {
 
     /** The library-side class holding the explicit-GC hook. */
     private static final String GC_HOOKS = LIBRARY_ROOT + "AgentGcHooks";
+    private static final String IO_HOOKS = LIBRARY_ROOT + "AgentIoHooks";
 
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
@@ -354,7 +355,7 @@ final class CollectionAccessWeaver {
     static Set<String> wovenCallSites() {
         Set<String> sites = new LinkedHashSet<>();
         for (List<Entry> table : List.of(ENTRIES, SHARED_INSTANCE_ENTRIES, CONCURRENCY_ENTRIES,
-                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES)) {
+                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES, IO_ENTRIES)) {
             for (Entry entry : table) {
                 StringBuilder site = new StringBuilder(entry.declaredBy().getName())
                         .append('#').append(entry.method()).append('(');
@@ -1580,6 +1581,101 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
+     * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to
+     * {@code BlockingIoUnderLockDetector} when the calling thread holds a lock.
+     *
+     * <p>The lock half was already woven: {@code HeldLocks} knows every woven monitor and
+     * {@code Lock}. The hooks ask it first, so a call outside any lock costs one field read. The
+     * stream rows are matched by assignability like every other row, so a call typed to
+     * {@code FileInputStream} or {@code BufferedInputStream} reaches the {@code InputStream} hook,
+     * and the hook records only a stream that is itself a file or socket stream.
+     * {@code DriverManager.getConnection} is caller-sensitive and is not here.
+     */
+    private static final List<Entry> IO_ENTRIES = List.of(
+            Entry.staticCall(java.nio.file.Files.class, "readString", "filesReadString",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readString", "filesReadString",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllBytes", "filesReadAllBytes",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllLines", "filesReadAllLines",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllLines", "filesReadAllLines",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, byte[].class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, Iterable.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, Iterable.class, Charset.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "writeString", "filesWriteString",
+                    java.nio.file.Path.class, CharSequence.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "writeString", "filesWriteString",
+                    java.nio.file.Path.class, CharSequence.class, Charset.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.net.InetAddress.class, "getByName", "inetGetByName", String.class),
+            Entry.staticCall(java.net.InetAddress.class, "getAllByName", "inetGetAllByName", String.class),
+            Entry.staticCall(java.net.InetAddress.class, "getLocalHost", "inetGetLocalHost"),
+            Entry.call(java.net.http.HttpClient.class, "send", "httpClientSend",
+                    java.net.http.HttpRequest.class, java.net.http.HttpResponse.BodyHandler.class),
+            Entry.call(java.net.Socket.class, "connect", "socketConnect", java.net.SocketAddress.class),
+            Entry.call(java.net.Socket.class, "connect", "socketConnect",
+                    java.net.SocketAddress.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead", ByteBuffer.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead", ByteBuffer[].class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead",
+                    ByteBuffer[].class, int.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite", ByteBuffer.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite", ByteBuffer[].class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
+                    ByteBuffer[].class, int.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.FileChannel.class, "force", "fileChannelForce", boolean.class),
+            Entry.call(java.io.InputStream.class, "read", "streamRead"),
+            Entry.call(java.io.InputStream.class, "read", "streamRead", byte[].class),
+            Entry.call(java.io.InputStream.class, "read", "streamRead", byte[].class, int.class, int.class),
+            Entry.call(java.io.InputStream.class, "readAllBytes", "streamReadAllBytes"),
+            Entry.call(java.io.InputStream.class, "readNBytes", "streamReadNBytes", int.class),
+            Entry.call(java.io.InputStream.class, "readNBytes", "streamReadNBytes",
+                    byte[].class, int.class, int.class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite", int.class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite", byte[].class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite",
+                    byte[].class, int.class, int.class),
+            Entry.call(java.io.OutputStream.class, "flush", "streamFlush"),
+            Entry.call(javax.sql.DataSource.class, "getConnection", "dataSourceGetConnection"),
+            Entry.call(javax.sql.DataSource.class, "getConnection", "dataSourceGetConnection",
+                    String.class, String.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, int.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeQuery", "statementExecuteQuery", String.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate", String.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, int.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, int.class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeBatch", "statementExecuteBatch"),
+            Entry.call(java.sql.Statement.class, "executeLargeBatch", "statementExecuteLargeBatch"),
+            Entry.call(java.sql.PreparedStatement.class, "execute", "preparedExecute"),
+            Entry.call(java.sql.PreparedStatement.class, "executeQuery", "preparedExecuteQuery"),
+            Entry.call(java.sql.PreparedStatement.class, "executeUpdate", "preparedExecuteUpdate"),
+            Entry.call(java.sql.PreparedStatement.class, "executeLargeUpdate", "preparedExecuteLargeUpdate"));
+
+    /**
      * The thread table: {@link Thread#start()}, {@link Thread#join()}, {@link Thread#isAlive()}
      * and {@link Thread#setDaemon(boolean)}, the two other ways to start a thread,
      * {@link Thread.Builder#start(Runnable)} and {@link Thread#startVirtualThread(Runnable)}, and
@@ -2010,6 +2106,20 @@ final class CollectionAccessWeaver {
     /** {@return the hook class name the substituted static calls land in} */
     static String staticHooksClassName() {
         return STATIC_HOOKS;
+    }
+
+    /**
+     * {@return the blocking I/O substitutions (#2185)}
+     *
+     * @param ioHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> ioSubstitutions(Class<?> ioHooks) {
+        return List.of(new SubstitutionWrapper(targets(IO_ENTRIES, ioHooks)));
+    }
+
+    /** {@return the hook class name the substituted blocking I/O calls land in} */
+    static String ioHooksClassName() {
+        return IO_HOOKS;
     }
 
     /** {@return the hook class name the substituted System.gc() calls land in} */

@@ -1201,6 +1201,24 @@ final class Corpus {
                             + "a detector that reported this one would fire on every backoff loop "
                             + "and every poll interval ever written"),
 
+            new RecordingSubject("agent_blockingIo_fileReadHoldingTheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "reading a file inside a synchronized method holds the monitor for the whole "
+                            + "read, so every other caller waits on the disk. The woven "
+                            + "Files.readString asks the woven lockset, which knows the monitor "
+                            + "(#2185)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_blockingIo_fileReadBeforeTheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same Files.readString made before the monitor is taken, only to publish "
+                            + "what was read. Reading a file is not the finding; holding a lock "
+                            + "across the read is"),
+
             new RecordingSubject("agent_jctoolsHandOff_offererWritesAfterTheOffer", NETTY,
                     "io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueue",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,

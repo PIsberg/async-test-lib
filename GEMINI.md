@@ -84,7 +84,7 @@ Do not weaken security properties of these elements. Flag any change for securit
 Detailed per-element guardrails live in scoped rule files that Gemini CLI does not load on its own. A line `a.b`: `C`, `D` names a.b.C and a.b.D. Unless an entry carries an explicit path, its file is .gemini/rules/{path, every non-alphanumeric character replaced by '-'}.md. Before modifying an element listed below, open its file with read_file and apply the guardrails there:
 
 - `se.deversity.asynctest.agent`: `AgentOptions`, `AtomicFieldRegistry`, `CollectionAccessWeaver` → `.gemini/rules/async-test-instrumentation.md`
-- `se.deversity.asynctest`: `AgentCollectionHooks`, `AgentConcurrencyUtilHooks`, `AgentConstructionHooks`, `AgentGcHooks`, `AgentLockHooks`, `AgentMonitorHooks`, `AgentSharedInstanceHooks`, `AgentSleepHooks`, `AgentThreadHooks`, `RunOutcomes`
+- `se.deversity.asynctest`: `AgentCollectionHooks`, `AgentConcurrencyUtilHooks`, `AgentConstructionHooks`, `AgentGcHooks`, `AgentIoHooks`, `AgentLockHooks`, `AgentMonitorHooks`, `AgentSharedInstanceHooks`, `AgentSleepHooks`, `AgentThreadHooks`, `RunOutcomes`
 - `se.deversity.asynctest`: `AsyncAssert`, `AsyncFindings`, `AsyncTestListener`, `AsyncTestListenerRegistry`, `AsyncTestRunner` → `.gemini/rules/async-test-public-api.md`
 - `se.deversity.asynctest`: `AsyncTest`, `AsyncTestConfig`, `DetectorRegistry`, `DetectorType`, `Preset` → `.gemini/rules/async-test-configuration.md`
 - `se.deversity.asynctest.AsyncTestContext` → `.gemini/rules/async-test-runtime-core.md`

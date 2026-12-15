@@ -619,7 +619,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Lock` call) and charges the call to the innermost lock it confirms against the lock itself, so
   the same probe outside the lock stays silent. `ioUnderSharedLock` (HIGH) needs two threads or a
   queued waiter, `ioUnderLock` (MEDIUM) one thread; in-memory streams and a stream's own lock are
-  silent. FACT on `CONTEXTUAL` evidence; weaving the JDK I/O calls is #2185. Proven both ways in
+  silent. FACT on `CONTEXTUAL` evidence. With the agent (`collections=true`) the I/O half needs no
+  probe either (#2185): `AgentIoHooks` weaves `Files` reads and writes, `InetAddress` lookups of a
+  host name, `HttpClient.send`, `Socket.connect`, `FileChannel` reads, writes and `force`,
+  `DataSource.getConnection`, the `execute*` calls of `Statement` and `PreparedStatement`, and
+  `InputStream`/`OutputStream` reads, writes and `flush` on a stream that is itself a file or socket
+  stream. A call outside any lock costs one field read. Not woven: wrapped streams, `Reader` and
+  `Writer`, and the caller-sensitive `DriverManager.getConnection`. Seen failing first: the agent
+  test `BlockingIoUnderLockWeavingTest` reported nothing with the I/O table unwired; its silent twin
+  and an agent-lane corpus pair stay as stated. The detector is agent-fed: 55 agent-fed, 103
+  recording-only. Proven both ways in
   `DetectorAccuracyEvalTest` (two threads reading a real file inside a cache's monitor fire; the
   same reads outside it stay silent), the corpus recording lane and example 156. Catalog entry 153.
 

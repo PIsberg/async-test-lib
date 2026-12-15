@@ -114,6 +114,10 @@ final class LibraryReach {
                 "agent-fed through the woven Process.waitFor and pipe getters; a firing library "
                         + "row needs a library method that starts a child and waits before "
                         + "draining it, and no corpus library starts processes");
+        unreached(DetectorType.BLOCKING_IO_UNDER_LOCK,
+                "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
+                        + "firing library row needs a library method that does blocking I/O under "
+                        + "a lock it holds, and no corpus library reads a file or a socket there");
         unreached(DetectorType.JDBC_CONNECTION_SHARED,
                 "agent-fed since #992 through calls on a JPA EntityManager or Hibernate Session, "
                         + "matched by name; no corpus library calls one, and the JDBC types it also "

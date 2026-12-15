@@ -693,6 +693,12 @@ public final class AsyncTestAgent {
             List<AsmVisitorWrapper> all =
                     new java.util.ArrayList<>(CollectionAccessWeaver.substitutions(hooks));
             all.addAll(CollectionAccessWeaver.lockSubstitutions(lockHooks));
+            // File, socket, HTTP, DNS and JDBC calls, for a lock held across blocking I/O (#2185).
+            // Ahead of the coordination table on purpose: a later wrapper sees an instruction
+            // first, so the piped-stream rows there take a PipedInputStream.read before the
+            // InputStream row here could (PipedStreamWeavingTest).
+            all.addAll(CollectionAccessWeaver.ioSubstitutions(
+                    Class.forName(CollectionAccessWeaver.ioHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.sharedInstanceSubstitutions(sharedHooks));
             all.addAll(CollectionAccessWeaver.concurrencySubstitutions(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));

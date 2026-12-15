@@ -100,7 +100,7 @@ you are editing here.
 <rule>Elements listed in <security_elements> are security-critical. Never weaken their security properties. Every proposed change must be explicitly reviewed for security impact.</rule>
   <scoped_rules>
     <note>Detailed per-element guardrails for the elements below live in scoped rule files that load automatically when the matching source file is opened. An elements entry lists names under a shared prefix: in="a.b" listing C, D means a.b.C and a.b.D. Unless an entry carries an explicit path, its file is .claude/rules/{path, every non-alphanumeric character replaced by &#39;-&#39;}.md. Consult the file before modifying an element.</note>
-    <elements in="se.deversity.asynctest">AgentCollectionHooks, AgentConcurrencyUtilHooks, AgentConstructionHooks, AgentGcHooks, AgentLockHooks, AgentMonitorHooks, AgentSharedInstanceHooks, AgentSleepHooks, AgentThreadHooks, RunOutcomes</elements>
+    <elements in="se.deversity.asynctest">AgentCollectionHooks, AgentConcurrencyUtilHooks, AgentConstructionHooks, AgentGcHooks, AgentIoHooks, AgentLockHooks, AgentMonitorHooks, AgentSharedInstanceHooks, AgentSleepHooks, AgentThreadHooks, RunOutcomes</elements>
     <elements in="se.deversity.asynctest" rules=".claude/rules/async-test-public-api.md">AsyncAssert, AsyncFindings, AsyncTestListener, AsyncTestListenerRegistry, AsyncTestRunner</elements>
     <elements in="se.deversity.asynctest" rules=".claude/rules/async-test-configuration.md">AsyncTest, AsyncTestConfig, DetectorRegistry, DetectorType, Preset</elements>
     <element path="se.deversity.asynctest.AsyncTestContext" rules=".claude/rules/async-test-runtime-core.md"/>

@@ -399,6 +399,12 @@ call to a hook that records and then performs the original operation, so behavio
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match.
 
+The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
+reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
+`DataSource.getConnection` and `execute*`, and reads and writes on a file or socket stream. Each is
+recorded only while the thread holds a lock, and a call outside any lock costs one field read. A
+stream behind a wrapper such as `BufferedInputStream`, and `Reader`/`Writer` calls, are not seen.
+
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
 reads what it builds until it has returned, so a table it fills cannot race with the reads that

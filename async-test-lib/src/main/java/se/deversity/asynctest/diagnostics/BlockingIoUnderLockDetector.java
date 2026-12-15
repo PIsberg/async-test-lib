@@ -37,7 +37,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * not what it holds. Since JEP 491 a virtual thread no longer pins in {@code synchronized}, so the
  * pinning detectors go quiet while the convoy stays.
  *
- * <p>Record each blocking call with {@link #recordBlockingIo(Object, String)}, naming the stream,
+ * <p>With the agent attached ({@code collections=true}), the file, socket, HTTP, DNS and JDBC calls
+ * listed in {@code AgentIoHooks} are woven and reach this detector with nothing recorded (#2185).
+ * Without it, or for a call the agent does not weave,
+ * record each blocking call with {@link #recordBlockingIo(Object, String)}, naming the stream,
  * channel, client or statement it uses. The detector walks the calling thread's {@link HeldLocks}
  * set (the locks a test declared with {@code AsyncTestContext.holdingLock}, and with the agent
  * every woven {@code synchronized} block and {@code Lock} call) from the innermost lock outwards

@@ -132,6 +132,21 @@ class WovenOverloadCoverageTest {
                         + "assignable to the Collection.remove(Object) entry, and collectionRemove "
                         + "records the take when its receiver is a Queue (#692)");
 
+        // PreparedStatement redeclares nothing under these names that takes SQL text: the
+        // String forms are Statement's, inherited, and woven there (#2185).
+        for (String inherited : List.of("execute(java.lang.String)", "execute(java.lang.String, [I)",
+                "execute(java.lang.String, [Ljava.lang.String;)", "execute(java.lang.String, int)",
+                "executeQuery(java.lang.String)",
+                "executeUpdate(java.lang.String)", "executeUpdate(java.lang.String, [I)",
+                "executeUpdate(java.lang.String, [Ljava.lang.String;)", "executeUpdate(java.lang.String, int)",
+                "executeLargeUpdate(java.lang.String)", "executeLargeUpdate(java.lang.String, [I)",
+                "executeLargeUpdate(java.lang.String, [Ljava.lang.String;)",
+                "executeLargeUpdate(java.lang.String, int)")) {
+            decided("java.sql.PreparedStatement#" + inherited,
+                    "inherited from Statement, where it is woven: a call site typed to "
+                            + "PreparedStatement is assignable to the Statement entry (#2185)");
+        }
+
         for (String untimed : List.of("offerFirst(java.lang.Object)", "offerLast(java.lang.Object)",
                 "pollFirst()", "pollLast()")) {
             decided("java.util.concurrent.BlockingDeque#" + untimed,

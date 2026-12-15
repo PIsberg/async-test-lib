@@ -2412,6 +2412,16 @@ public final class AsyncTestContext {
         return context == null ? null : context.jdbcConnectionSharedDetector;
     }
 
+    /**
+     * {@return the {@link BlockingIoUnderLockDetector} for the run the calling thread works for,
+     * or {@code null}}: the woven file, socket, HTTP, DNS and JDBC calls in {@link AgentIoHooks}
+     * record a call made under a lock here (#2185).
+     */
+    static @Nullable BlockingIoUnderLockDetector currentBlockingIoUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.blockingIoUnderLockDetector;
+    }
+
     static @Nullable FutureIgnoredDetector currentFutureIgnoredDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.futureIgnoredDetector;
