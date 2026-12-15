@@ -4719,6 +4719,30 @@ final class Corpus {
                             + "written only when no write is in flight. The pair separates on "
                             + "whether a second write is submitted while one is pending"),
 
+            new RecordingSubject("recorded_coroutineCancellation_pollLoopCatchesException", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker runs a poll loop on a real kotlinx Job whose suspension point is "
+                            + "ensureActive(); another thread cancels the Job, and the loop's catch "
+                            + "(Exception) catches the JobCancellationException and goes round again",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_coroutineCancellation_pollLoopRethrows", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same loop and cancel with catch (CancellationException) { throw it } first. "
+                            + "The pair separates on whether the cancelled loop goes on"),
+
+            new RecordingSubject("recorded_coroutineCancellation_awaitedJobCancelledOwnJobActive", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "a worker whose own Job is active catches the CancellationException of another, "
+                            + "cancelled Job it awaited and falls back: recovery, not a swallowed "
+                            + "cancellation"),
+
             new RecordingSubject("recorded_mappedBuffer_readerPassesTheClosedFlagThenReadsUnmapped", JDK,
                     "java.nio.MappedByteBuffer",
                     DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,

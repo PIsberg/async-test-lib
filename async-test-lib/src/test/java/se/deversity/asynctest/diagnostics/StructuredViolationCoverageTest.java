@@ -381,6 +381,14 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("CoroutineCancellationSwallowingDetector", "a cancelled job that caught its cancellation and went on", () -> {
+                var d = new CoroutineCancellationSwallowingDetector();
+                java.util.concurrent.CompletableFuture<Void> job = new java.util.concurrent.CompletableFuture<>();
+                job.cancel(false);
+                d.recordCaught(job, new java.util.concurrent.CancellationException());
+                d.recordContinued(job, "poll");
+                return d.analyze();
+            }),
             new Path("MappedByteBufferLifecycleRaceDetector", "a mapping used after its unmap", () -> {
                 var d = new MappedByteBufferLifecycleRaceDetector();
                 java.nio.ByteBuffer mapping = java.nio.ByteBuffer.allocateDirect(64);

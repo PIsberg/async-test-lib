@@ -160,6 +160,7 @@ import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -394,6 +395,7 @@ final class DetectorRegistry {
     final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
     final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
     final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
+    final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -641,6 +643,7 @@ final class DetectorRegistry {
         nioSelectorConcurrencyDetector = create(DetectorType.NIO_SELECTOR_CONCURRENCY, NioSelectorConcurrencyDetector::new);
         nioAsyncChannelConcurrencyDetector = create(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, NioAsyncChannelConcurrencyDetector::new);
         mappedByteBufferLifecycleRaceDetector = create(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, MappedByteBufferLifecycleRaceDetector::new);
+        coroutineCancellationSwallowingDetector = create(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, CoroutineCancellationSwallowingDetector::new);
     }
 
     /**
@@ -1248,6 +1251,9 @@ final class DetectorRegistry {
         ifIssue(mappedByteBufferLifecycleRaceDetector,
                 MappedByteBufferLifecycleRaceDetector::analyze,
                 MappedByteBufferLifecycleRaceDetector.Report::hasIssues, out);
+        ifIssue(coroutineCancellationSwallowingDetector,
+                CoroutineCancellationSwallowingDetector::analyze,
+                CoroutineCancellationSwallowingDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

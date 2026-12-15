@@ -5015,6 +5015,78 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
+    /**
+     * A poll loop on a real kotlinx Job: ensureActive() stands where delay() would, and throws the
+     * Job's JobCancellationException once another thread has cancelled it.
+     */
+    private static void pollLoopUntilCancelled(boolean rethrow) {
+        var detector = AsyncTestContext.coroutineCancellationSwallowingDetector();
+        kotlinx.coroutines.Job job = kotlinx.coroutines.JobKt.Job((kotlinx.coroutines.Job) null);
+        java.util.concurrent.CountDownLatch firstTurn = new java.util.concurrent.CountDownLatch(1);
+        Thread canceller = new Thread(() -> {
+            try {
+                firstTurn.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            job.cancel((java.util.concurrent.CancellationException) null);
+        }, "job-canceller");
+        canceller.start();
+        for (int turn = 0; turn < 5; turn++) {
+            try {
+                kotlinx.coroutines.JobKt.ensureActive(job);      // delay(): throws once cancelled
+                firstTurn.countDown();
+                Thread.sleep(1);                                  // poll()
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (RuntimeException e) {
+                detector.recordCaught(job, e);
+                if (rethrow && e instanceof java.util.concurrent.CancellationException) {
+                    detector.recordRethrown(job);
+                    break;
+                }
+            }
+            detector.recordContinued(job, "poll loop");
+        }
+        try {
+            canceller.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The poll loop catches Exception, cancellation included, and goes round again. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_coroutineCancellation_pollLoopCatchesException() {
+        CorpusRecorder.countBodyExecution();
+        pollLoopUntilCancelled(false);
+    }
+
+    /** The same loop rethrows the cancellation first. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_coroutineCancellation_pollLoopRethrows() {
+        CorpusRecorder.countBodyExecution();
+        pollLoopUntilCancelled(true);
+    }
+
+    /** The worker's own Job is active; the cancelled one is a job it awaited. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_coroutineCancellation_awaitedJobCancelledOwnJobActive() {
+        CorpusRecorder.countBodyExecution();
+        var detector = AsyncTestContext.coroutineCancellationSwallowingDetector();
+        kotlinx.coroutines.Job own = kotlinx.coroutines.JobKt.Job((kotlinx.coroutines.Job) null);
+        kotlinx.coroutines.Job awaited = kotlinx.coroutines.JobKt.Job((kotlinx.coroutines.Job) null);
+        awaited.cancel((java.util.concurrent.CancellationException) null);
+        try {
+            kotlinx.coroutines.JobKt.ensureActive(awaited);      // awaited.await() of a cancelled child
+        } catch (RuntimeException e) {
+            detector.recordCaught(own, e);                       // fall back
+        }
+        detector.recordContinued(own, "fallback");
+        own.cancel((java.util.concurrent.CancellationException) null);
+    }
+
     private static final java.nio.file.Path SEGMENT_FILE = segmentFile();
 
     private static java.nio.file.Path segmentFile() {

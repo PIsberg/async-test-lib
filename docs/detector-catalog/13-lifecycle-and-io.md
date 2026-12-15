@@ -299,3 +299,29 @@ shape fires, the correctly guarded twin stays silent.
   d.recordView(segment, slice, 0);
   d.recordAccess(slice);
   ```
+
+### 160. Coroutine Cancellation Swallowing
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: a finding needs a recorded catch of a `CancellationException` while the coroutine's own `Job` reports `isCancelled()`, then a recorded step the coroutine went on to, so the evidence class is `ASSERTED`; the calls are recorded, not woven (#2192).
+* **Description**: Detects a Kotlin coroutine that catches its own cancellation and goes on running (#2164). `kotlinx.coroutines.CancellationException` is `java.util.concurrent.CancellationException`, a `RuntimeException`, so `catch (e: Exception)` and `runCatching` around a suspending call catch it. A cancelled coroutine whose handler neither rethrows nor returns goes on to its retry or write, and a `while (true)` poll loop spins, every `delay` throwing at once, while `cancelAndJoin()` waits. Call `recordCaught(coroutineContext[Job], e)` in the handler, `recordRethrown(job)` where it rethrows and `recordContinued(job, step)` where the coroutine goes on. The `Job` is read through its public `isCancelled()`, so the library has no Kotlin dependency. A `CancellationException` from an awaited `Deferred` or a `supervisorScope` child, caught while the caller's own `Job` is active, is recovery and stays silent; so does another exception caught by a cancelled coroutine. One finding per step, `swallowedCancellation`, with the number of swallows and of coroutines.
+* **Buggy Code**:
+  ```kotlin
+  while (true) {
+      try { delay(100); poll() }
+      catch (e: Exception) { log(e) }      // catches the cancellation too
+  }
+  ```
+* **Fixed Code**:
+  ```kotlin
+  while (true) {
+      try { delay(100); poll() }
+      catch (e: CancellationException) { throw e }
+      catch (e: Exception) { log(e) }
+  }
+  ```
+* **Detect**:
+  ```kotlin
+  val d = AsyncTestContext.coroutineCancellationSwallowingDetector()
+  catch (e: Exception) { d.recordCaught(coroutineContext[Job], e); log(e) }
+  d.recordContinued(coroutineContext[Job], "poll loop")
+  ```

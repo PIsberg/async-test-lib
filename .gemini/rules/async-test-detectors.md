@@ -45,6 +45,9 @@
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConfinedArenaThreadEscapeDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CoroutineCancellationSwallowingDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DaemonThreadHygieneDetectorTest.java
 
@@ -234,6 +237,10 @@
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER
 - **Note**: Per-segment and per-arena state in ConcurrentHashMap; thread sets are ConcurrentHashMap.newKeySet(); counters are LongAdder. The reflective Method handles are resolved once into immutable statics and are themselves thread-safe.
+
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Strategy**: OTHER
+- **Note**: Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, changed under the state's own monitor; the isCancelled() method of each Job class is resolved once in a ClassValue; findings are tallies per step in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Strategy**: OTHER

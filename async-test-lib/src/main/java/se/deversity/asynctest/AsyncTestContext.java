@@ -168,6 +168,7 @@ import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -511,6 +512,7 @@ public final class AsyncTestContext {
     final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
     final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
     final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
+    final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -685,6 +687,7 @@ public final class AsyncTestContext {
         nioSelectorConcurrencyDetector = registry.nioSelectorConcurrencyDetector;
         nioAsyncChannelConcurrencyDetector = registry.nioAsyncChannelConcurrencyDetector;
         mappedByteBufferLifecycleRaceDetector = registry.mappedByteBufferLifecycleRaceDetector;
+        coroutineCancellationSwallowingDetector = registry.coroutineCancellationSwallowingDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4118,6 +4121,18 @@ public final class AsyncTestContext {
      */
     public static MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector() {
         return require(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, c -> c.mappedByteBufferLifecycleRaceDetector);
+    }
+
+    /**
+     * Returns the {@link CoroutineCancellationSwallowingDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#COROUTINE_CANCELLATION_SWALLOWING} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link CoroutineCancellationSwallowingDetector} for the active {@code @AsyncTest} context
+     */
+    public static CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector() {
+        return require(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, c -> c.coroutineCancellationSwallowingDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

@@ -4838,4 +4838,76 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the unmap came after the read: " + detector.analyze());
     }
+
+    // ---- CoroutineCancellationSwallowingDetector (#2164) ----
+
+    /**
+     * A poll loop on its own thread, shaped like a coroutine's: {@code job} is its Job, and the
+     * suspension point at the top of each turn throws {@code CancellationException} once the job is
+     * cancelled, as kotlinx's {@code delay} does. The buggy loop catches {@code Exception}, logs and
+     * goes round again; the fixed one rethrows the cancellation first. The main thread cancels the
+     * job after the loop's first turn and counts the turns that went on past a caught cancellation.
+     */
+    private static int turnsAfterCancel(CoroutineCancellationSwallowingDetector detector, boolean rethrow)
+            throws InterruptedException {
+        CompletableFuture<Void> job = new CompletableFuture<>();
+        CountDownLatch firstTurn = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger zombieTurns = new java.util.concurrent.atomic.AtomicInteger();
+        Thread loop = new Thread(() -> {
+            for (int turn = 0; turn < 20; turn++) {
+                boolean caughtCancellation = false;
+                try {
+                    if (job.isCancelled()) {
+                        throw new java.util.concurrent.CancellationException("Job was cancelled"); // delay()
+                    }
+                    firstTurn.countDown();
+                    Thread.sleep(2);                                                          // poll()
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (RuntimeException e) {
+                    detector.recordCaught(job, e);
+                    caughtCancellation = e instanceof java.util.concurrent.CancellationException;
+                    if (rethrow && e instanceof java.util.concurrent.CancellationException) {
+                        detector.recordRethrown(job);
+                        return;                                                               // throw e
+                    }
+                }
+                if (caughtCancellation) {
+                    zombieTurns.incrementAndGet();                                            // went on
+                }
+                detector.recordContinued(job, "poll loop");
+            }
+        }, "poll-loop");
+        loop.start();
+        assertTrue(firstTurn.await(10, TimeUnit.SECONDS), "premise: the loop started");
+        job.cancel(false);
+        loop.join(10_000);
+        return zombieTurns.get();
+    }
+
+    @Test
+    @DisplayName("coroutine cancellation: a poll loop that catches Exception keeps turning after cancel (true positive)")
+    void coroutineCancellationSwallowingFiresWhenTheLoopCatchesException() throws InterruptedException {
+        CoroutineCancellationSwallowingDetector detector = new CoroutineCancellationSwallowingDetector();
+        int zombieTurns = turnsAfterCancel(detector, false);
+
+        assertTrue(zombieTurns > 0, "premise: the loop went on after its job was cancelled");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "swallowedCancellation".equals(v.attributes().get("issue"))
+                                && "poll loop".equals(v.attributes().get("step"))),
+                "the cancelled loop caught its own cancellation and went round again: " + report);
+    }
+
+    @Test
+    @DisplayName("coroutine cancellation: the same loop rethrowing CancellationException stays silent (true negative)")
+    void coroutineCancellationSwallowingStaysSilentWhenTheLoopRethrows() throws InterruptedException {
+        CoroutineCancellationSwallowingDetector detector = new CoroutineCancellationSwallowingDetector();
+        int zombieTurns = turnsAfterCancel(detector, true);
+
+        assertEquals(0, zombieTurns, "premise: the loop stopped at the first turn after cancel");
+        assertFalse(detector.analyze().hasIssues(),
+                "the loop rethrew its cancellation: " + detector.analyze());
+    }
 }

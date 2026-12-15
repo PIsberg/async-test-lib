@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 159 detectors and are therefore stated once here rather than restated as a
+These hold for all 160 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -68,6 +68,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConfinedArenaThreadEscapeDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CoroutineCancellationSwallowingDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DaemonThreadHygieneDetectorTest.java
@@ -258,6 +261,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER
 - **Note**: Per-segment and per-arena state in ConcurrentHashMap; thread sets are ConcurrentHashMap.newKeySet(); counters are LongAdder. The reflective Method handles are resolved once into immutable statics and are themselves thread-safe.
+
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Strategy**: OTHER
+- **Note**: Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, changed under the state's own monitor; the isCancelled() method of each Job class is resolved once in a ClassValue; findings are tallies per step in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Strategy**: OTHER

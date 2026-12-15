@@ -177,5 +177,6 @@
         <module>160-nio-selector-concurrency</module>
         <module>161-nio-async-channel-concurrency</module>
         <module>162-mapped-byte-buffer-lifecycle-race</module>
+        <module>163-coroutine-cancellation-swallowing</module>
     </modules>
 </project>

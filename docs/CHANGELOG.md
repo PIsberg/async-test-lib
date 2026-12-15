@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`COROUTINE_CANCELLATION_SWALLOWING`: coroutines that catch their own cancellation and go on** (#2164).
+  `catch (e: Exception)` and `runCatching` around a suspending call catch
+  `CancellationException`, so a cancelled coroutine runs its next retry or write and a poll loop
+  spins while `cancelAndJoin()` waits. `CoroutineCancellationSwallowingDetector` reports
+  `swallowedCancellation` (HIGH) when a recorded catch of a `CancellationException`, made while
+  the coroutine's own `Job` is cancelled, is followed by a recorded next step. The `Job` is read
+  through its public `isCancelled()`, so there is no Kotlin dependency; a cancelled `Deferred`
+  caught under an active `Job` is silent. FACT on `ASSERTED`; the agent feed is #2192.
+  Proven both ways in `DetectorAccuracyEvalTest` (a poll loop catching `Exception` keeps turning
+  after cancel and fires; the same loop rethrowing stays silent), the corpus recording lane on real
+  kotlinx Jobs and the Kotlin example 163. Catalog entry 160.
+
 - **`MAPPED_BYTE_BUFFER_LIFECYCLE_RACE`: mapped buffers used after unmap or past truncation** (#2174).
   A slice of a `MappedByteBuffer` used after `Unsafe.invokeCleaner` crashes the JVM or reads
   another mapping, and a truncate below a live mapping makes later accesses fault; neither is an
