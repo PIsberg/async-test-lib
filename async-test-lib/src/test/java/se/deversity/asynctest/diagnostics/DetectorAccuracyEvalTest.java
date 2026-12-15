@@ -5214,11 +5214,17 @@ class DetectorAccuracyEvalTest {
     /**
      * Two virtual threads each make a 15 ms native call, against two carriers. Unbounded, both
      * hold a carrier at once; behind a Semaphore of one, they take turns. Returns the calls made.
+     *
+     * <p>Each call waits, inside, until both are inside or 200 ms passed, so the unbounded pair
+     * overlaps however late the scheduler starts the second thread: two bare 15 ms sleeps missed
+     * each other under a loaded full-suite run. Behind the Semaphore of one the wait runs out,
+     * since the second cannot enter while the first holds the permit.
      */
     private static int twoVirtualThreadsInNative(VirtualThreadNativeCarrierHoldDetector detector,
                                                   java.util.concurrent.Semaphore permits) throws InterruptedException {
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(2);
         Runnable call = () -> {
             try {
                 start.await();
@@ -5226,6 +5232,8 @@ class DetectorAccuracyEvalTest {
                 try {
                     detector.recordNativeEnter("rocksdb_get");
                     try {
+                        inside.countDown();
+                        inside.await(200, java.util.concurrent.TimeUnit.MILLISECONDS);
                         Thread.sleep(15);
                         calls.incrementAndGet();
                     } finally {
