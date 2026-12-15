@@ -55,7 +55,7 @@ class CoverageRunsWhereItIsUploadedTest {
         // -Djacoco.skip=true at the dot and hands Maven ".skip=true" as a lifecycle phase. The
         // first dispatch of #899 failed every Windows leg that way in seconds.
         assertTrue(run.contains("mvn clean install \"-Djacoco.skip=true\""),
-                "the Windows and macOS legs must pass \"-Djacoco.skip=true\", quoted so PowerShell keeps "
+                "the Windows legs must pass \"-Djacoco.skip=true\", quoted so PowerShell keeps "
                         + "it whole (#899): " + run);
     }
 

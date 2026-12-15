@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
+  (macos-latest)` leg on PR #2196 waited 24 minutes for a runner, ran no step and was cancelled, a
+  required check that could only be re-run, never fixed. Both `tests.yml` jobs that used macOS now
+  run on Windows only, the manual dispatch included, and `OsSensitiveTestsBlockOnEveryOsTest` pins
+  the Windows leg alone. The `OS-Sensitive Tests (macos-latest)` required check has to come off
+  `main`'s branch protection with it, or every pull request waits for a check that never runs.
+
 - **CI: the pull-request Gradle examples shards restore main's examples cache** (#2159). setup-gradle
   keys the Gradle User Home by job id and main never runs `gradle-examples-pr`, so its restore fell
   through to the newest entry of any job, a 3 MB test-shard home without the Kotlin 2.5.0 plugin,
