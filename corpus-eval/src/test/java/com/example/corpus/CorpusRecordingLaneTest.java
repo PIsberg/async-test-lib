@@ -5015,7 +5015,6 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
-    private static final Object NATIVE_ROW_LOCK = new Object();
     private static final java.util.concurrent.ExecutorService NATIVE_POOL =
             java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
                 Thread t = new Thread(r, "corpus-native-pool");
@@ -5046,32 +5045,30 @@ class CorpusRecordingLaneTest {
     }
 
     /**
-     * Each worker's virtual thread holds a 12 ms native call. The workers take turns, so one call
-     * is held at a time and the finding is the long hold, not the carrier count of the machine.
+     * One worker's virtual thread holds a 12 ms native call each round, so one call is held at a
+     * time and the finding is the long hold, not the carrier count of the machine. A monitor
+     * serializing several workers instead would pin the waiting worker on JDK 21, which
+     * VIRTUAL_THREAD_PINNING rightly reports.
      */
-    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
+    @AsyncTest(threads = 1, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
     void recorded_nativeHold_virtualThreadBlocksInANativeCall() {
         CorpusRecorder.countBodyExecution();
-        synchronized (NATIVE_ROW_LOCK) {
-            onAVirtualThread(() -> nativeCall("sqlite3_step", 12));
-        }
+        onAVirtualThread(() -> nativeCall("sqlite3_step", 12));
     }
 
     /** The same call, made by a platform pool thread while the virtual thread waits. */
-    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
+    @AsyncTest(threads = 1, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
     void recorded_nativeHold_callOffloadedToAPlatformPool() {
         CorpusRecorder.countBodyExecution();
-        synchronized (NATIVE_ROW_LOCK) {
-            onAVirtualThread(() -> {
-                try {
-                    NATIVE_POOL.submit(() -> nativeCall("sqlite3_step", 12)).get();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (java.util.concurrent.ExecutionException e) {
-                    throw new IllegalStateException(e.getCause());
-                }
-            });
-        }
+        onAVirtualThread(() -> {
+            try {
+                NATIVE_POOL.submit(() -> nativeCall("sqlite3_step", 12)).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            }
+        });
     }
 
     /** A real native CRC32.update on every worker's virtual thread at once. */
@@ -5092,7 +5089,9 @@ class CorpusRecordingLaneTest {
     }
 
     private static final kotlinx.coroutines.flow.FlowCollector<Object> SHARED_COLLECTOR = (value, continuation) -> kotlin.Unit.INSTANCE;
-    private static final Object COLLECTOR_LOCK = new Object();
+    /** A ReentrantLock, not a monitor: a worker waiting on a monitor pins on JDK 21. */
+    private static final java.util.concurrent.locks.ReentrantLock COLLECTOR_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
     private static final kotlinx.coroutines.flow.MutableSharedFlow<Object> SHARED_FLOW =
             kotlinx.coroutines.flow.SharedFlowKt.MutableSharedFlow(0, 1024, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST);
 
@@ -5121,8 +5120,11 @@ class CorpusRecordingLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void recorded_flowCollector_emitsSerializedByALock() {
         CorpusRecorder.countBodyExecution();
-        synchronized (COLLECTOR_LOCK) {
+        COLLECTOR_LOCK.lock();
+        try {
             emitInto(SHARED_COLLECTOR, () -> SHARED_COLLECTOR.emit("event", null));
+        } finally {
+            COLLECTOR_LOCK.unlock();
         }
     }
 

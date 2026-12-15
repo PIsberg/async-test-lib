@@ -4723,7 +4723,7 @@ final class Corpus {
                     "java.lang.VirtualThread",
                     DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
-                    "each worker's virtual thread holds a recorded native call for 12 ms, every round; "
+                    "one worker's virtual thread holds a recorded native call for 12 ms, every round; "
                             + "the sleep inside the span stands for the call waiting in the kernel",
                     IssueSeverity.MEDIUM),
 
