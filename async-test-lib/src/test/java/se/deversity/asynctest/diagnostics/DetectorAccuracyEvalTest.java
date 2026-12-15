@@ -4393,6 +4393,9 @@ class DetectorAccuracyEvalTest {
         Object first = new Object();
         java.util.concurrent.atomic.AtomicReference<CompletableFuture<String>> boundedRef =
                 new java.util.concurrent.atomic.AtomicReference<>();
+        // Its own thread, not the common pool: other evals running beside this one can hold every
+        // common-pool worker, and the attempt then never starts (seen once, 2026-12-15).
+        java.util.concurrent.ExecutorService attemptThread = java.util.concurrent.Executors.newSingleThreadExecutor();
         CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
             try {
                 release.await();
@@ -4408,7 +4411,7 @@ class DetectorAccuracyEvalTest {
             } finally {
                 firstDone.countDown();
             }
-        });
+        }, attemptThread);
         CompletableFuture<String> bounded = detector.watch(work.orTimeout(20, TimeUnit.MILLISECONDS), first);
         boundedRef.set(bounded);
         try {
@@ -4420,7 +4423,11 @@ class DetectorAccuracyEvalTest {
             ledger.add("charge-2");
         }
         release.countDown();
-        assertTrue(firstDone.await(10, TimeUnit.SECONDS), "premise: the first attempt finished");
+        try {
+            assertTrue(firstDone.await(10, TimeUnit.SECONDS), "premise: the first attempt finished");
+        } finally {
+            attemptThread.shutdownNow();
+        }
         return ledger.size();
     }
 
