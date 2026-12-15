@@ -118,6 +118,9 @@ final class LibraryReach {
                 "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
                         + "firing library row needs a library method that does blocking I/O under "
                         + "a lock it holds, and no corpus library reads a file or a socket there");
+        unreached(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
+                "agent-fed since #2190 through the woven asynchronous channel calls; no corpus "
+                        + "library submits on an AsynchronousSocketChannel or AsynchronousFileChannel");
         unreached(DetectorType.NIO_SELECTOR_CONCURRENCY,
                 "agent-fed since #2189 through the woven Selector, register and interestOps calls; "
                         + "no corpus library runs a selector loop of its own");

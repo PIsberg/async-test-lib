@@ -407,7 +407,8 @@ stream behind a wrapper such as `BufferedInputStream`, and `Reader`/`Writer` cal
 The `FileChannel` and `AsynchronousFileChannel` lock calls are rewritten too, for
 `NIO_FILE_LOCK_CONCURRENCY` (#2188); to name the file a channel locks, the agent opens `sun.nio.ch`
 to the library. So are the `Selector` calls, `SelectableChannel.register` and the `SelectionKey`
-interest setters, for `NIO_SELECTOR_CONCURRENCY` (#2189).
+interest setters, for `NIO_SELECTOR_CONCURRENCY` (#2189), and the asynchronous channel reads,
+writes and group factories, for `NIO_ASYNC_CHANNEL_CONCURRENCY` (#2190).
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread

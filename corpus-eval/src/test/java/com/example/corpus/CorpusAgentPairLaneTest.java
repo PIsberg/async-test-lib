@@ -713,6 +713,78 @@ class CorpusAgentPairLaneTest {
         counted(CorpusAgentPairLaneTest::readSettingsThenPublish);
     }
 
+    // --- Writes on one asynchronous socket from every thread (#2190) --------------------------
+
+    /** The connected pair the asynchronous-channel rows write through; the server end drains it. */
+    private static final java.nio.channels.AsynchronousSocketChannel ASYNC_WRITER = asyncWriter();
+
+    /** The lock the silent twin writes under: a ReentrantLock, so a JDK 21 worker is not pinned. */
+    private static final ReentrantLock ASYNC_WRITERS = new ReentrantLock();
+
+    private static java.nio.channels.AsynchronousSocketChannel asyncWriter() {
+        try {
+            java.nio.channels.ServerSocketChannel server = java.nio.channels.ServerSocketChannel.open()
+                    .bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
+            java.nio.channels.AsynchronousSocketChannel channel = java.nio.channels.AsynchronousSocketChannel.open();
+            channel.connect(server.getLocalAddress()).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            java.nio.channels.SocketChannel peer = server.accept();
+            Thread drain = new Thread(() -> {
+                java.nio.ByteBuffer sink = java.nio.ByteBuffer.allocate(8192);
+                try {
+                    while (peer.read(sink) >= 0) {
+                        sink.clear();
+                    }
+                } catch (IOException e) {
+                    // the JVM is ending
+                }
+            }, "corpus-async-drain");
+            drain.setDaemon(true);
+            drain.start();
+            return channel;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException | java.util.concurrent.ExecutionException
+                 | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Writes one frame and waits for it. */
+    private static void writeFrameAndWait() {
+        try {
+            ASYNC_WRITER.write(java.nio.ByteBuffer.wrap(new byte[] {1, 2, 3, 4}))
+                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.nio.channels.WritePendingException e) {
+            lastSettings = "overlapped"; // the writes met; the finding does not depend on it
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Every thread writes a frame to one asynchronous socket and waits for it, with nothing keeping
+     * another thread from writing meanwhile: one write may be pending per channel.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_asyncChannel_everyThreadWritesTheSocket() {
+        counted(CorpusAgentPairLaneTest::writeFrameAndWait);
+    }
+
+    /** The same awaited writes, each inside one lock every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_asyncChannel_writesUnderOneLock() {
+        counted(() -> {
+            ASYNC_WRITERS.lock();
+            try {
+                writeFrameAndWait();
+            } finally {
+                ASYNC_WRITERS.unlock();
+            }
+        });
+    }
+
     // --- One selector's key set used from every thread (#2189) --------------------------------
 
     /** The selector every thread of the selector pair polls. */

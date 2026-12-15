@@ -13,7 +13,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousByteChannel;
+import java.nio.channels.AsynchronousChannelGroup;
 import java.nio.channels.AsynchronousFileChannel;
+import java.nio.channels.AsynchronousSocketChannel;
 import java.nio.channels.CompletionHandler;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -35,6 +38,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -42,6 +47,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIContract;
@@ -91,7 +97,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned.")
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven.")
 public final class AgentIoHooks {
 
     private AgentIoHooks() {
@@ -456,6 +462,162 @@ public final class AgentIoHooks {
     public static long preparedExecuteLargeUpdate(PreparedStatement statement) throws SQLException {
         record(statement, "PreparedStatement.executeLargeUpdate");
         return statement.executeLargeUpdate();
+    }
+
+    // ---- Asynchronous channels (#2190) ----
+
+    /** Weaves {@code AsynchronousByteChannel.read(ByteBuffer)}. */
+    public static Future<Integer> asyncRead(AsynchronousByteChannel channel, ByteBuffer dst) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, false, dst);
+        Future<Integer> future = channel.read(dst);
+        AsyncChannelOps.track(detector, channel, dst, future);
+        return future;
+    }
+
+    /** Weaves {@code AsynchronousByteChannel.read(ByteBuffer, Object, CompletionHandler)}. */
+    public static <A> void asyncRead(AsynchronousByteChannel channel, ByteBuffer dst, A attachment,
+            CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, false, dst);
+        channel.read(dst, attachment, AsyncChannelOps.completing(detector, channel, dst, handler));
+    }
+
+    /** Weaves {@code AsynchronousByteChannel.write(ByteBuffer)}. */
+    public static Future<Integer> asyncWrite(AsynchronousByteChannel channel, ByteBuffer src) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, true, src);
+        Future<Integer> future = channel.write(src);
+        AsyncChannelOps.track(detector, channel, src, future);
+        return future;
+    }
+
+    /** Weaves {@code AsynchronousByteChannel.write(ByteBuffer, Object, CompletionHandler)}. */
+    public static <A> void asyncWrite(AsynchronousByteChannel channel, ByteBuffer src, A attachment,
+            CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, true, src);
+        channel.write(src, attachment, AsyncChannelOps.completing(detector, channel, src, handler));
+    }
+
+    /** Weaves {@code AsynchronousSocketChannel.read(ByteBuffer, long, TimeUnit, Object, CompletionHandler)}. */
+    public static <A> void asyncRead(AsynchronousSocketChannel channel, ByteBuffer dst, long timeout, TimeUnit unit,
+            A attachment, CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, false, dst);
+        channel.read(dst, timeout, unit, attachment, AsyncChannelOps.completing(detector, channel, dst, handler));
+    }
+
+    /**
+     * Weaves the scattering {@code AsynchronousSocketChannel.read}: the operation is keyed by its first
+     * buffer, so a second read is caught while one is pending and the first buffer is watched.
+     */
+    public static <A> void asyncRead(AsynchronousSocketChannel channel, ByteBuffer[] dsts, int offset, int length,
+            long timeout, TimeUnit unit, A attachment, CompletionHandler<Long, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        ByteBuffer first = firstOf(dsts, offset, length);
+        AsyncChannelOps.submit(detector, channel, false, first);
+        channel.read(dsts, offset, length, timeout, unit, attachment,
+                AsyncChannelOps.completing(detector, channel, first, handler));
+    }
+
+    /** Weaves {@code AsynchronousSocketChannel.write(ByteBuffer, long, TimeUnit, Object, CompletionHandler)}. */
+    public static <A> void asyncWrite(AsynchronousSocketChannel channel, ByteBuffer src, long timeout, TimeUnit unit,
+            A attachment, CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, true, src);
+        channel.write(src, timeout, unit, attachment, AsyncChannelOps.completing(detector, channel, src, handler));
+    }
+
+    /** Weaves the gathering {@code AsynchronousSocketChannel.write}, keyed by its first buffer. */
+    public static <A> void asyncWrite(AsynchronousSocketChannel channel, ByteBuffer[] srcs, int offset, int length,
+            long timeout, TimeUnit unit, A attachment, CompletionHandler<Long, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        ByteBuffer first = firstOf(srcs, offset, length);
+        AsyncChannelOps.submit(detector, channel, true, first);
+        channel.write(srcs, offset, length, timeout, unit, attachment,
+                AsyncChannelOps.completing(detector, channel, first, handler));
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.read(ByteBuffer, long)}. */
+    public static Future<Integer> asyncFileRead(AsynchronousFileChannel channel, ByteBuffer dst, long position) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, false, dst);
+        Future<Integer> future = channel.read(dst, position);
+        AsyncChannelOps.track(detector, channel, dst, future);
+        return future;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.read(ByteBuffer, long, Object, CompletionHandler)}. */
+    public static <A> void asyncFileRead(AsynchronousFileChannel channel, ByteBuffer dst, long position,
+            A attachment, CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, false, dst);
+        channel.read(dst, position, attachment, AsyncChannelOps.completing(detector, channel, dst, handler));
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.write(ByteBuffer, long)}. */
+    public static Future<Integer> asyncFileWrite(AsynchronousFileChannel channel, ByteBuffer src, long position) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, true, src);
+        Future<Integer> future = channel.write(src, position);
+        AsyncChannelOps.track(detector, channel, src, future);
+        return future;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.write(ByteBuffer, long, Object, CompletionHandler)}. */
+    public static <A> void asyncFileWrite(AsynchronousFileChannel channel, ByteBuffer src, long position,
+            A attachment, CompletionHandler<Integer, ? super A> handler) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        AsyncChannelOps.submit(detector, channel, true, src);
+        channel.write(src, position, attachment, AsyncChannelOps.completing(detector, channel, src, handler));
+    }
+
+    /** Weaves {@code AsynchronousChannelGroup.withFixedThreadPool(int, ThreadFactory)}. */
+    public static AsynchronousChannelGroup groupWithFixedThreadPool(int threads, ThreadFactory factory)
+            throws IOException {
+        return groupCreated(AsynchronousChannelGroup.withFixedThreadPool(threads, factory));
+    }
+
+    /** Weaves {@code AsynchronousChannelGroup.withCachedThreadPool(ExecutorService, int)}. */
+    public static AsynchronousChannelGroup groupWithCachedThreadPool(ExecutorService executor, int initialSize)
+            throws IOException {
+        return groupCreated(AsynchronousChannelGroup.withCachedThreadPool(executor, initialSize));
+    }
+
+    /** Weaves {@code AsynchronousChannelGroup.withThreadPool(ExecutorService)}. */
+    public static AsynchronousChannelGroup groupWithThreadPool(ExecutorService executor) throws IOException {
+        return groupCreated(AsynchronousChannelGroup.withThreadPool(executor));
+    }
+
+    /**
+     * Hands a woven {@code ByteBuffer} call to the asynchronous channel detector, which reports it
+     * when an operation still owns the buffer. Before any asynchronous operation was woven this is
+     * one volatile read.
+     *
+     * @param buffer the buffer about to be read or changed
+     */
+    static void asyncBufferAccess(ByteBuffer buffer) {
+        if (!AsyncChannelOps.seen()) {
+            return;
+        }
+        AsyncChannelOps.sweep();
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        if (detector != null) {
+            detector.recordBufferAccess(buffer);
+        }
+    }
+
+    private static AsynchronousChannelGroup groupCreated(AsynchronousChannelGroup group) {
+        NioAsyncChannelConcurrencyDetector detector = AsyncTestContext.currentNioAsyncChannelConcurrencyDetector();
+        if (detector != null) {
+            detector.recordGroupCreated(group);
+        }
+        return group;
+    }
+
+    private static @Nullable ByteBuffer firstOf(ByteBuffer[] buffers, int offset, int length) {
+        return length > 0 && offset >= 0 && offset < buffers.length ? buffers[offset] : null;
     }
 
     /** Weaves {@code Selector.open()}: the selector is recorded once it exists. */

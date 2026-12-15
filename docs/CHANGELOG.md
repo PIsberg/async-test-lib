@@ -558,8 +558,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded submissions and completions: `pendingOverlap` (HIGH) for a second read or write while
   one is pending (not for `AsynchronousFileChannel`), `bufferInFlight` (CRITICAL) for a buffer used
   or resubmitted while leased, and `unshutdownGroup` (MEDIUM). Completion-chained writes and buffer
-  reuse after completion are silent. FACT on `ASSERTED` evidence; the agent feed and unordered
-  submissions that did not meet are #2190. Proven both ways in `DetectorAccuracyEvalTest` on a
+  reuse after completion are silent. FACT on `ASSERTED` evidence. With the agent
+  (`collections=true`) nothing needs recording (#2190): the asynchronous channel reads and writes,
+  the `AsynchronousChannelGroup` factories and the woven `ByteBuffer` calls feed it, a handler is
+  wrapped inside the hook (the call site stays stack-neutral) to record its completion, and a
+  returned `Future` is recorded as completed once it is done. Agent-fed submissions are also judged
+  for order: `unorderedSubmission` (HIGH) is a second read or write on a channel from another
+  thread with neither a happens-before edge nor a confirmed JVM lock in common, reported even when
+  the two did not meet; a write chained from the handler is ordered because the handler's thread
+  receives the submitter's clock. The evidence class moves from `ASSERTED` to `CONTEXTUAL` with it,
+  since the detector now reads the lockset and the happens-before model; the tier stays FACT. Seen failing first: `NioAsyncChannelWeavingTest` reported nothing
+  without the `AsynchronousByteChannel.write` row, and `NioAsyncChannelUnorderedWeavingTest`
+  (staggered awaited writes that never meet) reported nothing with the order rule disabled. Proven both ways in `DetectorAccuracyEvalTest` on a
   real loopback socket (a writer clearing its buffer under a pending 4 MB write fires; the same
   writer waiting for the completion stays silent), the corpus recording lane and example 161.
   Catalog entry 158.

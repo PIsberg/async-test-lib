@@ -203,7 +203,10 @@ public final class DetectorFeeds {
             DetectorType.NIO_FILE_LOCK_CONCURRENCY,
             // Selector, SelectableChannel.register and SelectionKey interest setters woven in
             // AgentIoHooks (#2189).
-            DetectorType.NIO_SELECTOR_CONCURRENCY);
+            DetectorType.NIO_SELECTOR_CONCURRENCY,
+            // Asynchronous channel reads and writes, group factories and woven ByteBuffer calls,
+            // through AgentIoHooks (#2190).
+            DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY);
 
     /**
      * Fed by the JVM and the harness with no recording call.

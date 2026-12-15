@@ -127,6 +127,15 @@ class WovenOverloadCoverageTest {
                         + "java.text.FieldPosition)",
                 "the Format SPI; same reason as the Date form");
 
+        for (String redeclared : List.of("read(java.nio.ByteBuffer)",
+                "read(java.nio.ByteBuffer, java.lang.Object, java.nio.channels.CompletionHandler)",
+                "write(java.nio.ByteBuffer)",
+                "write(java.nio.ByteBuffer, java.lang.Object, java.nio.channels.CompletionHandler)")) {
+            decided("java.nio.channels.AsynchronousSocketChannel#" + redeclared,
+                    "woven through the AsynchronousByteChannel entry: AsynchronousSocketChannel only "
+                            + "redeclares it, and a call site typed as the socket channel is assignable "
+                            + "to that entry (#2190)");
+        }
         decided("java.nio.channels.SelectionKey#interestOps()",
                 "the getter changes nothing; only the setter interestOps(int) can leave a "
                         + "selection in progress blind, which is what the selector feed records (#2189)");

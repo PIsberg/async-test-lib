@@ -1219,6 +1219,24 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_asyncChannel_everyThreadWritesTheSocket", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "AsynchronousSocketChannel's javadoc: at most one write operation may be "
+                            + "outstanding at any time, or WritePendingException is thrown. Every "
+                            + "thread writing a frame with nothing ordering it after the others' "
+                            + "overlaps when they meet; the woven writes find neither a "
+                            + "happens-before edge nor a lock in common (#2190)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_asyncChannel_writesUnderOneLock", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same awaited writes, each inside one ReentrantLock every thread shares, so the "
+                            + "next write starts only after the previous one completed"),
+
             new RecordingSubject("agent_selector_everyThreadTicksTheLoop", JDK,
                     "java.nio.channels.Selector",
                     DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.NOT_THREAD_SAFE,

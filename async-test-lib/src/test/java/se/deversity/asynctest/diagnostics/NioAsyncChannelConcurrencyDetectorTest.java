@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,6 +36,94 @@ class NioAsyncChannelConcurrencyDetectorTest {
         Thread t = new Thread(r, name);
         t.start();
         t.join();
+    }
+
+    // ---- Unordered woven submissions (#2190) ----
+
+    /** Submits a woven write of a fresh buffer and completes it at once, as an awaited write does. */
+    private static void awaitedWovenWrite(NioAsyncChannelConcurrencyDetector d, Object channel) {
+        ByteBuffer buf = ByteBuffer.allocate(4);
+        d.recordWovenWrite(channel, buf);
+        d.recordCompleted(channel, buf);
+    }
+
+    @Test
+    void wovenWritesFromTwoThreadsWithNothingOrderingThemAreReportedThoughTheyNeverMet()
+            throws InterruptedException {
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Object channel = new Object();
+        onThread("writer-1", () -> awaitedWovenWrite(d, channel));
+        onThread("writer-2", () -> awaitedWovenWrite(d, channel));
+        assertEquals(List.of("unorderedSubmission"), issues(d));
+    }
+
+    @Test
+    void wovenWritesUnderOneConfirmedJvmLockAreSilent() throws InterruptedException {
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Object channel = new Object();
+        var writers = new ReentrantLock();
+        Runnable guarded = () -> {
+            writers.lock();
+            try (var held = HeldLocks.holding(writers)) {
+                awaitedWovenWrite(d, channel);
+            } finally {
+                writers.unlock();
+            }
+        };
+        onThread("writer-1", guarded);
+        onThread("writer-2", guarded);
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void wovenWritesTheModelOrdersAreSilent() throws InterruptedException {
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Object channel = new Object();
+        awaitedWovenWrite(d, channel);
+        Thread next = new Thread(() -> awaitedWovenWrite(d, channel), "writer-2");
+        HappensBefore.fork(next);
+        next.start();
+        next.join();
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void wovenWritesInDifferentRoundsAreNotCompared() throws InterruptedException {
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Object channel = new Object();
+        onThread("writer-1", () -> awaitedWovenWrite(d, channel));
+        d.markInvocationStart();
+        onThread("writer-2", () -> awaitedWovenWrite(d, channel));
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void handRecordedWritesAreNotJudgedForOrder() throws InterruptedException {
+        // Without the agent a synchronized writer queue leaves no edge and no lockset, so the
+        // rule would report correct code: it only judges what the agent fed.
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Object channel = new Object();
+        Runnable recorded = () -> {
+            ByteBuffer buf = ByteBuffer.allocate(4);
+            d.recordWrite(channel, buf);
+            d.recordCompleted(channel, buf);
+        };
+        onThread("writer-1", recorded);
+        onThread("writer-2", recorded);
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void anAsynchronousFileChannelIsNotJudgedForOrder() throws Exception {
+        var d = new NioAsyncChannelConcurrencyDetector();
+        Path file = Files.createTempFile("async-order", ".bin");
+        try (AsynchronousFileChannel channel = AsynchronousFileChannel.open(file, StandardOpenOption.WRITE)) {
+            onThread("writer-1", () -> awaitedWovenWrite(d, channel));
+            onThread("writer-2", () -> awaitedWovenWrite(d, channel));
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
     }
 
     @Test
