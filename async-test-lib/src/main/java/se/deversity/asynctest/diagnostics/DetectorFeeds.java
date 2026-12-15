@@ -216,7 +216,10 @@ public final class DetectorFeeds {
             // A woven orTimeout, completeOnTimeout or timed get puts a deadline on the task a woven
             // supplyAsync or runAsync handed over, and its woven writes to state it was handed reach
             // it (#2186).
-            DetectorType.DEADLINE_OUTLIVED_MUTATION);
+            DetectorType.DEADLINE_OUTLIVED_MUTATION,
+            // A woven executor hand-off carries its submitter's MDC and inheritable thread-locals on
+            // the task, and the woven MDC.get and InheritableThreadLocal.get inside it reach it (#2187).
+            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
 
     /**
      * Fed by the JVM and the harness with no recording call.

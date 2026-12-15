@@ -139,6 +139,12 @@ final class AgentHandOffHooks {
         volatile AgentDeadlineHooks.@Nullable Deadline deadline;
 
         /**
+         * The MDC and inheritable thread-local context this task was handed, or {@code null} when
+         * the submitter had none or the detector is off (#2187). Set on the submitting thread.
+         */
+        volatile AgentContextHooks.@Nullable Carried context;
+
+        /**
          * The executor this task ran on, given by a woven submit or execute, or {@code null}: the
          * task releases into it when it ends, which a woven {@code awaitTermination} or
          * {@code close} that saw the pool terminated acquires (#1266). Apart from
@@ -172,6 +178,7 @@ final class AgentHandOffHooks {
             this.adoption = ControlledSchedule.submitting();
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
+            AgentContextHooks.handOff(this);
         }
 
         /** {@return this task, remembering the executor it is submitted to} */

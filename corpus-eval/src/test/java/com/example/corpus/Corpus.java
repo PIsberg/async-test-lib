@@ -1219,6 +1219,23 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_contextLoss_auditTaskReadsTheInheritableTenant", JDK,
+                    "java.lang.InheritableThreadLocal",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a request sets its tenant in an InheritableThreadLocal and audits on a pool whose "
+                            + "worker started before any tenant was set, so the audit task finds none. "
+                            + "The woven submit carries the tenant the submitter set, and the woven get "
+                            + "inside the task is compared with it (#2187)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_contextLoss_auditTaskRestoresTheTenant", JDK,
+                    "java.lang.InheritableThreadLocal",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same audit task sets the tenant its submitter captured before reading it, "
+                            + "as a propagating executor wrapper does"),
+
             new RecordingSubject("agent_deadline_attemptWritesAfterItsOrTimeout", JDK,
                     "java.util.concurrent.CompletableFuture",
                     DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.NOT_THREAD_SAFE,

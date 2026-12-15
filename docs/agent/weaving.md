@@ -47,6 +47,10 @@ LockOwnerCloseWeaver inserts, before an INVOKEVIRTUAL or INVOKEINTERFACE of `clo
 
 RunBlockingWeaver inserts, before a static call of kotlinx.coroutines.BuildersKt.runBlockingK, runBlocking or their $default bridges by name, one call of a ()V hook that takes and leaves nothing, in every woven class outside kotlinx.coroutines (#1007).
 
+## MdcWeaver
+
+MdcWeaver inserts, before a static call of org.slf4j.MDC matched by name and descriptor, a copy of the key and one call of a hook that takes it, in every woven class outside org.slf4j (#2187): a DUP and `mdcRead(String)V` before `get(String)`, a DUP and `mdcWritten(String)V` before `remove(String)`, a DUP2, a POP and `mdcWritten(String)V` before `put` and `putCloseable`, whose key lies under the value, and a bare `mdcReplaced()V` before `clear()` and `setContextMap(Map)`. Each hook takes exactly what was copied and leaves nothing, and no branch is added. It runs with collection weaving; the hooks are in AgentContextHooks, which the woven executor hand-off also tells the submitter's MDC and inheritable thread-locals.
+
 ## PoolHandOffWeaver (default mode)
 
 PoolHandOffWeaver, in the default mode only, where FieldAccessWeaver does not run, inserts the same copies and call before a commons-pool2 GenericObjectPool, SoftReferenceObjectPool or GenericKeyedObjectPool returnObject and the same copy of the pool before plus DUP_X1, SWAP and call after its borrowObject, untimed or timed (#2058), keyed or not, typed by the class, or by the ObjectPool or KeyedObjectPool interface or BaseObjectPool, whose offer and take go to ownershipOfferedToPool and ownershipTakenFromPool instead (#2121), the owner matched and the hook chosen as FieldAccessWeaver does, through the same type pool (#2121), and nothing else (#2057).

@@ -728,6 +728,9 @@ public final class AsyncTestAgent {
             // by name and descriptor, for the same reason.
             all.add(KotlinMutexWeaver.of(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
+            // An MDC read or write in a task handed over, against its submitter's MDC (#2187):
+            // matched by name, since SLF4J may not be on the agent's class path.
+            all.add(MdcWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));
             // A pool's own beforeExecute, afterExecute or rejection handler, handed the caller's
             // task instead of the wrapper a woven execute queues (#1173).
             all.add(PoolTaskWeaver.of(

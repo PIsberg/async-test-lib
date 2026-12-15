@@ -9627,6 +9627,7 @@ public final class AgentConcurrencyUtilHooks {
                 monitor.agentTaskRead(receiver, task);
             }
         }
+        AgentContextHooks.threadLocalRead(receiver, value); // an inheritable one, for #2187
         return value;
     }
 
@@ -9642,6 +9643,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         ((ThreadLocal<Object>) receiver).set(value);
+        AgentContextHooks.threadLocalWritten(receiver, false); // an inheritable one, for #2187
         long task = RUNNING_TASK.get()[0];
         if (task != 0) {
             ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
@@ -9660,6 +9662,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void threadLocalRemove(ThreadLocal<?> receiver) {
         ControlledSchedule.point();
         receiver.remove();
+        AgentContextHooks.threadLocalWritten(receiver, true); // an inheritable one, for #2187
         ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
         if (monitor != null) {
             monitor.agentRemove(receiver);
@@ -10078,7 +10081,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** {@code MDC.getCopyOfContextMap()}, or {@code null} where the backend refuses. */
-    private static @Nullable Map<String, String> mdcCopy() {
+    static @Nullable Map<String, String> mdcCopy() {
         try {
             return org.slf4j.MDC.getCopyOfContextMap();
         } catch (RuntimeException | LinkageError e) { // NOPMD - a broken backend must not fail the task

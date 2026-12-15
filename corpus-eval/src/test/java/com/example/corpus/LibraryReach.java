@@ -118,6 +118,10 @@ final class LibraryReach {
                 "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
                         + "firing library row needs a library method that does blocking I/O under "
                         + "a lock it holds, and no corpus library reads a file or a socket there");
+        unreached(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
+                "agent-fed since #2187 through the woven executor hand-off, MDC calls and "
+                        + "InheritableThreadLocal reads; no corpus library hands a task to an executor "
+                        + "and then reads, inside it, an MDC key or inheritable its submitter had");
         unreached(DetectorType.DEADLINE_OUTLIVED_MUTATION,
                 "agent-fed since #2186 through the woven orTimeout, completeOnTimeout and timed get; no "
                         + "corpus library bounds a task it submitted with a deadline and then lets the "

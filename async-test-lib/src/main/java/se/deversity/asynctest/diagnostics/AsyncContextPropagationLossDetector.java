@@ -40,6 +40,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * for a {@code ScopedValue}, restores the value before the task reads it, so the same probes stay
  * silent.
  *
+ * <p>With the agent attached ({@code collections=true}) the MDC and {@code InheritableThreadLocal}
+ * shapes need no recording (#2187): a woven executor hand-off records the submitter's MDC and the
+ * inheritable thread-locals it set, and a woven {@code MDC.get} or {@code InheritableThreadLocal.get}
+ * inside the task is the read. A key the task writes itself first is no longer judged, and a plain
+ * {@code ThreadLocal} is left to the recording API, since a per-thread cache differs per thread by
+ * design.
+ *
  * <p>It errs toward silence: a key the submitter did not have, and a task that never reads a key,
  * are not reported. The report names keys and threads and never a value, since tenant and user
  * ids are exactly what it would print.

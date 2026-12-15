@@ -2433,6 +2433,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link AsyncContextPropagationLossDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven executor hand-off records its submitter's MDC and inheritable
+     * thread-locals here, and a woven read inside the task compares with them (#2187).
+     */
+    static @Nullable AsyncContextPropagationLossDetector currentAsyncContextPropagationLossDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.asyncContextPropagationLossDetector;
+    }
+
+    /**
      * {@return the {@link DeadlineOutlivedMutationDetector} for the run the calling thread works for,
      * or {@code null}}: a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get}
      * puts a deadline on a handed task here (#2186).

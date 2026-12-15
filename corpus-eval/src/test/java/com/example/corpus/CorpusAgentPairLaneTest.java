@@ -844,6 +844,63 @@ class CorpusAgentPairLaneTest {
         }
     }
 
+    /** The tenant a request keeps in an inheritable thread-local (#2187). */
+    private static final InheritableThreadLocal<String> TENANT = new InheritableThreadLocal<>();
+
+    /** One long-lived audit worker, started before any request set a tenant (#2187). */
+    private static final java.util.concurrent.ExecutorService AUDIT_POOL = auditPool();
+
+    /**
+     * The worker is started with {@code prestartAllCoreThreads}, not by submitting a task: this runs
+     * in the class's static initializer, and a lambda of this class run on the worker would wait
+     * for that initializer to finish while the initializer waits for the task.
+     */
+    private static java.util.concurrent.ExecutorService auditPool() {
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1,
+                0L, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+                    Thread worker = new Thread(r, "corpus-audit");
+                    worker.setDaemon(true);
+                    return worker;
+                });
+        pool.prestartAllCoreThreads();
+        return pool;
+    }
+
+    /**
+     * Sets this request's tenant and audits on the long-lived pool; with {@code propagates} the task
+     * first sets the tenant its submitter captured, as a propagating executor wrapper does.
+     */
+    private static void auditTenant(boolean propagates) {
+        String tenant = Thread.currentThread().getName();
+        TENANT.set(tenant);
+        try {
+            AUDIT_POOL.submit(() -> {
+                if (propagates) {
+                    TENANT.set(tenant);
+                }
+                return "audit for " + TENANT.get();
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            TENANT.remove();
+        }
+    }
+
+    /** Each request's audit task reads a tenant the pool's worker never inherited. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextLoss_auditTaskReadsTheInheritableTenant() {
+        counted(() -> auditTenant(false));
+    }
+
+    /** The same audit task sets the tenant its submitter captured before reading it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextLoss_auditTaskRestoresTheTenant() {
+        counted(() -> auditTenant(true));
+    }
+
     /** Every thread's attempt merges into the ledger it was handed after its caller gave up. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_deadline_attemptWritesAfterItsOrTimeout() {
