@@ -15,6 +15,9 @@
 ### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AlienCallUnderLockDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingIoUnderLockDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingOnNonBlockingThreadDetectorTest.java
 
@@ -173,6 +176,10 @@
 ### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
 - **Strategy**: OTHER
 - **Note**: Open brackets live in a ThreadLocal stack, so each is touched only by its own thread; a round epoch in an AtomicInteger, bumped in markInvocationStart, makes every older stack stale without touching another thread's. Findings are tallies per lock in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, each updated under its own monitor.
+
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Strategy**: OTHER
+- **Note**: Per-lock state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the call count is a LongAdder, threads a concurrent set filled through SelfGuard.addThreadId, operations a ConcurrentHashMap key set, and the queued-waiter flag an AtomicBoolean.
 
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Strategy**: OTHER

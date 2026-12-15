@@ -170,5 +170,6 @@
         <module>153-concurrent-close-race</module>
         <module>154-pooled-object-use-after-return</module>
         <module>155-alien-call-under-lock</module>
+        <module>156-blocking-io-under-lock</module>
     </modules>
 </project>

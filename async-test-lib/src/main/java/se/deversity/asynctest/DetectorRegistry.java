@@ -153,6 +153,7 @@ import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -380,6 +381,7 @@ final class DetectorRegistry {
     final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
     final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
     final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
+    final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -620,6 +622,7 @@ final class DetectorRegistry {
         concurrentCloseRaceDetector = create(DetectorType.CONCURRENT_CLOSE_RACE, ConcurrentCloseRaceDetector::new);
         pooledObjectUseAfterReturnDetector = create(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, PooledObjectUseAfterReturnDetector::new);
         alienCallUnderLockDetector = create(DetectorType.ALIEN_CALL_UNDER_LOCK, AlienCallUnderLockDetector::new);
+        blockingIoUnderLockDetector = create(DetectorType.BLOCKING_IO_UNDER_LOCK, BlockingIoUnderLockDetector::new);
     }
 
     /**
@@ -1206,6 +1209,9 @@ final class DetectorRegistry {
         ifIssue(alienCallUnderLockDetector,
                 AlienCallUnderLockDetector::analyze,
                 AlienCallUnderLockDetector.Report::hasIssues, out);
+        ifIssue(blockingIoUnderLockDetector,
+                BlockingIoUnderLockDetector::analyze,
+                BlockingIoUnderLockDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

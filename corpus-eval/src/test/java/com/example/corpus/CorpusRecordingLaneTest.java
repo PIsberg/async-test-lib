@@ -4662,6 +4662,60 @@ class CorpusRecordingLaneTest {
         publishToAuditListener(true);
     }
 
+    /** One small real file the blocking-I/O pair reads, written once. */
+    private static final java.nio.file.Path BLOCKING_IO_FILE = blockingIoFile();
+
+    private static java.nio.file.Path blockingIoFile() {
+        try {
+            java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-blocking-io", ".txt");
+            java.nio.file.Files.writeString(file, "value");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static final Object BLOCKING_IO_CACHE = new Object();
+
+    /** A cache miss that reads the file inside the shared monitor, or outside it. */
+    private static void cacheMissReadingTheFile(boolean outsideTheMonitor) {
+        var detector = AsyncTestContext.blockingIoUnderLockDetector();
+        Runnable read = () -> {
+            detector.recordBlockingIo(BLOCKING_IO_FILE, "Files.readString");
+            try {
+                java.nio.file.Files.readString(BLOCKING_IO_FILE);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+        if (outsideTheMonitor) {
+            read.run();
+            synchronized (BLOCKING_IO_CACHE) {
+                CorpusRecorder.countBodyExecution();
+            }
+            return;
+        }
+        synchronized (BLOCKING_IO_CACHE) {
+            try (var held = AsyncTestContext.holdingLock(BLOCKING_IO_CACHE)) {
+                read.run();
+                CorpusRecorder.countBodyExecution();
+            }
+        }
+    }
+
+    /** Every worker reads the file inside the shared cache's monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_blockingIo_fileReadInsideTheCacheMonitor() {
+        cacheMissReadingTheFile(false);
+    }
+
+    /** The same read made outside the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_blockingIo_fileReadOutsideTheCacheMonitor() {
+        cacheMissReadingTheFile(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

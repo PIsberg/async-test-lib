@@ -105,3 +105,32 @@ shape fires, the correctly guarded twin stays silent.
   l.onEvent(e);                          // inside: d.recordLockAcquired(auditLock)
   d.exitCallback();
   ```
+
+### 153. Blocking I/O Under Lock
+* **Severity**: `HIGH` when two or more threads made the I/O under one lock, or a thread was queued on the lock during it; `MEDIUM` for one thread
+* **Trust tier**: **fact**: the detector confirms every lock against the lock itself, so the evidence class is `CONTEXTUAL`; it stays at FACT because the I/O call is recorded, not woven (#2185).
+* **Description**: Detects blocking network, database, DNS or disk I/O made while the calling thread holds a lock (#2170). `synchronized (cache) { return httpClient.send(...); }` makes every cache hit wait behind a remote call, up to its socket timeout, and nothing fails: the service runs at the speed of its slowest call, one caller at a time. `SLEEP_IN_LOCK` sees only `Thread.sleep`, the pool-blocking detectors ask which pool a call runs on, and since JEP 491 a virtual thread no longer pins in `synchronized`, so the pinning detectors go quiet while the convoy stays. Record each blocking call with `recordBlockingIo(target, operation)`. The detector walks the thread's `HeldLocks` set (locks declared with `AsyncTestContext.holdingLock`, and with the agent every woven `synchronized` block and `Lock` call) from the innermost outwards and charges the call to the first lock it confirms (`Thread.holdsLock`, `isHeldByCurrentThread`, the read-write hold counts); `recordBlockingIo(lock, target, operation)` names the lock instead. A lock the thread does not hold is never believed, so moving the call out of the lock silences it with the probe in place. `ioUnderSharedLock` (HIGH) needs two threads or a queued waiter; `ioUnderLock` (MEDIUM) is one thread. In-memory targets (`ByteArrayInputStream`/`OutputStream`, `StringReader`/`Writer`, the char-array pair) and a stream's lock on itself are silent.
+* **Buggy Code**:
+  ```java
+  synchronized String get(String key) {
+      return entries.computeIfAbsent(key, k -> Files.readString(file));   // every lookup waits on the disk
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  String get(String key) {
+      synchronized (this) {
+          String hit = entries.get(key);
+          if (hit != null) return hit;
+      }
+      String loaded = Files.readString(file);                            // no lock held
+      synchronized (this) {
+          String raced = entries.putIfAbsent(key, loaded);
+          return raced == null ? loaded : raced;
+      }
+  }
+  ```
+* **Detect**:
+  ```java
+  AsyncTestContext.blockingIoUnderLockDetector().recordBlockingIo(file, "Files.readString");
+  ```

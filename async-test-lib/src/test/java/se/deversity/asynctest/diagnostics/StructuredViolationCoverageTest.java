@@ -359,6 +359,14 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("BlockingIoUnderLockDetector", "a blocking read inside a held monitor", () -> {
+                var d = new BlockingIoUnderLockDetector();
+                Object cache = new Object();
+                synchronized (cache) {
+                    d.recordBlockingIo(cache, new Object(), "read");
+                }
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

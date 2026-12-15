@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`BLOCKING_IO_UNDER_LOCK`: blocking network, database, DNS or disk I/O made under a lock**
+  (#2170). A cache that reads a file or calls a remote service inside its monitor makes every lookup
+  wait for one caller's I/O; since JEP 491 the pinning detectors go quiet while the convoy stays.
+  `BlockingIoUnderLockDetector.recordBlockingIo(target, operation)` walks the thread's
+  `HeldLocks` set (declared locks, and with the agent every woven `synchronized` block and
+  `Lock` call) and charges the call to the innermost lock it confirms against the lock itself, so
+  the same probe outside the lock stays silent. `ioUnderSharedLock` (HIGH) needs two threads or a
+  queued waiter, `ioUnderLock` (MEDIUM) one thread; in-memory streams and a stream's own lock are
+  silent. FACT on `CONTEXTUAL` evidence; weaving the JDK I/O calls is #2185. Proven both ways in
+  `DetectorAccuracyEvalTest` (two threads reading a real file inside a cache's monitor fire; the
+  same reads outside it stay silent), the corpus recording lane and example 156. Catalog entry 153.
+
 - **`ALIEN_CALL_UNDER_LOCK`: a callback run under its caller's lock that takes another lock,
   blocks or calls back in** (#2165). The open-call rule (JCiP 10.1.4, Effective Java Item 79): a
   listener that takes its own lock inside a notifier's monitor is a lock-order deadlock that

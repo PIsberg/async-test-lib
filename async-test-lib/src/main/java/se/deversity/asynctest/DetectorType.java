@@ -384,5 +384,7 @@ public enum DetectorType {
     /** Detects a pooled object used after it went back to its pool, returned twice, or lent to two borrowers at once. */
     POOLED_OBJECT_USE_AFTER_RETURN,
     /** Detects an alien callback invoked under the caller's own lock that takes another lock, blocks, or calls back in. */
-    ALIEN_CALL_UNDER_LOCK
+    ALIEN_CALL_UNDER_LOCK,
+    /** Detects blocking network, database, DNS or disk I/O made while the calling thread holds a lock. */
+    BLOCKING_IO_UNDER_LOCK
 }

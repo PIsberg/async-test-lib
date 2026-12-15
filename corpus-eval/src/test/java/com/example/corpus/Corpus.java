@@ -4620,6 +4620,22 @@ final class Corpus {
                             + "the monitor and the listeners called after releasing it. The pair "
                             + "separates on whether the notifier's monitor is held at the call"),
 
+            new RecordingSubject("recorded_blockingIo_fileReadInsideTheCacheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a shared cache that reads a real file inside its own monitor on every miss: "
+                            + "every worker waits for whichever one is on the disk",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_blockingIo_fileReadOutsideTheCacheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same cache, file and probe, with the read made outside the monitor and "
+                            + "the result published with putIfAbsent. The pair separates on whether "
+                            + "the monitor is held during the read"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

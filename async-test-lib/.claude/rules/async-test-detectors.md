@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 152 detectors and are therefore stated once here rather than restated as a
+These hold for all 153 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -38,6 +38,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AlienCallUnderLockDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingIoUnderLockDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingOnNonBlockingThreadDetectorTest.java
@@ -197,6 +200,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
 - **Strategy**: OTHER
 - **Note**: Open brackets live in a ThreadLocal stack, so each is touched only by its own thread; a round epoch in an AtomicInteger, bumped in markInvocationStart, makes every older stack stale without touching another thread's. Findings are tallies per lock in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, each updated under its own monitor.
+
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Strategy**: OTHER
+- **Note**: Per-lock state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the call count is a LongAdder, threads a concurrent set filled through SelfGuard.addThreadId, operations a ConcurrentHashMap key set, and the queued-waiter flag an AtomicBoolean.
 
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Strategy**: OTHER

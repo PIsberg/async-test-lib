@@ -4293,4 +4293,88 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the listener ran after the notifier released its monitor: " + detector.analyze());
     }
+    // ---- BlockingIoUnderLockDetector (#2170) ----
+
+    /**
+     * A file-backed cache. The convoy version reads the file inside its own monitor, so every
+     * lookup waits behind whichever thread is on the disk; the fixed version reads outside it and
+     * publishes with {@code putIfAbsent}. Both make the same real read through the same probe.
+     */
+    private static final class FileCache {
+        private final BlockingIoUnderLockDetector detector;
+        private final boolean readOutsideTheLock;
+        private final java.nio.file.Path file;
+        private final java.util.Map<String, String> entries = new java.util.HashMap<>();
+
+        FileCache(BlockingIoUnderLockDetector detector, boolean readOutsideTheLock, java.nio.file.Path file) {
+            this.detector = detector;
+            this.readOutsideTheLock = readOutsideTheLock;
+            this.file = file;
+        }
+
+        String get(String key) {
+            if (readOutsideTheLock) {
+                synchronized (this) {
+                    String hit = entries.get(key);
+                    if (hit != null) {
+                        return hit;
+                    }
+                }
+                String loaded = read();
+                synchronized (this) {
+                    String raced = entries.putIfAbsent(key, loaded);
+                    return raced == null ? loaded : raced;
+                }
+            }
+            synchronized (this) {
+                try (var held = HeldLocks.holding(this)) {
+                    return entries.computeIfAbsent(key, k -> read());
+                }
+            }
+        }
+
+        private String read() {
+            detector.recordBlockingIo(file, "Files.readString");
+            try {
+                return java.nio.file.Files.readString(file);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+    }
+
+    private static void twoThreadsLoadTwoKeys(BlockingIoUnderLockDetector detector, boolean readOutsideTheLock)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("blocking-io-under-lock", ".txt");
+        try {
+            java.nio.file.Files.writeString(file, "value");
+            FileCache cache = new FileCache(detector, readOutsideTheLock, file);
+            onTwoThreads(() -> cache.get("a"), () -> cache.get("b"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    @DisplayName("blocking I/O under lock: two threads read a file inside the cache's monitor (true positive)")
+    void blockingIoFiresWhenTwoThreadsReadInsideTheCacheMonitor() throws Exception {
+        BlockingIoUnderLockDetector detector = new BlockingIoUnderLockDetector();
+        twoThreadsLoadTwoKeys(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "ioUnderSharedLock".equals(v.attributes().get("issue"))
+                                && v.severity() == IssueSeverity.HIGH),
+                "both loads read the file while holding the cache's monitor: " + report);
+    }
+
+    @Test
+    @DisplayName("blocking I/O under lock: the same reads made outside the monitor stay silent (true negative)")
+    void blockingIoStaysSilentWhenTheReadIsOutsideTheMonitor() throws Exception {
+        BlockingIoUnderLockDetector detector = new BlockingIoUnderLockDetector();
+        twoThreadsLoadTwoKeys(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the file was read with no lock held: " + detector.analyze());
+    }
 }
