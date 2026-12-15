@@ -54,6 +54,33 @@ class AsyncChannelOpsTest {
     }
 
     @Test
+    void aCompletionAnotherThreadIsSweepingIsRecordedBeforeTheNextSubmissionIsJudged() throws Exception {
+        NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        // A woven ByteBuffer call on any thread sweeps too; this one does nothing else.
+        Thread sweeper = new Thread(() -> {
+            while (!stop.get()) {
+                AsyncChannelOps.sweep();
+            }
+        }, "sweeper");
+        sweeper.start();
+        try {
+            for (int i = 0; i < 100_000; i++) {
+                ByteBuffer buffer = ByteBuffer.allocate(4);
+                CompletableFuture<Integer> future = new CompletableFuture<>();
+                AsyncChannelOps.submit(detector, channel, true, buffer);
+                AsyncChannelOps.track(detector, channel, buffer, future);
+                future.complete(4);
+            }
+        } finally {
+            stop.set(true);
+            sweeper.join();
+        }
+        assertFalse(detector.analyze().hasIssues(),
+                () -> "every write completed before the next was submitted: " + detector.analyze());
+    }
+
+    @Test
     void aDoneFutureIsSweptAsCompletedBeforeTheNextSubmission() {
         NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
         ByteBuffer first = ByteBuffer.allocate(4);

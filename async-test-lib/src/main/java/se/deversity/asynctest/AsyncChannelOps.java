@@ -11,6 +11,7 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Completions of the asynchronous channel operations the agent wove (#2190).
@@ -41,6 +42,14 @@ final class AsyncChannelOps {
     private static final Queue<Op> QUEUED = new ConcurrentLinkedQueue<>();
 
     private static final AtomicInteger SIZE = new AtomicInteger();
+
+    /**
+     * Held across a sweep, so a future one thread has taken off the queue is recorded as completed
+     * before any other sweep returns: without it, a submission swept while another thread was
+     * between the two found the finished operation neither queued nor completed, and reported an
+     * overlap with it. A lock, not a monitor, so a virtual thread sweeping on JDK 21 is not pinned.
+     */
+    private static final ReentrantLock SWEEPING = new ReentrantLock();
 
     /** Set once any asynchronous operation was woven, so a buffer call before then costs one read. */
     private static volatile boolean seen;
@@ -105,15 +114,21 @@ final class AsyncChannelOps {
         if (SIZE.get() == 0) {
             return;
         }
-        // The queue's iterator is weakly consistent, so removing while walking it is safe; remove()
-        // decides which of two sweeping threads records the completion.
-        Iterator<Op> it = QUEUED.iterator();
-        while (it.hasNext()) {
-            Op op = it.next();
-            if (op.future.isDone() && QUEUED.remove(op)) {
-                SIZE.decrementAndGet();
-                op.detector.recordCompleted(op.channel, op.buffer);
+        SWEEPING.lock();
+        try {
+            Iterator<Op> it = QUEUED.iterator();
+            while (it.hasNext()) {
+                Op op = it.next();
+                if (op.future.isDone()) {
+                    it.remove();
+                    op.detector.recordCompleted(op.channel, op.buffer);
+                    // Only now: a sweep that reads zero skips the lock, so it must not read zero
+                    // while a completion is still being recorded.
+                    SIZE.decrementAndGet();
+                }
             }
+        } finally {
+            SWEEPING.unlock();
         }
     }
 
