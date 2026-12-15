@@ -450,6 +450,9 @@ public final class AsyncTestAgent {
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
+        // ... and the handlers of suspend functions, which that step settles: a coroutine that
+        // catches its own cancellation and goes on (#2192).
+        AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
@@ -494,7 +497,7 @@ public final class AsyncTestAgent {
                     // that the per-instance stream had already cleared.
                     DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? first.visit(fieldWeaving())
+                            ? first.visit(fieldWeaving()).visit(coroutineCatches)
                             : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
@@ -823,6 +826,20 @@ public final class AsyncTestAgent {
             matcher = matcher.or(ElementMatchers.nameStartsWith(prefix));
         }
         return matcher;
+    }
+
+    /**
+     * {@return the weaving of suspend functions' handlers, with {@code fields=true} (#2192)}, resolved
+     * once like the coroutine steps it relies on.
+     */
+    private static AsmVisitorWrapper coroutineCatchWeaving() {
+        try {
+            return CoroutineCatchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS
+                    + " on the agent's class path", e);
+        }
     }
 
     /**

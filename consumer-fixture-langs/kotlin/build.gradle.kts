@@ -48,6 +48,8 @@ val coroutineFields = tasks.register<Test>("coroutineFields") {
         includeTestsMatching("se.deversity.asynctest.fixture.KotlinCoroutineStepsTest")
         // A tryLock in a non-suspend helper is named by the marked coroutine step (#1236).
         includeTestsMatching("se.deversity.asynctest.fixture.KotlinMutexReentrancyAfterHelperTryLockTest")
+        // A coroutine catching its own cancellation, settled by the woven coroutine step (#2192).
+        includeTestsMatching("se.deversity.asynctest.fixture.KotlinCancellationSwallowingTest")
     }
     doFirst {
         jvmArgs(
@@ -62,6 +64,7 @@ tasks.named<Test>("test") {
         excludeTestsMatching("com.example.kotlinrunner.RunnerDefaultAttachTest")
         excludeTestsMatching("se.deversity.asynctest.fixture.KotlinCoroutineStepsTest")
         excludeTestsMatching("se.deversity.asynctest.fixture.KotlinMutexReentrancyAfterHelperTryLockTest")
+        excludeTestsMatching("se.deversity.asynctest.fixture.KotlinCancellationSwallowingTest")
         // Nested classes are fixtures run through the launcher from the test around them, such as
         // KotlinSuspendAsyncTestFailsTest's suspend body (#1146), not tests of their own. Surefire
         // never selects them (its default excludes **/*$*); Gradle hands every class to JUnit.

@@ -1220,7 +1220,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentCoroutineHooks">
   <title>AgentCoroutineHooks [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="24.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="4168.0" y="24.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4258.0" y="46.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentCoroutineHooks</text>
   <line x1="4168.0" y1="68.0" x2="4348.0" y2="68.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="4176.0" y="81.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BASE_CONTINUATION: String</text>
@@ -1228,14 +1228,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="4176.0" y="111.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CURRENT: ThreadLocal&lt;Step&gt;</text>
   <text x="4176.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNNING: ThreadLocal&lt;Objec…</text>
   <text x="4176.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stepsSeen: boolean</text>
-  <text x="4176.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">STEPS: AtomicLong</text>
-  <text x="4176.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <text x="4176.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CAUGHT: ThreadLocal&lt;Caught&gt;</text>
+  <text x="4176.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
   <line x1="4168.0" y1="185.0" x2="4348.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="4176.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">coroutineStep(Object, Obje…</text>
-  <text x="4176.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runningContinuation(): Obj…</text>
-  <text x="4176.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fieldAccessed(Object, Stri…</text>
-  <text x="4176.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stepOf(Binding, Object, St…</text>
-  <text x="4176.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">bind(Class&lt;?&gt;): Binding</text>
+  <text x="4176.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runStep(Binding, Object, O…</text>
+  <text x="4176.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">coroutineCaught(Throwable,…</text>
+  <text x="4176.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">caughtIn(CoroutineCancella…</text>
+  <text x="4176.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">settle(Object, boolean): v…</text>
+  <text x="4176.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">caughtInStep(Caught, Objec…</text>
+  <text x="4176.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="AgentDeadlineHooks">
   <title>AgentDeadlineHooks [CLASS]</title>
@@ -1504,7 +1506,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3176.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3176.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3176.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3176.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+281 more)</text>
+  <text x="3176.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+282 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>

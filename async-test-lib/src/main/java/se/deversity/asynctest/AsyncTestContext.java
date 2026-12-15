@@ -2443,6 +2443,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link CoroutineCancellationSwallowingDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven handler in a suspend function hands what it caught here,
+     * and the coroutine step it ran in settles it (#2192).
+     */
+    static @Nullable CoroutineCancellationSwallowingDetector currentCoroutineCancellationSwallowingDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.coroutineCancellationSwallowingDetector;
+    }
+
+    /**
      * {@return the {@link DeadlineOutlivedMutationDetector} for the run the calling thread works for,
      * or {@code null}}: a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get}
      * puts a deadline on a handed task here (#2186).

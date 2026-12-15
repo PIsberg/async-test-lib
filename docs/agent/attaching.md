@@ -220,7 +220,9 @@ ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 
 `timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
 [#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
 
-With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
+With `fields=true` the agent also weaves the handlers of suspend functions in `includes=`, so a
+coroutine that catches its own cancellation and goes on is reported (`COROUTINE_CANCELLATION_SWALLOWING`,
+[#2192](https://github.com/PIsberg/async-test-lib/issues/2192)), and one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
 step's length. `AtomicityValidator` then reports a lost update between two coroutines that share

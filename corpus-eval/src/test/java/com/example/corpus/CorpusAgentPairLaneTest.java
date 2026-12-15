@@ -2350,6 +2350,48 @@ class CorpusAgentPairLaneTest {
                 });
     }
 
+    /** Every worker's coroutine cancels itself, catches the cancellation and returns (#2192). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineCancel_caughtAndReturned() {
+        counted(() -> catchOwnCancellation(false));
+    }
+
+    /** The same catch, rethrowing what it caught. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineCancel_caughtAndRethrown() {
+        counted(() -> catchOwnCancellation(true));
+    }
+
+    /**
+     * Inside runBlocking, cancels the coroutine's own Job, catches the CancellationException
+     * ensureActive() then throws, and returns or rethrows it. Called from Java, the block is a
+     * method whose last parameter is the continuation, the shape of a suspend function, so its
+     * handler is woven like kotlinc's, and the coroutine step that runs it is kotlin stdlib's own.
+     * runBlocking reports the cancelled coroutine either way.
+     */
+    private static void catchOwnCancellation(boolean rethrow) {
+        try {
+            kotlinx.coroutines.BuildersKt.<kotlin.Unit>runBlockingK(
+                    kotlin.coroutines.EmptyCoroutineContext.INSTANCE, (scope, continuation) -> {
+                        kotlinx.coroutines.Job job = scope.getCoroutineContext().get(kotlinx.coroutines.Job.Key);
+                        if (job == null) {
+                            throw new AssertionError("runBlocking's coroutine has no Job");
+                        }
+                        job.cancel((java.util.concurrent.CancellationException) null);
+                        try {
+                            kotlinx.coroutines.JobKt.ensureActive(job);
+                        } catch (java.util.concurrent.CancellationException cancelled) {
+                            if (rethrow) {
+                                throw cancelled;
+                            }
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    });
+        } catch (java.util.concurrent.CancellationException expected) {
+            // The coroutine was cancelled; runBlocking says so whether its block returned or threw.
+        }
+    }
+
     /** Every worker writes one byte into a fresh pipe and reads it back on the same thread. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_pipe_bothEndsOnOneThread() {

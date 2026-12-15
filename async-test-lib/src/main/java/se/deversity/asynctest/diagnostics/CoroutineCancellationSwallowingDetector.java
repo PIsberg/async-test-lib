@@ -36,6 +36,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code supervisorScope} child, caught while the caller's own {@code Job} is active, is error
  * recovery and stays silent.
  *
+ * <p>With the agent attached ({@code fields=true}) nothing needs recording (#2192): every handler of
+ * a suspend function or lambda in {@code includes=} that can catch a {@code CancellationException}
+ * hands what it caught to the library, and the woven coroutine step it ran in settles it, a step
+ * that throws as a rethrow and one that returns, or catches again, as going on.
+ *
  * <p>The {@code Job} is read reflectively through its public {@code isCancelled()}, so the library
  * needs no Kotlin dependency; an object without one, or whose call throws, records nothing. One
  * finding per step, {@code swallowedCancellation} ({@code HIGH}), with the number of swallows and

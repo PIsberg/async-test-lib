@@ -542,7 +542,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `swallowedCancellation` (HIGH) when a recorded catch of a `CancellationException`, made while
   the coroutine's own `Job` is cancelled, is followed by a recorded next step. The `Job` is read
   through its public `isCancelled()`, so there is no Kotlin dependency; a cancelled `Deferred`
-  caught under an active `Job` is silent. FACT on `ASSERTED`; the agent feed is #2192.
+  caught under an active `Job` is silent. FACT on `OBSERVED`. With the agent (`fields=true`,
+  #2192) nothing needs recording: the new `CoroutineCatchWeaver` hands every suspend-function
+  handler that can catch a `CancellationException`, `runCatching`'s inlined one included, to
+  `AgentCoroutineHooks.coroutineCaught`, and the woven coroutine step settles the catch: a step
+  that throws rethrew it, one that returns or catches again went on. kotlin's and kotlinx's own
+  handlers are left unwoven. Proven by `KotlinCancellationSwallowingTest` on real kotlinc state
+  machines (`catch (e: Exception)` and `runCatching` around `delay` fire; a rethrow and a
+  cancelled child's `await` under an active parent stay silent) and the corpus agent pair
+  `agent_coroutineCancel_*`.
   Proven both ways in `DetectorAccuracyEvalTest` (a poll loop catching `Exception` keeps turning
   after cancel and fires; the same loop rethrowing stays silent), the corpus recording lane on real
   kotlinx Jobs and the Kotlin example 163. Catalog entry 160.

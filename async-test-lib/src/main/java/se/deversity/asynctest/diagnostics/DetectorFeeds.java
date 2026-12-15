@@ -219,7 +219,8 @@ public final class DetectorFeeds {
             DetectorType.DEADLINE_OUTLIVED_MUTATION,
             // A woven executor hand-off carries its submitter's MDC and inheritable thread-locals on
             // the task, and the woven MDC.get and InheritableThreadLocal.get inside it reach it (#2187).
-            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
+            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
+            DetectorType.COROUTINE_CANCELLATION_SWALLOWING);
 
     /**
      * Fed by the JVM and the harness with no recording call.

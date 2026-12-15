@@ -122,6 +122,10 @@ final class LibraryReach {
                 "agent-fed since #2187 through the woven executor hand-off, MDC calls and "
                         + "InheritableThreadLocal reads; no corpus library hands a task to an executor "
                         + "and then reads, inside it, an MDC key or inheritable its submitter had");
+        unreached(DetectorType.COROUTINE_CANCELLATION_SWALLOWING,
+                "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
+                        + "coroutine step; no corpus library catches its own coroutine's cancellation in "
+                        + "a suspend function and goes on");
         unreached(DetectorType.DEADLINE_OUTLIVED_MUTATION,
                 "agent-fed since #2186 through the woven orTimeout, completeOnTimeout and timed get; no "
                         + "corpus library bounds a task it submitted with a deadline and then lets the "

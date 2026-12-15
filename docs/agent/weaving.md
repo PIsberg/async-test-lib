@@ -71,6 +71,10 @@ KotlinMutexWeaver replaces a kotlinx.coroutines.sync.Mutex lock, unlock or tryLo
 
 CoroutineStepWeaver, with fields=true and whatever includes= says, replaces the INVOKEVIRTUAL invokeSuspend(Object) in kotlin stdlib's BaseContinuationImpl.resumeWith, with a static hook taking the same stack and returning the same result, which marks the coroutine step and makes the call through a handle (#1007); where that module is named (kotlin.stdlib on a module path) the class is woven only once the agent has given it a read edge to the hook's module and opened kotlin.coroutines.jvm.internal to that module alone, and left unwoven when it cannot, since the hook opens the protected invokeSuspend and would otherwise fail every coroutine (UpdaterAccess.openCoroutineSteps, #1468).
 
+## CoroutineCatchWeaver
+
+CoroutineCatchWeaver, with fields=true, inserts at the start of each exception handler of type CancellationException, IllegalStateException, RuntimeException, Exception or Throwable, after its frame, a DUP of the caught exception, an LDC of the class and method name, and one INVOKESTATIC of AgentCoroutineHooks.coroutineCaught(Throwable, String)V, in every method of a woven class that is an invokeSuspend(Object) or whose last parameter is a kotlin.coroutines.Continuation, outside kotlin and kotlinx (#2192). The hook takes exactly what was pushed and leaves nothing, and no branch is added; a finally handler (no type) is left alone. The coroutine step CoroutineStepWeaver weaves settles each catch.
+
 ## PoolTaskWeaver
 
 PoolTaskWeaver inserts, at the entry of a beforeExecute(Thread, Runnable) or afterExecute(Runnable, Throwable) in a ThreadPoolExecutor subclass, and of a rejectedExecution(Runnable, ThreadPoolExecutor) in a RejectedExecutionHandler, an ALOAD of the task parameter, a call returning a Runnable and an ASTORE back into it, and reports the class to the library by reflection, silently (#1173).

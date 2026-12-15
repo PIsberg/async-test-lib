@@ -1857,6 +1857,24 @@ final class Corpus {
                     "the same coroutine, the same fresh mutex and the same two locks, with an "
                             + "unlock between them: the second lock finds the mutex free"),
 
+            new RecordingSubject("agent_coroutineCancel_caughtAndReturned", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker's coroutine cancels its own Job, catches the CancellationException "
+                            + "ensureActive() throws and returns normally: a cancelled coroutine that "
+                            + "swallows its cancellation goes on to run work nobody wants. The "
+                            + "handler is woven in the block, and kotlin stdlib's coroutine step "
+                            + "settles it (#2192)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_coroutineCancel_caughtAndRethrown", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same cancelled coroutine and the same catch, which rethrows what it caught, "
+                            + "so the cancellation leaves the step"),
+
             new RecordingSubject("agent_pipe_bothEndsOnOneThread", JDK,
                     "java.io.PipedInputStream",
                     DetectorType.PROCESS_STREAM_STARVATION, Contract.NOT_THREAD_SAFE,
@@ -7937,7 +7955,9 @@ final class Corpus {
             "agent_nettyThread_runBlockingOnAnEventLoopThread",
             "agent_nettyThread_runBlockingOnAnOrdinaryThread",
             "agent_kotlinMutex_lockedAgainByItsHolder",
-            "agent_kotlinMutex_unlockedBetweenLocks");
+            "agent_kotlinMutex_unlockedBetweenLocks",
+            "agent_coroutineCancel_caughtAndReturned",
+            "agent_coroutineCancel_caughtAndRethrown");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings

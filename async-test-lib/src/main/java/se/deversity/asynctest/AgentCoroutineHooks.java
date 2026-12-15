@@ -4,6 +4,7 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
 import java.lang.invoke.MethodHandle;
@@ -11,6 +12,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -34,6 +36,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * coroutine of its own. A continuation without a {@code Job}, a {@code sequence} builder's, and
  * any step run outside a run, is not marked.
  *
+ * <p>The same steps settle a caught cancellation (#2192). With {@code fields=true} the agent calls
+ * {@link #coroutineCaught} at the start of every handler of a suspend function or lambda that can
+ * catch a {@code CancellationException}. When what was caught is one, and the coroutine's own
+ * {@code Job} is cancelled, the step then decides: one that throws rethrew it, one that returns,
+ * suspended again or finished, went on with its cancellation swallowed, and so did one that catches
+ * a second time.
+ *
  * @since 1.15.0
  */
 @API(status = Status.INTERNAL, since = "1.15.0")
@@ -55,6 +64,12 @@ public final class AgentCoroutineHooks {
     /** Set once a step has run, so a JVM without Kotlin pays one volatile read per field access. */
     private static volatile boolean stepsSeen;
 
+    /** A caught cancellation the step it was caught in has not settled yet (#2192), {@code null} outside one. */
+    private static final ThreadLocal<@Nullable Caught> CAUGHT = new ThreadLocal<>();
+
+    /** Set once a cancellation was caught, so a step pays one volatile read until then. */
+    private static volatile boolean catchesSeen;
+
     /** Issues step numbers; each resumption of a coroutine is a new one. */
     private static final AtomicLong STEPS = new AtomicLong();
 
@@ -71,6 +86,14 @@ public final class AgentCoroutineHooks {
     /** One step: the coroutine, its number, the run it reports to, and the step it interrupted. */
     private record Step(Object coroutine, long number, AtomicityValidator validator,
                         @Nullable Step previous) {
+    }
+
+    /**
+     * A cancellation caught in the step of {@code continuation}, by the coroutine whose {@code Job} is
+     * {@code job}, in the handler {@code where} names for the report.
+     */
+    private record Caught(Object continuation, Object job, CoroutineCancellationSwallowingDetector detector,
+                          String where) {
     }
 
     /** {@code invokeSuspend} and the {@code Job} reader for one continuation class. */
@@ -94,23 +117,109 @@ public final class AgentCoroutineHooks {
         }
         Object running = RUNNING.get();
         RUNNING.set(continuation);
+        Object returned;
         try {
-            Step previous = CURRENT.get();
-            Step step = stepOf(binding, continuation, previous);
-            if (step == null) {
-                return binding.invokeSuspend().invokeExact(continuation, result);
+            returned = runStep(binding, continuation, result);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged, after the step is settled
+            if (catchesSeen) {
+                settle(continuation, false);
             }
-            stepsSeen = true;
-            CURRENT.set(step);
-            try {
-                return binding.invokeSuspend().invokeExact(continuation, result);
-            } finally {
-                CURRENT.set(previous);
-            }
+            throw thrown;
         } finally {
             RUNNING.set(running);
         }
+        if (catchesSeen) {
+            settle(continuation, true);
+        }
+        return returned;
     }
+
+    /** Runs one step with its coroutine marked for the field rules. */
+    private static @Nullable Object runStep(Binding binding, Object continuation, @Nullable Object result)
+            throws Throwable {
+        Step previous = CURRENT.get();
+            Step step = stepOf(binding, continuation, previous);
+        if (step == null) {
+            return binding.invokeSuspend().invokeExact(continuation, result);
+        }
+        stepsSeen = true;
+        CURRENT.set(step);
+        try {
+            return binding.invokeSuspend().invokeExact(continuation, result);
+        } finally {
+            CURRENT.set(previous);
+        }
+    }
+
+    /**
+     * Called by the agent at the start of a handler, in a suspend function or lambda, that can catch
+     * a {@code CancellationException} (#2192), with what it caught. Records nothing for anything
+     * else, outside a coroutine step, or without the detector.
+     *
+     * @param caught what the handler caught
+     * @param where  the class and method the handler is in, which the report names
+     */
+    public static void coroutineCaught(@Nullable Throwable caught, String where) {
+        if (!(caught instanceof CancellationException)) {
+            return;
+        }
+        Object continuation = RUNNING.get();
+        if (continuation == null) {
+            return;
+        }
+        CoroutineCancellationSwallowingDetector detector =
+                AsyncTestContext.currentCoroutineCancellationSwallowingDetector();
+        if (detector == null) {
+            return;
+        }
+        Binding binding = BINDINGS.get(continuation.getClass());
+        KotlinMutexes.JobReader jobs = binding == null ? null : binding.jobs();
+        List<Object> chain = jobs == null ? List.of() : jobs.waiting(continuation);
+        if (!chain.isEmpty()) {
+            caughtIn(detector, continuation, chain.get(0), caught, where);
+        }
+    }
+
+    /**
+     * Records a cancellation caught in the step of {@code continuation} by the coroutine whose own
+     * {@code Job} is {@code job}, left for the step to settle. A second catch in the same step means
+     * the coroutine went on from the first.
+     */
+    static void caughtIn(CoroutineCancellationSwallowingDetector detector, Object continuation, Object job,
+                         Throwable caught, String where) {
+        Caught pending = CAUGHT.get();
+        if (pending != null && caughtInStep(pending, continuation)) {
+            pending.detector().recordContinued(pending.job(), pending.where());
+        }
+        detector.recordCaught(job, caught);
+        catchesSeen = true;
+        CAUGHT.set(new Caught(continuation, job, detector, "the code after the handler in " + where));
+    }
+
+    /**
+     * Settles a cancellation caught in the step of {@code continuation}, once that step ends: it
+     * went on when the step returned, and rethrew when the step threw.
+     */
+    private static void settle(Object continuation, boolean wentOn) {
+        Caught pending = CAUGHT.get();
+        if (pending == null || !caughtInStep(pending, continuation)) {
+            return;
+        }
+        CAUGHT.remove();
+        if (wentOn) {
+            pending.detector().recordContinued(pending.job(), pending.where());
+        } else {
+            pending.detector().recordRethrown(pending.job());
+        }
+    }
+
+    /** {@return whether {@code pending} was caught in the step of {@code continuation}} */
+    @SuppressWarnings("ReferenceEquality") // the step, by identity: a continuation's equals is not its step
+    private static boolean caughtInStep(Caught pending, Object continuation) {
+        return pending.continuation() == continuation; // NOPMD CompareObjectsWithEquals - the step, by identity
+    }
+
+
 
     /**
      * {@return the continuation whose step is running on this thread, or {@code null} outside a
