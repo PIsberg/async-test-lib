@@ -2423,6 +2423,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link MappedByteBufferLifecycleRaceDetector} for the run the calling thread
+     * works for, or {@code null}}: the woven map, view, access, truncate and cleaner calls in
+     * {@link AgentIoHooks} record here (#2191).
+     */
+    static @Nullable MappedByteBufferLifecycleRaceDetector currentMappedByteBufferLifecycleRaceDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.mappedByteBufferLifecycleRaceDetector;
+    }
+
+    /**
      * {@return the {@link NioAsyncChannelConcurrencyDetector} for the run the calling thread works
      * for, or {@code null}}: the woven asynchronous channel calls in {@link AgentIoHooks} record
      * each submission here (#2190).

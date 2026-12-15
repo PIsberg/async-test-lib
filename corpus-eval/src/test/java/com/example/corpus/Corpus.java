@@ -1219,6 +1219,23 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_mappedBuffer_unmapsOnceTheReaderLooksDone", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a closer unmaps a mapped segment through Unsafe.invokeCleaner once its reader "
+                            + "thread's state reads TERMINATED: no synchronization action orders the "
+                            + "unmap after the read, so the woven read and cleaner call share no "
+                            + "happens-before edge (#2191)",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("agent_mappedBuffer_unmapsAfterJoiningTheReader", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same segment, reader and state wait, after Thread.join, which orders the "
+                            + "unmap after the read"),
+
             new RecordingSubject("agent_asyncChannel_everyThreadWritesTheSocket", JDK,
                     "java.nio.channels.AsynchronousSocketChannel",
                     DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,

@@ -371,7 +371,7 @@ public final class DetectorTrust {
             row(DetectorType.NIO_FILE_LOCK_CONCURRENCY, "NioFileLockConcurrencyDetector", "NioFileLockConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
             row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
             row(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, "NioAsyncChannelConcurrencyDetector", "NioAsyncChannelConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
-            row(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, "MappedByteBufferLifecycleRaceDetector", "MappedByteBufferLifecycleRace", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, "MappedByteBufferLifecycleRaceDetector", "MappedByteBufferLifecycleRace", TrustTier.FACT, Evidence.CONTEXTUAL),
             row(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, "CoroutineCancellationSwallowingDetector", "CoroutineCancellationSwallowing", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, "KotlinFlowAndChannelConcurrencyDetector", "KotlinFlowAndChannelConcurrency", TrustTier.FACT, Evidence.ASSERTED),

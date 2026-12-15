@@ -546,8 +546,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception a test can catch. `MappedByteBufferLifecycleRaceDetector` follows each mapping and its
   views (with their file regions) and judges each recorded call: `useAfterUnmap` and
   `accessPastTruncation` (CRITICAL), `truncatedUnderMapping` (HIGH). Concurrent reads of a live
-  mapping and an unmap after the last use are silent. FACT on `ASSERTED` evidence; the agent feed
-  and unmaps racing a use in progress are #2191. Proven both ways in `DetectorAccuracyEvalTest`
+  mapping and an unmap after the last use are silent. FACT on `ASSERTED` evidence. With the agent
+  (`collections=true`) nothing needs recording (#2191): `FileChannel.map` and `truncate`, the
+  `ByteBuffer` and `MappedByteBuffer` views, the `ByteBuffer` accessors and `force`, and
+  `Unsafe.invokeCleaner` feed it; an accessor records only for a buffer it tracks and costs one
+  volatile read before any mapping was woven. Woven unmaps are also judged for order:
+  `unorderedUnmap` (CRITICAL) is an unmap with neither a happens-before edge nor a confirmed JVM
+  lock in common with another thread's last use in the round, reported even when the use had
+  finished in time. The evidence class moves from `ASSERTED` to `CONTEXTUAL` with it; the tier
+  stays FACT. An unmap through a `MethodHandle` (netty, kafka) has no call site and still needs
+  `recordUnmap`. Seen failing first: `MappedBufferUnmapWeavingTest` reported nothing without the
+  `FileChannel.map` row. Proven both ways in `DetectorAccuracyEvalTest`
   on a real mapping (a reader passing a closed-flag check and reading after the unmap fires; the
   same pair under a read-write lock stays silent), the corpus recording lane and example 162.
   Catalog entry 159.

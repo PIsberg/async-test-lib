@@ -206,7 +206,10 @@ public final class DetectorFeeds {
             DetectorType.NIO_SELECTOR_CONCURRENCY,
             // Asynchronous channel reads and writes, group factories and woven ByteBuffer calls,
             // through AgentIoHooks (#2190).
-            DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY);
+            DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
+            // FileChannel.map, truncate, the ByteBuffer views and accessors, and
+            // Unsafe.invokeCleaner, through AgentIoHooks (#2191).
+            DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE);
 
     /**
      * Fed by the JVM and the harness with no recording call.

@@ -13,6 +13,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
 import java.nio.channels.AsynchronousByteChannel;
 import java.nio.channels.AsynchronousChannelGroup;
 import java.nio.channels.AsynchronousFileChannel;
@@ -47,6 +48,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
@@ -462,6 +464,278 @@ public final class AgentIoHooks {
     public static long preparedExecuteLargeUpdate(PreparedStatement statement) throws SQLException {
         record(statement, "PreparedStatement.executeLargeUpdate");
         return statement.executeLargeUpdate();
+    }
+
+    // ---- Mapped buffers (#2191) ----
+
+    /** Set once a woven map was recorded, so buffer calls before then cost one volatile read. */
+    private static volatile boolean mappedSeen;
+
+    /** Weaves {@code FileChannel.map(MapMode, long, long)}: the mapping is recorded once it exists. */
+    public static MappedByteBuffer fileChannelMap(FileChannel channel, FileChannel.MapMode mode, long position,
+            long size) throws IOException {
+        MappedByteBuffer mapping = channel.map(mode, position, size);
+        MappedByteBufferLifecycleRaceDetector detector = AsyncTestContext.currentMappedByteBufferLifecycleRaceDetector();
+        if (detector != null) {
+            Path file = FileChannelPaths.of(channel);
+            if (file != null) {
+                mappedSeen = true;
+                detector.recordMapped(file, mapping, position);
+            }
+        }
+        return mapping;
+    }
+
+    /** Weaves {@code FileChannel.truncate(long)}: recorded before the call, which may fault a reader. */
+    public static FileChannel fileChannelTruncate(FileChannel channel, long size) throws IOException {
+        if (mappedSeen) {
+            MappedByteBufferLifecycleRaceDetector detector =
+                    AsyncTestContext.currentMappedByteBufferLifecycleRaceDetector();
+            Path file = detector == null ? null : FileChannelPaths.of(channel);
+            if (detector != null && file != null) {
+                detector.recordTruncate(file, size);
+            }
+        }
+        return channel.truncate(size);
+    }
+
+    /** Weaves {@code ByteBuffer.slice()}: the view starts at the parent's position. */
+    public static ByteBuffer byteBufferSlice(ByteBuffer parent) {
+        int offset = parent.position();
+        ByteBuffer view = parent.slice();
+        mappedView(parent, view, offset);
+        return view;
+    }
+
+    /** Weaves {@code ByteBuffer.slice(int, int)}. */
+    public static ByteBuffer byteBufferSlice(ByteBuffer parent, int index, int length) {
+        ByteBuffer view = parent.slice(index, length);
+        mappedView(parent, view, index);
+        return view;
+    }
+
+    /** Weaves {@code ByteBuffer.duplicate()}. */
+    public static ByteBuffer byteBufferDuplicate(ByteBuffer parent) {
+        ByteBuffer view = parent.duplicate();
+        mappedView(parent, view, 0);
+        return view;
+    }
+
+    /** Weaves {@code ByteBuffer.asReadOnlyBuffer()}. */
+    public static ByteBuffer byteBufferAsReadOnly(ByteBuffer parent) {
+        ByteBuffer view = parent.asReadOnlyBuffer();
+        mappedView(parent, view, 0);
+        return view;
+    }
+
+    /** Weaves {@code MappedByteBuffer.slice()}, which a call site typed as the mapping links to. */
+    public static MappedByteBuffer mappedSlice(MappedByteBuffer parent) {
+        int offset = parent.position();
+        MappedByteBuffer view = parent.slice();
+        mappedView(parent, view, offset);
+        return view;
+    }
+
+    /** Weaves {@code MappedByteBuffer.slice(int, int)}. */
+    public static MappedByteBuffer mappedSlice(MappedByteBuffer parent, int index, int length) {
+        MappedByteBuffer view = parent.slice(index, length);
+        mappedView(parent, view, index);
+        return view;
+    }
+
+    /** Weaves {@code MappedByteBuffer.duplicate()}. */
+    public static MappedByteBuffer mappedDuplicate(MappedByteBuffer parent) {
+        MappedByteBuffer view = parent.duplicate();
+        mappedView(parent, view, 0);
+        return view;
+    }
+
+    /** Weaves {@code MappedByteBuffer.force()}, which reads the mapping to write it back. */
+    public static MappedByteBuffer mappedForce(MappedByteBuffer mapping) {
+        mappedAccess(mapping);
+        return mapping.force();
+    }
+
+    /** Weaves {@code MappedByteBuffer.force(int, int)}. */
+    public static MappedByteBuffer mappedForce(MappedByteBuffer mapping, int index, int length) {
+        mappedAccess(mapping);
+        return mapping.force(index, length);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.get(int)}. */
+    public static byte bufferGet(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.get(index);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.put(int, byte)}. */
+    public static ByteBuffer bufferPut(ByteBuffer buffer, int index, byte value) {
+        mappedAccess(buffer);
+        return buffer.put(index, value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getInt(int)}. */
+    public static int bufferGetInt(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getInt(index);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putInt(int, int)}. */
+    public static ByteBuffer bufferPutInt(ByteBuffer buffer, int index, int value) {
+        mappedAccess(buffer);
+        return buffer.putInt(index, value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getLong(int)}. */
+    public static long bufferGetLong(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getLong(index);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putLong(int, long)}. */
+    public static ByteBuffer bufferPutLong(ByteBuffer buffer, int index, long value) {
+        mappedAccess(buffer);
+        return buffer.putLong(index, value);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.getShort()}. */
+    public static short bufferGetShort(ByteBuffer buffer) {
+        mappedAccess(buffer);
+        return buffer.getShort();
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getShort(int)}. */
+    public static short bufferGetShort(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getShort(index);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.putShort(short)}. */
+    public static ByteBuffer bufferPutShort(ByteBuffer buffer, short value) {
+        mappedAccess(buffer);
+        return buffer.putShort(value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putShort(int, short)}. */
+    public static ByteBuffer bufferPutShort(ByteBuffer buffer, int index, short value) {
+        mappedAccess(buffer);
+        return buffer.putShort(index, value);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.getChar()}. */
+    public static char bufferGetChar(ByteBuffer buffer) {
+        mappedAccess(buffer);
+        return buffer.getChar();
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getChar(int)}. */
+    public static char bufferGetChar(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getChar(index);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.putChar(char)}. */
+    public static ByteBuffer bufferPutChar(ByteBuffer buffer, char value) {
+        mappedAccess(buffer);
+        return buffer.putChar(value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putChar(int, char)}. */
+    public static ByteBuffer bufferPutChar(ByteBuffer buffer, int index, char value) {
+        mappedAccess(buffer);
+        return buffer.putChar(index, value);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.getFloat()}. */
+    public static float bufferGetFloat(ByteBuffer buffer) {
+        mappedAccess(buffer);
+        return buffer.getFloat();
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getFloat(int)}. */
+    public static float bufferGetFloat(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getFloat(index);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.putFloat(float)}. */
+    public static ByteBuffer bufferPutFloat(ByteBuffer buffer, float value) {
+        mappedAccess(buffer);
+        return buffer.putFloat(value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putFloat(int, float)}. */
+    public static ByteBuffer bufferPutFloat(ByteBuffer buffer, int index, float value) {
+        mappedAccess(buffer);
+        return buffer.putFloat(index, value);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.getDouble()}. */
+    public static double bufferGetDouble(ByteBuffer buffer) {
+        mappedAccess(buffer);
+        return buffer.getDouble();
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.getDouble(int)}. */
+    public static double bufferGetDouble(ByteBuffer buffer, int index) {
+        mappedAccess(buffer);
+        return buffer.getDouble(index);
+    }
+
+    /** Weaves the relative {@code ByteBuffer.putDouble(double)}. */
+    public static ByteBuffer bufferPutDouble(ByteBuffer buffer, double value) {
+        mappedAccess(buffer);
+        return buffer.putDouble(value);
+    }
+
+    /** Weaves the absolute {@code ByteBuffer.putDouble(int, double)}. */
+    public static ByteBuffer bufferPutDouble(ByteBuffer buffer, int index, double value) {
+        mappedAccess(buffer);
+        return buffer.putDouble(index, value);
+    }
+
+    /**
+     * Weaves {@code sun.misc.Unsafe.invokeCleaner(ByteBuffer)}, the unmap storage engines call:
+     * recorded before the cleaner runs, since a use it races is the finding. An unmap made through a
+     * {@code MethodHandle}, as netty and kafka make it, has no call site to weave.
+     */
+    @SuppressWarnings("removal")
+    public static void unsafeInvokeCleaner(sun.misc.Unsafe unsafe, ByteBuffer buffer) {
+        if (mappedSeen) {
+            MappedByteBufferLifecycleRaceDetector detector =
+                    AsyncTestContext.currentMappedByteBufferLifecycleRaceDetector();
+            if (detector != null) {
+                detector.recordWovenUnmap(buffer);
+            }
+        }
+        unsafe.invokeCleaner(buffer);
+    }
+
+    /**
+     * Hands a woven {@code ByteBuffer} call to the mapped-buffer detector, which records it only for a
+     * buffer it tracks; before any woven map this is one volatile read, and a buffer the detector
+     * does not track allocates nothing.
+     *
+     * @param buffer the buffer about to be read or written
+     */
+    static void mappedAccess(ByteBuffer buffer) {
+        if (!mappedSeen) {
+            return;
+        }
+        MappedByteBufferLifecycleRaceDetector detector = AsyncTestContext.currentMappedByteBufferLifecycleRaceDetector();
+        if (detector != null) {
+            detector.recordWovenAccess(buffer);
+        }
+    }
+
+    private static void mappedView(ByteBuffer parent, ByteBuffer view, long offset) {
+        if (!mappedSeen) {
+            return;
+        }
+        MappedByteBufferLifecycleRaceDetector detector = AsyncTestContext.currentMappedByteBufferLifecycleRaceDetector();
+        if (detector != null) {
+            detector.recordView(parent, view, offset);
+        }
     }
 
     // ---- Asynchronous channels (#2190) ----

@@ -785,6 +785,80 @@ class CorpusAgentPairLaneTest {
         });
     }
 
+    // --- A mapped segment unmapped after a reader thread's use (#2191) ------------------------
+
+    private static final sun.misc.Unsafe UNSAFE = theUnsafe();
+
+    private static sun.misc.Unsafe theUnsafe() {
+        try {
+            java.lang.reflect.Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return (sun.misc.Unsafe) field.get(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Maps a fresh segment, has a reader thread read it, waits for that thread with
+     * {@code waitForReader}, and unmaps the segment through the cleaner.
+     */
+    private static void mapReadAndUnmap(java.util.function.Consumer<Thread> waitForReader) {
+        java.nio.MappedByteBuffer segment;
+        try {
+            java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-segment", ".bin");
+            file.toFile().deleteOnExit();
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
+                    java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+                segment = channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 64);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Thread reader = new Thread(() -> {
+            if (segment.getInt(0) != 0) {
+                throw new IllegalStateException("a fresh segment reads zeros");
+            }
+        }, "corpus-segment-reader");
+        reader.start();
+        waitForReader.accept(reader);
+        UNSAFE.invokeCleaner(segment);
+    }
+
+    /**
+     * The closer waits until the reader's state reads TERMINATED and then unmaps: the read has
+     * finished, so nothing faults here, but Thread.getState is no synchronization action, so no
+     * happens-before edge orders the unmap after the read. A closer that waits a pause, or polls a
+     * status nothing publishes, is the same unordered unmap with the fault left to the schedule.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_mappedBuffer_unmapsOnceTheReaderLooksDone() {
+        counted(() -> mapReadAndUnmap(reader -> {
+            while (reader.getState() != Thread.State.TERMINATED) {
+                Thread.onSpinWait();
+            }
+        }));
+    }
+
+    /**
+     * The same segment and the same state wait, after joining the reader: the join orders the unmap
+     * after the read, and the wait then passes at once.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_mappedBuffer_unmapsAfterJoiningTheReader() {
+        counted(() -> mapReadAndUnmap(reader -> {
+            try {
+                reader.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            while (reader.getState() != Thread.State.TERMINATED) {
+                Thread.onSpinWait();
+            }
+        }));
+    }
+
     // --- One selector's key set used from every thread (#2189) --------------------------------
 
     /** The selector every thread of the selector pair polls. */

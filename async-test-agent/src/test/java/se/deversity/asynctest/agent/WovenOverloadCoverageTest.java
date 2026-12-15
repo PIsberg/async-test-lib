@@ -168,13 +168,22 @@ class WovenOverloadCoverageTest {
         }
 
         for (String absolute : List.of(
-                "get(int)", "get(int, [B)", "get(int, [B, int, int)",
-                "put(int, byte)", "put(int, [B)", "put(int, [B, int, int)",
-                "put(int, java.nio.ByteBuffer, int, int)",
-                "getInt(int)", "putInt(int, int)", "getLong(int)", "putLong(int, long)")) {
+                "get(int, [B)", "get(int, [B, int, int)",
+                "put(int, [B)", "put(int, [B, int, int)",
+                "put(int, java.nio.ByteBuffer, int, int)")) {
             decided("java.nio.ByteBuffer#" + absolute,
                     "absolute index access does not read or advance position, which is the safe "
-                            + "alternative SharedByteBufferDetector recommends");
+                            + "alternative SharedByteBufferDetector recommends; the single-value "
+                            + "absolute forms are woven for the mapped-buffer detector (#2191), and "
+                            + "a bulk copy out of a mapping reads it through one of those or a view");
+        }
+        if (methodExists("java.nio.channels.FileChannel#map(java.nio.channels.FileChannel$MapMode, "
+                + "long, long, java.lang.foreign.Arena)")) {
+            decided("java.nio.channels.FileChannel#map(java.nio.channels.FileChannel$MapMode, long, "
+                            + "long, java.lang.foreign.Arena)",
+                    "returns a MemorySegment its Arena closes, with no cleaner to race; "
+                            + "SharedMemorySegmentRaceDetector and ConfinedArenaThreadEscapeDetector own "
+                            + "segments (#2191)");
         }
 
         // KNOWN_GAP is deliberately empty. The three entries it held - Thread.sleep(Duration),

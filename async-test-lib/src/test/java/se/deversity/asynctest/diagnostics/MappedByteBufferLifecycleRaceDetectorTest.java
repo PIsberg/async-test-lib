@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -60,6 +61,85 @@ class MappedByteBufferLifecycleRaceDetectorTest {
         Thread t = new Thread(r, name);
         t.start();
         t.join();
+    }
+
+    // ---- Unmaps unordered after another thread's use (#2191) ----
+
+    @Test
+    void aWovenUnmapWithNothingOrderingItAfterAnotherThreadsUseIsReported() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        onThread("reader", () -> d.recordWovenAccess(m));
+        onThread("closer", () -> d.recordWovenUnmap(m));
+        assertEquals(List.of("unorderedUnmap"), issues(d));
+    }
+
+    @Test
+    void aWovenUnmapTheModelOrdersAfterTheUseIsSilent() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        Thread reader = new Thread(() -> d.recordWovenAccess(m), "reader");
+        reader.start();
+        reader.join();
+        HappensBefore.join(reader);
+        d.recordWovenUnmap(m);
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void aWovenUnmapUnderTheWriteLockOfTheReadersReadWriteLockIsSilent() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        ReentrantReadWriteLock rw = new ReentrantReadWriteLock();
+        onThread("reader", () -> {
+            rw.readLock().lock();
+            try (var held = HeldLocks.holding(rw)) {
+                ByteBuffer view = m.slice(0, 8);
+                d.recordView(m, view, 0);
+                d.recordWovenAccess(view);
+            } finally {
+                rw.readLock().unlock();
+            }
+        });
+        onThread("closer", () -> {
+            rw.writeLock().lock();
+            try (var held = HeldLocks.holding(rw)) {
+                d.recordWovenUnmap(m);
+            } finally {
+                rw.writeLock().unlock();
+            }
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void aWovenUnmapAfterTheSameThreadsUseIsSilent() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        onThread("owner", () -> {
+            d.recordWovenAccess(m);
+            d.recordWovenUnmap(m);
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void aUseInAnEarlierRoundIsNotComparedWithTheUnmap() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        onThread("reader", () -> d.recordWovenAccess(m));
+        d.markInvocationStart();
+        onThread("closer", () -> d.recordWovenUnmap(m));
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void handRecordedUseAndUnmapAreNotJudgedForOrder() throws Exception {
+        var d = new MappedByteBufferLifecycleRaceDetector();
+        MappedByteBuffer m = map(d, 0, 64);
+        onThread("reader", () -> d.recordAccess(m));
+        onThread("closer", () -> d.recordUnmap(m));
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
     }
 
     @Test
