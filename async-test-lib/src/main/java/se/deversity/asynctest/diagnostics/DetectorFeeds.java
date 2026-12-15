@@ -197,7 +197,10 @@ public final class DetectorFeeds {
             DetectorType.KOTLIN_MUTEX_REENTRANCY,
             // File, socket, HTTP, DNS and JDBC calls woven in AgentIoHooks (#2185), judged against
             // the lockset the woven monitors and Lock calls already kept.
-            DetectorType.BLOCKING_IO_UNDER_LOCK);
+            DetectorType.BLOCKING_IO_UNDER_LOCK,
+            // FileChannel and AsynchronousFileChannel lock calls woven in AgentIoHooks (#2188), the
+            // file read from the channel itself.
+            DetectorType.NIO_FILE_LOCK_CONCURRENCY);
 
     /**
      * Fed by the JVM and the harness with no recording call.

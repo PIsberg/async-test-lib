@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.LongAdder;
  * threads; embedded stores (Lucene, H2, Chronicle) pair them with an in-JVM lock table for this
  * reason.
  *
- * <p>Call {@link #recordLockAttempt(Path, long, long)} before {@code lock()} or {@code tryLock()},
+ * <p>With the agent attached ({@code collections=true}) the {@code FileChannel} and
+ * {@code AsynchronousFileChannel} lock calls are woven and reach this detector with nothing
+ * recorded (#2188). Otherwise, call {@link #recordLockAttempt(Path, long, long)} before {@code lock()} or {@code tryLock()},
  * and {@link #recordLockAcquired(Path, FileLock)} with the lock it returned; the second alone also
  * counts as the attempt. At each attempt the detector notes the JVM locks the calling thread holds,
  * walking its {@link HeldLocks} set and confirming each against the lock itself, as

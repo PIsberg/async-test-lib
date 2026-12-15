@@ -1219,6 +1219,25 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_fileLock_ownChannelPerThread", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a FileLock is held for the whole JVM, so two threads locking one file through "
+                            + "channels of their own throw OverlappingFileLockException whenever "
+                            + "their holds meet; FileChannel's javadoc says file locks are not for "
+                            + "coordinating threads. The woven lock reads the channel's file and "
+                            + "finds no JVM lock in common (#2188)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_fileLock_underOneJvmLock", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same file locks, each taken inside a ReentrantLock every thread shares, "
+                            + "which is how an embedded store pairs file locks with an in-JVM lock "
+                            + "table; no two holds can meet"),
+
             new RecordingSubject("agent_jctoolsHandOff_offererWritesAfterTheOffer", NETTY,
                     "io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueue",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,

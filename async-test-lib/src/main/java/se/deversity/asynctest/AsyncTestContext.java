@@ -2422,6 +2422,16 @@ public final class AsyncTestContext {
         return context == null ? null : context.blockingIoUnderLockDetector;
     }
 
+    /**
+     * {@return the {@link NioFileLockConcurrencyDetector} for the run the calling thread works for,
+     * or {@code null}}: the woven {@code FileChannel} and {@code AsynchronousFileChannel} lock calls
+     * in {@link AgentIoHooks} record each attempt here (#2188).
+     */
+    static @Nullable NioFileLockConcurrencyDetector currentNioFileLockConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nioFileLockConcurrencyDetector;
+    }
+
     static @Nullable FutureIgnoredDetector currentFutureIgnoredDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.futureIgnoredDetector;

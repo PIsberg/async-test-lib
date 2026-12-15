@@ -118,6 +118,9 @@ final class LibraryReach {
                 "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
                         + "firing library row needs a library method that does blocking I/O under "
                         + "a lock it holds, and no corpus library reads a file or a socket there");
+        unreached(DetectorType.NIO_FILE_LOCK_CONCURRENCY,
+                "agent-fed since #2188 through the woven FileChannel and AsynchronousFileChannel "
+                        + "lock calls; no corpus library takes a file lock");
         unreached(DetectorType.JDBC_CONNECTION_SHARED,
                 "agent-fed since #992 through calls on a JPA EntityManager or Hibernate Session, "
                         + "matched by name; no corpus library calls one, and the JDBC types it also "

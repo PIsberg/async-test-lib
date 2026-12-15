@@ -713,6 +713,59 @@ class CorpusAgentPairLaneTest {
         counted(CorpusAgentPairLaneTest::readSettingsThenPublish);
     }
 
+    // --- File locks two threads of one JVM take (#2188) ---------------------------------------
+
+    /** The file the file-lock pair locks. */
+    private static final Path JOURNAL_FILE = journalFile();
+
+    /** The JVM lock the silent twin serializes its file locks with. */
+    private static final ReentrantLock JOURNAL_WRITERS = new ReentrantLock();
+
+    private static Path journalFile() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-journal", ".log");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Locks the whole journal through a channel of this call's own, as each appender does. */
+    private static void lockJournalThroughOwnChannel() {
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(JOURNAL_FILE,
+                java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = channel.lock()) {
+            lastSettings = lock.isValid() ? "locked" : "";
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            lastSettings = "overlapped"; // the race itself; the finding does not depend on hitting it
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Every thread locks the journal through its own channel with no JVM lock in common: a
+     * {@code FileLock} belongs to the JVM, so the holds throw whenever they meet.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_fileLock_ownChannelPerThread() {
+        counted(CorpusAgentPairLaneTest::lockJournalThroughOwnChannel);
+    }
+
+    /** The same file locks taken only inside a {@code ReentrantLock} every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_fileLock_underOneJvmLock() {
+        counted(() -> {
+            JOURNAL_WRITERS.lock();
+            try {
+                lockJournalThroughOwnChannel();
+            } finally {
+                JOURNAL_WRITERS.unlock();
+            }
+        });
+    }
+
     // --- A JCTools hand-off, through netty's shaded copy (#692) --------------------------------
 
     /** What changes hands. Its field is woven because this file is. */

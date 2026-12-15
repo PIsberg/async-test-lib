@@ -404,6 +404,9 @@ reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileC
 `DataSource.getConnection` and `execute*`, and reads and writes on a file or socket stream. Each is
 recorded only while the thread holds a lock, and a call outside any lock costs one field read. A
 stream behind a wrapper such as `BufferedInputStream`, and `Reader`/`Writer` calls, are not seen.
+The `FileChannel` and `AsynchronousFileChannel` lock calls are rewritten too, for
+`NIO_FILE_LOCK_CONCURRENCY` (#2188); to name the file a channel locks, the agent opens `sun.nio.ch`
+to the library.
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread

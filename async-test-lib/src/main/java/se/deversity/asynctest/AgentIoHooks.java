@@ -13,17 +13,24 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousFileChannel;
+import java.nio.channels.CompletionHandler;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 
 import javax.sql.DataSource;
 
@@ -31,6 +38,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIContract;
 
 /**
@@ -61,6 +69,10 @@ import se.deversity.vibetags.annotations.AIContract;
  *       {@code PreparedStatement}.</li>
  * </ul>
  *
+ * <p>The file lock calls of {@code FileChannel} and {@code AsynchronousFileChannel} feed
+ * {@code NIO_FILE_LOCK_CONCURRENCY} from here too (#2188): each attempt with its range, and the
+ * {@code FileLock} it returned, against the file {@link FileChannelPaths} finds for the channel.
+ *
  * <p>{@code DriverManager.getConnection} is not woven: it is caller-sensitive, and called from
  * here it would look for drivers through the library's class loader instead of the caller's.
  *
@@ -72,7 +84,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader.")
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing.")
 public final class AgentIoHooks {
 
     private AgentIoHooks() {
@@ -437,6 +449,138 @@ public final class AgentIoHooks {
     public static long preparedExecuteLargeUpdate(PreparedStatement statement) throws SQLException {
         record(statement, "PreparedStatement.executeLargeUpdate");
         return statement.executeLargeUpdate();
+    }
+
+    /** Weaves {@code FileChannel.lock()}. */
+    public static FileLock fileChannelLock(FileChannel channel) throws IOException {
+        Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
+        FileLock lock = channel.lock();
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /** Weaves {@code FileChannel.lock(long, long, boolean)}. */
+    public static FileLock fileChannelLock(FileChannel channel, long position, long size, boolean shared)
+            throws IOException {
+        Path file = lockAttempt(channel, position, size);
+        FileLock lock = channel.lock(position, size, shared);
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /** Weaves {@code FileChannel.tryLock()}. */
+    public static @Nullable FileLock fileChannelTryLock(FileChannel channel) throws IOException {
+        Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
+        FileLock lock = channel.tryLock();
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /** Weaves {@code FileChannel.tryLock(long, long, boolean)}. */
+    public static @Nullable FileLock fileChannelTryLock(FileChannel channel, long position, long size,
+            boolean shared) throws IOException {
+        Path file = lockAttempt(channel, position, size);
+        FileLock lock = channel.tryLock(position, size, shared);
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.open(Path, OpenOption...)}, remembering the file. */
+    public static AsynchronousFileChannel asyncFileChannelOpen(Path path, OpenOption... options)
+            throws IOException {
+        AsynchronousFileChannel channel = AsynchronousFileChannel.open(path, options);
+        FileChannelPaths.opened(channel, path);
+        return channel;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.open(Path, Set, ExecutorService, FileAttribute...)}. */
+    public static AsynchronousFileChannel asyncFileChannelOpen(Path path, Set<? extends OpenOption> options,
+            @Nullable ExecutorService executor, FileAttribute<?>... attrs) throws IOException {
+        AsynchronousFileChannel channel = AsynchronousFileChannel.open(path, options, executor, attrs);
+        FileChannelPaths.opened(channel, path);
+        return channel;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.lock()}: the attempt only, since the lock arrives later. */
+    public static Future<FileLock> asyncFileChannelLock(AsynchronousFileChannel channel) {
+        asyncLockAttempt(channel, 0, Long.MAX_VALUE);
+        return channel.lock();
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.lock(long, long, boolean)}. */
+    public static Future<FileLock> asyncFileChannelLock(AsynchronousFileChannel channel, long position,
+            long size, boolean shared) {
+        asyncLockAttempt(channel, position, size);
+        return channel.lock(position, size, shared);
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.lock(Object, CompletionHandler)}. */
+    public static <A> void asyncFileChannelLock(AsynchronousFileChannel channel, A attachment,
+            CompletionHandler<FileLock, ? super A> handler) {
+        asyncLockAttempt(channel, 0, Long.MAX_VALUE);
+        channel.lock(attachment, handler);
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.lock(long, long, boolean, Object, CompletionHandler)}. */
+    public static <A> void asyncFileChannelLock(AsynchronousFileChannel channel, long position, long size,
+            boolean shared, A attachment, CompletionHandler<FileLock, ? super A> handler) {
+        asyncLockAttempt(channel, position, size);
+        channel.lock(position, size, shared, attachment, handler);
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.tryLock()}. */
+    public static @Nullable FileLock asyncFileChannelTryLock(AsynchronousFileChannel channel) throws IOException {
+        Path file = asyncLockAttempt(channel, 0, Long.MAX_VALUE);
+        FileLock lock = channel.tryLock();
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /** Weaves {@code AsynchronousFileChannel.tryLock(long, long, boolean)}. */
+    public static @Nullable FileLock asyncFileChannelTryLock(AsynchronousFileChannel channel, long position,
+            long size, boolean shared) throws IOException {
+        Path file = asyncLockAttempt(channel, position, size);
+        FileLock lock = channel.tryLock(position, size, shared);
+        lockAcquired(file, lock);
+        return lock;
+    }
+
+    /**
+     * Records a file lock attempt on {@code channel}'s file and {@return the file, or {@code null}
+     * when no run hears it or the file is unknown}
+     */
+    private static @Nullable Path lockAttempt(FileChannel channel, long position, long size) {
+        NioFileLockConcurrencyDetector detector = AsyncTestContext.currentNioFileLockConcurrencyDetector();
+        if (detector == null) {
+            return null;
+        }
+        Path file = FileChannelPaths.of(channel);
+        if (file != null) {
+            detector.recordLockAttempt(file, position, size);
+        }
+        return file;
+    }
+
+    private static @Nullable Path asyncLockAttempt(AsynchronousFileChannel channel, long position, long size) {
+        NioFileLockConcurrencyDetector detector = AsyncTestContext.currentNioFileLockConcurrencyDetector();
+        if (detector == null) {
+            return null;
+        }
+        Path file = FileChannelPaths.of(channel);
+        if (file != null) {
+            detector.recordLockAttempt(file, position, size);
+        }
+        return file;
+    }
+
+    private static void lockAcquired(@Nullable Path file, @Nullable FileLock lock) {
+        if (file == null || lock == null) {
+            return;
+        }
+        NioFileLockConcurrencyDetector detector = AsyncTestContext.currentNioFileLockConcurrencyDetector();
+        if (detector != null) {
+            detector.recordLockAcquired(file, lock);
+        }
     }
 
     /**

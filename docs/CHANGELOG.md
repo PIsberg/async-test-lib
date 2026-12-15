@@ -584,8 +584,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `recordLockAcquired`) with the JVM locks the thread holds, confirmed through `HeldLocks`, and
   judges each round: `unserializedFileLock` (HIGH) whether or not the holds met, and
   `leakedFileLock` (MEDIUM) for a lock still valid at round end. Disjoint ranges and spans
-  serialized by a shared JVM lock are silent. FACT on `CONTEXTUAL` evidence; weaving the lock calls
-  is #2188. Proven both ways in `DetectorAccuracyEvalTest` (two appenders locking one journal
+  serialized by a shared JVM lock are silent. FACT on `CONTEXTUAL` evidence. With the agent
+  (`collections=true`) the attempts need no probe (#2188): the woven `FileChannel` and
+  `AsynchronousFileChannel` `lock`/`tryLock` calls record the range and the returned lock, the file
+  read from the channel's own `path` field (`sun.nio.ch` is opened to the library for it) or, for an
+  asynchronous channel, remembered from the woven `open`. An asynchronous `lock` records only the
+  attempt, since its lock arrives later. Seen failing first: `NioFileLockWeavingTest` reported
+  nothing with the `FileChannel.lock` rows removed. Proven both ways in `DetectorAccuracyEvalTest` (two appenders locking one journal
   through their own channels fire; the same appenders under one `ReentrantLock` stay silent), the
   corpus recording lane and example 159. Catalog entry 156.
 
