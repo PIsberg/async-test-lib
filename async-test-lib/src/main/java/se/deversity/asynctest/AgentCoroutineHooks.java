@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -148,6 +149,23 @@ public final class AgentCoroutineHooks {
             return binding.invokeSuspend().invokeExact(continuation, result);
         } finally {
             CURRENT.set(previous);
+        }
+    }
+
+    /**
+     * Called by the agent right after a woven {@code launch} or {@code async} returns (#2193), with
+     * the {@code Job} it returned and where it was called. Records nothing without the detector.
+     *
+     * @param job  what the call returned
+     * @param site the class, method and line of the call
+     */
+    public static void coroutineLaunched(@Nullable Object job, String site) {
+        if (job == null) {
+            return;
+        }
+        UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
+        if (detector != null) {
+            detector.recordLaunched(job, site);
         }
     }
 

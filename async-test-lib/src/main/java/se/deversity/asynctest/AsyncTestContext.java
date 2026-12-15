@@ -866,6 +866,21 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: registry-backed {@link UnstructuredCoroutineLeakDetector} for this context, or
+     * {@code null} when {@link DetectorType#UNSTRUCTURED_COROUTINE_LEAK} is not enabled. Public only
+     * so {@code ConcurrencyRunner}, in another package, can hold its "still active" findings until
+     * the test's teardown has run (#2193); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.16.0
+     */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP",
+            justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
+    public @Nullable UnstructuredCoroutineLeakDetector sharedUnstructuredCoroutineLeakDetector() {
+        return unstructuredCoroutineLeakDetector;
+    }
+
+    /**
      * Internal: registry-backed {@link VirtualThreadPinningDetector} for this context, or
      * {@code null} when {@link DetectorType#VIRTUAL_THREAD_PINNING} is not enabled.
      *
@@ -2440,6 +2455,16 @@ public final class AsyncTestContext {
     static @Nullable AsyncContextPropagationLossDetector currentAsyncContextPropagationLossDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.asyncContextPropagationLossDetector;
+    }
+
+    /**
+     * {@return the {@link UnstructuredCoroutineLeakDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven {@code launch} or {@code async} hands the {@code Job} it returned
+     * here (#2193).
+     */
+    static @Nullable UnstructuredCoroutineLeakDetector currentUnstructuredCoroutineLeakDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.unstructuredCoroutineLeakDetector;
     }
 
     /**

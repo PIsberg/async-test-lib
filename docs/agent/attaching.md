@@ -220,6 +220,10 @@ ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 
 `timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
 [#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
 
+With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
+active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
+[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
+
 With `fields=true` the agent also weaves the handlers of suspend functions in `includes=`, so a
 coroutine that catches its own cancellation and goes on is reported (`COROUTINE_CANCELLATION_SWALLOWING`,
 [#2192](https://github.com/PIsberg/async-test-lib/issues/2192)), and one call in kotlin stdlib, whatever `includes=` says:

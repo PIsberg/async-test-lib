@@ -181,4 +181,26 @@ class UnstructuredCoroutineLeakDetectorTest {
         assertNull(ref.get(), "the detector kept the job reachable");
         assertFalse(d.analyze().hasIssues(), "a collected job is not reported");
     }
+
+    @Test
+    @DisplayName("while holding, analyze reports nothing and the teardown judgement reports what is still active (#2193)")
+    void heldUntilTeardown() {
+        var d = new UnstructuredCoroutineLeakDetector();
+        FakeJob cancelledInTeardown = new FakeJob();
+        FakeJob leaked = new FakeJob();
+        d.recordLaunched(cancelledInTeardown, "scoped");
+        d.recordLaunched(leaked, "global");
+        d.holdActiveUntilTeardown();
+
+        assertFalse(d.analyze().hasIssues(), "inside the test method both are still active, and held");
+
+        cancelledInTeardown.active = false; // what @AfterEach does to a class-scoped scope
+        var after = d.analyzeAfterTeardown();
+        assertEquals(1, after.structuredViolations.size(), after::toString);
+        assertEquals("global", after.structuredViolations.get(0).attributes().get("site"));
+        assertTrue(after.structuredViolations.get(0).message().contains("the test's teardown"), after::toString);
+
+        leaked.active = false; // what an enclosing @AfterAll does
+        assertFalse(d.analyzeAfterTeardown().hasIssues(), "judged again after @AfterAll, nothing is left");
+    }
 }

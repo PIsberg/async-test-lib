@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -33,9 +34,14 @@ import java.util.concurrent.TimeUnit;
  * {@code coroutineOutlivedRun} ({@code HIGH}), with the number of jobs still active and one of
  * them as printed by its {@code toString()}.
  *
- * <p>A scope the test class cancels in {@code @AfterAll} is still active when the run ends and is
- * reported: record only the launches each test is meant to finish, until the run's teardown
- * judgement covers coroutines (#2193).
+ * <p>A scope the test class cancels in {@code @AfterEach} or {@code @AfterAll} is still active when
+ * the run ends, so under JUnit the verdict waits for that teardown (#2193): what is still active
+ * after {@code @AfterEach} is reported then, as a prompt when the class declares {@code @AfterAll},
+ * and judged again, and gated, once {@code @AfterAll} has run, as {@code THREAD_LEAKS} does.
+ *
+ * <p>With the agent attached ({@code collections=true}) nothing needs recording (#2193): every
+ * {@code launch} and {@code async} call in {@code includes=}, and its {@code $default} form, hands
+ * the {@code Job} it returned and its call site to {@link #recordLaunched(Object, String)}.
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.UNSTRUCTURED_COROUTINE_LEAK)}:
  * <pre>{@code
@@ -60,6 +66,12 @@ public final class UnstructuredCoroutineLeakDetector
 
     /** The time, in all, given to the jobs still active at the end of the run to finish. */
     static final long TEARDOWN_GRACE_MILLIS = 200;
+
+    /** Whether {@link #analyze()} holds the coroutines still active for {@link #analyzeAfterTeardown()} (#2193). */
+    private volatile boolean holdUntilTeardown;
+
+    /** The coroutines {@link #analyze()} found active while holding. */
+    private final List<JobState> heldUntilTeardown = new CopyOnWriteArrayList<>();
 
     private static final String REMEDY = "Launch in a scope the caller owns and ends: coroutineScope { } "
             + "or runBlocking { } for work the test waits for, or a CoroutineScope the owner cancels "
@@ -102,18 +114,61 @@ public final class UnstructuredCoroutineLeakDetector
 
     /**
      * Analyses what has been recorded and builds the report: the jobs still active once the
-     * teardown grace is spent.
+     * teardown grace is spent. While {@link #holdActiveUntilTeardown() holding}, the jobs still
+     * active are kept for {@link #analyzeAfterTeardown()} instead, and nothing is reported (#2193).
      *
      * @return the findings this detector collected during the run
      */
     public Report analyze() {
         List<JobState> active = new ArrayList<>();
         for (JobState s : states()) {
-            Object job = s.job.get();
-            if (job != null && Boolean.TRUE.equals(KotlinJobs.isActive(job))) {
+            if (stillActive(s)) {
                 active.add(s);
             }
         }
+        if (holdUntilTeardown) {
+            // A scope the test class cancels in @AfterEach or @AfterAll is still active here, which
+            // is inside the test method; analyzeAfterTeardown judges these once it has run (#2193).
+            heldUntilTeardown.addAll(active);
+            return DetectorFailurePolicy.checkedReport(this, new Report());
+        }
+        return report(active, "the run ended");
+    }
+
+    /**
+     * Internal: makes {@link #analyze()} hold the coroutines still active until
+     * {@link #analyzeAfterTeardown()}, because a test class may cancel the scope that launched them
+     * in {@code @AfterEach} or {@code @AfterAll}, which JUnit runs after the test method and so after
+     * analysis (#2193). The runner calls it only where something will call
+     * {@link #analyzeAfterTeardown()}.
+     *
+     * @since 1.16.0
+     */
+    public void holdActiveUntilTeardown() {
+        holdUntilTeardown = true;
+    }
+
+    /**
+     * Internal: the coroutines {@link #analyze()} held back that are still active now that the
+     * test's teardown has run (#2193), after the shared grace of {@value #TEARDOWN_GRACE_MILLIS} ms.
+     * What it reports stays held, so a call after the class's {@code @AfterAll} asks again.
+     *
+     * @return report of the coroutines teardown did not cancel either
+     * @since 1.16.0
+     */
+    public Report analyzeAfterTeardown() {
+        List<JobState> active = new ArrayList<>(heldUntilTeardown);
+        Report r = report(active, "the test's teardown");
+        heldUntilTeardown.retainAll(active);
+        holdUntilTeardown = false;
+        return r;
+    }
+
+    /**
+     * {@return the report of the coroutines in {@code active} still active once the shared grace is
+     * spent}, removing from {@code active} the ones that finished
+     */
+    private Report report(List<JobState> active, String after) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
         while (!active.isEmpty() && System.nanoTime() < deadline) {
             try {
@@ -137,9 +192,9 @@ public final class UnstructuredCoroutineLeakDetector
             int count = e.getValue().size();
             String example = String.valueOf(e.getValue().get(0));
             String msg = String.format("Coroutine outlived the run: %d coroutine(s) launched at %s were "
-                    + "still active %d ms after the run ended, nothing awaits or cancels them, and they "
+                    + "still active %d ms after %s, nothing awaits or cancels them, and they "
                     + "keep running on the shared dispatcher (e.g. %s).", count, e.getKey(),
-                    TEARDOWN_GRACE_MILLIS, example);
+                    TEARDOWN_GRACE_MILLIS, after, example);
             Map<String, Object> attributes = new LinkedHashMap<>();
             attributes.put("issue", "coroutineOutlivedRun");
             attributes.put("site", e.getKey());

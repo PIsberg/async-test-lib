@@ -227,6 +227,7 @@ class CorpusAgentPairLaneTest {
         SERVICE_LEFT_RUNNING.stopAsync();
         LEAKING_SERVICE.stopAsync();
         LEFT_RUNNING.forEach(ExecutorService::shutdownNow);
+        GLOBAL_LAUNCHES.forEach(job -> job.cancel((java.util.concurrent.CancellationException) null));
         System.clearProperty(PROPERTY);
         SHARED_POOL.shutdownNow();
         SHARED_SCHEDULER.shutdownNow();
@@ -2348,6 +2349,46 @@ class CorpusAgentPairLaneTest {
                     mutex.unlock(null);
                     return unlockBetween ? kotlin.Unit.INSTANCE : again;
                 });
+    }
+
+    /** The coroutines {@link #launchOnGlobalScope} left waiting, cancelled once the lane is over. */
+    private static final Queue<kotlinx.coroutines.Job> GLOBAL_LAUNCHES = new ConcurrentLinkedQueue<>();
+
+    /** Every worker launches a coroutine on GlobalScope that outlives the test (#2193). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineLaunch_globalScopeOutlivesTheTest() {
+        counted(() -> GLOBAL_LAUNCHES.add(launchOnGlobalScope()));
+    }
+
+    /** Every worker launches the same coroutine as a child of runBlocking, which waits for it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineLaunch_childOfRunBlocking() {
+        counted(() -> GLOBAL_LAUNCHES.add(launchAsAChildOfRunBlocking()));
+    }
+
+    /** {@return the child runBlocking launched, finished by the time runBlocking returns} */
+    private static kotlinx.coroutines.Job launchAsAChildOfRunBlocking() {
+        return kotlinx.coroutines.BuildersKt.runBlockingK(
+                kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                (scope, continuation) -> kotlinx.coroutines.BuildersKt.launch(scope,
+                        kotlin.coroutines.EmptyCoroutineContext.INSTANCE, kotlinx.coroutines.CoroutineStart.DEFAULT,
+                        (child, childContinuation) -> kotlin.Unit.INSTANCE));
+    }
+
+    /**
+     * Launches on GlobalScope, unconfined, a coroutine that waits until it is cancelled: it runs on
+     * the caller until it suspends and holds no thread or timer while it waits, so nothing but the
+     * coroutine itself outlives the test. The launch is the INVOKESTATIC of {@code launch} a Kotlin
+     * {@code GlobalScope.launch(Dispatchers.Unconfined, CoroutineStart.DEFAULT) { awaitCancellation() }}
+     * compiles to (javac cannot see the synthetic {@code launch$default} a call with a default
+     * argument uses, which the weaver matches too), and the woven call site is the real one.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"}) // awaitCancellation takes a Continuation<Nothing>
+    private static kotlinx.coroutines.Job launchOnGlobalScope() {
+        return kotlinx.coroutines.BuildersKt.launch(kotlinx.coroutines.GlobalScope.INSTANCE,
+                kotlinx.coroutines.Dispatchers.getUnconfined(), kotlinx.coroutines.CoroutineStart.DEFAULT,
+                (scope, continuation) -> kotlinx.coroutines.DelayKt.awaitCancellation(
+                        (kotlin.coroutines.Continuation) continuation));
     }
 
     /** Every worker's coroutine cancels itself, catches the cancellation and returns (#2192). */

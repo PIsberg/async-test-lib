@@ -126,6 +126,9 @@ final class LibraryReach {
                 "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
                         + "coroutine step; no corpus library catches its own coroutine's cancellation in "
                         + "a suspend function and goes on");
+        unreached(DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
+                "agent-fed since #2193 through the woven launch and async; no corpus library launches "
+                        + "a coroutine from its own code that outlives the test");
         unreached(DetectorType.DEADLINE_OUTLIVED_MUTATION,
                 "agent-fed since #2186 through the woven orTimeout, completeOnTimeout and timed get; no "
                         + "corpus library bounds a task it submitted with a deadline and then lets the "

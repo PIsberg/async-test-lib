@@ -530,7 +530,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads each recorded `Job`'s public `isActive()` when the run ends and reports
   `coroutineOutlivedRun` (HIGH) per launch site for those still active after a 200 ms grace.
   Structured children and scopes cancelled before the run ends are silent; jobs are held weakly.
-  FACT on `ASSERTED`; the agent feed and `@AfterAll`-cancelled scopes are #2193. Proven both ways
+  FACT on `OBSERVED`. The verdict waits for the test's teardown (#2193), held by `ConcurrencyRunner`
+  as the `THREAD_LEAKS` verdict is, so a scope cancelled in `@AfterEach` is silent and one
+  cancelled in `@AfterAll` is a prompt until it has run (`CoroutineCancelledInTeardownTest`,
+  whose three cases all fail with the hold removed). With the agent (`collections=true`, #2193)
+  nothing needs recording: the new `CoroutineLaunchWeaver` hands every `launch` and `async`
+  call's `Job` and call site to `AgentCoroutineHooks.coroutineLaunched` (corpus agent pair
+  `agent_coroutineLaunch_*`: `GlobalScope.launch` fires, a `runBlocking` child stays silent).
+  `Job()` and `SupervisorJob()` are deliberately not followed: they run nothing themselves.
+  Proven both ways
   in `DetectorAccuracyEvalTest` (a fire-and-forget refresher left running fires; the same refresher
   stopped by its owner stays silent), the corpus recording lane on real `GlobalScope.launch`
   coroutines and the Kotlin example 164. Catalog entry 161.

@@ -1857,6 +1857,23 @@ final class Corpus {
                     "the same coroutine, the same fresh mutex and the same two locks, with an "
                             + "unlock between them: the second lock finds the mutex free"),
 
+            new RecordingSubject("agent_coroutineLaunch_globalScopeOutlivesTheTest", KOTLINX,
+                    "kotlinx.coroutines.BuildersKt",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker launches on GlobalScope a coroutine that waits until it is cancelled, "
+                            + "and nothing in the test awaits or cancels it, so it is still active after "
+                            + "the test's teardown. Nothing is recorded: the woven launch hands its Job "
+                            + "to the detector (#2193)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_coroutineLaunch_childOfRunBlocking", KOTLINX,
+                    "kotlinx.coroutines.BuildersKt",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same woven launch, as a child of runBlocking, which returns only once its "
+                            + "children have finished: structured concurrency leaves nothing behind"),
+
             new RecordingSubject("agent_coroutineCancel_caughtAndReturned", KOTLINX,
                     "kotlinx.coroutines.Job",
                     DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
@@ -7957,7 +7974,9 @@ final class Corpus {
             "agent_kotlinMutex_lockedAgainByItsHolder",
             "agent_kotlinMutex_unlockedBetweenLocks",
             "agent_coroutineCancel_caughtAndReturned",
-            "agent_coroutineCancel_caughtAndRethrown");
+            "agent_coroutineCancel_caughtAndRethrown",
+            "agent_coroutineLaunch_globalScopeOutlivesTheTest",
+            "agent_coroutineLaunch_childOfRunBlocking");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings
