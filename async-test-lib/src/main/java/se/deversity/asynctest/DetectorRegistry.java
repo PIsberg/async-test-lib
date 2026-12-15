@@ -162,6 +162,7 @@ import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -398,6 +399,7 @@ final class DetectorRegistry {
     final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
     final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
+    final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -647,6 +649,7 @@ final class DetectorRegistry {
         mappedByteBufferLifecycleRaceDetector = create(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, MappedByteBufferLifecycleRaceDetector::new);
         coroutineCancellationSwallowingDetector = create(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, CoroutineCancellationSwallowingDetector::new);
         unstructuredCoroutineLeakDetector = create(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, UnstructuredCoroutineLeakDetector::new);
+        kotlinFlowAndChannelConcurrencyDetector = create(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, KotlinFlowAndChannelConcurrencyDetector::new);
     }
 
     /**
@@ -1260,6 +1263,9 @@ final class DetectorRegistry {
         ifIssue(unstructuredCoroutineLeakDetector,
                 UnstructuredCoroutineLeakDetector::analyze,
                 UnstructuredCoroutineLeakDetector.Report::hasIssues, out);
+        ifIssue(kotlinFlowAndChannelConcurrencyDetector,
+                KotlinFlowAndChannelConcurrencyDetector::analyze,
+                KotlinFlowAndChannelConcurrencyDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

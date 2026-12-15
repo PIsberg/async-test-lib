@@ -69,6 +69,9 @@
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/JdbcConnectionSharedDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/KotlinFlowAndChannelConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/KotlinMutexReentrancyDetectorTest.java
 
@@ -272,6 +275,10 @@
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap-backed JDBC-resource tracking; per-resource State holds ConcurrentHashMap.newKeySet() for accessing threads.
+
+### se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Per-collector and per-channel state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each state's emitters in flight, overlap count, waiter counts and closed flag change only under that state's own monitor, so an emit is judged against exactly the emitters inside when it starts.
 
 ### se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector
 - **Strategy**: OTHER

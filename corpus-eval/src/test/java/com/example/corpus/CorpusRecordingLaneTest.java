@@ -5015,6 +5015,81 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
+    private static final kotlinx.coroutines.flow.FlowCollector<Object> SHARED_COLLECTOR = (value, continuation) -> kotlin.Unit.INSTANCE;
+    private static final Object COLLECTOR_LOCK = new Object();
+    private static final kotlinx.coroutines.flow.MutableSharedFlow<Object> SHARED_FLOW =
+            kotlinx.coroutines.flow.SharedFlowKt.MutableSharedFlow(0, 1024, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST);
+
+    /** One emit into {@code collector}, held open for a millisecond so emits from other workers meet it. */
+    private static void emitInto(Object collector, Runnable emit) {
+        var detector = AsyncTestContext.kotlinFlowAndChannelConcurrencyDetector();
+        detector.recordEmitStart(collector, null);
+        try {
+            emit.run();
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            detector.recordEmitEnd(collector, null);
+        }
+    }
+
+    /** Every worker emits into the one shared collector. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_flowCollector_workersEmitIntoOneCollector() {
+        CorpusRecorder.countBodyExecution();
+        emitInto(SHARED_COLLECTOR, () -> SHARED_COLLECTOR.emit("event", null));
+    }
+
+    /** The same emits, one at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_flowCollector_emitsSerializedByALock() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (COLLECTOR_LOCK) {
+            emitInto(SHARED_COLLECTOR, () -> SHARED_COLLECTOR.emit("event", null));
+        }
+    }
+
+    /** Concurrent emits into a real MutableSharedFlow, which allows them. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_flowCollector_mutableSharedFlowAllowsConcurrentEmit() {
+        CorpusRecorder.countBodyExecution();
+        emitInto(SHARED_FLOW, () -> SHARED_FLOW.tryEmit("event"));
+    }
+
+    /**
+     * A real rendezvous Channel: the consumer has taken its one reply and returned, and the
+     * producer enters its next send, which suspends with nobody to receive. Cancelling the channel
+     * is what ends that send; the recorded end stands where its finally would run.
+     */
+    private static void producerAfterTheConsumerStops(boolean consumerCancels) {
+        var detector = AsyncTestContext.kotlinFlowAndChannelConcurrencyDetector();
+        kotlinx.coroutines.channels.Channel<String> replies = kotlinx.coroutines.channels.ChannelKt.Channel(
+                0, kotlinx.coroutines.channels.BufferOverflow.SUSPEND, null);
+        if (consumerCancels) {
+            replies.cancel((java.util.concurrent.CancellationException) null);
+            detector.recordChannelClosed(replies);
+        }
+        detector.recordChannelWaitStart(replies, "send");
+        if (consumerCancels) {
+            detector.recordChannelWaitEnd(replies, "send");      // send threw on the cancelled channel
+        }
+    }
+
+    /** The consumer returned without closing; the producer is left in send. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_channel_producerLeftInSendAfterConsumerStops() {
+        CorpusRecorder.countBodyExecution();
+        producerAfterTheConsumerStops(false);
+    }
+
+    /** The consumer cancels the channel when it stops. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_channel_consumerCancelsWhenItStops() {
+        CorpusRecorder.countBodyExecution();
+        producerAfterTheConsumerStops(true);
+    }
+
     /** Launches a real coroutine that delays 5 s, on {@code scope}, and records its Job. */
     private static kotlinx.coroutines.Job launchASlowCoroutine(kotlinx.coroutines.CoroutineScope scope) {
         kotlinx.coroutines.Job job = kotlinx.coroutines.BuildersKt.launch(scope,

@@ -4719,6 +4719,43 @@ final class Corpus {
                             + "written only when no write is in flight. The pair separates on "
                             + "whether a second write is submitted while one is pending"),
 
+            new RecordingSubject("recorded_flowCollector_workersEmitIntoOneCollector", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker emits into one shared kotlinx FlowCollector at once, as two "
+                            + "launches collecting into one sink do",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_flowCollector_emitsSerializedByALock", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same collector and emits, one at a time under a lock as a single "
+                            + "collecting coroutine makes them. The pair separates on overlap"),
+
+            new RecordingSubject("recorded_flowCollector_mutableSharedFlowAllowsConcurrentEmit", KOTLINX,
+                    "kotlinx.coroutines.flow.MutableSharedFlow",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every worker emits into one real MutableSharedFlow at once, which its "
+                            + "contract allows: the exemption by type name holds on the real class"),
+
+            new RecordingSubject("recorded_channel_producerLeftInSendAfterConsumerStops", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker's producer enters send on a real rendezvous Channel after its "
+                            + "consumer took the first reply and returned without closing it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_channel_consumerCancelsWhenItStops", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same producer and consumer, with the consumer cancelling the channel, "
+                            + "which ends the producer's send"),
+
             new RecordingSubject("recorded_coroutineLeak_globalScopeLaunchOutlivesTheRun", KOTLINX,
                     "kotlinx.coroutines.GlobalScope",
                     DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.THREAD_SAFE,

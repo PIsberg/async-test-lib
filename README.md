@@ -2,7 +2,7 @@
 
 # @AsyncTest - Asynchronous Testing Library for Java
 
-**JUnit 5 & 6 concurrency stress testing — one annotation, 161 detectors**
+**JUnit 5 & 6 concurrency stress testing — one annotation, 162 detectors**
 
 [![Maven Central](https://img.shields.io/maven-central/v/se.deversity.async-test-lib/async-test-lib)](https://central.sonatype.com/artifact/se.deversity.async-test-lib/async-test-lib)
 [![Javadoc](https://img.shields.io/badge/javadoc-latest-blue)](https://pisberg.github.io/async-test-lib/api/latest/)
@@ -31,7 +31,7 @@
 ## Why async-test?
 
 - **One annotation** — `@AsyncTest` runs your test body on N threads × M rounds, collided on a `CyclicBarrier` so every round starts at the same instant. No executor boilerplate, no `CountDownLatch`, no `Thread.join` loops.
-- **161 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
+- **162 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
 - **JUnit native, 5 and 6** — a plain `@TestTemplate`: no JVM flags, no required configuration, and it works from Kotlin, Groovy, Scala and Clojure. Jupiter 5.9.3 through 6.1.2, verified per release ([compatibility table](docs/BUILDING.md#junit-compatibility), [language notes](docs/JVM_LANGUAGES.md)).
 - **Every finding says how far to trust it** — each detector carries a trust tier, so `failOn` can gate a merge on the measured end of the scale while everything else is still reported ([the tiers](docs/DETECTOR_CATALOG.md#trust-tiers), [Evidence](#evidence-what-has-been-measured-and-on-whose-code)).
 - **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, and the monitor of `synchronized (owner.field)`, with Byte Buddy, so **59 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
@@ -157,7 +157,7 @@ only 21 of the 146 shipped when this was first measured could see anything at al
 those produced every finding in the corpus. Saying so is the difference between a measurement and a marketing number. Two more
 lanes exist for exactly that reason. One records what the body did, the way a user following
 `AsyncTestContext` would; the other attaches the agent and writes the bug next to its fix. Between
-them 161 of the 161 detectors are paired with a case that must fire and a twin that must stay
+them 162 of the 162 detectors are paired with a case that must fire and a twin that must stay
 silent, and a detector with no pair fails the build. 31 of those pairs are what let their detectors
 carry `VERDICT`, the tier a build can fail on; a pair alone is not enough, because the detector
 must also decide from something other than the test's own record call. HikariCP joins the corpus
@@ -441,7 +441,7 @@ After the run, the **detector registry** analyses what was observed and reports 
 
 ## Detectors
 
-161 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
+162 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
 
 ```java
 // The default: Preset.ESSENTIALS, 12 high-signal detectors
@@ -464,7 +464,7 @@ on every `@AsyncTest`: `includes` still select exactly their list and `excludes`
 
 **What feeds them.** Four read the JVM and the harness directly and need no configuration at
 all. With the agent attached that becomes 58, because the woven streams carry what 54 more
-detectors need without a line of instrumentation. The remaining 102 observe what the test body
+detectors need without a line of instrumentation. The remaining 103 observe what the test body
 records explicitly through `AsyncTestContext`, and the catalog says which of three reasons
 keeps each of them there. When a detector is
 enabled but nothing can feed it, the runner says so once per JVM at INFO rather than letting an

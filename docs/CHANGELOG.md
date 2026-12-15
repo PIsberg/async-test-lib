@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`: overlapping emit and stuck channel waiters** (#2172).
+  Two coroutines emitting into one `FlowCollector` at once corrupt it and the operators after it,
+  and a coroutine suspended in `send` or `receive` on a channel nobody closed hangs where no
+  thread-based detector looks. `KotlinFlowAndChannelConcurrencyDetector` reports `concurrentEmit`
+  (HIGH) when an emit starts while another emitter is inside one on the same collector
+  (`MutableSharedFlow`/`MutableStateFlow` exempt by type name), and `stuckChannelWaiter` (HIGH)
+  for open channels with senders or receivers still inside when the run ends, after a 200 ms grace.
+  FACT on `ASSERTED`; the agent feed is #2194. Proven both ways in `DetectorAccuracyEvalTest`
+  (two producers emitting into one sink fire, funnelled through one collecting thread silent; a
+  producer left in send fires, a consumer that closes silent), the corpus recording lane on real
+  kotlinx collectors, `MutableSharedFlow` and channels, and the Kotlin example 165. Catalog entry 162.
+
 - **`UNSTRUCTURED_COROUTINE_LEAK`: coroutines still running after the run ends** (#2171).
   A `GlobalScope.launch` or a fire-and-forget scope runs on kotlinx's shared dispatcher, so no
   thread or executor of the test's own leaks and nothing reported it. `UnstructuredCoroutineLeakDetector`

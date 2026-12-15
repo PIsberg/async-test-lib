@@ -402,5 +402,7 @@ public enum DetectorType {
     /** A cancelled coroutine that catches its own CancellationException and goes on (#2164). */
     COROUTINE_CANCELLATION_SWALLOWING,
     /** A launched coroutine still active when the run ends (#2171). */
-    UNSTRUCTURED_COROUTINE_LEAK
+    UNSTRUCTURED_COROUTINE_LEAK,
+    /** Overlapping emit on one kotlinx FlowCollector, or coroutines left in send or receive on an open Channel (#2172). */
+    KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY
 }

@@ -347,3 +347,26 @@ shape fires, the correctly guarded twin stays silent.
   val d = AsyncTestContext.unstructuredCoroutineLeakDetector()
   d.recordLaunched(refresher.start(), "PriceRefresher.start")
   ```
+
+### 162. Kotlin Flow and Channel Concurrency
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: both findings are decided from recorded emit, send, receive and close calls, so the evidence class is `ASSERTED`; the calls are recorded, not woven (#2194).
+* **Description**: Detects two coroutines inside `emit` on one kotlinx `FlowCollector` at once, and coroutines left inside `send` or `receive` on a `Channel` nobody closed (#2172). A collector, and the operators after it, assume one emit at a time; `coroutineScope { launch { emit(a) }; launch { emit(b) } }` or two producers sharing a hand-written collector interleave inside it. The `flow { }` builder throws on that; a custom collector or `unsafeFlow` does not. `MutableSharedFlow` and `MutableStateFlow` allow concurrent emit by contract and are exempt by type name. A coroutine suspended in `send` on a rendezvous channel whose consumer walked away waits as a heap continuation, so `DEADLOCKS` and `BLOCKING_QUEUE` see nothing. Call `recordEmitStart(collector, job)`/`recordEmitEnd` around `emit`, `recordChannelWaitStart(channel, "send")`/`recordChannelWaitEnd` around `send` and `receive` (the end in a `finally`), and `recordChannelClosed` on `close()` or `cancel()`. `concurrentEmit` is judged when an emit starts; `stuckChannelWaiter` when the run ends, after a 200 ms grace, for open channels with waiters still inside.
+* **Buggy Code**:
+  ```kotlin
+  coroutineScope {
+      sources.forEach { src -> launch { src.collect { sink.emit(it) } } }   // one sink, many emitters
+  }
+  val first = replies.receive()                                            // producer left in send
+  ```
+* **Fixed Code**:
+  ```kotlin
+  merge(*sources.toTypedArray()).collect { sink.emit(it) }                 // one emitter
+  val first = replies.receive().also { replies.cancel() }
+  ```
+* **Detect**:
+  ```kotlin
+  val d = AsyncTestContext.kotlinFlowAndChannelConcurrencyDetector()
+  d.recordEmitStart(sink, coroutineContext[Job])
+  try { sink.emit(event) } finally { d.recordEmitEnd(sink, coroutineContext[Job]) }
+  ```

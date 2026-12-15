@@ -4990,4 +4990,163 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the owner stopped the refresher before the run ended: " + detector.analyze());
     }
+
+    // ---- KotlinFlowAndChannelConcurrencyDetector (#2172) ----
+
+    /** A hand-written collector that counts events without synchronization, as a FlowCollector may. */
+    private static final class CountingSink {
+        int events;
+
+        void emit(KotlinFlowAndChannelConcurrencyDetector detector, CountDownLatch inside, CountDownLatch both) {
+            detector.recordEmitStart(this, null);
+            try {
+                inside.countDown();
+                both.await(200, TimeUnit.MILLISECONDS);
+                events++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                detector.recordEmitEnd(this, null);
+            }
+        }
+    }
+
+    /**
+     * Two producers hand events to one sink. Emitting directly, each producer calls the sink's emit
+     * from its own thread, and a latch holds the first inside emit until the second has entered.
+     * Funnelled, the producers put their events on a queue and one collecting thread emits them, as
+     * channelFlow's single collector does. Returns the events the sink counted.
+     */
+    private static int twoProducersIntoOneSink(KotlinFlowAndChannelConcurrencyDetector detector, boolean funnelled)
+            throws InterruptedException {
+        CountingSink sink = new CountingSink();
+        CountDownLatch both = new CountDownLatch(funnelled ? 1 : 2);
+        if (funnelled) {
+            java.util.concurrent.BlockingQueue<Integer> queue = new java.util.concurrent.LinkedBlockingQueue<>();
+            Thread collector = new Thread(() -> {
+                for (int i = 0; i < 2; i++) {
+                    try {
+                        queue.take();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    sink.emit(detector, both, new CountDownLatch(0));
+                }
+            }, "flow-collector");
+            collector.start();
+            Thread a = new Thread(() -> queue.add(1), "producer-a");
+            Thread b = new Thread(() -> queue.add(2), "producer-b");
+            a.start();
+            b.start();
+            a.join();
+            b.join();
+            collector.join(5_000);
+        } else {
+            Thread a = new Thread(() -> sink.emit(detector, both, both), "producer-a");
+            Thread b = new Thread(() -> sink.emit(detector, both, both), "producer-b");
+            a.start();
+            b.start();
+            a.join();
+            b.join();
+        }
+        return sink.events;
+    }
+
+    @Test
+    @DisplayName("flow and channel: two producers emitting into one collector at once (true positive)")
+    void kotlinFlowFiresWhenTwoProducersEmitAtOnce() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        int events = twoProducersIntoOneSink(detector, false);
+
+        assertTrue(events >= 1, "premise: the producers emitted");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "concurrentEmit".equals(v.attributes().get("issue"))),
+                "both producers were inside emit on the same sink: " + report);
+    }
+
+    @Test
+    @DisplayName("flow and channel: the same events funnelled through one collecting thread stay silent (true negative)")
+    void kotlinFlowStaysSilentWhenOneThreadEmits() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        int events = twoProducersIntoOneSink(detector, true);
+
+        assertEquals(2, events, "premise: both events reached the sink");
+        assertFalse(detector.analyze().hasIssues(),
+                "one thread emitted every event: " + detector.analyze());
+    }
+
+    /**
+     * A rendezvous hand-off on a SynchronousQueue standing in for Channel(0): the producer offers
+     * three items, the consumer takes the first and stops. Left open, the producer is stuck in its
+     * second send; closed, the consumer's close ends the producer's send. Returns the stop handle.
+     */
+    private static Runnable consumerStopsAfterOne(KotlinFlowAndChannelConcurrencyDetector detector, boolean closes)
+            throws InterruptedException {
+        java.util.concurrent.SynchronousQueue<Integer> channel = new java.util.concurrent.SynchronousQueue<>();
+        Thread producer = new Thread(() -> {
+            for (int i = 1; i <= 3; i++) {
+                detector.recordChannelWaitStart(channel, "send");
+                try {
+                    channel.put(i);
+                } catch (InterruptedException e) {
+                    return;                                       // cancelled with the channel
+                } finally {
+                    detector.recordChannelWaitEnd(channel, "send");
+                }
+            }
+        }, "producer");
+        producer.setDaemon(true);
+        producer.start();
+        detector.recordChannelWaitStart(channel, "receive");
+        try {
+            channel.take();
+        } finally {
+            detector.recordChannelWaitEnd(channel, "receive");
+        }
+        Runnable close = () -> {
+            detector.recordChannelClosed(channel);
+            producer.interrupt();
+            try {
+                producer.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        if (closes) {
+            close.run();
+        } else {
+            while (producer.getState() != Thread.State.WAITING) {
+                Thread.sleep(1);                                  // the second send is parked
+            }
+        }
+        return close;
+    }
+
+    @Test
+    @DisplayName("flow and channel: a producer left in send after its consumer stopped (true positive)")
+    void kotlinChannelFiresWhenTheProducerIsLeftInSend() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        Runnable close = consumerStopsAfterOne(detector, false);
+        try {
+            var report = detector.analyze();
+            assertTrue(report.structuredViolations.stream()
+                            .anyMatch(v -> "stuckChannelWaiter".equals(v.attributes().get("issue"))
+                                    && Integer.valueOf(1).equals(v.attributes().get("senders"))),
+                    "the producer was still in send on a channel nobody closed: " + report);
+        } finally {
+            close.run();
+        }
+    }
+
+    @Test
+    @DisplayName("flow and channel: the consumer that closes the channel when it stops stays silent (true negative)")
+    void kotlinChannelStaysSilentWhenTheConsumerCloses() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        consumerStopsAfterOne(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the consumer closed the channel: " + detector.analyze());
+    }
 }

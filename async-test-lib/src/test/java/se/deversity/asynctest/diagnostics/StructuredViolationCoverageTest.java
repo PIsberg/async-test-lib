@@ -381,6 +381,13 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("KotlinFlowAndChannelConcurrencyDetector", "two emitters inside emit on one collector", () -> {
+                var d = new KotlinFlowAndChannelConcurrencyDetector();
+                Object collector = new Object();
+                d.recordEmitStart(collector, "a");
+                d.recordEmitStart(collector, "b");
+                return d.analyze();
+            }),
             new Path("UnstructuredCoroutineLeakDetector", "a launched job still active when the run ends", () -> {
                 var d = new UnstructuredCoroutineLeakDetector();
                 d.recordLaunched(new ActiveJob(), "GlobalScope.launch");

@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 161;
+    public static final int DETECTOR_COUNT = 162;
 
     /**
      * One detector's classification.
@@ -373,7 +373,8 @@ public final class DetectorTrust {
             row(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, "NioAsyncChannelConcurrencyDetector", "NioAsyncChannelConcurrency", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, "MappedByteBufferLifecycleRaceDetector", "MappedByteBufferLifecycleRace", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, "CoroutineCancellationSwallowingDetector", "CoroutineCancellationSwallowing", TrustTier.FACT, Evidence.ASSERTED),
-            row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.ASSERTED)
+            row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, "KotlinFlowAndChannelConcurrencyDetector", "KotlinFlowAndChannelConcurrency", TrustTier.FACT, Evidence.ASSERTED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

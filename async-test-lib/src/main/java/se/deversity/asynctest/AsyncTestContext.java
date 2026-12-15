@@ -170,6 +170,7 @@ import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -515,6 +516,7 @@ public final class AsyncTestContext {
     final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
     final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
+    final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -691,6 +693,7 @@ public final class AsyncTestContext {
         mappedByteBufferLifecycleRaceDetector = registry.mappedByteBufferLifecycleRaceDetector;
         coroutineCancellationSwallowingDetector = registry.coroutineCancellationSwallowingDetector;
         unstructuredCoroutineLeakDetector = registry.unstructuredCoroutineLeakDetector;
+        kotlinFlowAndChannelConcurrencyDetector = registry.kotlinFlowAndChannelConcurrencyDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4148,6 +4151,18 @@ public final class AsyncTestContext {
      */
     public static UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector() {
         return require(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, c -> c.unstructuredCoroutineLeakDetector);
+    }
+
+    /**
+     * Returns the {@link KotlinFlowAndChannelConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link KotlinFlowAndChannelConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector() {
+        return require(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, c -> c.kotlinFlowAndChannelConcurrencyDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

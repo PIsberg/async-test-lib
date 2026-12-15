@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 163 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 164 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 163 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 164 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -202,6 +202,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 162 | [Mapped Byte Buffer Lifecycle Race](162-mapped-byte-buffer-lifecycle-race/) | `MappedByteBufferLifecycleRaceDetector` | a reader passes a closed-flag check on a mapped log segment and reads a slice after the segment was unmapped, which crashes the JVM | 🔴 Critical |
 | 163 | [Coroutine Cancellation Swallowing](163-coroutine-cancellation-swallowing/) | `CoroutineCancellationSwallowingDetector` | a Kotlin poll loop whose catch (e: Exception) catches its own cancellation and keeps turning after cancel() | 🟠 High |
 | 164 | [Unstructured Coroutine Leak](164-unstructured-coroutine-leak/) | `UnstructuredCoroutineLeakDetector` | a Kotlin price refresher launched on GlobalScope keeps polling after close() and after the test | 🟠 High |
+| 165 | [Kotlin Flow and Channel Concurrency](165-kotlin-flow-and-channel-concurrency/) | `KotlinFlowAndChannelConcurrencyDetector` | two coroutines emit into one hand-written FlowCollector at once, and a producer is left suspended in send after its consumer walked away | 🟠 High |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while
