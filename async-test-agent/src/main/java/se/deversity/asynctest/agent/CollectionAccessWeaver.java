@@ -1633,6 +1633,28 @@ final class CollectionAccessWeaver {
             Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
                     ByteBuffer.class, long.class),
             Entry.call(java.nio.channels.FileChannel.class, "force", "fileChannelForce", boolean.class),
+            // Selectors (#2189): a selection and a key-set read are recorded before the call; an
+            // open, a registration, an interest change and a wakeup after it.
+            Entry.staticCall(java.nio.channels.Selector.class, "open", "selectorOpen"),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect"),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect", long.class),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect",
+                    Consumer.class),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect",
+                    Consumer.class, long.class),
+            Entry.call(java.nio.channels.Selector.class, "selectNow", "selectorSelectNow"),
+            Entry.call(java.nio.channels.Selector.class, "selectedKeys", "selectorSelectedKeys"),
+            Entry.call(java.nio.channels.Selector.class, "selectNow", "selectorSelectNow",
+                    Consumer.class),
+            Entry.call(java.nio.channels.Selector.class, "keys", "selectorKeys"),
+            Entry.call(java.nio.channels.Selector.class, "wakeup", "selectorWakeup"),
+            Entry.call(java.nio.channels.SelectableChannel.class, "register", "channelRegister",
+                    java.nio.channels.Selector.class, int.class),
+            Entry.call(java.nio.channels.SelectableChannel.class, "register", "channelRegister",
+                    java.nio.channels.Selector.class, int.class, Object.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOps", "keyInterestOps", int.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOpsOr", "keyInterestOpsOr", int.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOpsAnd", "keyInterestOpsAnd", int.class),
             // File locks (#2188): the attempt with its range, then the lock the call returned. The
             // file comes from the channel's own path field (sun.nio.ch is opened for it) or, for an
             // asynchronous channel, from the woven open that made it.

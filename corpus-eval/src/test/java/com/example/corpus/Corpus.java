@@ -1219,6 +1219,23 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_selector_everyThreadTicksTheLoop", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "Selector's javadoc: its key sets are not safe for use by multiple concurrent "
+                            + "threads. Every thread selecting and clearing the selected keys of one "
+                            + "selector corrupts the set or throws ConcurrentModificationException; "
+                            + "the woven selectNow and selectedKeys find no lock in common (#2189)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_selector_ticksUnderOneMonitor", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same select-and-clear ticks, each inside one monitor every thread shares, "
+                            + "so no key-set use meets a selection without the lock in common"),
+
             new RecordingSubject("agent_fileLock_ownChannelPerThread", JDK,
                     "java.nio.channels.FileChannel",
                     DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.NOT_THREAD_SAFE,

@@ -573,7 +573,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `keySetRace` and `registerWithoutWakeup` (HIGH), `unclosedSelector` (MEDIUM). A selection counts
   as holding the selector and its selected-key set, so key-set use synchronized on that set is
   silent, as are single-threaded loops and the queue-plus-wakeup reactor. FACT on `CONTEXTUAL`
-  evidence; weaving the selector calls is #2189. Proven both ways in `DetectorAccuracyEvalTest`
+  evidence. With the agent (`collections=true`) nothing needs recording (#2189): `Selector.open`,
+  `select`, `selectNow`, `selectedKeys`, `keys` and `wakeup`, `SelectableChannel.register` and the
+  `SelectionKey.interestOps(int)`/`interestOpsOr`/`interestOpsAnd` calls are woven. Seen failing
+  first: `NioSelectorWeavingTest` reported nothing with the `selectNow` and `selectedKeys` rows
+  removed. Proven both ways in `DetectorAccuracyEvalTest`
   (a stats thread iterating the selected keys of a real selector fires; the same count run as a
   task on the loop stays silent), the corpus recording lane and example 160. Catalog entry 157.
 

@@ -17,6 +17,10 @@ import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.CompletionHandler;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.SelectableChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
@@ -39,6 +43,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIContract;
 
 /**
@@ -72,6 +77,8 @@ import se.deversity.vibetags.annotations.AIContract;
  * <p>The file lock calls of {@code FileChannel} and {@code AsynchronousFileChannel} feed
  * {@code NIO_FILE_LOCK_CONCURRENCY} from here too (#2188): each attempt with its range, and the
  * {@code FileLock} it returned, against the file {@link FileChannelPaths} finds for the channel.
+ * The {@code Selector} calls, {@code SelectableChannel.register} and the {@code SelectionKey}
+ * interest setters feed {@code NIO_SELECTOR_CONCURRENCY} (#2189).
  *
  * <p>{@code DriverManager.getConnection} is not woven: it is caller-sensitive, and called from
  * here it would look for drivers through the library's class loader instead of the caller's.
@@ -84,7 +91,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing.")
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned.")
 public final class AgentIoHooks {
 
     private AgentIoHooks() {
@@ -449,6 +456,141 @@ public final class AgentIoHooks {
     public static long preparedExecuteLargeUpdate(PreparedStatement statement) throws SQLException {
         record(statement, "PreparedStatement.executeLargeUpdate");
         return statement.executeLargeUpdate();
+    }
+
+    /** Weaves {@code Selector.open()}: the selector is recorded once it exists. */
+    public static Selector selectorOpen() throws IOException {
+        Selector selector = Selector.open();
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordOpened(selector);
+        }
+        return selector;
+    }
+
+    /** Weaves {@code Selector.select()}. */
+    public static int selectorSelect(Selector selector) throws IOException {
+        recordSelect(selector);
+        return selector.select();
+    }
+
+    /** Weaves {@code Selector.select(long)}. */
+    public static int selectorSelect(Selector selector, long timeout) throws IOException {
+        recordSelect(selector);
+        return selector.select(timeout);
+    }
+
+    /** Weaves {@code Selector.select(Consumer)}. */
+    public static int selectorSelect(Selector selector, java.util.function.Consumer<SelectionKey> action)
+            throws IOException {
+        recordSelect(selector);
+        return selector.select(action);
+    }
+
+    /** Weaves {@code Selector.select(Consumer, long)}. */
+    public static int selectorSelect(Selector selector, java.util.function.Consumer<SelectionKey> action,
+            long timeout) throws IOException {
+        recordSelect(selector);
+        return selector.select(action, timeout);
+    }
+
+    /** Weaves {@code Selector.selectNow()}. */
+    public static int selectorSelectNow(Selector selector) throws IOException {
+        recordSelect(selector);
+        return selector.selectNow();
+    }
+
+    /** Weaves {@code Selector.selectNow(Consumer)}. */
+    public static int selectorSelectNow(Selector selector, java.util.function.Consumer<SelectionKey> action)
+            throws IOException {
+        recordSelect(selector);
+        return selector.selectNow(action);
+    }
+
+    /** Weaves {@code Selector.selectedKeys()}. */
+    public static Set<SelectionKey> selectorSelectedKeys(Selector selector) {
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordKeySetAccess(selector);
+        }
+        return selector.selectedKeys();
+    }
+
+    /** Weaves {@code Selector.keys()}. */
+    public static Set<SelectionKey> selectorKeys(Selector selector) {
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordKeySetAccess(selector);
+        }
+        return selector.keys();
+    }
+
+    /** Weaves {@code Selector.wakeup()}. */
+    public static Selector selectorWakeup(Selector selector) {
+        Selector woken = selector.wakeup();
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordWakeup(selector);
+        }
+        return woken;
+    }
+
+    /** Weaves {@code SelectableChannel.register(Selector, int)}: recorded once the key exists. */
+    public static SelectionKey channelRegister(SelectableChannel channel, Selector selector, int ops)
+            throws ClosedChannelException {
+        SelectionKey key = channel.register(selector, ops);
+        recordRegister(selector);
+        return key;
+    }
+
+    /** Weaves {@code SelectableChannel.register(Selector, int, Object)}. */
+    public static SelectionKey channelRegister(SelectableChannel channel, Selector selector, int ops,
+            @Nullable Object attachment) throws ClosedChannelException {
+        SelectionKey key = channel.register(selector, ops, attachment);
+        recordRegister(selector);
+        return key;
+    }
+
+    /** Weaves {@code SelectionKey.interestOps(int)}. */
+    public static SelectionKey keyInterestOps(SelectionKey key, int ops) {
+        SelectionKey same = key.interestOps(ops);
+        recordInterestOps(key);
+        return same;
+    }
+
+    /** Weaves {@code SelectionKey.interestOpsOr(int)}. */
+    public static int keyInterestOpsOr(SelectionKey key, int ops) {
+        int previous = key.interestOpsOr(ops);
+        recordInterestOps(key);
+        return previous;
+    }
+
+    /** Weaves {@code SelectionKey.interestOpsAnd(int)}. */
+    public static int keyInterestOpsAnd(SelectionKey key, int ops) {
+        int previous = key.interestOpsAnd(ops);
+        recordInterestOps(key);
+        return previous;
+    }
+
+    private static void recordSelect(Selector selector) {
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordSelect(selector);
+        }
+    }
+
+    private static void recordRegister(Selector selector) {
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordRegister(selector);
+        }
+    }
+
+    private static void recordInterestOps(SelectionKey key) {
+        NioSelectorConcurrencyDetector detector = AsyncTestContext.currentNioSelectorConcurrencyDetector();
+        if (detector != null) {
+            detector.recordInterestOpsChange(key.selector());
+        }
     }
 
     /** Weaves {@code FileChannel.lock()}. */

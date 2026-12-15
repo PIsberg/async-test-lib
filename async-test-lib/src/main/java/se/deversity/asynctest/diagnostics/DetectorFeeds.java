@@ -200,7 +200,10 @@ public final class DetectorFeeds {
             DetectorType.BLOCKING_IO_UNDER_LOCK,
             // FileChannel and AsynchronousFileChannel lock calls woven in AgentIoHooks (#2188), the
             // file read from the channel itself.
-            DetectorType.NIO_FILE_LOCK_CONCURRENCY);
+            DetectorType.NIO_FILE_LOCK_CONCURRENCY,
+            // Selector, SelectableChannel.register and SelectionKey interest setters woven in
+            // AgentIoHooks (#2189).
+            DetectorType.NIO_SELECTOR_CONCURRENCY);
 
     /**
      * Fed by the JVM and the harness with no recording call.

@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.LongAdder;
  * {@code wakeup()} after it. The usual fix is the reactor pattern: other threads queue the work
  * and call {@code wakeup()}, and the loop thread registers and drains the keys.
  *
- * <p>Call {@link #recordSelect(Selector)} before a {@code select} or {@code selectNow},
+ * <p>With the agent attached ({@code collections=true}) the selector calls below are woven and
+ * reach this detector with nothing recorded (#2189). Otherwise, call
+ * {@link #recordSelect(Selector)} before a {@code select} or {@code selectNow},
  * {@link #recordKeySetAccess(Selector)} before using {@code selectedKeys()} or {@code keys()},
  * {@link #recordRegister(Selector)} or {@link #recordInterestOpsChange(Selector)} after one,
  * {@link #recordWakeup(Selector)} at a {@code wakeup()}, and {@link #recordOpened(Selector)} after

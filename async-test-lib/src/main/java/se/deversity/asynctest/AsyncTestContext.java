@@ -2427,6 +2427,15 @@ public final class AsyncTestContext {
      * or {@code null}}: the woven {@code FileChannel} and {@code AsynchronousFileChannel} lock calls
      * in {@link AgentIoHooks} record each attempt here (#2188).
      */
+    static @Nullable NioSelectorConcurrencyDetector currentNioSelectorConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nioSelectorConcurrencyDetector;
+    }
+
+    /**
+     * {@return the {@link NioFileLockConcurrencyDetector} for the run the calling thread works for,
+     * or {@code null}}: see {@link #currentNioSelectorConcurrencyDetector()} for the selector twin.
+     */
     static @Nullable NioFileLockConcurrencyDetector currentNioFileLockConcurrencyDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.nioFileLockConcurrencyDetector;

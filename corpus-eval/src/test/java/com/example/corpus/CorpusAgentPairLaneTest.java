@@ -713,6 +713,51 @@ class CorpusAgentPairLaneTest {
         counted(CorpusAgentPairLaneTest::readSettingsThenPublish);
     }
 
+    // --- One selector's key set used from every thread (#2189) --------------------------------
+
+    /** The selector every thread of the selector pair polls. */
+    private static final java.nio.channels.Selector SHARED_SELECTOR = sharedSelector();
+
+    /** The monitor the silent twin polls the selector under. */
+    private static final Object SELECTOR_LOOP = new Object();
+
+    private static java.nio.channels.Selector sharedSelector() {
+        try {
+            return java.nio.channels.Selector.open();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Selects without blocking and clears the selected keys, as an event loop's tick does. */
+    private static void pollSharedSelector() {
+        try {
+            SHARED_SELECTOR.selectNow();
+            SHARED_SELECTOR.selectedKeys().clear();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Every thread ticks the same selector's loop: a selector's key sets are not thread-safe, so a
+     * clear on one thread while another selects corrupts the set or throws.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_selector_everyThreadTicksTheLoop() {
+        counted(CorpusAgentPairLaneTest::pollSharedSelector);
+    }
+
+    /** The same ticks taken only inside one monitor every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_selector_ticksUnderOneMonitor() {
+        counted(() -> {
+            synchronized (SELECTOR_LOOP) {
+                pollSharedSelector();
+            }
+        });
+    }
+
     // --- File locks two threads of one JVM take (#2188) ---------------------------------------
 
     /** The file the file-lock pair locks. */

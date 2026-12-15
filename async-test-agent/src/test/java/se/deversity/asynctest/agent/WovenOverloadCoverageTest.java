@@ -127,6 +127,9 @@ class WovenOverloadCoverageTest {
                         + "java.text.FieldPosition)",
                 "the Format SPI; same reason as the Date form");
 
+        decided("java.nio.channels.SelectionKey#interestOps()",
+                "the getter changes nothing; only the setter interestOps(int) can leave a "
+                        + "selection in progress blind, which is what the selector feed records (#2189)");
         decided("java.util.Queue#remove(java.lang.Object)",
                 "inherited from Collection, where it is woven: a call site typed to Queue is "
                         + "assignable to the Collection.remove(Object) entry, and collectionRemove "
