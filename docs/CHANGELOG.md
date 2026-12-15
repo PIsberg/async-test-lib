@@ -493,6 +493,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`NIO_SELECTOR_CONCURRENCY`: selector key sets used off the loop and registrations with no wakeup** (#2166).
+  A `Selector`'s key sets are not thread-safe (off-loop iteration threw
+  `ConcurrentModificationException` 795 times in 1.5 s on JDK 21), and a `register()` from
+  another thread is not seen by a `select()` already in progress unless `wakeup()` follows (the
+  loop slept 2.8 s of a 3 s timeout). `NioSelectorConcurrencyDetector` records selects, key-set
+  uses, registrations, interest changes, wakeups and opens, and judges each round:
+  `keySetRace` and `registerWithoutWakeup` (HIGH), `unclosedSelector` (MEDIUM). A selection counts
+  as holding the selector and its selected-key set, so key-set use synchronized on that set is
+  silent, as are single-threaded loops and the queue-plus-wakeup reactor. FACT on `CONTEXTUAL`
+  evidence; weaving the selector calls is #2189. Proven both ways in `DetectorAccuracyEvalTest`
+  (a stats thread iterating the selected keys of a real selector fires; the same count run as a
+  task on the loop stays silent), the corpus recording lane and example 160. Catalog entry 157.
+
 - **`NIO_FILE_LOCK_CONCURRENCY`: FileLocks two threads of one JVM take on one file** (#2167).
   A `FileLock` belongs to the whole JVM, so two threads locking overlapping ranges of one file,
   even through two channels, throw `OverlappingFileLockException` whenever the holds meet.

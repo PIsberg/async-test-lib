@@ -1336,7 +1336,7 @@ so the next person does not rediscover it.
 
 **The twelfth wave: two families that are really one question each**
 
-Ten pairs take the lane to **76 of 146**, in 156 rows, and they divide cleanly in two.
+Ten pairs take the lane to **76 of 146**, in 157 rows, and they divide cleanly in two.
 
 The five `CompletableFuture` detectors all watch the same class and ask different questions about
 what the caller did with the pipeline: was the chain ever terminated
@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 134 |
+| Paired in the recording lane | 135 |
 | Paired in the agent-pair lane | 55 |
 | ...less those paired in both | -34 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **156** |
+| **Total paired** | **157** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom

@@ -157,6 +157,7 @@ import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -388,6 +389,7 @@ final class DetectorRegistry {
     final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
     final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
     final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
+    final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -632,6 +634,7 @@ final class DetectorRegistry {
         deadlineOutlivedMutationDetector = create(DetectorType.DEADLINE_OUTLIVED_MUTATION, DeadlineOutlivedMutationDetector::new);
         asyncContextPropagationLossDetector = create(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, AsyncContextPropagationLossDetector::new);
         nioFileLockConcurrencyDetector = create(DetectorType.NIO_FILE_LOCK_CONCURRENCY, NioFileLockConcurrencyDetector::new);
+        nioSelectorConcurrencyDetector = create(DetectorType.NIO_SELECTOR_CONCURRENCY, NioSelectorConcurrencyDetector::new);
     }
 
     /**
@@ -1230,6 +1233,9 @@ final class DetectorRegistry {
         ifIssue(nioFileLockConcurrencyDetector,
                 NioFileLockConcurrencyDetector::analyze,
                 NioFileLockConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(nioSelectorConcurrencyDetector,
+                NioSelectorConcurrencyDetector::analyze,
+                NioSelectorConcurrencyDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

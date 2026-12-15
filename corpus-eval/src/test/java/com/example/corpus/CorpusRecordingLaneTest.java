@@ -4875,6 +4875,64 @@ class CorpusRecordingLaneTest {
         appendToTheJournal(true);
     }
 
+    /** Runs a two-pass event loop on its own selector; registers the pipe on the loop or off it. */
+    private static void selectorLoopAndRegister(boolean onTheLoop) {
+        var detector = AsyncTestContext.nioSelectorConcurrencyDetector();
+        try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+            java.nio.channels.Pipe pipe = java.nio.channels.Pipe.open();
+            try {
+                pipe.source().configureBlocking(false);
+                Runnable register = () -> {
+                    try {
+                        pipe.source().register(selector, java.nio.channels.SelectionKey.OP_READ);
+                        detector.recordRegister(selector);
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                };
+                Thread loop = new Thread(() -> {
+                    try {
+                        for (int pass = 0; pass < 2; pass++) {
+                            detector.recordSelect(selector);
+                            selector.selectNow();
+                            if (onTheLoop && pass == 0) {
+                                register.run();
+                            }
+                        }
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }, "event-loop");
+                loop.start();
+                if (!onTheLoop) {
+                    register.run();
+                }
+                loop.join();
+            } finally {
+                pipe.source().close();
+                pipe.sink().close();
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The worker registers with a selector its loop thread is selecting on, with no wakeup. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_selector_workerRegistersOffTheLoopWithoutWakeup() {
+        CorpusRecorder.countBodyExecution();
+        selectorLoopAndRegister(false);
+    }
+
+    /** The loop thread registers its own channel between selections. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_selector_loopRegistersItsOwnChannel() {
+        CorpusRecorder.countBodyExecution();
+        selectorLoopAndRegister(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

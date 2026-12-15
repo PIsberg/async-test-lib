@@ -381,6 +381,21 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("NioSelectorConcurrencyDetector", "a key set read off the selecting thread", () -> {
+                var d = new NioSelectorConcurrencyDetector();
+                try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+                    d.recordSelect(selector);
+                    Thread other = new Thread(() -> d.recordKeySetAccess(selector));
+                    other.start();
+                    other.join();
+                    return d.analyze();
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                }
+            }),
             new Path("NioFileLockConcurrencyDetector", "two threads locking one file's whole range", () -> {
                 var d = new NioFileLockConcurrencyDetector();
                 java.nio.file.Path file = java.nio.file.Path.of("journal.bin");

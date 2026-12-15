@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 158 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 159 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 158 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 159 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -197,6 +197,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 157 | [Deadline Outlived Mutation](157-deadline-outlived-mutation/) | `DeadlineOutlivedMutationDetector` | a payment whose first attempt outlives `orTimeout` still writes the ledger beside its retry, so the order is charged twice | 🟠 High |
 | 158 | [Async Context Propagation Loss](158-async-context-propagation-loss/) | `AsyncContextPropagationLossDetector` | an audit task handed to a pool reads the tenant from a `ThreadLocal` the pool thread never had, so the line goes out with no tenant | 🟠 High |
 | 159 | [NIO File Lock Concurrency](159-nio-file-lock-concurrency/) | `NioFileLockConcurrencyDetector` | two threads appending to one journal each take a `FileLock`, which belongs to the whole JVM, so overlapping holds throw `OverlappingFileLockException` | 🟠 High |
+| 160 | [NIO Selector Concurrency](160-nio-selector-concurrency/) | `NioSelectorConcurrencyDetector` | a channel registered with a selecting event loop from another thread, with no `wakeup()`, is not seen until the loop wakes on its own | 🟠 High |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

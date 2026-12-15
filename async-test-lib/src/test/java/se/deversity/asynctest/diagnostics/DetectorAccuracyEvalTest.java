@@ -4580,4 +4580,85 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "one ReentrantLock serialized each lock-to-release span: " + detector.analyze());
     }
+    // ---- NioSelectorConcurrencyDetector (#2166) ----
+
+    /**
+     * An event loop selects on a real selector and drains its selected keys, while a stats thread
+     * counts the selected keys. Off the loop, the count iterates a set the selection is changing;
+     * routed through the loop's task queue, only the loop thread ever touches the key set.
+     */
+    private static int loopWithAStatsReader(NioSelectorConcurrencyDetector detector, boolean offLoop)
+            throws Exception {
+        AtomicInteger modified = new AtomicInteger();
+        java.util.Queue<Runnable> tasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        java.nio.channels.Pipe pipe = java.nio.channels.Pipe.open();
+        try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+            pipe.source().configureBlocking(false);
+            pipe.source().register(selector, java.nio.channels.SelectionKey.OP_READ);
+            pipe.sink().write(java.nio.ByteBuffer.wrap(new byte[] {1}));       // always readable
+            Runnable loop = () -> {
+                for (int pass = 0; pass < 200; pass++) {
+                    try {
+                        detector.recordSelect(selector);
+                        selector.selectNow();
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    for (Runnable task; (task = tasks.poll()) != null; ) {
+                        task.run();
+                    }
+                    detector.recordKeySetAccess(selector);
+                    selector.selectedKeys().clear();
+                }
+            };
+            Runnable stats = () -> {
+                for (int i = 0; i < 50; i++) {
+                    if (offLoop) {
+                        detector.recordKeySetAccess(selector);
+                        try {
+                            for (var key : selector.selectedKeys()) {
+                                key.isValid();
+                            }
+                        } catch (java.util.ConcurrentModificationException e) {
+                            modified.incrementAndGet();
+                        }
+                    } else {
+                        tasks.add(() -> {
+                            detector.recordKeySetAccess(selector);
+                            selector.selectedKeys().size();
+                        });
+                    }
+                }
+            };
+            onTwoThreads(loop, stats);
+        } finally {
+            pipe.source().close();
+            pipe.sink().close();
+        }
+        return modified.get();
+    }
+
+    @Test
+    @DisplayName("selector: a stats thread iterates the selected keys while the loop selects (true positive)")
+    void selectorFiresWhenTheKeySetIsReadOffTheLoop() throws Exception {
+        NioSelectorConcurrencyDetector detector = new NioSelectorConcurrencyDetector();
+        int modified = loopWithAStatsReader(detector, true);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "keySetRace".equals(v.attributes().get("issue"))),
+                "the stats thread used the key set the loop was selecting into ("
+                        + modified + " ConcurrentModificationException this time): " + report);
+    }
+
+    @Test
+    @DisplayName("selector: the same count run as a task on the loop stays silent (true negative)")
+    void selectorStaysSilentWhenTheLoopOwnsTheKeySet() throws Exception {
+        NioSelectorConcurrencyDetector detector = new NioSelectorConcurrencyDetector();
+        int modified = loopWithAStatsReader(detector, false);
+
+        assertEquals(0, modified, "premise: nothing iterated the key set off the loop");
+        assertFalse(detector.analyze().hasIssues(),
+                "only the loop thread touched the key set: " + detector.analyze());
+    }
 }

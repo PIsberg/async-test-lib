@@ -199,7 +199,8 @@ public final class NioFileLockConcurrencyDetector implements RoundScoped {
         return a;
     }
 
-    private static List<Object> jvmLocksHeld() {
+    /** {@return the JVM locks on the calling thread's HeldLocks set that it really holds, innermost first} */
+    static List<Object> jvmLocksHeld() {
         List<Object> held = new ArrayList<>();
         for (int index = 0, depth = HeldLocks.depth(); index < depth; index++) {
             Object lock = HeldLocks.heldFromTop(index);

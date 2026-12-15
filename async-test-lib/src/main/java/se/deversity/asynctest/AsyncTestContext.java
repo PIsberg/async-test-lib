@@ -165,6 +165,7 @@ import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -505,6 +506,7 @@ public final class AsyncTestContext {
     final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
     final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
     final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
+    final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -676,6 +678,7 @@ public final class AsyncTestContext {
         deadlineOutlivedMutationDetector = registry.deadlineOutlivedMutationDetector;
         asyncContextPropagationLossDetector = registry.asyncContextPropagationLossDetector;
         nioFileLockConcurrencyDetector = registry.nioFileLockConcurrencyDetector;
+        nioSelectorConcurrencyDetector = registry.nioSelectorConcurrencyDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4073,6 +4076,18 @@ public final class AsyncTestContext {
      */
     public static NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector() {
         return require(DetectorType.NIO_FILE_LOCK_CONCURRENCY, c -> c.nioFileLockConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link NioSelectorConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_SELECTOR_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioSelectorConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector() {
+        return require(DetectorType.NIO_SELECTOR_CONCURRENCY, c -> c.nioSelectorConcurrencyDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

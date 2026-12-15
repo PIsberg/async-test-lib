@@ -392,5 +392,7 @@ public enum DetectorType {
     /** Detects context a task reads on its worker thread and finds missing or stale after an unstructured hand-off. */
     ASYNC_CONTEXT_PROPAGATION_LOSS,
     /** Detects FileLocks two threads take on overlapping ranges of one file with no JVM lock serializing them, and leaked file locks. */
-    NIO_FILE_LOCK_CONCURRENCY
+    NIO_FILE_LOCK_CONCURRENCY,
+    /** Detects a Selector's key set used off its event loop, channels registered off the loop with no wakeup, and selectors left open. */
+    NIO_SELECTOR_CONCURRENCY
 }

@@ -84,6 +84,9 @@
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioFileLockConcurrencyDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioSelectorConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NonAtomicConcurrentMapUpdateDetectorTest.java
 
@@ -277,6 +280,10 @@
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Strategy**: OTHER
 - **Note**: Attempts of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger; each attempt's FileLock link is volatile. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); judged findings are tallies in a ConcurrentHashMap, each under its own monitor.
+
+### se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector
+- **Strategy**: OTHER
+- **Note**: Events of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger, which keeps each thread's own events in program order. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Strategy**: OTHER

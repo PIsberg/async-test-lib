@@ -4685,6 +4685,23 @@ final class Corpus {
                             + "lock() to release(). The pair separates on whether the JVM "
                             + "serializes its own file locking"),
 
+            new RecordingSubject("recorded_selector_workerRegistersOffTheLoopWithoutWakeup", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker starts an event loop on its own selector and registers a pipe "
+                            + "with it from the worker thread, never calling wakeup(): a selection "
+                            + "in progress does not see the registration",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_selector_loopRegistersItsOwnChannel", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same loop, selector and pipe, with the registration handed to the loop "
+                            + "thread, which registers between selections. The pair separates on "
+                            + "which thread registers"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.
