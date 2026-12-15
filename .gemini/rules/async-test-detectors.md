@@ -177,6 +177,9 @@
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/TryLockMisuseDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnstructuredCoroutineLeakDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.VarHandleNonAtomicUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VarHandleNonAtomicUpdateDetectorTest.java
 
@@ -240,7 +243,7 @@
 
 ### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
 - **Strategy**: OTHER
-- **Note**: Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, changed under the state's own monitor; the isCancelled() method of each Job class is resolved once in a ClassValue; findings are tallies per step in a ConcurrentHashMap, each under its own monitor.
+- **Note**: Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, changed under the state's own monitor; the isCancelled() method of each Job class is resolved once in a ClassValue (KotlinJobs); findings are tallies per step in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Strategy**: OTHER
@@ -413,6 +416,10 @@
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks tryLock attempts, results, and unlock violations.
+
+### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
+- **Strategy**: OTHER
+- **Note**: Per-job state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each state's launch site is final and its job a final weak reference, so a state is read without a lock. analyze() reads every job's isActive() when it runs, after the workers quiesced.
 
 ### se.deversity.asynctest.diagnostics.VarHandleNonAtomicUpdateDetector
 - **Strategy**: OTHER

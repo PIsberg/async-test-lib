@@ -6,17 +6,11 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,7 +60,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER,
     note = "Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, "
         + "changed under the state's own monitor; the isCancelled() method of each Job class is "
-        + "resolved once in a ClassValue; findings are tallies per step in a ConcurrentHashMap, each "
+        + "resolved once in a ClassValue (KotlinJobs); findings are tallies per step in a ConcurrentHashMap, each "
         + "under its own monitor.")
 @AITestDriven(
     framework = {AITestDriven.Framework.JUNIT_5},
@@ -80,14 +74,6 @@ public final class CoroutineCancellationSwallowingDetector
             + "exceptions (catch (e: CancellationException) { throw e } first, or "
             + "if (e is CancellationException) throw e), never wrap a suspending call in runCatching, "
             + "and call ensureActive() after a handler that must not rethrow.";
-
-    /** The public isCancelled() of each class, found once; empty when it has none. */
-    private static final ClassValue<Optional<Method>> IS_CANCELLED = new ClassValue<>() {
-        @Override
-        protected Optional<Method> computeValue(Class<?> type) {
-            return Optional.ofNullable(publicIsCancelled(type));
-        }
-    };
 
     /** One coroutine: whether it caught its own cancellation and has not rethrown it. */
     static final class JobState {
@@ -124,7 +110,7 @@ public final class CoroutineCancellationSwallowingDetector
      * @param caught what the handler caught; {@code null} records nothing
      */
     public void recordCaught(@Nullable Object job, @Nullable Throwable caught) {
-        if (job == null || !(caught instanceof CancellationException) || !isCancelled(job)) {
+        if (job == null || !(caught instanceof CancellationException) || !KotlinJobs.isCancelled(job)) {
             return;
         }
         JobState s = stateFor(job, null);
@@ -188,52 +174,6 @@ public final class CoroutineCancellationSwallowingDetector
             }
             t.last = on;
         }
-    }
-
-    private static boolean isCancelled(Object job) {
-        Optional<Method> m = IS_CANCELLED.get(job.getClass());
-        if (m.isEmpty()) {
-            return false;
-        }
-        try {
-            return Boolean.TRUE.equals(m.get().invoke(job));
-        } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
-            return false;
-        }
-    }
-
-    /**
-     * The no-argument {@code boolean isCancelled()} that {@code type} has, declared by a public
-     * class or interface so it can be called on an instance of a non-public subclass, such as
-     * kotlinx's {@code StandaloneCoroutine}.
-     */
-    static @Nullable Method publicIsCancelled(Class<?> type) {
-        Deque<Class<?>> todo = new ArrayDeque<>();
-        Set<Class<?>> seen = new HashSet<>();
-        todo.add(type);
-        while (!todo.isEmpty()) {
-            Class<?> c = todo.poll();
-            if (!seen.add(c)) {
-                continue;
-            }
-            if (Modifier.isPublic(c.getModifiers())) {
-                try {
-                    Method m = c.getMethod("isCancelled");
-                    if (m.getReturnType() == boolean.class
-                            && Modifier.isPublic(m.getDeclaringClass().getModifiers())) {
-                        return m;
-                    }
-                } catch (NoSuchMethodException ignored) {
-                    // look further up
-                }
-            }
-            Class<?> sup = c.getSuperclass();
-            if (sup != null) {
-                todo.add(sup);
-            }
-            todo.addAll(Arrays.asList(c.getInterfaces()));
-        }
-        return null;
     }
 
     /**

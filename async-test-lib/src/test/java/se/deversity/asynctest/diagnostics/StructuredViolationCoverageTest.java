@@ -381,6 +381,11 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("UnstructuredCoroutineLeakDetector", "a launched job still active when the run ends", () -> {
+                var d = new UnstructuredCoroutineLeakDetector();
+                d.recordLaunched(new ActiveJob(), "GlobalScope.launch");
+                return d.analyze();
+            }),
             new Path("CoroutineCancellationSwallowingDetector", "a cancelled job that caught its cancellation and went on", () -> {
                 var d = new CoroutineCancellationSwallowingDetector();
                 java.util.concurrent.CompletableFuture<Void> job = new java.util.concurrent.CompletableFuture<>();
@@ -1965,5 +1970,12 @@ class StructuredViolationCoverageTest {
 
         @SuppressWarnings("unused")
         volatile int count;
+    }
+
+    /** A job that stays active, as a kotlinx Job read through its public isActive(). */
+    public static final class ActiveJob {
+        public boolean isActive() {
+            return true;
+        }
     }
 }

@@ -400,5 +400,7 @@ public enum DetectorType {
     /** Detects a mapped buffer or a view of it used after its mapping was unmapped, and a file truncated below a live mapping. */
     MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
     /** A cancelled coroutine that catches its own CancellationException and goes on (#2164). */
-    COROUTINE_CANCELLATION_SWALLOWING
+    COROUTINE_CANCELLATION_SWALLOWING,
+    /** A launched coroutine still active when the run ends (#2171). */
+    UNSTRUCTURED_COROUTINE_LEAK
 }

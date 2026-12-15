@@ -4719,6 +4719,22 @@ final class Corpus {
                             + "written only when no write is in flight. The pair separates on "
                             + "whether a second write is submitted while one is pending"),
 
+            new RecordingSubject("recorded_coroutineLeak_globalScopeLaunchOutlivesTheRun", KOTLINX,
+                    "kotlinx.coroutines.GlobalScope",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker launches a real coroutine on GlobalScope that delays for 5 s and "
+                            + "returns without awaiting or cancelling it: every job is still active "
+                            + "when the run ends",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_coroutineLeak_scopeCancelledBeforeTheRunEnds", KOTLINX,
+                    "kotlinx.coroutines.CoroutineScope",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same 5 s coroutine launched in a CoroutineScope the worker owns and cancels "
+                            + "before returning. The pair separates on whether anything ends the job"),
+
             new RecordingSubject("recorded_coroutineCancellation_pollLoopCatchesException", KOTLINX,
                     "kotlinx.coroutines.Job",
                     DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,

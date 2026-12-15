@@ -5015,6 +5015,32 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
+    /** Launches a real coroutine that delays 5 s, on {@code scope}, and records its Job. */
+    private static kotlinx.coroutines.Job launchASlowCoroutine(kotlinx.coroutines.CoroutineScope scope) {
+        kotlinx.coroutines.Job job = kotlinx.coroutines.BuildersKt.launch(scope,
+                kotlin.coroutines.EmptyCoroutineContext.INSTANCE, kotlinx.coroutines.CoroutineStart.DEFAULT,
+                (s, continuation) -> kotlinx.coroutines.DelayKt.delay(5_000L, continuation));
+        AsyncTestContext.unstructuredCoroutineLeakDetector().recordLaunched(job, "launchASlowCoroutine");
+        return job;
+    }
+
+    /** A GlobalScope launch nothing awaits or cancels. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_coroutineLeak_globalScopeLaunchOutlivesTheRun() {
+        CorpusRecorder.countBodyExecution();
+        launchASlowCoroutine(kotlinx.coroutines.GlobalScope.INSTANCE);
+    }
+
+    /** The same launch in a scope the worker cancels before it returns. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_coroutineLeak_scopeCancelledBeforeTheRunEnds() {
+        CorpusRecorder.countBodyExecution();
+        kotlinx.coroutines.CoroutineScope scope = kotlinx.coroutines.CoroutineScopeKt.CoroutineScope(
+                kotlinx.coroutines.JobKt.Job((kotlinx.coroutines.Job) null));
+        launchASlowCoroutine(scope);
+        kotlinx.coroutines.CoroutineScopeKt.cancel(scope, (java.util.concurrent.CancellationException) null);
+    }
+
     /**
      * A poll loop on a real kotlinx Job: ensureActive() stands where delay() would, and throws the
      * Job's JobCancellationException once another thread has cancelled it.

@@ -325,3 +325,25 @@ shape fires, the correctly guarded twin stays silent.
   catch (e: Exception) { d.recordCaught(coroutineContext[Job], e); log(e) }
   d.recordContinued(coroutineContext[Job], "poll loop")
   ```
+
+### 161. Unstructured Coroutine Leak
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: a finding is a recorded `Job` whose own `isActive()` still answers `true` after the run and a 200 ms grace, so the evidence class is `ASSERTED`; the launches are recorded, not woven (#2193).
+* **Description**: Detects a Kotlin coroutine launched during the run that is still active when the run ends (#2171). `GlobalScope.launch`, a fire-and-forget `CoroutineScope(Dispatchers.IO).launch` and a detached `Job()` start no thread or executor of the test's own: the coroutine runs on kotlinx's shared dispatcher workers, so `THREAD_LEAKS` and `EXECUTOR_SHUTDOWN` see nothing while it goes on polling or writing after the test passed. Call `recordLaunched(job, site)` with the `Job` a `launch` or `async` returns. At the end of the run each job is read through its public `isActive()`; those still active get a shared grace of 200 ms in all, and those still active then are reported, one finding per launch site (`coroutineOutlivedRun`). Children of `coroutineScope` or `runBlocking` and scopes cancelled before the run ends are silent; jobs are held weakly. A class-scoped scope cancelled in `@AfterAll` is still active at the end of the run, so record only the launches each test is meant to finish (#2193).
+* **Buggy Code**:
+  ```kotlin
+  fun start() = GlobalScope.launch {
+      while (isActive) { latest = load(); delay(10) }    // nobody can stop it
+  }
+  ```
+* **Fixed Code**:
+  ```kotlin
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  fun start() = scope.launch { while (isActive) { latest = load(); delay(10) } }
+  override fun close() = scope.cancel()
+  ```
+* **Detect**:
+  ```kotlin
+  val d = AsyncTestContext.unstructuredCoroutineLeakDetector()
+  d.recordLaunched(refresher.start(), "PriceRefresher.start")
+  ```

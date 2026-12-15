@@ -4910,4 +4910,84 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the loop rethrew its cancellation: " + detector.analyze());
     }
+
+    // ---- UnstructuredCoroutineLeakDetector (#2171) ----
+
+    /** A Job whose isActive() is its worker thread's, as a launched coroutine's is its body's. */
+    public static final class ThreadJob {
+        private final Thread worker;
+
+        ThreadJob(Thread worker) {
+            this.worker = worker;
+        }
+
+        public boolean isActive() {
+            return worker.isAlive();
+        }
+    }
+
+    /**
+     * A price refresher that polls in the background. The fire-and-forget version is launched and
+     * left running, as a GlobalScope.launch is; the owned version is stopped by its owner, as a
+     * scope's cancel() in close() stops it, before the run ends. Returns the stop handle so the
+     * test can end the leaked loop after the verdict.
+     */
+    private static Runnable launchRefresher(UnstructuredCoroutineLeakDetector detector, boolean ownerCloses)
+            throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger refreshes = new java.util.concurrent.atomic.AtomicInteger();
+        Thread worker = new Thread(() -> {
+            while (!stop.get()) {
+                refreshes.incrementAndGet();
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "price-refresher");
+        worker.setDaemon(true);
+        worker.start();
+        detector.recordLaunched(new ThreadJob(worker), "refreshInBackground");
+        while (refreshes.get() < 2) {
+            Thread.sleep(1);
+        }
+        Runnable close = () -> {
+            stop.set(true);
+            try {
+                worker.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        if (ownerCloses) {
+            close.run();
+        }
+        return close;
+    }
+
+    @Test
+    @DisplayName("unstructured coroutine: a fire-and-forget refresher still running after the run (true positive)")
+    void unstructuredCoroutineLeakFiresWhenTheRefresherIsLeftRunning() throws InterruptedException {
+        UnstructuredCoroutineLeakDetector detector = new UnstructuredCoroutineLeakDetector();
+        Runnable close = launchRefresher(detector, false);
+        try {
+            var report = detector.analyze();
+            assertTrue(report.structuredViolations.stream()
+                            .anyMatch(v -> "refreshInBackground".equals(v.attributes().get("site"))),
+                    "nothing stopped the refresher before the run ended: " + report);
+        } finally {
+            close.run();
+        }
+    }
+
+    @Test
+    @DisplayName("unstructured coroutine: the same refresher stopped by its owner before the run ends stays silent (true negative)")
+    void unstructuredCoroutineLeakStaysSilentWhenTheOwnerStopsIt() throws InterruptedException {
+        UnstructuredCoroutineLeakDetector detector = new UnstructuredCoroutineLeakDetector();
+        launchRefresher(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the owner stopped the refresher before the run ended: " + detector.analyze());
+    }
 }

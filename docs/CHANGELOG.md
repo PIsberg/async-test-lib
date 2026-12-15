@@ -493,6 +493,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`UNSTRUCTURED_COROUTINE_LEAK`: coroutines still running after the run ends** (#2171).
+  A `GlobalScope.launch` or a fire-and-forget scope runs on kotlinx's shared dispatcher, so no
+  thread or executor of the test's own leaks and nothing reported it. `UnstructuredCoroutineLeakDetector`
+  reads each recorded `Job`'s public `isActive()` when the run ends and reports
+  `coroutineOutlivedRun` (HIGH) per launch site for those still active after a 200 ms grace.
+  Structured children and scopes cancelled before the run ends are silent; jobs are held weakly.
+  FACT on `ASSERTED`; the agent feed and `@AfterAll`-cancelled scopes are #2193. Proven both ways
+  in `DetectorAccuracyEvalTest` (a fire-and-forget refresher left running fires; the same refresher
+  stopped by its owner stays silent), the corpus recording lane on real `GlobalScope.launch`
+  coroutines and the Kotlin example 164. Catalog entry 161.
+
 - **`COROUTINE_CANCELLATION_SWALLOWING`: coroutines that catch their own cancellation and go on** (#2164).
   `catch (e: Exception)` and `runCatching` around a suspending call catch
   `CancellationException`, so a cancelled coroutine runs its next retry or write and a poll loop
