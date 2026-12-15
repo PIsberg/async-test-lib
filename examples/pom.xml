@@ -180,5 +180,6 @@
         <module>163-coroutine-cancellation-swallowing</module>
         <module>164-unstructured-coroutine-leak</module>
         <module>165-kotlin-flow-and-channel-concurrency</module>
+        <module>166-virtual-thread-native-carrier-hold</module>
     </modules>
 </project>

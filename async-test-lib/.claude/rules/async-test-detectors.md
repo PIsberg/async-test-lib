@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 162 detectors and are therefore stated once here rather than restated as a
+These hold for all 163 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -212,6 +212,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadMonitorSerializationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadMonitorSerializationDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadNativeCarrierHoldDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadPoolingDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadPoolingDetectorTest.java
@@ -459,6 +462,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.VirtualThreadMonitorSerializationDetector
 - **Strategy**: OTHER
 - **Note**: One state object per monitor identity in a ConcurrentHashMap. Queue depth, and the virtual threads in it, are atomic counters whose peaks are raised with a CAS retry loop, so a peak observed under contention is never lower than the true peak.
+
+### se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
+- **Strategy**: OTHER
+- **Note**: The start of a thread's native call lives in a ThreadLocal, touched only by that thread; the virtual threads inside native calls are a ConcurrentHashMap, counted when a long hold returns, and the peak of that count is raised with a CAS loop; long holds are tallied per call name in a ConcurrentHashMap, each tally under its own monitor; the round number is an AtomicInteger.
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadPoolingDetector
 - **Strategy**: OTHER

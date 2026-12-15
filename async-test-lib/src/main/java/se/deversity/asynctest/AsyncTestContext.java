@@ -171,6 +171,7 @@ import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -517,6 +518,7 @@ public final class AsyncTestContext {
     final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
+    final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -694,6 +696,7 @@ public final class AsyncTestContext {
         coroutineCancellationSwallowingDetector = registry.coroutineCancellationSwallowingDetector;
         unstructuredCoroutineLeakDetector = registry.unstructuredCoroutineLeakDetector;
         kotlinFlowAndChannelConcurrencyDetector = registry.kotlinFlowAndChannelConcurrencyDetector;
+        virtualThreadNativeCarrierHoldDetector = registry.virtualThreadNativeCarrierHoldDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4163,6 +4166,18 @@ public final class AsyncTestContext {
      */
     public static KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector() {
         return require(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, c -> c.kotlinFlowAndChannelConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link VirtualThreadNativeCarrierHoldDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link VirtualThreadNativeCarrierHoldDetector} for the active {@code @AsyncTest} context
+     */
+    public static VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector() {
+        return require(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, c -> c.virtualThreadNativeCarrierHoldDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

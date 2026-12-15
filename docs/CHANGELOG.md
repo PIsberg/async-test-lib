@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`: virtual threads holding their carrier in native calls** (#2168).
+  A virtual thread blocked inside a JNI method or FFM downcall never parks, so it keeps its carrier
+  for the whole call and no JFR pinning event is emitted. `VirtualThreadNativeCarrierHoldDetector`
+  reports `longNativeHold` (MEDIUM) for calls on virtual threads of 10 ms or more, recurring in two
+  rounds of a multi-round run, and `nativeCarrierExhaustion` (HIGH) when as many virtual threads had
+  been held 10 ms or more at once as there are carriers. Platform threads are ignored, and fast calls
+  never count toward exhaustion however many run at once. FACT on `ASSERTED`; the agent feed and a
+  CPU-time split are #2195. Proven both ways in `DetectorAccuracyEvalTest` (a 15 ms call on a
+  virtual thread fires, the same call offloaded to a platform thread is silent; two holders against
+  two carriers fire, a Semaphore of one is silent on exhaustion), the corpus recording lane and the
+  example 166. Catalog entry 163.
+
 - **`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`: overlapping emit and stuck channel waiters** (#2172).
   Two coroutines emitting into one `FlowCollector` at once corrupt it and the operators after it,
   and a coroutine suspended in `send` or `receive` on a channel nobody closed hangs where no

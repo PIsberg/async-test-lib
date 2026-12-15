@@ -381,6 +381,25 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
+                var d = new VirtualThreadNativeCarrierHoldDetector();
+                Thread vt = Thread.ofVirtual().start(() -> {
+                    d.recordNativeEnter("fsync");
+                    try {
+                        Thread.sleep(12);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        d.recordNativeExit("fsync");
+                    }
+                });
+                try {
+                    vt.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("KotlinFlowAndChannelConcurrencyDetector", "two emitters inside emit on one collector", () -> {
                 var d = new KotlinFlowAndChannelConcurrencyDetector();
                 Object collector = new Object();

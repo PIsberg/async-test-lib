@@ -370,3 +370,25 @@ shape fires, the correctly guarded twin stays silent.
   d.recordEmitStart(sink, coroutineContext[Job])
   try { sink.emit(event) } finally { d.recordEmitEnd(sink, coroutineContext[Job]) }
   ```
+
+### 163. Virtual Thread Native Carrier Hold
+* **Severity**: `HIGH` (carrier exhaustion), `MEDIUM` (long hold)
+* **Trust tier**: **fact**: both findings are decided from recorded native calls on virtual threads, so the evidence class is `ASSERTED`; the calls are recorded, not woven (#2195).
+* **Description**: Detects virtual threads that hold their carrier inside blocking native calls (#2168). A virtual thread that blocks in Java parks and gives its carrier back; one that blocks inside a JNI method or an FFM downcall (`sqlite3_step`, `rocksdb_get`, `fsync`, `flock`) never parks and keeps the carrier for the whole call. `jdk.VirtualThreadPinned` fires only when a virtual thread parks, so `VIRTUAL_THREAD_PINNING` does not see it, and the wait is off-CPU, so `VIRTUAL_THREAD_CPU_BOUND` does not either. Call `recordNativeEnter(call)` before the native call and `recordNativeExit(call)` in a `finally`; calls on platform threads are ignored, since running them there is the fix. `longNativeHold` (MEDIUM) reports calls on virtual threads that took 10 ms or more, per call name; in a run of more than one round they must recur in two rounds, so a library load in round one stays silent. `nativeCarrierExhaustion` (HIGH) reports when a long hold returned while as many virtual threads had been inside native calls for 10 ms or more as there are carriers (`jdk.virtualThreadScheduler.parallelism`, or the processor count); a burst of fast calls never counts. The hold is wall time, so a long CPU-bound native computation reads the same, and holds the carrier just as long.
+* **Buggy Code**:
+  ```java
+  try (var vts = Executors.newVirtualThreadPerTaskExecutor()) {
+      vts.submit(() -> store.get(key));                // JNI call blocks in the kernel, carrier held
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  ExecutorService nativePool = Executors.newFixedThreadPool(4);
+  vts.submit(() -> nativePool.submit(() -> store.get(key)).get());   // the virtual thread parks
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.virtualThreadNativeCarrierHoldDetector();
+  d.recordNativeEnter("store_get");
+  try { return store.get(key); } finally { d.recordNativeExit("store_get"); }
+  ```

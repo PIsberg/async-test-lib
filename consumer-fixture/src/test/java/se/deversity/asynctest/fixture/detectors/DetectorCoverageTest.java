@@ -77,7 +77,8 @@ class DetectorCoverageTest {
         Phase27MappedBufferFixtureTest.class,
         Phase27CoroutineCancellationFixtureTest.class,
         Phase27CoroutineLeakFixtureTest.class,
-        Phase27FlowChannelFixtureTest.class);
+        Phase27FlowChannelFixtureTest.class,
+        Phase27NativeCarrierHoldFixtureTest.class);
 
     /** detector -> the fixture methods that enable it, as {@code Class#method}. */
     private static Map<DetectorType, List<String>> collectCoverage() {

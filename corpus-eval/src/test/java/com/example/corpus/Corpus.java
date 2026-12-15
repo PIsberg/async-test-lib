@@ -4719,6 +4719,28 @@ final class Corpus {
                             + "written only when no write is in flight. The pair separates on "
                             + "whether a second write is submitted while one is pending"),
 
+            new RecordingSubject("recorded_nativeHold_virtualThreadBlocksInANativeCall", JDK,
+                    "java.lang.VirtualThread",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker's virtual thread holds a recorded native call for 12 ms, every round; "
+                            + "the sleep inside the span stands for the call waiting in the kernel",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_nativeHold_callOffloadedToAPlatformPool", JDK,
+                    "java.lang.VirtualThread",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same 12 ms call made by a platform pool thread while the virtual thread "
+                            + "waits for its result. The pair separates on the thread that makes the call"),
+
+            new RecordingSubject("recorded_nativeHold_fastRealNativeCrc32", JDK,
+                    "java.util.zip.CRC32",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every worker's virtual thread makes a real native CRC32.update on 4 KiB at once: "
+                            + "fast calls, however many, hold nothing"),
+
             new RecordingSubject("recorded_flowCollector_workersEmitIntoOneCollector", KOTLINX,
                     "kotlinx.coroutines.flow.FlowCollector",
                     DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,

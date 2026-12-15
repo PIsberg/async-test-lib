@@ -5015,6 +5015,82 @@ class CorpusRecordingLaneTest {
         heartbeat(true);
     }
 
+    private static final Object NATIVE_ROW_LOCK = new Object();
+    private static final java.util.concurrent.ExecutorService NATIVE_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "corpus-native-pool");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** A recorded native call that takes {@code millis}; the sleep stands for the kernel wait. */
+    private static void nativeCall(String call, long millis) {
+        var detector = AsyncTestContext.virtualThreadNativeCarrierHoldDetector();
+        detector.recordNativeEnter(call);
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            detector.recordNativeExit(call);
+        }
+    }
+
+    /** Runs {@code body} on a new virtual thread and waits for it. */
+    private static void onAVirtualThread(Runnable body) {
+        try {
+            Thread.ofVirtual().start(body).join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Each worker's virtual thread holds a 12 ms native call. The workers take turns, so one call
+     * is held at a time and the finding is the long hold, not the carrier count of the machine.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
+    void recorded_nativeHold_virtualThreadBlocksInANativeCall() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (NATIVE_ROW_LOCK) {
+            onAVirtualThread(() -> nativeCall("sqlite3_step", 12));
+        }
+    }
+
+    /** The same call, made by a platform pool thread while the virtual thread waits. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 60_000, detectAll = true)
+    void recorded_nativeHold_callOffloadedToAPlatformPool() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (NATIVE_ROW_LOCK) {
+            onAVirtualThread(() -> {
+                try {
+                    NATIVE_POOL.submit(() -> nativeCall("sqlite3_step", 12)).get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    throw new IllegalStateException(e.getCause());
+                }
+            });
+        }
+    }
+
+    /** A real native CRC32.update on every worker's virtual thread at once. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_nativeHold_fastRealNativeCrc32() {
+        CorpusRecorder.countBodyExecution();
+        byte[] block = new byte[4096];
+        onAVirtualThread(() -> {
+            var detector = AsyncTestContext.virtualThreadNativeCarrierHoldDetector();
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            detector.recordNativeEnter("crc32");
+            try {
+                crc.update(block, 0, block.length);
+            } finally {
+                detector.recordNativeExit("crc32");
+            }
+        });
+    }
+
     private static final kotlinx.coroutines.flow.FlowCollector<Object> SHARED_COLLECTOR = (value, continuation) -> kotlin.Unit.INSTANCE;
     private static final Object COLLECTOR_LOCK = new Object();
     private static final kotlinx.coroutines.flow.MutableSharedFlow<Object> SHARED_FLOW =

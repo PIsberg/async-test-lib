@@ -163,6 +163,7 @@ import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -400,6 +401,7 @@ final class DetectorRegistry {
     final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
+    final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -650,6 +652,7 @@ final class DetectorRegistry {
         coroutineCancellationSwallowingDetector = create(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, CoroutineCancellationSwallowingDetector::new);
         unstructuredCoroutineLeakDetector = create(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, UnstructuredCoroutineLeakDetector::new);
         kotlinFlowAndChannelConcurrencyDetector = create(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, KotlinFlowAndChannelConcurrencyDetector::new);
+        virtualThreadNativeCarrierHoldDetector = create(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, VirtualThreadNativeCarrierHoldDetector::new);
     }
 
     /**
@@ -1266,6 +1269,9 @@ final class DetectorRegistry {
         ifIssue(kotlinFlowAndChannelConcurrencyDetector,
                 KotlinFlowAndChannelConcurrencyDetector::analyze,
                 KotlinFlowAndChannelConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(virtualThreadNativeCarrierHoldDetector,
+                VirtualThreadNativeCarrierHoldDetector::analyze,
+                VirtualThreadNativeCarrierHoldDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

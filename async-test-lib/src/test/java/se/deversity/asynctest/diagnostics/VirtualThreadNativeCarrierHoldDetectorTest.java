@@ -1,0 +1,201 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.report.Violation;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The span between {@code recordNativeEnter} and {@code recordNativeExit} stands for the native
+ * call; a sleep inside it stands for the call blocking in the kernel.
+ */
+class VirtualThreadNativeCarrierHoldDetectorTest {
+
+    /** Runs {@code body} on a new virtual thread and waits for it. */
+    private static void onVirtualThread(Runnable body) throws InterruptedException {
+        Thread.ofVirtual().start(body).join();
+    }
+
+    private static void hold(VirtualThreadNativeCarrierHoldDetector d, String call, long millis) {
+        d.recordNativeEnter(call);
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            d.recordNativeExit(call);
+        }
+    }
+
+    private static Violation only(VirtualThreadNativeCarrierHoldDetector d) {
+        var report = d.analyze();
+        assertEquals(1, report.structuredViolations.size(), report::toString);
+        return report.structuredViolations.get(0);
+    }
+
+    @Test
+    @DisplayName("a native call holding a virtual thread's carrier 10 ms or more is MEDIUM")
+    void longHoldOnAVirtualThreadIsMedium() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> hold(d, "sqlite3_step", 15));
+
+        Violation v = only(d);
+        assertEquals(IssueSeverity.MEDIUM, v.severity());
+        assertEquals("longNativeHold", v.attributes().get("issue"));
+        assertEquals("sqlite3_step", v.attributes().get("call"));
+        assertEquals(1, v.attributes().get("count"));
+        assertTrue(((Number) v.attributes().get("longestMillis")).longValue() >= 10, v.message());
+    }
+
+    @Test
+    @DisplayName("a fast native call on a virtual thread is silent")
+    void shortHoldIsSilent() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> hold(d, "crc32", 0));
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("a long native call on a platform thread is silent: that is the fix")
+    void platformThreadIsIgnored() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(1);
+        Thread t = Thread.ofPlatform().start(() -> hold(d, "sqlite3_step", 15));
+        t.join();
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("as many virtual threads inside native calls at once as there are carriers is HIGH")
+    void carriersAllInsideNativeIsHigh() throws InterruptedException {
+        int carriers = 3;
+        var d = new VirtualThreadNativeCarrierHoldDetector(carriers);
+        CountDownLatch inside = new CountDownLatch(carriers);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < carriers; i++) {
+            threads.add(Thread.ofVirtual().start(() -> {
+                d.recordNativeEnter("rocksdb_get");
+                inside.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    d.recordNativeExit("rocksdb_get");
+                }
+            }));
+        }
+        assertTrue(inside.await(5, TimeUnit.SECONDS));
+        Thread.sleep(15);                                     // every carrier held past the threshold
+        release.countDown();
+        for (Thread t : threads) {
+            t.join();
+        }
+
+        var report = d.analyze();
+        assertTrue(report.structuredViolations.stream().anyMatch(v ->
+                        "nativeCarrierExhaustion".equals(v.attributes().get("issue"))
+                                && v.severity() == IssueSeverity.HIGH
+                                && Integer.valueOf(carriers).equals(v.attributes().get("peak"))),
+                report::toString);
+    }
+
+    @Test
+    @DisplayName("fast native calls filling every carrier for an instant are silent: nothing was held")
+    void fastCallsFillingEveryCarrierAreSilent() throws InterruptedException {
+        int carriers = 3;
+        var d = new VirtualThreadNativeCarrierHoldDetector(carriers);
+        CountDownLatch inside = new CountDownLatch(carriers);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < carriers; i++) {
+            threads.add(Thread.ofVirtual().start(() -> {
+                d.recordNativeEnter("crc32");
+                inside.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    d.recordNativeExit("crc32");
+                }
+            }));
+        }
+        assertTrue(inside.await(5, TimeUnit.SECONDS));
+        release.countDown();
+        for (Thread t : threads) {
+            t.join();
+        }
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("fewer virtual threads inside native calls than carriers, each fast, is silent")
+    void belowTheCarrierCountIsSilent() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(8);
+        for (int i = 0; i < 3; i++) {
+            onVirtualThread(() -> hold(d, "rocksdb_get", 0));
+        }
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("a long hold in the first round only, as a library load, is silent in a multi-round run")
+    void firstRoundWarmUpIsSilent() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        d.markInvocationStart();
+        onVirtualThread(() -> hold(d, "dlopen", 15));
+        d.markInvocationStart();
+        onVirtualThread(() -> hold(d, "dlopen", 0));
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("long holds in two rounds are reported")
+    void longHoldsInTwoRoundsFire() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        d.markInvocationStart();
+        onVirtualThread(() -> hold(d, "fsync", 12));
+        d.markInvocationStart();
+        onVirtualThread(() -> hold(d, "fsync", 12));
+
+        Violation v = only(d);
+        assertEquals(2, v.attributes().get("count"));
+        assertEquals(2, v.attributes().get("rounds"));
+    }
+
+    @Test
+    @DisplayName("an exit with no enter, and a null call name, are tolerated")
+    void toleratesBadInput() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> d.recordNativeExit("never-entered"));
+        onVirtualThread(() -> hold(d, null, 12));
+
+        assertEquals("native call", only(d).attributes().get("call"));
+    }
+
+    @Test
+    @DisplayName("reset forgets every hold and the peak")
+    void resetClears() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> hold(d, "fsync", 12));
+
+        d.reset();
+
+        assertFalse(d.analyze().hasIssues());
+        assertTrue(d.analyze().toString().contains("clean"));
+    }
+}

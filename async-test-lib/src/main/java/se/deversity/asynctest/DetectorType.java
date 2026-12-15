@@ -404,5 +404,7 @@ public enum DetectorType {
     /** A launched coroutine still active when the run ends (#2171). */
     UNSTRUCTURED_COROUTINE_LEAK,
     /** Overlapping emit on one kotlinx FlowCollector, or coroutines left in send or receive on an open Channel (#2172). */
-    KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY
+    KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+    /** Virtual threads holding their carrier inside blocking native calls (#2168). */
+    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD
 }

@@ -465,6 +465,8 @@ public final class AsyncTestConfig {
     public final boolean detectUnstructuredCoroutineLeak;
     /** Whether {@link DetectorType#KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY} is enabled for this run. */
     public final boolean detectKotlinFlowAndChannelConcurrency;
+    /** Whether {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is enabled for this run. */
+    public final boolean detectVirtualThreadNativeCarrierHold;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -673,6 +675,7 @@ public final class AsyncTestConfig {
         detectCoroutineCancellationSwallowing = enabled.contains(DetectorType.COROUTINE_CANCELLATION_SWALLOWING);
         detectUnstructuredCoroutineLeak = enabled.contains(DetectorType.UNSTRUCTURED_COROUTINE_LEAK);
         detectKotlinFlowAndChannelConcurrency = enabled.contains(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY);
+        detectVirtualThreadNativeCarrierHold = enabled.contains(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1946,6 +1949,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectKotlinFlowAndChannelConcurrency(boolean v) { return flag(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectVirtualThreadNativeCarrierHold}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectVirtualThreadNativeCarrierHold(boolean v) { return flag(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

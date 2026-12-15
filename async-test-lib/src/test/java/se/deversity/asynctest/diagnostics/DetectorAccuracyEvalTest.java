@@ -5149,4 +5149,125 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the consumer closed the channel: " + detector.analyze());
     }
+
+    /**
+     * A virtual thread calls a native function that blocks for 15 ms; the sleep inside the
+     * recorded span stands for the function waiting in the kernel. Called directly, the virtual
+     * thread holds its carrier for the call; offloaded, a platform thread makes the call and the
+     * virtual thread waits for the result, which parks it. Returns the calls made.
+     */
+    private static int nativeCallFromAVirtualThread(VirtualThreadNativeCarrierHoldDetector detector,
+                                                     boolean offloaded) throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable nativeCall = () -> {
+            detector.recordNativeEnter("sqlite3_step");
+            try {
+                Thread.sleep(15);
+                calls.incrementAndGet();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                detector.recordNativeExit("sqlite3_step");
+            }
+        };
+        try (var platform = java.util.concurrent.Executors.newFixedThreadPool(1)) {
+            Thread vt = Thread.ofVirtual().start(() -> {
+                if (offloaded) {
+                    try {
+                        platform.submit(nativeCall).get();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                } else {
+                    nativeCall.run();
+                }
+            });
+            vt.join();
+        }
+        return calls.get();
+    }
+
+    @Test
+    @DisplayName("native carrier hold: a virtual thread blocking 15 ms in a native call (true positive)")
+    void nativeHoldFiresOnAVirtualThread() throws Exception {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector();
+        int calls = nativeCallFromAVirtualThread(detector, false);
+
+        assertEquals(1, calls, "premise: the native call ran");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "longNativeHold".equals(v.attributes().get("issue"))),
+                "the virtual thread held its carrier for the call: " + report);
+    }
+
+    @Test
+    @DisplayName("native carrier hold: the same call offloaded to a platform thread stays silent (true negative)")
+    void nativeHoldStaysSilentWhenOffloaded() throws Exception {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector();
+        int calls = nativeCallFromAVirtualThread(detector, true);
+
+        assertEquals(1, calls, "premise: the native call ran");
+        assertFalse(detector.analyze().hasIssues(),
+                "a platform thread made the call: " + detector.analyze());
+    }
+
+    /**
+     * Two virtual threads each make a 15 ms native call, against two carriers. Unbounded, both
+     * hold a carrier at once; behind a Semaphore of one, they take turns. Returns the calls made.
+     */
+    private static int twoVirtualThreadsInNative(VirtualThreadNativeCarrierHoldDetector detector,
+                                                  java.util.concurrent.Semaphore permits) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        Runnable call = () -> {
+            try {
+                start.await();
+                permits.acquire();
+                try {
+                    detector.recordNativeEnter("rocksdb_get");
+                    try {
+                        Thread.sleep(15);
+                        calls.incrementAndGet();
+                    } finally {
+                        detector.recordNativeExit("rocksdb_get");
+                    }
+                } finally {
+                    permits.release();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        Thread a = Thread.ofVirtual().start(call);
+        Thread b = Thread.ofVirtual().start(call);
+        start.countDown();
+        a.join();
+        b.join();
+        return calls.get();
+    }
+
+    @Test
+    @DisplayName("native carrier hold: as many virtual threads in native calls as carriers (true positive)")
+    void nativeExhaustionFiresWhenEveryCarrierIsHeld() throws InterruptedException {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector(2);
+        int calls = twoVirtualThreadsInNative(detector, new java.util.concurrent.Semaphore(2));
+
+        assertEquals(2, calls, "premise: both calls ran");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
+                "both carriers were held inside native calls: " + report);
+    }
+
+    @Test
+    @DisplayName("native carrier hold: a Semaphore below the carrier count stays silent on exhaustion (true negative)")
+    void nativeExhaustionStaysSilentBehindASemaphore() throws InterruptedException {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector(2);
+        int calls = twoVirtualThreadsInNative(detector, new java.util.concurrent.Semaphore(1));
+
+        assertEquals(2, calls, "premise: both calls ran");
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .noneMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
+                "one call at a time held a carrier: " + detector.analyze());
+    }
 }
