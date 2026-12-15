@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 129 |
+| Paired in the recording lane | 130 |
 | Paired in the agent-pair lane | 55 |
 | ...less those paired in both | -34 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **151** |
+| **Total paired** | **152** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom

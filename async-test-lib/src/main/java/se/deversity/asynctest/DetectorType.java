@@ -382,5 +382,7 @@ public enum DetectorType {
     /** Detects a resource whose close() races its own operations or a second close() on another thread: a teardown run twice, an operation in flight during the close, or one started after it. */
     CONCURRENT_CLOSE_RACE,
     /** Detects a pooled object used after it went back to its pool, returned twice, or lent to two borrowers at once. */
-    POOLED_OBJECT_USE_AFTER_RETURN
+    POOLED_OBJECT_USE_AFTER_RETURN,
+    /** Detects an alien callback invoked under the caller's own lock that takes another lock, blocks, or calls back in. */
+    ALIEN_CALL_UNDER_LOCK
 }

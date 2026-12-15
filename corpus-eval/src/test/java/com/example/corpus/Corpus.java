@@ -4603,6 +4603,23 @@ final class Corpus {
                             + "object the pool has not lent. The pair separates on whether the "
                             + "pool accepts a return it has no lease for"),
 
+            new RecordingSubject("recorded_alienCall_listenerInsideTheNotifiersMonitor", JDK,
+                    "java.lang.Object (monitor)",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a notifier that calls its listeners inside its own monitor, with a listener "
+                            + "that takes the audit log's lock: a lock taken under another, which "
+                            + "deadlocks on the first call in the other order",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_alienCall_listenerCalledAfterASnapshot", JDK,
+                    "java.lang.Object (monitor)",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same notifier, listener and probes, with the listener list copied under "
+                            + "the monitor and the listeners called after releasing it. The pair "
+                            + "separates on whether the notifier's monitor is held at the call"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

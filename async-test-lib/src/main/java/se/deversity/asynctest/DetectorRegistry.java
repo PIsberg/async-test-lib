@@ -152,6 +152,7 @@ import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -378,6 +379,7 @@ final class DetectorRegistry {
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
     final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
     final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
+    final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -617,6 +619,7 @@ final class DetectorRegistry {
         kotlinMutexReentrancyDetector = create(DetectorType.KOTLIN_MUTEX_REENTRANCY, KotlinMutexReentrancyDetector::new);
         concurrentCloseRaceDetector = create(DetectorType.CONCURRENT_CLOSE_RACE, ConcurrentCloseRaceDetector::new);
         pooledObjectUseAfterReturnDetector = create(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, PooledObjectUseAfterReturnDetector::new);
+        alienCallUnderLockDetector = create(DetectorType.ALIEN_CALL_UNDER_LOCK, AlienCallUnderLockDetector::new);
     }
 
     /**
@@ -1200,6 +1203,9 @@ final class DetectorRegistry {
         ifIssue(pooledObjectUseAfterReturnDetector,
                 PooledObjectUseAfterReturnDetector::analyze,
                 PooledObjectUseAfterReturnDetector.Report::hasIssues, out);
+        ifIssue(alienCallUnderLockDetector,
+                AlienCallUnderLockDetector::analyze,
+                AlienCallUnderLockDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

@@ -160,6 +160,7 @@ import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -495,6 +496,7 @@ public final class AsyncTestContext {
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
     final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
     final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
+    final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -661,6 +663,7 @@ public final class AsyncTestContext {
         kotlinMutexReentrancyDetector = registry.kotlinMutexReentrancyDetector;
         concurrentCloseRaceDetector = registry.concurrentCloseRaceDetector;
         pooledObjectUseAfterReturnDetector = registry.pooledObjectUseAfterReturnDetector;
+        alienCallUnderLockDetector = registry.alienCallUnderLockDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -3998,6 +4001,18 @@ public final class AsyncTestContext {
      */
     public static PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector() {
         return require(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, c -> c.pooledObjectUseAfterReturnDetector);
+    }
+
+    /**
+     * Returns the {@link AlienCallUnderLockDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ALIEN_CALL_UNDER_LOCK} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link AlienCallUnderLockDetector} for the active {@code @AsyncTest} context
+     */
+    public static AlienCallUnderLockDetector alienCallUnderLockDetector() {
+        return require(DetectorType.ALIEN_CALL_UNDER_LOCK, c -> c.alienCallUnderLockDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

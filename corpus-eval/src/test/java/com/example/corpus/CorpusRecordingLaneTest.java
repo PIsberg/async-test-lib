@@ -4619,6 +4619,49 @@ class CorpusRecordingLaneTest {
         doubleReleaseThenTwoBorrowers(true);
     }
 
+    /** Publishes once to an audit listener, inside the notifier's monitor or after a snapshot. */
+    private static void publishToAuditListener(boolean openCall) {
+        var detector = AsyncTestContext.alienCallUnderLockDetector();
+        Object notifier = new Object();
+        Object auditLog = new Object();
+        List<Runnable> listeners = List.of(() -> {
+            synchronized (auditLog) {
+                detector.recordLockAcquired(auditLog);
+            }
+        });
+        List<Runnable> toCall;
+        synchronized (notifier) {
+            if (!openCall) {
+                for (Runnable l : listeners) {
+                    detector.enterCallback(notifier, "audit listener");
+                    l.run();
+                    detector.exitCallback();
+                }
+                return;
+            }
+            toCall = List.copyOf(listeners);
+        }
+        for (Runnable l : toCall) {
+            detector.enterCallback(notifier, "audit listener");
+            l.run();
+            detector.exitCallback();
+        }
+    }
+
+    /** The listener takes the audit log's lock while the notifier holds its own monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_alienCall_listenerInsideTheNotifiersMonitor() {
+        CorpusRecorder.countBodyExecution();
+        publishToAuditListener(false);
+    }
+
+    /** The same listener, called after the notifier released its monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_alienCall_listenerCalledAfterASnapshot() {
+        CorpusRecorder.countBodyExecution();
+        publishToAuditListener(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

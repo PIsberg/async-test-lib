@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 151;
+    public static final int DETECTOR_COUNT = 152;
 
     /**
      * One detector's classification.
@@ -363,7 +363,8 @@ public final class DetectorTrust {
             row(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD, "BlockingOnNonBlockingThreadDetector", "BlockingOnNonBlockingThread", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.KOTLIN_MUTEX_REENTRANCY, "KotlinMutexReentrancyDetector", "KotlinMutexReentrancy", TrustTier.VERDICT, Evidence.OBSERVED),
             row(DetectorType.CONCURRENT_CLOSE_RACE, "ConcurrentCloseRaceDetector", "ConcurrentCloseRace", TrustTier.FACT, Evidence.ASSERTED),
-            row(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, "PooledObjectUseAfterReturnDetector", "PooledObjectUseAfterReturn", TrustTier.FACT, Evidence.ASSERTED)
+            row(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, "PooledObjectUseAfterReturnDetector", "PooledObjectUseAfterReturn", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.ALIEN_CALL_UNDER_LOCK, "AlienCallUnderLockDetector", "AlienCallUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

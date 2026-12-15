@@ -73,3 +73,35 @@ shape fires, the correctly guarded twin stays silent.
   d.recordUse(c, "send");
   d.recordReturned(pool, c);       // once the pool accepted it
   ```
+
+### 152. Alien Call Under Lock
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the detector asks the lock itself whether it is held, so the evidence class is `CONTEXTUAL`; it stays at FACT because what the callback did inside the bracket is recorded, not observed.
+* **Description**: Detects an alien callback (a listener, `Supplier`, `Function`) invoked while the caller holds its own lock, where the callback takes another lock, blocks, or calls back into the lock's owner (#2165). This is the "open call" rule of *Java Concurrency in Practice* 10.1.4 and *Effective Java* Item 79. A listener that takes its own lock under the notifier's lock is a lock-order deadlock waiting for one call in the other direction, which `LOCK_ORDER` sees only when both orders run in one test; a callback that blocks holds every peer of the component; one that calls back in finds the invariants half-updated or, on a non-reentrant lock, hangs, as Helidon's context `Supplier` did (async-findings #2003). The component brackets each callback with `enterCallback(lock, name)` and `exitCallback()`; inside, `recordLockAcquired(lock)`, `recordBlocking(op)` and `recordReentry(lock)` mark what the callback did. The detector asks the lock whether this thread holds it (`Thread.holdsLock` for a monitor, `isHeldByCurrentThread` for a `ReentrantLock`, the hold counts for a `ReentrantReadWriteLock`), so the open-call fix keeps every probe and stays silent. Findings: `externalLock`, `blockingCall`, `reentry`. A pure callback under the lock records nothing and is silent; a `StampedLock` or a `ReadLock` view cannot be asked and counts as not held; a bracket a body left open is dropped at the next round start. There is no agent feed yet: nothing woven marks a callback dispatch (#2184).
+* **Buggy Code**:
+  ```java
+  synchronized void publish(Event e) {
+      for (Listener l : listeners) {
+          l.onEvent(e);          // the listener takes the audit log's lock under ours
+      }
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  void publish(Event e) {
+      List<Listener> snapshot;
+      synchronized (this) {
+          snapshot = List.copyOf(listeners);
+      }
+      for (Listener l : snapshot) {
+          l.onEvent(e);          // an open call: no lock of ours is held
+      }
+  }
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.alienCallUnderLockDetector();
+  d.enterCallback(this, "listener");     // around each callback, in both versions
+  l.onEvent(e);                          // inside: d.recordLockAcquired(auditLock)
+  d.exitCallback();
+  ```

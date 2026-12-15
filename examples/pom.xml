@@ -169,5 +169,6 @@
         <module>152-kotlin-mutex-reentrancy</module>
         <module>153-concurrent-close-race</module>
         <module>154-pooled-object-use-after-return</module>
+        <module>155-alien-call-under-lock</module>
     </modules>
 </project>

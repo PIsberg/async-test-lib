@@ -443,6 +443,8 @@ public final class AsyncTestConfig {
     public final boolean detectConcurrentCloseRace;
     /** Whether {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is enabled for this run. */
     public final boolean detectPooledObjectUseAfterReturn;
+    /** Whether {@link DetectorType#ALIEN_CALL_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectAlienCallUnderLock;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -640,6 +642,7 @@ public final class AsyncTestConfig {
         detectKotlinMutexReentrancy = enabled.contains(DetectorType.KOTLIN_MUTEX_REENTRANCY);
         detectConcurrentCloseRace = enabled.contains(DetectorType.CONCURRENT_CLOSE_RACE);
         detectPooledObjectUseAfterReturn = enabled.contains(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
+        detectAlienCallUnderLock = enabled.contains(DetectorType.ALIEN_CALL_UNDER_LOCK);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1836,6 +1839,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectPooledObjectUseAfterReturn(boolean v) { return flag(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAlienCallUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAlienCallUnderLock(boolean v) { return flag(DetectorType.ALIEN_CALL_UNDER_LOCK, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

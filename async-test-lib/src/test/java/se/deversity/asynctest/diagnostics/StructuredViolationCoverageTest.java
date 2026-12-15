@@ -349,6 +349,16 @@ class StructuredViolationCoverageTest {
                 d.recordBorrowed(null, pooled);
                 return d.analyze();
             }),
+            new Path("AlienCallUnderLockDetector", "a listener that blocks under its notifier's monitor", () -> {
+                var d = new AlienCallUnderLockDetector();
+                Object owner = new Object();
+                synchronized (owner) {
+                    d.enterCallback(owner, "listener");
+                    d.recordBlocking("Future.get");
+                    d.exitCallback();
+                }
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

@@ -4212,4 +4212,85 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the pool ignored the second release, so nothing was lent twice: " + detector.analyze());
     }
+    // ---- AlienCallUnderLockDetector (#2165) ----
+
+    /**
+     * A notifier that calls its listeners. The closed-call version does it inside its own monitor;
+     * the open-call version copies the listener list under the monitor and calls them after
+     * releasing it. The listener writes to an audit log guarded by the log's own lock. Both carry
+     * the same probes, so the detector's only evidence of the difference is whether the notifier's
+     * monitor is held when the listener runs.
+     */
+    private static final class Notifier {
+        private final AlienCallUnderLockDetector detector;
+        private final boolean openCall;
+        private final List<Runnable> listeners = new java.util.ArrayList<>();
+
+        Notifier(AlienCallUnderLockDetector detector, boolean openCall) {
+            this.detector = detector;
+            this.openCall = openCall;
+        }
+
+        synchronized void subscribe(Runnable listener) {
+            listeners.add(listener);
+        }
+
+        void publish() {
+            List<Runnable> snapshot;
+            synchronized (this) {
+                if (!openCall) {
+                    listeners.forEach(this::call);
+                    return;
+                }
+                snapshot = List.copyOf(listeners);
+            }
+            snapshot.forEach(this::call);
+        }
+
+        private void call(Runnable listener) {
+            detector.enterCallback(this, "audit listener");
+            try {
+                listener.run();
+            } finally {
+                detector.exitCallback();
+            }
+        }
+    }
+
+    private static void publishFromTwoThreads(AlienCallUnderLockDetector detector, boolean openCall)
+            throws InterruptedException {
+        Notifier notifier = new Notifier(detector, openCall);
+        Object auditLog = new Object();
+        AtomicInteger written = new AtomicInteger();
+        notifier.subscribe(() -> {
+            synchronized (auditLog) {
+                detector.recordLockAcquired(auditLog);
+                written.incrementAndGet();
+            }
+        });
+        onTwoThreads(notifier::publish, notifier::publish);
+        assertEquals(2, written.get(), "premise: both publishes reached the listener");
+    }
+
+    @Test
+    @DisplayName("alien call under lock: a listener taking its own lock inside the notifier's monitor (true positive)")
+    void alienCallFiresWhenTheListenerRunsInsideTheNotifiersMonitor() throws InterruptedException {
+        AlienCallUnderLockDetector detector = new AlienCallUnderLockDetector();
+        publishFromTwoThreads(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "externalLock".equals(v.attributes().get("issue"))),
+                "the listener took the audit log's lock while the notifier held its own: " + report);
+    }
+
+    @Test
+    @DisplayName("alien call under lock: the same listener called after the monitor is released stays silent (true negative)")
+    void alienCallStaysSilentForAnOpenCall() throws InterruptedException {
+        AlienCallUnderLockDetector detector = new AlienCallUnderLockDetector();
+        publishFromTwoThreads(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the listener ran after the notifier released its monitor: " + detector.analyze());
+    }
 }

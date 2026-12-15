@@ -493,6 +493,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ALIEN_CALL_UNDER_LOCK`: a callback run under its caller's lock that takes another lock,
+  blocks or calls back in** (#2165). The open-call rule (JCiP 10.1.4, Effective Java Item 79): a
+  listener that takes its own lock inside a notifier's monitor is a lock-order deadlock that
+  `LOCK_ORDER` sees only when both orders run in one test. `AlienCallUnderLockDetector` brackets
+  each callback (`enterCallback(lock, name)` / `exitCallback()`) and asks the lock itself whether
+  it is held, so the open-call fix keeps the same probes and stays silent; `externalLock`,
+  `blockingCall` and `reentry` are HIGH, FACT on `CONTEXTUAL` evidence. Recording-only; the agent feed is
+  #2184. Proven both ways in `DetectorAccuracyEvalTest` (a listener taking the audit log's lock
+  inside the notifier's monitor fires; the same listener called after a snapshot stays silent),
+  the corpus recording lane and example 155. Catalog entry 152.
+
 - **`POOLED_OBJECT_USE_AFTER_RETURN`: a pooled object used after return, returned twice, or lent
   twice** (#2163). A caller that releases a connection in both a `catch` and a `finally` leaves it
   in a queue-backed pool's idle queue twice, and the next two borrowers share it; a caller that
