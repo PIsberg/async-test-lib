@@ -709,8 +709,9 @@ arrives later through a `Future` or a handler.
 field writes and collection mutations that task makes afterwards to state it was handed (#2186).
 
 `AsyncContextPropagationLossDetector` hears the woven executor hand-off, which carries the
-submitter's MDC and the `InheritableThreadLocal`s it set on the task, and the woven `MDC.get` and
-`InheritableThreadLocal.get` inside that task (#2187).
+submitter's MDC, the `InheritableThreadLocal`s it set and the `ScopedValue`s it bound on the task,
+and the woven `MDC.get`, `InheritableThreadLocal.get` and `ScopedValue` reads inside that task
+(#2187).
 
 `AlienCallUnderLockDetector` opens a callback frame for each woven `Runnable`, `Callable`,
 `Supplier`, `Consumer`, `Function` or `Predicate` call made under a lock whose target's class lies in

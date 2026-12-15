@@ -631,12 +631,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `recordHandOff` with what the task sees at `recordRead` (`ThreadLocal` overloads read the
   real thread locals on each side): `contextLost` and `contextStale` (HIGH) per key, FACT on
   `OBSERVED`; a propagating wrapper stays silent, and no value is ever printed. With the agent the
-  MDC and `InheritableThreadLocal` shapes need no recording (#2187): a woven executor hand-off
-  carries the submitter's MDC and the inheritable thread-locals it set, and a woven `MDC.get` or
-  `InheritableThreadLocal.get` inside the task is the read; a key the task writes itself first is
+  MDC, `InheritableThreadLocal` and `ScopedValue` shapes need no recording (#2187): a woven
+  executor hand-off carries the submitter's MDC, the inheritable thread-locals it set and the
+  scoped values it has bound through a woven `where`, and a woven `MDC.get`,
+  `InheritableThreadLocal.get` or `ScopedValue` read inside the task is the read (`ScopedValue`
+  from JDK 25, matched by name and read reflectively, since the library targets Java 21, where it is
+  a preview API); a key the task writes itself first is
   no longer judged, and a plain `ThreadLocal` is left to the recording API, since a per-thread
-  cache differs per thread by design. `AgentContextHooksTest` and
-  `ContextPropagationLossWeavingTest` prove it. Proven both ways in `DetectorAccuracyEvalTest` (two requests' audit tasks on a shared
+  cache differs per thread by design. `AgentContextHooksTest`, `ContextPropagationLossWeavingTest`
+  and `ScopedValueContextLossWeavingTest` prove it. Proven both ways in `DetectorAccuracyEvalTest` (two requests' audit tasks on a shared
   pool find no tenant; the propagating wrapper stays silent), the corpus recording lane and example
   158. Catalog entry 155.
 

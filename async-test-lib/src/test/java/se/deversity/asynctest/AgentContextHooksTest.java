@@ -18,6 +18,7 @@ import org.slf4j.helpers.NOPMDCAdapter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The agent feed of {@code ASYNC_CONTEXT_PROPAGATION_LOSS} (#2187), driven through the hooks the
@@ -161,5 +162,71 @@ class AgentContextHooksTest {
         AgentConcurrencyUtilHooks.threadLocalRemove(tenant);
         handOver(() -> AgentConcurrencyUtilHooks.threadLocalGet(tenant));
         assertFalse(reported(), "the submitter removed its tenant before handing the task over");
+    }
+
+    /** ScopedValue is final API from JDK 25 (JEP 506); the library, built for 21, reaches it by reflection. */
+    private static Class<?> scopedValueType() throws ClassNotFoundException {
+        assumeTrue(Runtime.version().feature() >= 25, "ScopedValue is final API from JDK 25; this JDK is "
+                + Runtime.version());
+        return Class.forName("java.lang.ScopedValue");
+    }
+
+    /** {@return the carrier {@code ScopedValue.where(value, bound)} returns, after the hook a woven where calls} */
+    private static Object wovenWhere(Class<?> type, Object value, Object bound) throws ReflectiveOperationException {
+        AgentContextHooks.scopedValueBound(value);
+        return type.getMethod("where", type, Object.class).invoke(null, value, bound);
+    }
+
+    /** {@return what a woven {@code value.orElse("default")} returns, after its hook} */
+    private static Object wovenOrElse(Class<?> type, Object value) {
+        AgentContextHooks.scopedValueRead(value);
+        try {
+            return type.getMethod("orElse", Object.class).invoke(value, "default");
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Runs {@code body} with the carrier's bindings in place, as {@code Carrier.run} does. */
+    private static void runWhere(Object carrier, Runnable body) throws ReflectiveOperationException {
+        carrier.getClass().getMethod("run", Runnable.class).invoke(carrier, body);
+    }
+
+    @Test
+    void aScopedValueTheTaskFindsUnboundIsReported() throws Exception {
+        Class<?> type = scopedValueType();
+        Object tenant = type.getMethod("newInstance").invoke(null);
+        Object[] seen = new Object[1];
+        runWhere(wovenWhere(type, tenant, "acme"), () -> {
+            try {
+                seen[0] = handOver(() -> wovenOrElse(type, tenant));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertEquals("default", seen[0]);
+        assertTrue(reported(), "the submitter had the tenant bound and the pooled task fell back to the default");
+    }
+
+    @Test
+    void aScopedValueTheTaskBindsItselfIsNotJudged() throws Exception {
+        Class<?> type = scopedValueType();
+        Object tenant = type.getMethod("newInstance").invoke(null);
+        runWhere(wovenWhere(type, tenant, "acme"), () -> {
+            try {
+                handOver(() -> {
+                    Object[] inner = new Object[1];
+                    try {
+                        runWhere(wovenWhere(type, tenant, "acme"), () -> inner[0] = wovenOrElse(type, tenant));
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    return inner[0];
+                });
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertFalse(reported(), "the task bound the tenant itself before reading it");
     }
 }

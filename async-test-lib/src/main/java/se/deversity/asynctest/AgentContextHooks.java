@@ -1,6 +1,11 @@
 package se.deversity.asynctest;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -14,14 +19,17 @@ import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 
 /**
  * The agent feed of {@code ASYNC_CONTEXT_PROPAGATION_LOSS} (#2187): what a task handed to a woven
- * executor, {@code supplyAsync} or {@code runAsync} finds in SLF4J's {@code MDC} and in an
- * {@code InheritableThreadLocal}, compared with what its submitter had.
+ * executor, {@code supplyAsync} or {@code runAsync} finds in SLF4J's {@code MDC}, in an
+ * {@code InheritableThreadLocal} and in a {@code ScopedValue}, compared with what its submitter had.
  *
- * <p>When the task wrapper is made, on the submitting thread, the MDC map and the value of every
- * {@code InheritableThreadLocal} that thread set through woven code are recorded as the hand-off.
- * Inside the task, a woven {@code MDC.get} or {@code InheritableThreadLocal.get} is recorded as a
- * read of the same key. A key the task wrote itself first ({@code MDC.put}, {@code remove},
- * {@code setContextMap}, {@code clear}, or a {@code set} or {@code remove} of the thread-local) is
+ * <p>When the task wrapper is made, on the submitting thread, the MDC map, the value of every
+ * {@code InheritableThreadLocal} that thread set through woven code, and the binding of every
+ * {@code ScopedValue} a woven {@code where} bound that the thread has bound are recorded as the
+ * hand-off. Inside the task, a woven {@code MDC.get}, {@code InheritableThreadLocal.get}, or
+ * {@code ScopedValue} {@code get}, {@code isBound}, {@code orElse} or {@code orElseThrow} is recorded
+ * as a read of the same key. A key the task wrote itself first ({@code MDC.put}, {@code remove},
+ * {@code setContextMap}, {@code clear}, a {@code set} or {@code remove} of the thread-local, or a
+ * {@code where} of the scoped value) is
  * no longer judged in that task, so a wrapper that restores the context, or a task that
  * deliberately works for another tenant, stays silent. A plain {@code ThreadLocal} is not judged at
  * all: a per-thread cache read on another thread differs by design.
@@ -43,8 +51,15 @@ public final class AgentContextHooks {
      */
     private static final ThreadLocal<@Nullable Set<ThreadLocal<?>>> INHERITABLES_SET = new ThreadLocal<>();
 
-    /** The report key of each inheritable seen, numbered once, so two never share a key. */
-    private static final Map<ThreadLocal<?>, String> KEYS = Collections.synchronizedMap(new WeakHashMap<>());
+    /** The report key of each inheritable or scoped value seen, numbered once, so two never share a key. */
+    private static final Map<Object, String> KEYS = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * The {@code ScopedValue}s a woven {@code where} bound while the detector was enabled: the ones
+     * a hand-off asks whether its submitter has bound. Weakly held.
+     */
+    private static final Set<Object> SCOPED_VALUES =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     private static final AtomicLong NEXT_KEY = new AtomicLong();
 
@@ -70,11 +85,15 @@ public final class AgentContextHooks {
         }
         Map<String, String> mdc = AgentConcurrencyUtilHooks.mdcCopy();
         Set<ThreadLocal<?>> inheritables = INHERITABLES_SET.get();
+        List<Object> scoped = boundScopedValues();
         boolean noMdc = mdc == null || mdc.isEmpty();
-        if (noMdc && (inheritables == null || inheritables.isEmpty())) {
+        if (noMdc && (inheritables == null || inheritables.isEmpty()) && scoped.isEmpty()) {
             return;
         }
         handed.context = new Carried();
+        for (Object value : scoped) {
+            detector.recordHandOff(handed, keyOf(value), ScopedValues.boundValue(value));
+        }
         if (mdc != null) {
             for (Map.Entry<String, String> e : mdc.entrySet()) {
                 detector.recordHandOff(handed, MDC_PREFIX + e.getKey(), e.getValue());
@@ -128,6 +147,103 @@ public final class AgentContextHooks {
         }
     }
 
+    /** {@return the tracked scoped values the calling thread has bound} */
+    private static List<Object> boundScopedValues() {
+        if (SCOPED_VALUES.isEmpty()) {
+            return List.of();
+        }
+        List<Object> bound = new ArrayList<>();
+        for (Object value : SCOPED_VALUES.toArray()) {
+            if (ScopedValues.boundValue(value) != null) {
+                bound.add(value);
+            }
+        }
+        return bound;
+    }
+
+    /**
+     * A woven {@code ScopedValue.where(value, ...)} or {@code Carrier.where(value, ...)}: the
+     * submitting thread may bind it around a hand-off, so hand-offs ask about it; a task that binds
+     * it itself is no longer judged on it.
+     *
+     * @param value the scoped value the call site binds
+     */
+    public static void scopedValueBound(@Nullable Object value) {
+        if (value == null) {
+            return;
+        }
+        HandedTask handed = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
+        Carried carried = handed == null ? null : handed.context;
+        if (carried != null) {
+            carried.written.add(keyOf(value));
+        }
+        if (AsyncTestContext.currentAsyncContextPropagationLossDetector() != null) {
+            SCOPED_VALUES.add(value);
+        }
+    }
+
+    /**
+     * A woven {@code get}, {@code isBound}, {@code orElse} or {@code orElseThrow} of a
+     * {@code ScopedValue}, called before the call itself.
+     *
+     * @param value the scoped value the call site reads
+     */
+    public static void scopedValueRead(@Nullable Object value) {
+        HandedTask handed = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
+        Carried carried = handed == null ? null : handed.context;
+        if (carried == null || value == null) {
+            return;
+        }
+        String key = keyOf(value);
+        AsyncContextPropagationLossDetector detector = AsyncTestContext.currentAsyncContextPropagationLossDetector();
+        if (detector != null && !carried.written.contains(key)) {
+            detector.recordRead(handed, key, ScopedValues.boundValue(value));
+        }
+    }
+
+    /**
+     * Reads a {@code ScopedValue} reflectively: the library targets Java 21, where the type is a
+     * preview API it cannot name. Only a value a woven {@code where} bound ever reaches here, which
+     * on 21 needs code compiled with preview features.
+     */
+    private static final class ScopedValues {
+
+        private static final @Nullable MethodHandle IS_BOUND;
+        private static final @Nullable MethodHandle GET;
+
+        static {
+            MethodHandle isBound = null;
+            MethodHandle get = null;
+            try {
+                Class<?> type = Class.forName("java.lang.ScopedValue");
+                MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                isBound = lookup.findVirtual(type, "isBound", MethodType.methodType(boolean.class))
+                        .asType(MethodType.methodType(boolean.class, Object.class));
+                get = lookup.findVirtual(type, "get", MethodType.methodType(Object.class))
+                        .asType(MethodType.methodType(Object.class, Object.class));
+            } catch (ReflectiveOperationException | RuntimeException e) { // NOPMD - no ScopedValue on this JDK: nothing is ever bound
+                isBound = null;
+                get = null;
+            }
+            IS_BOUND = isBound;
+            GET = get;
+        }
+
+        /** {@return what {@code value} is bound to on the calling thread, or {@code null} when it is not} */
+        static @Nullable Object boundValue(Object value) {
+            MethodHandle isBound = IS_BOUND;
+            MethodHandle get = GET;
+            if (isBound == null || get == null) {
+                return null;
+            }
+            try {
+                return (boolean) isBound.invokeExact(value) ? (Object) get.invokeExact(value) : null;
+            } catch (Throwable e) { // NOPMD AvoidCatchingThrowable - a failing read must not fail the task
+                return null;
+            }
+        }
+    }
+
     /** A woven {@code ThreadLocal.get()} that returned {@code value}; only an inheritable one counts. */
     static void threadLocalRead(ThreadLocal<?> local, @Nullable Object value) {
         if (!(local instanceof InheritableThreadLocal)) {
@@ -177,10 +293,10 @@ public final class AgentContextHooks {
     }
 
     /**
-     * {@return the report key of an inheritable thread-local: its class and a number given the
-     * first time it is seen, never its value}
+     * {@return the report key of an inheritable thread-local or a scoped value: its class and a
+     * number given the first time it is seen, never its value}
      */
-    static String keyOf(ThreadLocal<?> local) {
+    static String keyOf(Object local) {
         return KEYS.computeIfAbsent(local, l -> l.getClass().getName() + '#' + NEXT_KEY.incrementAndGet());
     }
 

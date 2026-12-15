@@ -1201,21 +1201,22 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentContextHooks">
   <title>AgentContextHooks [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="24.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3968.0" y="24.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4058.0" y="46.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentContextHooks</text>
   <line x1="3968.0" y1="68.0" x2="4148.0" y2="68.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3976.0" y="81.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MDC_PREFIX: String</text>
   <text x="3976.0" y="96.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INHERITABLES_SET: ThreadLo…</text>
-  <text x="3976.0" y="111.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">KEYS: Map&lt;ThreadLocal&lt;?&gt;,S…</text>
-  <text x="3976.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NEXT_KEY: AtomicLong</text>
-  <line x1="3968.0" y1="140.0" x2="4148.0" y2="140.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="153.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">handOff(HandedTask): void</text>
-  <text x="3976.0" y="168.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcRead(String): void</text>
-  <text x="3976.0" y="183.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcWritten(String): void</text>
-  <text x="3976.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcReplaced(): void</text>
-  <text x="3976.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadLocalRead(ThreadLoca…</text>
-  <text x="3976.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadLocalWritten(ThreadL…</text>
-  <text x="3976.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
+  <text x="3976.0" y="111.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">KEYS: Map&lt;Object,String&gt;</text>
+  <text x="3976.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SCOPED_VALUES: Set&lt;Object&gt;</text>
+  <text x="3976.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NEXT_KEY: AtomicLong</text>
+  <line x1="3968.0" y1="155.0" x2="4148.0" y2="155.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="168.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">handOff(HandedTask): void</text>
+  <text x="3976.0" y="183.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcRead(String): void</text>
+  <text x="3976.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcWritten(String): void</text>
+  <text x="3976.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mdcReplaced(): void</text>
+  <text x="3976.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">boundScopedValues(): List&lt;…</text>
+  <text x="3976.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scopedValueBound(Object): …</text>
+  <text x="3976.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
 </g>
 <g id="AgentCoroutineHooks">
   <title>AgentCoroutineHooks [CLASS]</title>

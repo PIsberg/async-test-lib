@@ -414,7 +414,8 @@ functional-interface calls made under a lock, for `ALIEN_CALL_UNDER_LOCK` (#2184
 `CompletableFuture.orTimeout` and `completeOnTimeout`, for `DEADLINE_OUTLIVED_MUTATION` (#2186), and
 SLF4J's `MDC.get`, `put`, `putCloseable`, `remove`, `clear` and `setContextMap`, for
 `ASYNC_CONTEXT_PROPAGATION_LOSS` (#2187), which also reads the `InheritableThreadLocal` calls the
-`ThreadLocal` rows already rewrite.
+`ThreadLocal` rows already rewrite and, on JDK 25 and later, `ScopedValue.where`, `get`,
+`isBound`, `orElse` and `orElseThrow`.
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
