@@ -17,6 +17,72 @@ class AlienCallUnderLockDetectorTest {
         return d.analyze().structuredViolations.stream().map(v -> v.attributes().get("issue")).toList();
     }
 
+    // ---- The agent's frames (#2184) ----
+
+    @Test
+    void aWovenLockTakenInsideAWovenFrameUnderTheLockFires() {
+        var d = new AlienCallUnderLockDetector();
+        Object owner = new Object();
+        Object audit = new Object();
+        synchronized (owner) {
+            d.enterWovenCallback(owner, "Consumer.accept");
+            try {
+                synchronized (audit) {
+                    AlienCallUnderLockDetector.wovenLockAcquired(audit);
+                }
+            } finally {
+                d.exitWovenCallback();
+            }
+        }
+        assertEquals(List.of("externalLock"), issues(d), () -> d.analyze().toString());
+        assertEquals("Consumer.accept", d.analyze().structuredViolations.get(0).attributes().get("callback"));
+    }
+
+    @Test
+    void aWovenBlockingCallInsideAWovenFrameUnderTheLockFires() {
+        var d = new AlienCallUnderLockDetector();
+        ReentrantLock owner = new ReentrantLock();
+        owner.lock();
+        try {
+            d.enterWovenCallback(owner, "Runnable.run");
+            AlienCallUnderLockDetector.wovenBlocking("Future.get");
+            d.exitWovenCallback();
+        } finally {
+            owner.unlock();
+        }
+        assertEquals(List.of("blockingCall"), issues(d), () -> d.analyze().toString());
+    }
+
+    @Test
+    void wovenEventsReachOnlyAFrameTheAgentOpened() {
+        var d = new AlienCallUnderLockDetector();
+        Object owner = new Object();
+        Object audit = new Object();
+        synchronized (owner) {
+            // a bracket the code placed by hand records its own events; the woven ones would count twice
+            d.enterCallback(owner, "listener");
+            AlienCallUnderLockDetector.wovenLockAcquired(audit);
+            AlienCallUnderLockDetector.wovenBlocking("Thread.sleep");
+            d.exitCallback();
+        }
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    void wovenEventsAfterTheFrameClosedOrOnAnotherThreadAreIgnored() throws InterruptedException {
+        var d = new AlienCallUnderLockDetector();
+        Object owner = new Object();
+        synchronized (owner) {
+            d.enterWovenCallback(owner, "Supplier.get");
+            Thread other = new Thread(() -> AlienCallUnderLockDetector.wovenBlocking("Thread.sleep"));
+            other.start();
+            other.join();
+            d.exitWovenCallback();
+            AlienCallUnderLockDetector.wovenLockAcquired(new Object());
+        }
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
     @Test
     void cleanWhenNothingRecorded() {
         var d = new AlienCallUnderLockDetector();

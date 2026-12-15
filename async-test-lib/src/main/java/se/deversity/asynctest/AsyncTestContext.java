@@ -2423,6 +2423,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link AlienCallUnderLockDetector} for the run the calling thread works for, or
+     * {@code null}}: the woven functional-interface dispatches in {@link AgentIoHooks} open their
+     * callback frames here (#2184).
+     */
+    static @Nullable AlienCallUnderLockDetector currentAlienCallUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.alienCallUnderLockDetector;
+    }
+
+    /**
      * {@return the {@link MappedByteBufferLifecycleRaceDetector} for the run the calling thread
      * works for, or {@code null}}: the woven map, view, access, truncate and cleaner calls in
      * {@link AgentIoHooks} record here (#2191).

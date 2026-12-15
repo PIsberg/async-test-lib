@@ -1633,6 +1633,17 @@ final class CollectionAccessWeaver {
             Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
                     ByteBuffer.class, long.class),
             Entry.call(java.nio.channels.FileChannel.class, "force", "fileChannelForce", boolean.class),
+            // Callbacks dispatched under a lock (#2184): a hook opens a frame only while a lock is
+            // held and the target lies outside the dispatching class's nest.
+            Entry.call(Runnable.class, "run", "callbackRun"),
+            Entry.call(Callable.class, "call", "callbackCall"),
+            Entry.call(Supplier.class, "get", "callbackGet"),
+            Entry.call(Consumer.class, "accept", "callbackAccept", Object.class),
+            Entry.call(BiConsumer.class, "accept", "callbackAccept", Object.class, Object.class),
+            Entry.call(Function.class, "apply", "callbackApply", Object.class),
+            Entry.call(BiFunction.class, "apply", "callbackApply", Object.class, Object.class),
+            Entry.call(Predicate.class, "test", "callbackTest", Object.class),
+            Entry.call(java.util.function.BiPredicate.class, "test", "callbackTest", Object.class, Object.class),
             // Mapped buffers (#2191): the map and its views carry the file region to the detector;
             // the accessors below record only for a buffer it tracks, and the cleaner is the unmap.
             Entry.call(java.nio.channels.FileChannel.class, "map", "fileChannelMap",

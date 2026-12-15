@@ -14,6 +14,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
+import java.util.concurrent.Callable;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.nio.channels.AsynchronousByteChannel;
 import java.nio.channels.AsynchronousChannelGroup;
 import java.nio.channels.AsynchronousFileChannel;
@@ -48,6 +56,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
 import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
@@ -99,7 +108,9 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven.")
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
+        + "and so must mappedAccess until a woven map was recorded (#2191). The functional-interface hooks (#2184) make the original call in every case: "
+        + "outside a lock they cost one field read, and a callback frame they open is closed in a finally, so a callback that throws still closes it.")
 public final class AgentIoHooks {
 
     private AgentIoHooks() {
@@ -464,6 +475,176 @@ public final class AgentIoHooks {
     public static long preparedExecuteLargeUpdate(PreparedStatement statement) throws SQLException {
         record(statement, "PreparedStatement.executeLargeUpdate");
         return statement.executeLargeUpdate();
+    }
+
+    // ---- Callbacks dispatched under a lock (#2184) ----
+
+    /** Finds the class that dispatched a callback; walked only under a lock with the detector on. */
+    private static final StackWalker CALLERS = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    /** Weaves {@code Runnable.run}. */
+    public static void callbackRun(Runnable target) {
+        AlienCallUnderLockDetector detector = openCallback(target, "Runnable.run");
+        if (detector == null) {
+            target.run();
+            return;
+        }
+        try {
+            target.run();
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code Callable.call}. */
+    public static @Nullable Object callbackCall(Callable<Object> target) throws Exception {
+        AlienCallUnderLockDetector detector = openCallback(target, "Callable.call");
+        if (detector == null) {
+            return target.call();
+        }
+        try {
+            return target.call();
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code Supplier.get}. */
+    public static @Nullable Object callbackGet(Supplier<Object> target) {
+        AlienCallUnderLockDetector detector = openCallback(target, "Supplier.get");
+        if (detector == null) {
+            return target.get();
+        }
+        try {
+            return target.get();
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code Consumer.accept}. */
+    public static void callbackAccept(Consumer<Object> target, @Nullable Object value) {
+        AlienCallUnderLockDetector detector = openCallback(target, "Consumer.accept");
+        if (detector == null) {
+            target.accept(value);
+            return;
+        }
+        try {
+            target.accept(value);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code BiConsumer.accept}. */
+    public static void callbackAccept(BiConsumer<Object, Object> target, @Nullable Object first, @Nullable Object second) {
+        AlienCallUnderLockDetector detector = openCallback(target, "BiConsumer.accept");
+        if (detector == null) {
+            target.accept(first, second);
+            return;
+        }
+        try {
+            target.accept(first, second);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code Function.apply}. */
+    public static @Nullable Object callbackApply(Function<Object, Object> target, @Nullable Object value) {
+        AlienCallUnderLockDetector detector = openCallback(target, "Function.apply");
+        if (detector == null) {
+            return target.apply(value);
+        }
+        try {
+            return target.apply(value);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code BiFunction.apply}. */
+    public static @Nullable Object callbackApply(BiFunction<Object, Object, Object> target, @Nullable Object first, @Nullable Object second) {
+        AlienCallUnderLockDetector detector = openCallback(target, "BiFunction.apply");
+        if (detector == null) {
+            return target.apply(first, second);
+        }
+        try {
+            return target.apply(first, second);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code Predicate.test}. */
+    public static boolean callbackTest(Predicate<Object> target, @Nullable Object value) {
+        AlienCallUnderLockDetector detector = openCallback(target, "Predicate.test");
+        if (detector == null) {
+            return target.test(value);
+        }
+        try {
+            return target.test(value);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /** Weaves {@code BiPredicate.test}. */
+    public static boolean callbackTest(BiPredicate<Object, Object> target, @Nullable Object first, @Nullable Object second) {
+        AlienCallUnderLockDetector detector = openCallback(target, "BiPredicate.test");
+        if (detector == null) {
+            return target.test(first, second);
+        }
+        try {
+            return target.test(first, second);
+        } finally {
+            detector.exitWovenCallback();
+        }
+    }
+
+    /**
+     * Opens a callback frame when a functional-interface target is dispatched under a lock and its
+     * class lies in another package than the dispatching class's: a lambda, a nested class or a task
+     * class of the dispatcher's own package is the component's own code, while a listener, a supplier
+     * or a function handed in from another package is alien. A nest is too narrow a boundary: Caffeine
+     * runs its maintenance tasks, separate classes of its own package, under its eviction lock, and
+     * they re-take that lock by design.
+     * Outside any lock this costs one field read and allocates nothing.
+     *
+     * @param target   the receiver of the dispatch; {@code null} opens nothing
+     * @param callback the interface method, for the report
+     * @return the detector the frame was opened in, which the hook closes it in, or {@code null}
+     */
+    static @Nullable AlienCallUnderLockDetector openCallback(@Nullable Object target, String callback) {
+        if (target == null || !HeldLocks.anyHeld()) {
+            return null;
+        }
+        AlienCallUnderLockDetector detector = AsyncTestContext.currentAlienCallUnderLockDetector();
+        Object lock = detector == null ? null : HeldLocks.topHeld();
+        if (detector == null || lock == null) {
+            return null;
+        }
+        Class<?> caller = CALLERS.walk(frames -> frames.map(StackWalker.StackFrame::getDeclaringClass)
+                .filter(c -> !isHook(c)).findFirst().orElse(null));
+        if (caller == null || target.getClass().getPackageName().equals(caller.getPackageName())) {
+            return null;
+        }
+        detector.enterWovenCallback(lock, callback);
+        return detector;
+    }
+
+    /**
+     * Whether {@code type} is one of the library's agent hook classes, or nested in one. The walk
+     * passes over them because a woven call whose own frame is hidden, as the body of a
+     * {@code Runnable::run} executor is, otherwise names the hook that wove the call around it as the
+     * dispatcher: Caffeine's interner runs its maintenance task that way, inside the woven
+     * {@code Executor.execute}.
+     */
+    private static boolean isHook(Class<?> type) {
+        Class<?> host = type.getNestHost();
+        String name = host.getSimpleName();
+        return host.getPackageName().equals(AgentIoHooks.class.getPackageName())
+                && name.startsWith("Agent") && name.endsWith("Hooks");
     }
 
     // ---- Mapped buffers (#2191) ----
@@ -917,14 +1098,14 @@ public final class AgentIoHooks {
     }
 
     /** Weaves {@code Selector.select(Consumer)}. */
-    public static int selectorSelect(Selector selector, java.util.function.Consumer<SelectionKey> action)
+    public static int selectorSelect(Selector selector, Consumer<SelectionKey> action)
             throws IOException {
         recordSelect(selector);
         return selector.select(action);
     }
 
     /** Weaves {@code Selector.select(Consumer, long)}. */
-    public static int selectorSelect(Selector selector, java.util.function.Consumer<SelectionKey> action,
+    public static int selectorSelect(Selector selector, Consumer<SelectionKey> action,
             long timeout) throws IOException {
         recordSelect(selector);
         return selector.select(action, timeout);
@@ -937,7 +1118,7 @@ public final class AgentIoHooks {
     }
 
     /** Weaves {@code Selector.selectNow(Consumer)}. */
-    public static int selectorSelectNow(Selector selector, java.util.function.Consumer<SelectionKey> action)
+    public static int selectorSelectNow(Selector selector, Consumer<SelectionKey> action)
             throws IOException {
         recordSelect(selector);
         return selector.selectNow(action);
@@ -1171,6 +1352,7 @@ public final class AgentIoHooks {
         if (!HeldLocks.anyHeld()) {
             return;
         }
+        AlienCallUnderLockDetector.wovenBlocking(operation);
         BlockingIoUnderLockDetector detector = AsyncTestContext.currentBlockingIoUnderLockDetector();
         if (detector != null) {
             detector.recordBlockingIo(target, operation);

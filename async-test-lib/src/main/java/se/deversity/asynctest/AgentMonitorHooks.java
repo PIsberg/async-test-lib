@@ -6,6 +6,7 @@ import java.util.concurrent.locks.Condition;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.ConditionVariableDetector;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -194,6 +195,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void conditionAwait(Condition receiver) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -228,6 +230,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static boolean conditionAwait(Condition receiver, long time, TimeUnit unit) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -263,6 +266,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static long conditionAwaitNanos(Condition receiver, long nanosTimeout) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -293,6 +297,7 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionAwaitUninterruptibly(Condition receiver) {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -324,6 +329,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static boolean conditionAwaitUntil(Condition receiver, Date deadline) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);

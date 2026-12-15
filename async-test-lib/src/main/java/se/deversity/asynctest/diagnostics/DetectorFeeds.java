@@ -209,7 +209,10 @@ public final class DetectorFeeds {
             DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
             // FileChannel.map, truncate, the ByteBuffer views and accessors, and
             // Unsafe.invokeCleaner, through AgentIoHooks (#2191).
-            DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE);
+            DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
+            // The functional-interface dispatches made under a lock open its callback frames, and
+            // the woven lock acquisitions and blocking calls inside reach it (#2184).
+            DetectorType.ALIEN_CALL_UNDER_LOCK);
 
     /**
      * Fed by the JVM and the harness with no recording call.

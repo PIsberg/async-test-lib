@@ -785,6 +785,27 @@ class CorpusAgentPairLaneTest {
         });
     }
 
+    // --- A listener from another class notified under the dispatcher's monitor (#2184) --------
+
+    /** The bus every thread of the alien-call pair publishes on, with a listener from another package. */
+    private static final CorpusListenerBus BUS = new CorpusListenerBus(
+            com.example.corpus.audit.CorpusAuditListener.create());
+
+    /**
+     * Every thread publishes on a bus that notifies its listener under the bus's monitor; the
+     * listener, declared in another package, takes a lock of its own there.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_alienCall_listenerNotifiedUnderTheBusMonitor() {
+        counted(BUS::publishUnderTheLock);
+    }
+
+    /** The same bus and listener, notified from a copy after the bus's monitor was released. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_alienCall_listenerNotifiedAfterTheMonitor() {
+        counted(BUS::publishAfterTheLock);
+    }
+
     // --- A mapped segment unmapped after a reader thread's use (#2191) ------------------------
 
     private static final sun.misc.Unsafe UNSAFE = theUnsafe();

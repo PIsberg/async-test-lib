@@ -108,6 +108,7 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
@@ -4344,6 +4345,8 @@ public final class AgentConcurrencyUtilHooks {
      *                 only the callback detector hears it
      */
     static void blocking(String callType, boolean managed) {
+        // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
+        AlienCallUnderLockDetector.wovenBlocking(callType);
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();

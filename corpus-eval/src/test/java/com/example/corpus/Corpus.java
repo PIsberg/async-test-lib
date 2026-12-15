@@ -1219,6 +1219,24 @@ final class Corpus {
                             + "what was read. Reading a file is not the finding; holding a lock "
                             + "across the read is"),
 
+            new RecordingSubject("agent_alienCall_listenerNotifiedUnderTheBusMonitor", JDK,
+                    "java.util.function.Consumer",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the open-call rule of Java Concurrency in Practice 10.1.4: a bus notifies a "
+                            + "listener declared in another package while holding its own monitor, and the "
+                            + "listener takes a lock of its own, so one call in the other order "
+                            + "deadlocks the two. The woven Consumer.accept opens the frame and the "
+                            + "listener's monitor is taken inside it (#2184)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_alienCall_listenerNotifiedAfterTheMonitor", JDK,
+                    "java.util.function.Consumer",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same bus and listener, notified from a copy taken under the monitor after "
+                            + "it was released: the open-call fix"),
+
             new RecordingSubject("agent_mappedBuffer_unmapsOnceTheReaderLooksDone", JDK,
                     "java.nio.MappedByteBuffer",
                     DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,

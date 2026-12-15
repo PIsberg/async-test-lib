@@ -378,7 +378,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="ConcurrentCloseRaceDetector" data-type="HAS" x="4390.9" y="3671.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">concurrentCloseRaceDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" d="M4058.0 484.0 Q4373.1 2421.2 4762.0 4345.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" x="4391.6" y="2411.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">pooledObjectUseAfterReturnDetector</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="AlienCallUnderLockDetector" data-type="HAS" d="M4058.0 484.0 Q4371.9 3589.3 4762.0 6686.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<path class="edge-line" data-source="AsyncTestContext" data-target="AlienCallUnderLockDetector" data-type="HAS" d="M4058.0 484.0 Q4372.0 3589.3 4762.0 6686.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="AlienCallUnderLockDetector" data-type="HAS" x="4391.0" y="3581.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">alienCallUnderLockDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="BlockingIoUnderLockDetector" data-type="HAS" d="M4058.0 484.0 Q4372.2 3004.8 4762.0 5515.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="BlockingIoUnderLockDetector" data-type="HAS" x="4391.1" y="2996.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">blockingIoUnderLockDetector</text>
@@ -752,10 +752,10 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AbstractInstanceDetector" data-target="AbstractInstanceDetector" data-type="HAS" x="6019.5" y="7929.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">testHookAfterRegister</text>
 <path class="edge-line" data-source="AbstractInstanceDetector" data-target="UnnamedLabels" data-type="HAS" d="M6132.0 7935.1 Q6169.3 8095.9 6262.0 8232.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AbstractInstanceDetector" data-target="UnnamedLabels" data-type="HAS" x="6183.2" y="8083.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">unnamedLabels</text>
-<path class="edge-line" data-source="AlienCallUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4852.0 6818.5 Q5375.7 7402.7 5952.0 7935.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
-<text class="edge-label" data-source="AlienCallUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5388.9" y="7383.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="AlienCallUnderLockDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M4762.0 6951.0 Q5371.6 7858.5 6042.0 8722.1" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
-<text class="edge-label" data-source="AlienCallUnderLockDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5386.8" y="7841.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
+<path class="edge-line" data-source="AlienCallUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4852.0 6826.0 Q5375.8 7406.5 5952.0 7935.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
+<text class="edge-label" data-source="AlienCallUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5388.9" y="7387.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
+<path class="edge-line" data-source="AlienCallUnderLockDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M4762.0 6966.0 Q5371.8 7866.1 6042.0 8722.1" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
+<text class="edge-label" data-source="AlienCallUnderLockDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5386.9" y="7849.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="AsyncContextPropagationLossDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 5120.0 Q5368.4 6481.1 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="AsyncContextPropagationLossDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5385.2" y="6467.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="AtomicityValidator" data-target="RoundScoped" data-type="IMPLEMENTS" d="M4852.0 8862.1 Q5405.0 8847.9 5952.0 8765.1" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
@@ -1242,18 +1242,19 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentIoHooks">
   <title>AgentIoHooks [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3368.0" y="114.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3458.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentIoHooks</text>
   <line x1="3368.0" y1="158.0" x2="3548.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mappedSeen: boolean</text>
-  <line x1="3368.0" y1="185.0" x2="3548.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadString(Path): Str…</text>
-  <text x="3376.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadString(Path, Char…</text>
-  <text x="3376.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllBytes(Path): b…</text>
-  <text x="3376.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllLines(Path): L…</text>
-  <text x="3376.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllLines(Path, Ch…</text>
-  <text x="3376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesWrite(Path, byte[], O…</text>
-  <text x="3376.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+140 more)</text>
+  <text x="3376.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CALLERS: StackWalker</text>
+  <text x="3376.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mappedSeen: boolean</text>
+  <line x1="3368.0" y1="200.0" x2="3548.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadString(Path): Str…</text>
+  <text x="3376.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadString(Path, Char…</text>
+  <text x="3376.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllBytes(Path): b…</text>
+  <text x="3376.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllLines(Path): L…</text>
+  <text x="3376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesReadAllLines(Path, Ch…</text>
+  <text x="3376.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesWrite(Path, byte[], O…</text>
+  <text x="3376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+151 more)</text>
 </g>
 <g id="AgentLockHooks">
   <title>AgentLockHooks [CLASS]</title>
@@ -1467,7 +1468,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3976.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3976.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3976.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3976.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+278 more)</text>
+  <text x="3976.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+279 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -3765,23 +3766,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AlienCallUnderLockDetector">
   <title>AlienCallUnderLockDetector [CLASS]</title>
-  <rect class="node-rect" x="4672.0" y="6686.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="4672.0" y="6686.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4762.0" y="6708.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10.4" font-weight="bold" fill="#1f2937">AlienCallUnderLockDetector</text>
   <line x1="4672.0" y1="6730.0" x2="4852.0" y2="6730.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="4680.0" y="6743.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REMEDY: String</text>
   <text x="4680.0" y="6758.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXTERNAL_LOCK: String</text>
   <text x="4680.0" y="6773.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BLOCKING_CALL: String</text>
   <text x="4680.0" y="6788.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REENTRY: String</text>
-  <text x="4680.0" y="6803.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">epoch: AtomicInteger</text>
-  <text x="4680.0" y="6818.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">frames: ThreadLocal&lt;Frames&gt;</text>
-  <line x1="4672.0" y1="6832.0" x2="4852.0" y2="6832.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4680.0" y="6845.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stack(): Deque&lt;Frame&gt;</text>
-  <text x="4680.0" y="6860.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enterCallback(Object, Stri…</text>
-  <text x="4680.0" y="6875.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exitCallback(): void</text>
-  <text x="4680.0" y="6890.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordLockAcquired(Object)…</text>
-  <text x="4680.0" y="6905.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordBlocking(String): vo…</text>
-  <text x="4680.0" y="6920.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordReentry(Object): void</text>
-  <text x="4680.0" y="6935.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+11 more)</text>
+  <text x="4680.0" y="6803.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WOVEN_OPEN: AtomicInteger</text>
+  <text x="4680.0" y="6818.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WOVEN: ThreadLocal&lt;WovenFr…</text>
+  <text x="4680.0" y="6833.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
+  <line x1="4672.0" y1="6847.0" x2="4852.0" y2="6847.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4680.0" y="6860.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stack(): Deque&lt;Frame&gt;</text>
+  <text x="4680.0" y="6875.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enterCallback(Object, Stri…</text>
+  <text x="4680.0" y="6890.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exitCallback(): void</text>
+  <text x="4680.0" y="6905.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enterWovenCallback(Object,…</text>
+  <text x="4680.0" y="6920.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exitWovenCallback(): void</text>
+  <text x="4680.0" y="6935.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wovenLockAcquired(Object):…</text>
+  <text x="4680.0" y="6950.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
 </g>
 <g id="BlockingIoUnderLockDetector">
   <title>BlockingIoUnderLockDetector [CLASS]</title>

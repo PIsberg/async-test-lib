@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -55,6 +57,13 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * asked whether this thread holds them, so a bracket naming one is treated as not held. Brackets
  * are per thread, and a bracket a body left open when it threw is dropped at the next round start.
  *
+ * <p>With the agent attached ({@code collections=true}) the common shape needs no bracket (#2184):
+ * a woven {@code Runnable}, {@code Callable}, {@code Supplier}, {@code Consumer}, {@code Function}
+ * or {@code Predicate} call made under a lock opens a frame through {@link #enterWovenCallback}
+ * when its target's class lies in another package than the dispatching class, and the woven lock acquisitions and
+ * blocking waits inside reach {@link #wovenLockAcquired} and {@link #wovenBlocking}. Those are
+ * charged only to frames the agent opened, so a bracket placed by hand is not counted twice.
+ *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.ALIEN_CALL_UNDER_LOCK)}:
  * <pre>{@code
  * var d = AsyncTestContext.alienCallUnderLockDetector();
@@ -91,8 +100,23 @@ public final class AlienCallUnderLockDetector
     private static final String BLOCKING_CALL = "blockingCall";
     private static final String REENTRY = "reentry";
 
-    /** One open bracket: the lock named, whether it was held at entry, and the callback's name. */
-    record Frame(@Nullable Object lock, boolean held, String callback) { }
+    /**
+     * One open bracket: the lock named, whether it was held at entry, the callback's name, and
+     * whether the agent opened it, which is the only kind the woven events are charged to.
+     */
+    record Frame(@Nullable Object lock, boolean held, String callback, boolean woven) { }
+
+    /** The detector a thread's open woven frames belong to, and how many it has open. */
+    static final class WovenFrames {
+        @Nullable AlienCallUnderLockDetector detector;
+        int depth;
+    }
+
+    /** Woven frames open on any thread: while zero, a woven event costs this one read. */
+    private static final AtomicInteger WOVEN_OPEN = new AtomicInteger();
+
+    /** Per thread, set while the agent has a frame open there; no initial value, so a miss allocates nothing. */
+    private static final ThreadLocal<WovenFrames> WOVEN = new ThreadLocal<>();
 
     /** A thread's open brackets, valid for one round epoch. */
     static final class Frames {
@@ -150,7 +174,7 @@ public final class AlienCallUnderLockDetector
      */
     public void enterCallback(@Nullable Object lock, @Nullable String callback) {
         stack().push(new Frame(lock, lock != null && heldByCurrentThread(lock),
-                callback == null ? "callback" : callback));
+                callback == null ? "callback" : callback, false));
     }
 
     /** Records that the callback the innermost open bracket was opened for has returned. */
@@ -159,17 +183,92 @@ public final class AlienCallUnderLockDetector
     }
 
     /**
+     * Opens a frame for a callback the agent saw dispatched under {@code lock} (#2184): the woven
+     * lock acquisitions and blocking calls the thread makes until {@link #exitWovenCallback()} are
+     * charged to it, and to no frame the code opened by hand, whose events it records itself.
+     *
+     * @param lock     the innermost lock the dispatching thread held
+     * @param callback the interface method dispatched, for the report
+     */
+    @API(status = Status.INTERNAL)
+    public void enterWovenCallback(Object lock, String callback) {
+        stack().push(new Frame(lock, heldByCurrentThread(lock), callback, true));
+        WovenFrames w = WOVEN.get();
+        if (w == null) {
+            w = new WovenFrames();
+            WOVEN.set(w);
+        }
+        w.detector = this;
+        w.depth++;
+        WOVEN_OPEN.incrementAndGet();
+    }
+
+    /** Closes the frame {@link #enterWovenCallback} opened, once the callback returned or threw. */
+    @API(status = Status.INTERNAL)
+    public void exitWovenCallback() {
+        stack().poll();
+        WovenFrames w = WOVEN.get();
+        if (w != null && w.depth > 0) {
+            w.depth--;
+            if (w.depth == 0) {
+                w.detector = null;
+            }
+            WOVEN_OPEN.decrementAndGet();
+        }
+    }
+
+    /**
+     * A woven lock acquisition, charged to the calling thread's open woven frame if it has one.
+     *
+     * @param lock the monitor or lock just taken; {@code null} records nothing
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenLockAcquired(@Nullable Object lock) {
+        AlienCallUnderLockDetector d = wovenDetector();
+        if (d != null && lock != null) {
+            d.lockAcquired(lock, true);
+        }
+    }
+
+    /**
+     * A woven blocking call, charged to the calling thread's open woven frame if it has one.
+     *
+     * @param operation the blocking call, for the report
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenBlocking(String operation) {
+        AlienCallUnderLockDetector d = wovenDetector();
+        if (d != null) {
+            Frame f = d.heldFrame();
+            if (f != null && f.woven()) {
+                d.add(BLOCKING_CALL, f, "it ran " + operation, operation);
+            }
+        }
+    }
+
+    private static @Nullable AlienCallUnderLockDetector wovenDetector() {
+        if (WOVEN_OPEN.get() == 0) {
+            return null;
+        }
+        WovenFrames w = WOVEN.get();
+        return w == null ? null : w.detector;
+    }
+
+    /**
      * Records that the calling thread took {@code lock}.
      *
      * @param lock the monitor or lock taken; {@code null} records nothing
      */
-    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // a lock is itself by identity
     public void recordLockAcquired(@Nullable Object lock) {
-        if (lock == null) {
-            return;
+        if (lock != null) {
+            lockAcquired(lock, false);
         }
+    }
+
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // a lock is itself by identity
+    private void lockAcquired(Object lock, boolean woven) {
         Frame f = heldFrame();
-        if (f != null) {
+        if (f != null && f.woven() == woven) {
             boolean own = f.lock() == lock;
             add(own ? REENTRY : EXTERNAL_LOCK, f, own ? "it took the held lock again"
                     : "it took " + stateFor(lock, null).label, null);
@@ -183,7 +282,7 @@ public final class AlienCallUnderLockDetector
      */
     public void recordBlocking(@Nullable String operation) {
         Frame f = heldFrame();
-        if (f != null) {
+        if (f != null && !f.woven()) {
             String op = operation == null ? "a blocking call" : operation;
             add(BLOCKING_CALL, f, "it ran " + op, op);
         }
