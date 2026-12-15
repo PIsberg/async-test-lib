@@ -162,6 +162,7 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
+import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -499,6 +500,7 @@ public final class AsyncTestContext {
     final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
     final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
     final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
+    final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -667,6 +669,7 @@ public final class AsyncTestContext {
         pooledObjectUseAfterReturnDetector = registry.pooledObjectUseAfterReturnDetector;
         alienCallUnderLockDetector = registry.alienCallUnderLockDetector;
         blockingIoUnderLockDetector = registry.blockingIoUnderLockDetector;
+        deadlineOutlivedMutationDetector = registry.deadlineOutlivedMutationDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4028,6 +4031,18 @@ public final class AsyncTestContext {
      */
     public static BlockingIoUnderLockDetector blockingIoUnderLockDetector() {
         return require(DetectorType.BLOCKING_IO_UNDER_LOCK, c -> c.blockingIoUnderLockDetector);
+    }
+
+    /**
+     * Returns the {@link DeadlineOutlivedMutationDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link DeadlineOutlivedMutationDetector} for the active {@code @AsyncTest} context
+     */
+    public static DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector() {
+        return require(DetectorType.DEADLINE_OUTLIVED_MUTATION, c -> c.deadlineOutlivedMutationDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

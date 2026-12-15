@@ -367,6 +367,13 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("DeadlineOutlivedMutationDetector", "a write recorded after the attempt's deadline", () -> {
+                var d = new DeadlineOutlivedMutationDetector();
+                Object attempt = new Object();
+                d.recordDeadlineExpired(attempt);
+                d.recordMutation(attempt, "ledger");
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

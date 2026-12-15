@@ -25,7 +25,7 @@ For the main library, each release produces three files:
 - **Contents**: Compiled Java classes + metadata
 - **Size**: ~150-200 KB
 - **What it includes**:
-  - All 153 detector implementations
+  - All 154 detector implementations
   - JUnit 5 extension code
   - Diagnostic reporters
   - Thread utilities

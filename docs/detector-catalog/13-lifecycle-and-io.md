@@ -134,3 +134,33 @@ shape fires, the correctly guarded twin stays silent.
   ```java
   AsyncTestContext.blockingIoUnderLockDetector().recordBlockingIo(file, "Files.readString");
   ```
+
+### 154. Deadline Outlived Mutation
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the detector judges the attempts, deadlines and writes the test recorded, so the evidence class is `ASSERTED` and the row cannot rise above FACT.
+* **Description**: Detects a task that writes shared state after the deadline its caller waited on has passed (#2169). `orTimeout`, `completeOnTimeout` and a timed `Future.get` bound the caller's wait and nothing else: the attempt keeps running, so when the caller retries or falls back, the timed-out attempt finishes in the background and writes the ledger or the row anyway, and the charge lands twice. Ignite 3's commit after a timeout (async-findings #1917) and OpenFeign's retry racing its cancel (#2025) are this shape; the cancellation-propagation detector sees only `cancel()`, which none of these calls make. Name each attempt by an object, pass its bounded future to `watch(future, attempt)` (or call `recordDeadlineExpired(attempt)` after a timed `get` threw), and call `recordMutation(attempt, target)` where it writes. A write is reported when, at that moment, the attempt's deadline has expired: recorded so, or its watched future completed with a `TimeoutException`. Findings are grouped per target (`mutationAfterDeadline`, with write and attempt counts). An attempt that finishes in time, or checks its future or a flag and stops before writing, is silent; a `completeOnTimeout` counts only when recorded, since its value cannot be told from an in-time one. The agent feed is #2186.
+* **Buggy Code**:
+  ```java
+  CompletableFuture<Receipt> first = supplyAsync(() -> {
+      Receipt r = gateway.charge(order);
+      ledger.add(r);                       // runs even after orTimeout gave up on it
+      return r;
+  }).orTimeout(2, SECONDS);
+  // on TimeoutException: charge again
+  ```
+* **Fixed Code**:
+  ```java
+  CompletableFuture<Receipt> first = supplyAsync(() -> {
+      Receipt r = gateway.charge(order);
+      if (bounded.isDone()) return r;      // the caller stopped waiting: do not apply it
+      ledger.add(r);
+      return r;
+  });
+  bounded = first.orTimeout(2, SECONDS);   // and key the ledger by order id
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.deadlineOutlivedMutationDetector();
+  d.watch(bounded, attempt);
+  d.recordMutation(attempt, "ledger");    // inside the attempt, where it writes
+  ```

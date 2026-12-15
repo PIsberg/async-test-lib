@@ -171,5 +171,6 @@
         <module>154-pooled-object-use-after-return</module>
         <module>155-alien-call-under-lock</module>
         <module>156-blocking-io-under-lock</module>
+        <module>157-deadline-outlived-mutation</module>
     </modules>
 </project>

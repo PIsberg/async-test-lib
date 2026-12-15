@@ -386,5 +386,7 @@ public enum DetectorType {
     /** Detects an alien callback invoked under the caller's own lock that takes another lock, blocks, or calls back in. */
     ALIEN_CALL_UNDER_LOCK,
     /** Detects blocking network, database, DNS or disk I/O made while the calling thread holds a lock. */
-    BLOCKING_IO_UNDER_LOCK
+    BLOCKING_IO_UNDER_LOCK,
+    /** Detects a task that writes shared state after the deadline its caller waited on has passed. */
+    DEADLINE_OUTLIVED_MUTATION
 }

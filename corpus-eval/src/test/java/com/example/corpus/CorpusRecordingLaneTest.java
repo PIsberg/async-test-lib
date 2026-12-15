@@ -4716,6 +4716,62 @@ class CorpusRecordingLaneTest {
         cacheMissReadingTheFile(true);
     }
 
+    /**
+     * One charge whose first attempt is bounded by orTimeout and held past it; on the timeout the
+     * caller charges again. The zombie attempt writes anyway unless it checks its bounded future.
+     */
+    private static void chargeWithRetry(boolean checksItsDeadline) {
+        var detector = AsyncTestContext.deadlineOutlivedMutationDetector();
+        java.util.Queue<String> ledger = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch firstDone = new CountDownLatch(1);
+        Object first = new Object();
+        AtomicReference<CompletableFuture<String>> boundedRef = new AtomicReference<>();
+        CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            try {
+                release.await();
+                CompletableFuture<String> bounded = boundedRef.get();
+                if (!checksItsDeadline || bounded == null || !bounded.isDone()) {
+                    detector.recordMutation(first, "ledger");
+                    ledger.add("charge-1");
+                }
+                return "receipt-1";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                firstDone.countDown();
+            }
+        }, task -> new Thread(task, "charge-attempt").start());
+        CompletableFuture<String> bounded = detector.watch(work.orTimeout(10, TimeUnit.MILLISECONDS), first);
+        boundedRef.set(bounded);
+        try {
+            bounded.join();
+        } catch (java.util.concurrent.CompletionException timedOut) {
+            ledger.add("charge-2");      // the retry, made by the caller
+        }
+        release.countDown();
+        try {
+            firstDone.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The timed-out attempt writes the ledger beside the caller's retry. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_deadlineOutlived_timedOutChargeStillWritesTheLedger() {
+        CorpusRecorder.countBodyExecution();
+        chargeWithRetry(false);
+    }
+
+    /** The same attempt checks its bounded future and writes nothing. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_deadlineOutlived_attemptChecksItsDeadlineFirst() {
+        CorpusRecorder.countBodyExecution();
+        chargeWithRetry(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

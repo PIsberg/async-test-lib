@@ -4636,6 +4636,22 @@ final class Corpus {
                             + "the result published with putIfAbsent. The pair separates on whether "
                             + "the monitor is held during the read"),
 
+            new RecordingSubject("recorded_deadlineOutlived_timedOutChargeStillWritesTheLedger", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a charge bounded by orTimeout whose attempt is held past the timeout, then "
+                            + "writes the ledger beside the caller's retry: the charge lands twice",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_deadlineOutlived_attemptChecksItsDeadlineFirst", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same charge, timeout and retry, with the attempt checking its bounded "
+                            + "future before writing. The pair separates on whether a timed-out "
+                            + "attempt still applies its write"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

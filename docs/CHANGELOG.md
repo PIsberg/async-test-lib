@@ -493,6 +493,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DEADLINE_OUTLIVED_MUTATION`: a timed-out attempt that still writes shared state**
+  (#2169). `orTimeout` and a timed `get` bound only the caller's wait, so a retry and its zombie
+  predecessor can both commit. `DeadlineOutlivedMutationDetector` watches an attempt's bounded
+  future (`watch(future, attempt)`, or `recordDeadlineExpired(attempt)` after a timed `get`) and
+  reports `recordMutation(attempt, target)` calls made after the deadline, read from the future
+  at the write so the verdict does not depend on callback order: `mutationAfterDeadline` (HIGH)
+  per target, FACT on `ASSERTED`. An attempt that checks its deadline and stops is silent. The
+  agent feed is #2186. Proven both ways in `DetectorAccuracyEvalTest` (a charge whose first
+  attempt outlives `orTimeout` and writes beside its retry fires; the attempt that checks its
+  bounded future stays silent), the corpus recording lane and example 157. Catalog entry 154.
+
 - **`BLOCKING_IO_UNDER_LOCK`: blocking network, database, DNS or disk I/O made under a lock**
   (#2170). A cache that reads a file or calls a remote service inside its monitor makes every lookup
   wait for one caller's I/O; since JEP 491 the pinning detectors go quiet while the convoy stays.

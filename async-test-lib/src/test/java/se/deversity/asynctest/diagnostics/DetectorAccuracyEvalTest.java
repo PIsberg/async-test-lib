@@ -4377,4 +4377,75 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the file was read with no lock held: " + detector.analyze());
     }
+    // ---- DeadlineOutlivedMutationDetector (#2169) ----
+
+    /**
+     * A charge with a two-step retry: the first attempt is bounded by {@code orTimeout}; when it
+     * times out the caller charges again. The first attempt is held until after the timeout, then
+     * finishes. The zombie version writes the ledger anyway, so the charge lands twice; the
+     * cooperative version checks its bounded future and stops. Both carry the same probes.
+     */
+    private static int chargeWithRetry(DeadlineOutlivedMutationDetector detector, boolean cooperative)
+            throws InterruptedException {
+        java.util.Queue<String> ledger = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch firstDone = new CountDownLatch(1);
+        Object first = new Object();
+        java.util.concurrent.atomic.AtomicReference<CompletableFuture<String>> boundedRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            try {
+                release.await();
+                CompletableFuture<String> bounded = boundedRef.get();
+                if (!cooperative || bounded == null || !bounded.isDone()) {
+                    detector.recordMutation(first, "ledger");
+                    ledger.add("charge-1");
+                }
+                return "receipt-1";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                firstDone.countDown();
+            }
+        });
+        CompletableFuture<String> bounded = detector.watch(work.orTimeout(20, TimeUnit.MILLISECONDS), first);
+        boundedRef.set(bounded);
+        try {
+            bounded.join();
+        } catch (java.util.concurrent.CompletionException timedOut) {
+            Object retry = new Object();
+            detector.watch(CompletableFuture.completedFuture("receipt-2"), retry);
+            detector.recordMutation(retry, "ledger");
+            ledger.add("charge-2");
+        }
+        release.countDown();
+        assertTrue(firstDone.await(10, TimeUnit.SECONDS), "premise: the first attempt finished");
+        return ledger.size();
+    }
+
+    @Test
+    @DisplayName("deadline outlived: a timed-out charge that still writes the ledger beside its retry (true positive)")
+    void deadlineOutlivedFiresWhenTheTimedOutAttemptStillWrites() throws InterruptedException {
+        DeadlineOutlivedMutationDetector detector = new DeadlineOutlivedMutationDetector();
+        int charges = chargeWithRetry(detector, false);
+
+        assertEquals(2, charges, "premise: the retry and the zombie attempt both charged");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "ledger".equals(v.attributes().get("target"))
+                                && Integer.valueOf(1).equals(v.attributes().get("attempts"))),
+                "the first attempt wrote the ledger after orTimeout gave up on it: " + report);
+    }
+
+    @Test
+    @DisplayName("deadline outlived: the same attempt that checks its deadline before writing stays silent (true negative)")
+    void deadlineOutlivedStaysSilentWhenTheAttemptStopsAtItsDeadline() throws InterruptedException {
+        DeadlineOutlivedMutationDetector detector = new DeadlineOutlivedMutationDetector();
+        int charges = chargeWithRetry(detector, true);
+
+        assertEquals(1, charges, "premise: only the retry charged");
+        assertFalse(detector.analyze().hasIssues(),
+                "the first attempt saw its deadline and wrote nothing: " + detector.analyze());
+    }
 }

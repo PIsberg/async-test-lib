@@ -447,6 +447,8 @@ public final class AsyncTestConfig {
     public final boolean detectAlienCallUnderLock;
     /** Whether {@link DetectorType#BLOCKING_IO_UNDER_LOCK} is enabled for this run. */
     public final boolean detectBlockingIoUnderLock;
+    /** Whether {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is enabled for this run. */
+    public final boolean detectDeadlineOutlivedMutation;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -646,6 +648,7 @@ public final class AsyncTestConfig {
         detectPooledObjectUseAfterReturn = enabled.contains(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
         detectAlienCallUnderLock = enabled.contains(DetectorType.ALIEN_CALL_UNDER_LOCK);
         detectBlockingIoUnderLock = enabled.contains(DetectorType.BLOCKING_IO_UNDER_LOCK);
+        detectDeadlineOutlivedMutation = enabled.contains(DetectorType.DEADLINE_OUTLIVED_MUTATION);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1856,6 +1859,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectBlockingIoUnderLock(boolean v) { return flag(DetectorType.BLOCKING_IO_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectDeadlineOutlivedMutation}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectDeadlineOutlivedMutation(boolean v) { return flag(DetectorType.DEADLINE_OUTLIVED_MUTATION, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

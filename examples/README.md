@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 155 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 156 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 155 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 156 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -194,6 +194,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 154 | [Pooled Object Use After Return](154-pooled-object-use-after-return/) | `PooledObjectUseAfterReturnDetector` | a connection released in both a `catch` and a `finally` sits on a last-in-first-out pool's idle stack twice, and the next two borrowers share one socket | 🔴 Critical |
 | 155 | [Alien Call Under Lock](155-alien-call-under-lock/) | `AlienCallUnderLockDetector` | an event bus that calls its listeners inside its own monitor lends it to a listener that takes the audit log's lock: a deadlock on the first call in the other order | 🟠 High |
 | 156 | [Blocking I/O Under Lock](156-blocking-io-under-lock/) | `BlockingIoUnderLockDetector` | a settings cache that reads its file inside its own monitor makes every lookup, hits included, wait for whichever thread is on the disk | 🟠 High |
+| 157 | [Deadline Outlived Mutation](157-deadline-outlived-mutation/) | `DeadlineOutlivedMutationDetector` | a payment whose first attempt outlives `orTimeout` still writes the ledger beside its retry, so the order is charged twice | 🟠 High |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

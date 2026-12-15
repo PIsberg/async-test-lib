@@ -45,6 +45,9 @@
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DaemonThreadHygieneDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DeadlineOutlivedMutationDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileChannelPositionRaceDetectorTest.java
 
@@ -216,6 +219,10 @@
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Strategy**: OTHER
 - **Note**: Per-thread access map is a ConcurrentHashMap; first-registration-wins via putIfAbsent.
+
+### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
+- **Strategy**: OTHER
+- **Note**: Per-attempt state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its expiry and watched future changed under the state's own monitor; late writes are tallied per target in a ConcurrentHashMap, each tally under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER
