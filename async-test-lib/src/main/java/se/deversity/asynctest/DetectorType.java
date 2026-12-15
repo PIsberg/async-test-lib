@@ -390,5 +390,7 @@ public enum DetectorType {
     /** Detects a task that writes shared state after the deadline its caller waited on has passed. */
     DEADLINE_OUTLIVED_MUTATION,
     /** Detects context a task reads on its worker thread and finds missing or stale after an unstructured hand-off. */
-    ASYNC_CONTEXT_PROPAGATION_LOSS
+    ASYNC_CONTEXT_PROPAGATION_LOSS,
+    /** Detects FileLocks two threads take on overlapping ranges of one file with no JVM lock serializing them, and leaked file locks. */
+    NIO_FILE_LOCK_CONCURRENCY
 }

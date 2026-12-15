@@ -4819,6 +4819,62 @@ class CorpusRecordingLaneTest {
         auditOnTheSharedPool(true);
     }
 
+    private static final java.nio.file.Path JOURNAL = journalFile();
+    private static final java.util.concurrent.locks.ReentrantLock JOURNAL_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    private static java.nio.file.Path journalFile() {
+        try {
+            java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-journal", ".bin");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** Locks the whole journal through a fresh channel, writes a byte, releases. */
+    private static void appendToTheJournal(boolean serialized) {
+        var detector = AsyncTestContext.nioFileLockConcurrencyDetector();
+        if (serialized) {
+            JOURNAL_LOCK.lock();
+        }
+        try (var held = AsyncTestContext.holdingLock(serialized ? JOURNAL_LOCK : null);
+             java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(JOURNAL,
+                     java.nio.file.StandardOpenOption.WRITE)) {
+            detector.recordLockAttempt(JOURNAL, 0, Long.MAX_VALUE);
+            java.nio.channels.FileLock lock = ch.lock();
+            detector.recordLockAcquired(JOURNAL, lock);
+            try {
+                ch.write(java.nio.ByteBuffer.wrap(new byte[] {1}), 0);
+            } finally {
+                lock.release();
+            }
+        } catch (java.nio.channels.OverlappingFileLockException expected) {
+            // the defect this row is about, when the holds happen to meet
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } finally {
+            if (serialized) {
+                JOURNAL_LOCK.unlock();
+            }
+        }
+    }
+
+    /** Every worker locks the journal with nothing in the JVM between them. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_fileLock_workersLockOneJournalUnserialized() {
+        CorpusRecorder.countBodyExecution();
+        appendToTheJournal(false);
+    }
+
+    /** The same workers, serialized by one shared ReentrantLock. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_fileLock_jvmLockSerializesTheJournal() {
+        CorpusRecorder.countBodyExecution();
+        appendToTheJournal(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

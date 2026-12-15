@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`NIO_FILE_LOCK_CONCURRENCY`: FileLocks two threads of one JVM take on one file** (#2167).
+  A `FileLock` belongs to the whole JVM, so two threads locking overlapping ranges of one file,
+  even through two channels, throw `OverlappingFileLockException` whenever the holds meet.
+  `NioFileLockConcurrencyDetector` records each attempt (`recordLockAttempt`,
+  `recordLockAcquired`) with the JVM locks the thread holds, confirmed through `HeldLocks`, and
+  judges each round: `unserializedFileLock` (HIGH) whether or not the holds met, and
+  `leakedFileLock` (MEDIUM) for a lock still valid at round end. Disjoint ranges and spans
+  serialized by a shared JVM lock are silent. FACT on `CONTEXTUAL` evidence; weaving the lock calls
+  is #2188. Proven both ways in `DetectorAccuracyEvalTest` (two appenders locking one journal
+  through their own channels fire; the same appenders under one `ReentrantLock` stay silent), the
+  corpus recording lane and example 159. Catalog entry 156.
+
 - **`ASYNC_CONTEXT_PROPAGATION_LOSS`: context a task finds missing or stale after an async
   hand-off** (#2175). A tenant in a `ThreadLocal` or `MDC` does not travel with
   `Executor.execute`, and an `InheritableThreadLocal` on a pre-started pool holds another

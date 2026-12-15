@@ -164,6 +164,7 @@ import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
+import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -503,6 +504,7 @@ public final class AsyncTestContext {
     final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
     final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
     final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
+    final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -673,6 +675,7 @@ public final class AsyncTestContext {
         blockingIoUnderLockDetector = registry.blockingIoUnderLockDetector;
         deadlineOutlivedMutationDetector = registry.deadlineOutlivedMutationDetector;
         asyncContextPropagationLossDetector = registry.asyncContextPropagationLossDetector;
+        nioFileLockConcurrencyDetector = registry.nioFileLockConcurrencyDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4058,6 +4061,18 @@ public final class AsyncTestContext {
      */
     public static AsyncContextPropagationLossDetector asyncContextPropagationLossDetector() {
         return require(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, c -> c.asyncContextPropagationLossDetector);
+    }
+
+    /**
+     * Returns the {@link NioFileLockConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_FILE_LOCK_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioFileLockConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector() {
+        return require(DetectorType.NIO_FILE_LOCK_CONCURRENCY, c -> c.nioFileLockConcurrencyDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

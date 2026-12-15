@@ -179,7 +179,8 @@ public final class BlockingIoUnderLockDetector
                 || target instanceof CharArrayReader || target instanceof CharArrayWriter;
     }
 
-    private static boolean heldByCurrentThread(Object lock) {
+    /** {@return whether the calling thread holds {@code lock}, asked of the lock itself} */
+    static boolean heldByCurrentThread(Object lock) {
         if (Thread.holdsLock(lock)) {
             return true;
         }

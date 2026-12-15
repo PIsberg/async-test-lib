@@ -4668,6 +4668,23 @@ final class Corpus {
                             + "submitter's tenant around it. The pair separates on whether the "
                             + "context travels with the task"),
 
+            new RecordingSubject("recorded_fileLock_workersLockOneJournalUnserialized", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker locks the whole of one journal file through its own channel "
+                            + "with nothing in the JVM between them: a FileLock is per JVM, so "
+                            + "overlapping holds throw OverlappingFileLockException",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_fileLock_jvmLockSerializesTheJournal", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same workers and journal, with one shared ReentrantLock held from "
+                            + "lock() to release(). The pair separates on whether the JVM "
+                            + "serializes its own file locking"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

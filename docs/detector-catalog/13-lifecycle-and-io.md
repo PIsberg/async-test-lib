@@ -192,3 +192,32 @@ shape fires, the correctly guarded twin stays silent.
   d.recordHandOff(handOff, "tenantId", MDC.get("tenantId"));      // on the submitter
   d.recordRead(handOff, "tenantId", MDC.get("tenantId"));         // inside the task
   ```
+
+### 156. NIO File Lock Concurrency
+* **Severity**: `HIGH` for overlapping locks by two threads with no JVM lock in common; `MEDIUM` for a lock left valid at the end of a round
+* **Trust tier**: **fact**: the detector confirms the JVM locks each attempt was made under and asks each `FileLock` whether it is still valid, so the evidence class is `CONTEXTUAL`; it stays at FACT because the file lock attempts are recorded, not woven (#2188).
+* **Description**: Detects `FileLock`s taken by two threads of one JVM on overlapping ranges of one file with nothing in the JVM serializing them, and file locks left valid at the end of a round (#2167). A `FileLock` is held on behalf of the whole JVM, not a thread or a channel: two threads locking overlapping ranges of one file, even through separately opened channels, do not wait for each other, and the second gets `OverlappingFileLockException` whenever the holds meet. In a test whose holds happen not to meet, the bug is latent. Call `recordLockAttempt(path, position, size)` before `lock()`/`tryLock()` and `recordLockAcquired(path, lock)` with the result (alone it also counts as the attempt). At each attempt the detector notes the JVM locks the thread holds, walking its `HeldLocks` set and confirming each. Each round is judged when the next starts: `unserializedFileLock` is two threads with overlapping ranges on one file and no JVM lock in common, reported whether or not the holds met, which makes it deterministic; `leakedFileLock` is a recorded lock still valid at round end. Disjoint ranges, one thread locking twice, and spans serialized by a shared `synchronized` block or `ReentrantLock` are silent. Files are reported by name only.
+* **Buggy Code**:
+  ```java
+  try (FileChannel ch = FileChannel.open(journal, WRITE, APPEND)) {
+      FileLock lock = ch.lock();         // a second thread here: OverlappingFileLockException
+      try { ch.write(entry); } finally { lock.release(); }
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  JOURNAL_LOCK.lock();                   // one ReentrantLock per file, inside the JVM
+  try (FileChannel ch = FileChannel.open(journal, WRITE, APPEND)) {
+      FileLock lock = ch.lock();         // only against other processes now
+      try { ch.write(entry); } finally { lock.release(); }
+  } finally {
+      JOURNAL_LOCK.unlock();
+  }
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.nioFileLockConcurrencyDetector();
+  d.recordLockAttempt(journal, 0, Long.MAX_VALUE);
+  FileLock lock = ch.lock();
+  d.recordLockAcquired(journal, lock);
+  ```

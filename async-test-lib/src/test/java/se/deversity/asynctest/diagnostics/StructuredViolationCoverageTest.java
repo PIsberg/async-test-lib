@@ -381,6 +381,19 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("NioFileLockConcurrencyDetector", "two threads locking one file's whole range", () -> {
+                var d = new NioFileLockConcurrencyDetector();
+                java.nio.file.Path file = java.nio.file.Path.of("journal.bin");
+                d.recordLockAttempt(file, 0, Long.MAX_VALUE);
+                Thread other = new Thread(() -> d.recordLockAttempt(file, 0, Long.MAX_VALUE));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();

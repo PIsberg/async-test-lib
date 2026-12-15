@@ -81,6 +81,9 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioFileLockConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NonAtomicConcurrentMapUpdateDetectorTest.java
 
@@ -270,6 +273,10 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
+
+### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
+- **Strategy**: OTHER
+- **Note**: Attempts of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger; each attempt's FileLock link is volatile. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); judged findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Strategy**: OTHER

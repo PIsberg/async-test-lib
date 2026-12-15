@@ -4511,4 +4511,73 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "the wrapper restored each submitter's tenant around its task: " + detector.analyze());
     }
+    // ---- NioFileLockConcurrencyDetector (#2167) ----
+
+    /**
+     * Two threads append to one journal file, each through its own channel, taking a FileLock on
+     * the whole file around the write. Unguarded, the second lock throws
+     * OverlappingFileLockException whenever the holds meet, and the code is wrong whether or not
+     * they meet this time; guarded, one JVM lock serializes the span from lock() to release().
+     */
+    private static int twoAppendersOnOneJournal(NioFileLockConcurrencyDetector detector, boolean guarded)
+            throws Exception {
+        java.nio.file.Path journal = java.nio.file.Files.createTempFile("journal", ".bin");
+        java.util.concurrent.locks.ReentrantLock jvmLock = new java.util.concurrent.locks.ReentrantLock();
+        AtomicInteger overlapped = new AtomicInteger();
+        Runnable append = () -> {
+            if (guarded) {
+                jvmLock.lock();
+            }
+            try (var held = guarded ? HeldLocks.holding(jvmLock) : HeldLocks.holding(null);
+                 java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(journal,
+                         java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.APPEND)) {
+                detector.recordLockAttempt(journal, 0, Long.MAX_VALUE);
+                java.nio.channels.FileLock lock = ch.lock();
+                detector.recordLockAcquired(journal, lock);
+                try {
+                    ch.write(java.nio.ByteBuffer.wrap(new byte[] {1}));
+                } finally {
+                    lock.release();
+                }
+            } catch (java.nio.channels.OverlappingFileLockException e) {
+                overlapped.incrementAndGet();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            } finally {
+                if (guarded) {
+                    jvmLock.unlock();
+                }
+            }
+        };
+        try {
+            onTwoThreads(append, append);
+        } finally {
+            java.nio.file.Files.deleteIfExists(journal);
+        }
+        return overlapped.get();
+    }
+
+    @Test
+    @DisplayName("file lock: two appenders lock one journal with nothing in the JVM between them (true positive)")
+    void fileLockFiresWhenTwoThreadsLockOneFileUnserialized() throws Exception {
+        NioFileLockConcurrencyDetector detector = new NioFileLockConcurrencyDetector();
+        int overlapped = twoAppendersOnOneJournal(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "unserializedFileLock".equals(v.attributes().get("issue"))),
+                "both threads locked the whole journal holding no JVM lock in common ("
+                        + overlapped + " OverlappingFileLockException this time): " + report);
+    }
+
+    @Test
+    @DisplayName("file lock: the same appenders serialized by one JVM lock stay silent (true negative)")
+    void fileLockStaysSilentWhenAJvmLockSerializesTheSpan() throws Exception {
+        NioFileLockConcurrencyDetector detector = new NioFileLockConcurrencyDetector();
+        int overlapped = twoAppendersOnOneJournal(detector, true);
+
+        assertEquals(0, overlapped, "premise: the JVM lock kept the holds apart");
+        assertFalse(detector.analyze().hasIssues(),
+                "one ReentrantLock serialized each lock-to-release span: " + detector.analyze());
+    }
 }
