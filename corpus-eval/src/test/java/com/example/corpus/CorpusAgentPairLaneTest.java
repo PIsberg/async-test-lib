@@ -228,6 +228,7 @@ class CorpusAgentPairLaneTest {
         LEAKING_SERVICE.stopAsync();
         LEFT_RUNNING.forEach(ExecutorService::shutdownNow);
         GLOBAL_LAUNCHES.forEach(job -> job.cancel((java.util.concurrent.CancellationException) null));
+        WAITING_SENDERS.forEach(job -> job.cancel((java.util.concurrent.CancellationException) null));
         System.clearProperty(PROPERTY);
         SHARED_POOL.shutdownNow();
         SHARED_SCHEDULER.shutdownNow();
@@ -2389,6 +2390,82 @@ class CorpusAgentPairLaneTest {
                 kotlinx.coroutines.Dispatchers.getUnconfined(), kotlinx.coroutines.CoroutineStart.DEFAULT,
                 (scope, continuation) -> kotlinx.coroutines.DelayKt.awaitCancellation(
                         (kotlin.coroutines.Continuation) continuation));
+    }
+
+    /** Every worker's two launches emit into one collector, the second while the first is inside emit (#2194). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_flowEmit_twoLaunchesIntoOneCollector() {
+        counted(() -> emitFromTwoLaunches(true));
+    }
+
+    /** The same two launches, each emitting into a collector of its own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_flowEmit_oneCollectorPerLaunch() {
+        counted(() -> emitFromTwoLaunches(false));
+    }
+
+    /**
+     * A hand-written FlowCollector whose emit adds to a list and then suspends, as a collector that
+     * writes somewhere slow does: a second emitter entering meanwhile runs it concurrently.
+     */
+    static final class Tally implements kotlinx.coroutines.flow.FlowCollector<Integer> {
+        final List<Integer> items = new ArrayList<>();
+
+        @Override
+        public Object emit(Integer value, kotlin.coroutines.Continuation<? super kotlin.Unit> continuation) {
+            items.add(value);
+            return kotlinx.coroutines.DelayKt.delay(20, continuation);
+        }
+    }
+
+    /**
+     * Inside runBlocking, launches two coroutines that each emit one value, into one shared
+     * collector or into one each. They take turns on runBlocking's thread, so with one collector the
+     * second enters emit while the first is suspended inside it. The emit is the INVOKEINTERFACE of
+     * FlowCollector.emit kotlinc compiles a call through the interface to.
+     */
+    private static void emitFromTwoLaunches(boolean shared) {
+        kotlinx.coroutines.BuildersKt.<kotlin.Unit>runBlockingK(
+                kotlin.coroutines.EmptyCoroutineContext.INSTANCE, (scope, continuation) -> {
+                    kotlinx.coroutines.flow.FlowCollector<Integer> first = new Tally();
+                    kotlinx.coroutines.flow.FlowCollector<Integer> second = shared ? first : new Tally();
+                    kotlinx.coroutines.BuildersKt.launch(scope, kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                            kotlinx.coroutines.CoroutineStart.DEFAULT, (child, c) -> first.emit(1, c));
+                    kotlinx.coroutines.BuildersKt.launch(scope, kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                            kotlinx.coroutines.CoroutineStart.DEFAULT, (child, c) -> second.emit(2, c));
+                    return kotlin.Unit.INSTANCE;
+                });
+    }
+
+    /** The senders {@link #sendNobodyReceives} left suspended, cancelled once the lane is over. */
+    private static final Queue<kotlinx.coroutines.Job> WAITING_SENDERS = new ConcurrentLinkedQueue<>();
+
+    /** Every worker leaves a coroutine suspended in send on a channel nobody receives from or closes (#2194). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_channelSend_leftWaiting() {
+        counted(() -> sendNobodyReceives(false));
+    }
+
+    /** The same sender, and the worker cancels the channel once it stops consuming. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_channelSend_channelCancelled() {
+        counted(() -> sendNobodyReceives(true));
+    }
+
+    /**
+     * Launches, unconfined, a coroutine that sends on a fresh rendezvous channel: it runs on the
+     * worker until the send suspends, since nobody receives. With {@code cancel} the worker then
+     * cancels the channel, which resumes the sender with a CancellationException.
+     */
+    private static void sendNobodyReceives(boolean cancel) {
+        kotlinx.coroutines.channels.Channel<Integer> channel = kotlinx.coroutines.channels.ChannelKt.Channel(
+                0, kotlinx.coroutines.channels.BufferOverflow.SUSPEND, null);
+        WAITING_SENDERS.add(kotlinx.coroutines.BuildersKt.launch(kotlinx.coroutines.GlobalScope.INSTANCE,
+                kotlinx.coroutines.Dispatchers.getUnconfined(), kotlinx.coroutines.CoroutineStart.DEFAULT,
+                (scope, continuation) -> channel.send(1, continuation)));
+        if (cancel) {
+            channel.cancel((java.util.concurrent.CancellationException) null);
+        }
     }
 
     /** Every worker's coroutine cancels itself, catches the cancellation and returns (#2192). */

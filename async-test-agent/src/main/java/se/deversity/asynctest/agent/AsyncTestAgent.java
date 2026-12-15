@@ -453,6 +453,8 @@ public final class AsyncTestAgent {
         // ... and the handlers of suspend functions, which that step settles: a coroutine that
         // catches its own cancellation and goes on (#2192).
         AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
+        // ... and the emit, send and receive calls whose suspensions that step ends (#2194).
+        AsmVisitorWrapper kotlinChannels = weaveFields ? kotlinChannelWeaving() : null;
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
@@ -497,7 +499,7 @@ public final class AsyncTestAgent {
                     // that the per-instance stream had already cleared.
                     DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? first.visit(fieldWeaving()).visit(coroutineCatches)
+                            ? first.visit(fieldWeaving()).visit(coroutineCatches).visit(kotlinChannels)
                             : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
@@ -829,6 +831,19 @@ public final class AsyncTestAgent {
             matcher = matcher.or(ElementMatchers.nameStartsWith(prefix));
         }
         return matcher;
+    }
+
+    /**
+     * {@return the weaving of kotlinx emit, send, receive, close and cancel calls, with
+     * {@code fields=true} (#2194)}, resolved once like the coroutine steps that end their waits.
+     */
+    private static AsmVisitorWrapper kotlinChannelWeaving() {
+        try {
+            return KotlinChannelWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS, e);
+        }
     }
 
     /**

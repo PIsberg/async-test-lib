@@ -2458,6 +2458,17 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link KotlinFlowAndChannelConcurrencyDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven {@code emit}, {@code send}, {@code receive}, {@code close}
+     * or {@code cancel} hands its call here, and the coroutine step that resumes a suspended one ends
+     * it (#2194).
+     */
+    static @Nullable KotlinFlowAndChannelConcurrencyDetector currentKotlinFlowAndChannelConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.kotlinFlowAndChannelConcurrencyDetector;
+    }
+
+    /**
      * {@return the {@link UnstructuredCoroutineLeakDetector} for the run the calling thread works
      * for, or {@code null}}: a woven {@code launch} or {@code async} hands the {@code Job} it returned
      * here (#2193).

@@ -126,6 +126,9 @@ final class LibraryReach {
                 "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
                         + "coroutine step; no corpus library catches its own coroutine's cancellation in "
                         + "a suspend function and goes on");
+        unreached(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+                "agent-fed since #2194 through the woven emit, send and receive; no corpus library "
+                        + "emits into a collector, or sends on a channel, from its own code under a test");
         unreached(DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
                 "agent-fed since #2193 through the woven launch and async; no corpus library launches "
                         + "a coroutine from its own code that outlives the test");

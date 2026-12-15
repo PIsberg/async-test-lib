@@ -364,7 +364,7 @@ wondering about the silence, know which kind each detector is. The classificatio
 the two drift or when the agent-fed set stops matching the classes the woven streams are wired
 into.
 
-### Agent-fed (64)
+### Agent-fed (65)
 
 Read the agent's woven streams (field accesses, collection call sites, lock acquisitions) and fire
 on unmodified code, third-party code included, whenever the agent is attached:
@@ -716,6 +716,10 @@ and the woven `MDC.get`, `InheritableThreadLocal.get` and `ScopedValue` reads in
 `UnstructuredCoroutineLeakDetector` hears every woven `launch` and `async`, with the `Job` it
 returned and its call site (#2193).
 
+`KotlinFlowAndChannelConcurrencyDetector` hears, with `fields=true`, every woven
+`FlowCollector.emit`, `send` and `receive`, open until the coroutine step that resumes a
+suspended one, and every `close` and `cancel` (#2194).
+
 `CoroutineCancellationSwallowingDetector` hears, with `fields=true`, every handler of a suspend
 function that can catch a `CancellationException`, and the woven coroutine step that settles the
 catch as a rethrow or as going on (#2192).
@@ -838,7 +842,7 @@ VERDICT, so a `minTrust = VERDICT` gate keeps failing on it.
 `ThreadLocalMonitor`, `MdcContextLeakDetector`, `BlockingOnNonBlockingThreadDetector`,
 `ThreadLeakDetector`, `ThreadPoolMonitor`, `CompletableFutureCompletionLeakDetector`,
 `AtomicNonAtomicUpdateDetector`, `ExecutorDeadlockDetector`, `KotlinMutexReentrancyDetector`,
-`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`
+`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`
 
 ### Zero-config (5)
 
@@ -914,7 +918,7 @@ describe a shape in the code rather
 than any particular method, and no substitution can see a shape; the one shape the agent reads,
 an `InterruptedException` handler's, is read by a weaver of its own, above.
 
-### Recording-only (94)
+### Recording-only (93)
 
 Fire only when the test body records what it did, through the detector's `record*`/`register*`
 API, usually reached via `AsyncTestContext`. Attaching the agent changes nothing for these; the
@@ -965,4 +969,4 @@ recording is the feed:
 `VirtualThreadResourceSaturationDetector`, `VirtualThreadMonitorSerializationDetector`,
 `ThreadLocalCacheDegradationDetector`, `ScopeJoinerMisuseDetector`,
 `ScopeConfigurationMisuseDetector`, `ScopeResultEscapeDetector`, `LazyCollectionMisuseDetector`,
-`ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`
+`ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`, `VirtualThreadNativeCarrierHoldDetector`

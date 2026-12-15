@@ -1874,6 +1874,39 @@ final class Corpus {
                     "the same woven launch, as a child of runBlocking, which returns only once its "
                             + "children have finished: structured concurrency leaves nothing behind"),
 
+            new RecordingSubject("agent_flowEmit_twoLaunchesIntoOneCollector", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two launches inside runBlocking emit into one hand-written collector whose emit "
+                            + "suspends, so the second enters emit while the first is still inside it. "
+                            + "Nothing is recorded: the woven emit stays open until the woven coroutine "
+                            + "step resumes it (#2194)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_flowEmit_oneCollectorPerLaunch", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two launches through the same woven emit, each into a collector of its "
+                            + "own: no collector has two emitters inside it"),
+
+            new RecordingSubject("agent_channelSend_leftWaiting", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a coroutine suspends in send on a rendezvous channel nobody receives from and "
+                            + "nobody closes, and is still suspended when the run ends. Nothing is "
+                            + "recorded: the woven send stays open until a step resumes it (#2194)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_channelSend_channelCancelled", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same sender through the same woven send, and the worker cancels the channel, "
+                            + "which resumes the sender and marks the channel closed"),
+
             new RecordingSubject("agent_coroutineCancel_caughtAndReturned", KOTLINX,
                     "kotlinx.coroutines.Job",
                     DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
@@ -7976,7 +8009,11 @@ final class Corpus {
             "agent_coroutineCancel_caughtAndReturned",
             "agent_coroutineCancel_caughtAndRethrown",
             "agent_coroutineLaunch_globalScopeOutlivesTheTest",
-            "agent_coroutineLaunch_childOfRunBlocking");
+            "agent_coroutineLaunch_childOfRunBlocking",
+            "agent_flowEmit_twoLaunchesIntoOneCollector",
+            "agent_flowEmit_oneCollectorPerLaunch",
+            "agent_channelSend_leftWaiting",
+            "agent_channelSend_channelCancelled");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings

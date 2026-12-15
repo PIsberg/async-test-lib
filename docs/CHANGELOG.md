@@ -519,7 +519,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (HIGH) when an emit starts while another emitter is inside one on the same collector
   (`MutableSharedFlow`/`MutableStateFlow` exempt by type name), and `stuckChannelWaiter` (HIGH)
   for open channels with senders or receivers still inside when the run ends, after a 200 ms grace.
-  FACT on `ASSERTED`; the agent feed is #2194. Proven both ways in `DetectorAccuracyEvalTest`
+  FACT on `OBSERVED`. With the agent (`fields=true`, #2194) nothing needs recording: the new
+  `KotlinChannelWeaver` replaces each `FlowCollector.emit`, `send`, `receive`, `close` and
+  `cancel` (and the `$default` bridges) with a hook that calls through a handle; a call that
+  returns `COROUTINE_SUSPENDED` stays open until the woven coroutine step resumes its
+  continuation, registered before the call so a resumption on another thread cannot overtake it.
+  The Kotlin fixture `KotlinFlowAndChannelConcurrencyTest` fires on two launches sharing a
+  collector and an abandoned sender, and stays silent on one emit at a time, `merge`, a
+  `MutableSharedFlow`, a cancelled or closed channel and a consumed `produce`; it goes red
+  both ways when suspensions are not followed, or not ended. Corpus agent pairs
+  `agent_flowEmit_*` and `agent_channelSend_*`. Heard on the run's own threads only, as every
+  agent feed. Proven both ways in `DetectorAccuracyEvalTest`
   (two producers emitting into one sink fire, funnelled through one collecting thread silent; a
   producer left in send fires, a consumer that closes silent), the corpus recording lane on real
   kotlinx collectors, `MutableSharedFlow` and channels, and the Kotlin example 165. Catalog entry 162.

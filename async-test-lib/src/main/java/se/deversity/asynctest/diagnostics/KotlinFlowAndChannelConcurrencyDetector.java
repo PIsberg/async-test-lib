@@ -44,6 +44,12 @@ import java.util.concurrent.TimeUnit;
  * ({@code HIGH}) is judged when the run ends: a channel not closed with senders or receivers still
  * inside, after a shared grace of {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to return.
  *
+ * <p>With the agent ({@code fields=true}, #2194) nothing needs recording: every woven
+ * {@code FlowCollector.emit}, {@code send} and {@code receive} in {@code includes=} is recorded from
+ * the call until it returns, which for a call that suspended is the coroutine step that resumes it,
+ * and {@code close} and {@code cancel} mark the channel closed. Calls are heard on the run's own
+ * threads, as every agent feed is.
+ *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY)}:
  * <pre>{@code
  * val d = AsyncTestContext.kotlinFlowAndChannelConcurrencyDetector()

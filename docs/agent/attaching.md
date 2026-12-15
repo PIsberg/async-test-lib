@@ -224,6 +224,11 @@ With `collections=true` every `launch` and `async` in `includes=` is followed, s
 active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
 [#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
 
+With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
+`includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
+coroutine left suspended on a channel nobody closed are reported
+(`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`, [#2194](https://github.com/PIsberg/async-test-lib/issues/2194)).
+
 With `fields=true` the agent also weaves the handlers of suspend functions in `includes=`, so a
 coroutine that catches its own cancellation and goes on is reported (`COROUTINE_CANCELLATION_SWALLOWING`,
 [#2192](https://github.com/PIsberg/async-test-lib/issues/2192)), and one call in kotlin stdlib, whatever `includes=` says:
