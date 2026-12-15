@@ -247,3 +247,28 @@ shape fires, the correctly guarded twin stays silent.
   selector.select();
   d.recordKeySetAccess(selector);
   ```
+
+### 158. NIO Async Channel Concurrency
+* **Severity**: `CRITICAL` for a buffer used while an asynchronous operation owns it; `HIGH` for a second read or write while one is pending on a socket channel; `MEDIUM` for a channel group left running at the end of a round
+* **Trust tier**: **fact**: every finding is decided from the recorded submissions and completions (and `AsynchronousChannelGroup.isShutdown()`), so the evidence class is `ASSERTED`; the channel calls are recorded, not woven (#2190).
+* **Description**: Detects overlapping reads or writes on an asynchronous socket channel, buffers used while an asynchronous operation owns them, and channel groups left running (#2173). An `AsynchronousSocketChannel` allows one pending read and one pending write: a second write while one is pending throws `WritePendingException`, which passes in tests whose writes never meet and is often caught and retried. Between `read(buf)` or `write(buf)` and its completion the proactor owns `buf`: clearing or refilling it in that window, even on the submitting thread, corrupts the bytes with no exception. Call `recordRead`/`recordWrite` before submitting, `recordCompleted` in the `CompletionHandler` or after `Future.get()`, `recordBufferAccess` before using a buffer and `recordGroupCreated` after creating a group. `pendingOverlap` is judged against what is pending at the second submission (not for `AsynchronousFileChannel`, which allows concurrent operations); `bufferInFlight` when a leased buffer is used or submitted again; `unshutdownGroup` at the end of a round. Completion-chained writes and buffer reuse after completion are silent. Two writes from different threads that did not meet this time are not reported yet (#2190).
+* **Buggy Code**:
+  ```java
+  channel.write(buf);                  // pending until the peer reads
+  buf.clear();                         // the proactor is still sending from buf
+  buf.put(nextMessage);
+  ```
+* **Fixed Code**:
+  ```java
+  channel.write(buf).get();            // or reuse it in the CompletionHandler
+  buf.clear();
+  buf.put(nextMessage);
+  ```
+* **Detect**:
+  ```java
+  var d = AsyncTestContext.nioAsyncChannelConcurrencyDetector();
+  d.recordWrite(channel, buf);
+  Future<Integer> f = channel.write(buf);
+  f.get();
+  d.recordCompleted(channel, buf);
+  ```

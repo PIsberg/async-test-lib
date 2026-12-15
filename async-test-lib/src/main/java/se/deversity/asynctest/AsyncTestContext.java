@@ -166,6 +166,7 @@ import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
 import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -507,6 +508,7 @@ public final class AsyncTestContext {
     final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
     final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
     final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
+    final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -679,6 +681,7 @@ public final class AsyncTestContext {
         asyncContextPropagationLossDetector = registry.asyncContextPropagationLossDetector;
         nioFileLockConcurrencyDetector = registry.nioFileLockConcurrencyDetector;
         nioSelectorConcurrencyDetector = registry.nioSelectorConcurrencyDetector;
+        nioAsyncChannelConcurrencyDetector = registry.nioAsyncChannelConcurrencyDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4088,6 +4091,18 @@ public final class AsyncTestContext {
      */
     public static NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector() {
         return require(DetectorType.NIO_SELECTOR_CONCURRENCY, c -> c.nioSelectorConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link NioAsyncChannelConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_ASYNC_CHANNEL_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioAsyncChannelConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector() {
+        return require(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, c -> c.nioAsyncChannelConcurrencyDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

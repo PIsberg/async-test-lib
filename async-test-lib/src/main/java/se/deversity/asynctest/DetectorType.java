@@ -394,5 +394,7 @@ public enum DetectorType {
     /** Detects FileLocks two threads take on overlapping ranges of one file with no JVM lock serializing them, and leaked file locks. */
     NIO_FILE_LOCK_CONCURRENCY,
     /** Detects a Selector's key set used off its event loop, channels registered off the loop with no wakeup, and selectors left open. */
-    NIO_SELECTOR_CONCURRENCY
+    NIO_SELECTOR_CONCURRENCY,
+    /** Detects overlapping reads or writes on an asynchronous socket channel, buffers used while an async operation owns them, and channel groups left running. */
+    NIO_ASYNC_CHANNEL_CONCURRENCY
 }

@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 157;
+    public static final int DETECTOR_COUNT = 158;
 
     /**
      * One detector's classification.
@@ -369,7 +369,8 @@ public final class DetectorTrust {
             row(DetectorType.DEADLINE_OUTLIVED_MUTATION, "DeadlineOutlivedMutationDetector", "DeadlineOutlivedMutation", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, "AsyncContextPropagationLossDetector", "AsyncContextPropagationLoss", TrustTier.FACT, Evidence.ASSERTED),
             row(DetectorType.NIO_FILE_LOCK_CONCURRENCY, "NioFileLockConcurrencyDetector", "NioFileLockConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
-            row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL)
+            row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, "NioAsyncChannelConcurrencyDetector", "NioAsyncChannelConcurrency", TrustTier.FACT, Evidence.ASSERTED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

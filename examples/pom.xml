@@ -175,5 +175,6 @@
         <module>158-async-context-propagation-loss</module>
         <module>159-nio-file-lock-concurrency</module>
         <module>160-nio-selector-concurrency</module>
+        <module>161-nio-async-channel-concurrency</module>
     </modules>
 </project>

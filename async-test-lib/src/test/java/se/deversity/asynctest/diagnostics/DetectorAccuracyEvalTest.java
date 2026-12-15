@@ -4661,4 +4661,83 @@ class DetectorAccuracyEvalTest {
         assertFalse(detector.analyze().hasIssues(),
                 "only the loop thread touched the key set: " + detector.analyze());
     }
+    // ---- NioAsyncChannelConcurrencyDetector (#2173) ----
+
+    /**
+     * A writer sends a 4 MB message over a real loopback socket whose peer is slow to read, so the
+     * write is still pending, then reuses the buffer for its next message. Reused at once, the
+     * proactor is still sending from it; reused after the write's Future completes, it is free.
+     */
+    private static boolean writerReusingItsBuffer(NioAsyncChannelConcurrencyDetector detector,
+            boolean waitForCompletion) throws Exception {
+        try (var server = java.nio.channels.AsynchronousServerSocketChannel.open()
+                     .bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
+             var client = java.nio.channels.AsynchronousSocketChannel.open()) {
+            client.connect(server.getLocalAddress()).get(5, TimeUnit.SECONDS);
+            try (var peer = server.accept().get(5, TimeUnit.SECONDS)) {
+                java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(4 << 20);
+                java.util.concurrent.Future<Integer> pending = null;
+                for (int i = 0; i < 200 && pending == null; i++) {   // fill the socket buffers first
+                    buf.clear();
+                    detector.recordWrite(client, buf);
+                    var f = client.write(buf);
+                    try {
+                        f.get(200, TimeUnit.MILLISECONDS);
+                        detector.recordCompleted(client, buf);
+                    } catch (java.util.concurrent.TimeoutException stillPending) {
+                        pending = f;
+                    }
+                }
+                assertTrue(pending != null, "premise: the peer is not reading yet, so a write stays pending");
+                Thread drain = new Thread(() -> {
+                    java.nio.ByteBuffer sink = java.nio.ByteBuffer.allocate(1 << 20);
+                    try {
+                        while (peer.read(sink).get(5, TimeUnit.SECONDS) > 0) {
+                            sink.clear();
+                        }
+                    } catch (Exception closed) {
+                        // the test closed the link
+                    }
+                });
+                if (waitForCompletion) {
+                    drain.start();
+                    pending.get(10, TimeUnit.SECONDS);
+                    detector.recordCompleted(client, buf);
+                }
+                detector.recordBufferAccess(buf);          // the next message goes into buf
+                buf.clear();
+                boolean stillPending = !pending.isDone();
+                client.close();
+                if (!waitForCompletion) {
+                    drain.start();
+                }
+                drain.join(10_000);
+                return stillPending;
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("async channel: a writer reuses its buffer while the 4 MB write is pending (true positive)")
+    void asyncChannelFiresWhenABufferIsReusedInFlight() throws Exception {
+        NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
+        boolean stillPending = writerReusingItsBuffer(detector, false);
+
+        assertTrue(stillPending, "premise: the write had not completed when the buffer was cleared");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "bufferInFlight".equals(v.attributes().get("issue"))),
+                "the buffer was cleared under a pending write: " + report);
+    }
+
+    @Test
+    @DisplayName("async channel: the same writer waiting for the write's completion stays silent (true negative)")
+    void asyncChannelStaysSilentWhenTheBufferIsReusedAfterCompletion() throws Exception {
+        NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
+        boolean stillPending = writerReusingItsBuffer(detector, true);
+
+        assertFalse(stillPending, "premise: the write completed before the buffer was reused");
+        assertFalse(detector.analyze().hasIssues(),
+                "the buffer was reused only after its write completed: " + detector.analyze());
+    }
 }

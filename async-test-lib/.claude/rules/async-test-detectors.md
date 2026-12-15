@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 157 detectors and are therefore stated once here rather than restated as a
+These hold for all 158 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -104,6 +104,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioAsyncChannelConcurrencyDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioFileLockConcurrencyDetectorTest.java
@@ -300,6 +303,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
+
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Pending operations and the round's groups are lists guarded by one monitor, so a submission is judged against exactly the operations pending when it arrives; findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Strategy**: OTHER

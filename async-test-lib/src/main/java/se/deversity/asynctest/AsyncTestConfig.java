@@ -455,6 +455,8 @@ public final class AsyncTestConfig {
     public final boolean detectNioFileLockConcurrency;
     /** Whether {@link DetectorType#NIO_SELECTOR_CONCURRENCY} is enabled for this run. */
     public final boolean detectNioSelectorConcurrency;
+    /** Whether {@link DetectorType#NIO_ASYNC_CHANNEL_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioAsyncChannelConcurrency;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -658,6 +660,7 @@ public final class AsyncTestConfig {
         detectAsyncContextPropagationLoss = enabled.contains(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
         detectNioFileLockConcurrency = enabled.contains(DetectorType.NIO_FILE_LOCK_CONCURRENCY);
         detectNioSelectorConcurrency = enabled.contains(DetectorType.NIO_SELECTOR_CONCURRENCY);
+        detectNioAsyncChannelConcurrency = enabled.contains(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1896,6 +1899,13 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectNioSelectorConcurrency(boolean v) { return flag(DetectorType.NIO_SELECTOR_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioAsyncChannelConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioAsyncChannelConcurrency(boolean v) { return flag(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

@@ -4702,6 +4702,23 @@ final class Corpus {
                             + "thread, which registers between selections. The pair separates on "
                             + "which thread registers"),
 
+            new RecordingSubject("recorded_asyncChannel_workersWriteAStalledSocketDirectly", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker writes a heartbeat straight to one socket whose earlier write is "
+                            + "still pending (the peer is not reading), catching the "
+                            + "WritePendingException: one write may be pending per channel",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_asyncChannel_workersQueueBehindThePendingWrite", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same stalled socket and heartbeats, queued behind the pending write and "
+                            + "written only when no write is in flight. The pair separates on "
+                            + "whether a second write is submitted while one is pending"),
+
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
             //     thing the model reads.

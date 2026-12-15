@@ -81,6 +81,9 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioAsyncChannelConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioFileLockConcurrencyDetectorTest.java
 
@@ -276,6 +279,10 @@
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
+
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Pending operations and the round's groups are lists guarded by one monitor, so a submission is judged against exactly the operations pending when it arrives; findings are tallies in a ConcurrentHashMap, each under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
 - **Strategy**: OTHER

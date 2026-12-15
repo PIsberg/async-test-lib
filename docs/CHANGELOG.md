@@ -493,6 +493,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`NIO_ASYNC_CHANNEL_CONCURRENCY`: overlapping async socket operations and buffers in flight** (#2173).
+  An `AsynchronousSocketChannel` allows one pending read and one pending write, and the proactor
+  owns a buffer until its operation completes. `NioAsyncChannelConcurrencyDetector` tracks
+  recorded submissions and completions: `pendingOverlap` (HIGH) for a second read or write while
+  one is pending (not for `AsynchronousFileChannel`), `bufferInFlight` (CRITICAL) for a buffer used
+  or resubmitted while leased, and `unshutdownGroup` (MEDIUM). Completion-chained writes and buffer
+  reuse after completion are silent. FACT on `ASSERTED` evidence; the agent feed and unordered
+  submissions that did not meet are #2190. Proven both ways in `DetectorAccuracyEvalTest` on a
+  real loopback socket (a writer clearing its buffer under a pending 4 MB write fires; the same
+  writer waiting for the completion stays silent), the corpus recording lane and example 161.
+  Catalog entry 158.
+
 - **`NIO_SELECTOR_CONCURRENCY`: selector key sets used off the loop and registrations with no wakeup** (#2166).
   A `Selector`'s key sets are not thread-safe (off-loop iteration threw
   `ConcurrentModificationException` 795 times in 1.5 s on JDK 21), and a `register()` from

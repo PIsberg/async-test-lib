@@ -4933,6 +4933,88 @@ class CorpusRecordingLaneTest {
         selectorLoopAndRegister(true);
     }
 
+    /** A loopback socket whose peer never reads, with one write left pending on it. */
+    private static final class StalledLink {
+        final java.nio.channels.AsynchronousSocketChannel client;
+        final java.util.concurrent.atomic.AtomicBoolean inFlight = new java.util.concurrent.atomic.AtomicBoolean(true);
+        final java.util.Queue<java.nio.ByteBuffer> outbound = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        private final java.nio.channels.AsynchronousSocketChannel peer;
+
+        StalledLink() throws Exception {
+            var detector = AsyncTestContext.nioAsyncChannelConcurrencyDetector();
+            var server = java.nio.channels.AsynchronousServerSocketChannel.open()
+                    .bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
+            client = java.nio.channels.AsynchronousSocketChannel.open();
+            client.connect(server.getLocalAddress()).get(5, TimeUnit.SECONDS);
+            peer = server.accept().get(5, TimeUnit.SECONDS);
+            server.close();
+            for (int i = 0; i < 200; i++) {              // fill the socket buffers until a write stays pending
+                java.nio.ByteBuffer chunk = java.nio.ByteBuffer.allocate(4 << 20);
+                detector.recordWrite(client, chunk);
+                var f = client.write(chunk);
+                try {
+                    f.get(200, TimeUnit.MILLISECONDS);
+                    detector.recordCompleted(client, chunk);
+                } catch (java.util.concurrent.TimeoutException stillPending) {
+                    return;
+                }
+            }
+            throw new IllegalStateException("the socket never stalled");
+        }
+    }
+
+    private static StalledLink directLink;
+    private static StalledLink queuedLink;
+
+    private static synchronized StalledLink stalledLink(boolean queued) throws Exception {
+        if (queued) {
+            if (queuedLink == null) {
+                queuedLink = new StalledLink();
+            }
+            return queuedLink;
+        }
+        if (directLink == null) {
+            directLink = new StalledLink();
+        }
+        return directLink;
+    }
+
+    /** Sends a one-byte heartbeat on the stalled link, straight or through its outbound queue. */
+    private static void heartbeat(boolean queued) throws Exception {
+        var detector = AsyncTestContext.nioAsyncChannelConcurrencyDetector();
+        StalledLink link = stalledLink(queued);
+        java.nio.ByteBuffer ping = java.nio.ByteBuffer.wrap(new byte[] {1});
+        if (queued) {
+            link.outbound.add(ping);
+            if (link.inFlight.compareAndSet(false, true)) {   // never true here: the first write never completes
+                java.nio.ByteBuffer next = link.outbound.poll();
+                detector.recordWrite(link.client, next);
+                link.client.write(next);
+            }
+            return;
+        }
+        detector.recordWrite(link.client, ping);
+        try {
+            link.client.write(ping);
+        } catch (java.nio.channels.WritePendingException busy) {
+            // the defect this row is about: swallowed, the heartbeat is lost
+        }
+    }
+
+    /** Every worker writes its heartbeat straight to a socket with a write pending. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_asyncChannel_workersWriteAStalledSocketDirectly() throws Exception {
+        CorpusRecorder.countBodyExecution();
+        heartbeat(false);
+    }
+
+    /** The same heartbeats queued behind the pending write. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_asyncChannel_workersQueueBehindThePendingWrite() throws Exception {
+        CorpusRecorder.countBodyExecution();
+        heartbeat(true);
+    }
+
     // --- The harness-model family ---------------------------------------------------------------
 
     /** One field identifier recorded with a different value from every thread. */

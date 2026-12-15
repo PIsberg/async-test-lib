@@ -381,6 +381,13 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("NioAsyncChannelConcurrencyDetector", "a second write while one is pending", () -> {
+                var d = new NioAsyncChannelConcurrencyDetector();
+                Object channel = new Object();
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                return d.analyze();
+            }),
             new Path("NioSelectorConcurrencyDetector", "a key set read off the selecting thread", () -> {
                 var d = new NioSelectorConcurrencyDetector();
                 try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
