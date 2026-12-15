@@ -5,6 +5,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -18,6 +20,13 @@ public class PaymentAttempts {
 
     private final Map<String, Integer> ledger = new ConcurrentHashMap<>();
 
+    /** A thread per attempt, so no attempt queues behind another one's sleep. */
+    private static final ExecutorService ATTEMPTS = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "payment-attempt");
+        t.setDaemon(true);
+        return t;
+    });
+
     /** The attempt writes the ledger whether or not its caller still waits. */
     public void chargeIgnoringTheDeadline() {
         charge(false);
@@ -30,10 +39,12 @@ public class PaymentAttempts {
 
     private void charge(boolean checks) {
         AtomicReference<CompletableFuture<String>> self = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finished = new CountDownLatch(1);
-        CompletableFuture<String> bounded = CompletableFuture.supplyAsync(() -> {
+        CompletableFuture<String> attempt = CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             try {
-                Thread.sleep(40);
+                Thread.sleep(60);
                 boolean late = self.get() != null && self.get().isDone();
                 if (!checks || !late) {
                     ledger.merge(Thread.currentThread().getName(), 1, Integer::sum);
@@ -45,7 +56,15 @@ public class PaymentAttempts {
             } finally {
                 finished.countDown();
             }
-        }).orTimeout(2, TimeUnit.MILLISECONDS);
+        }, ATTEMPTS);
+        // The deadline goes on once the attempt runs: a future its timeout completes before the
+        // task starts never runs the supplier at all, which is not the shape under test.
+        try {
+            started.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        CompletableFuture<String> bounded = attempt.orTimeout(5, TimeUnit.MILLISECONDS);
         self.set(bounded);
         try {
             bounded.join();

@@ -47,9 +47,17 @@ class AgentDeadlineHooksTest {
         return AsyncTestContext.deadlineOutlivedMutationDetector().analyze().hasIssues();
     }
 
-    /** {@return a supplier that waits for {@code go}, then runs {@code write}} */
-    private static Supplier<Object> after(CountDownLatch go, Runnable write) {
+    /**
+     * Counted down when the attempt starts. The deadline goes on only after it: a future the
+     * timeout completes before its task starts never runs the supplier at all
+     * ({@code AsyncSupply.run} skips a completed dependent), as a busy common pool showed in CI.
+     */
+    private final CountDownLatch started = new CountDownLatch(1);
+
+    /** {@return a supplier that says it started, waits for {@code go}, then runs {@code write}} */
+    private Supplier<Object> after(CountDownLatch go, Runnable write) {
         return () -> {
+            started.countDown();
             try {
                 go.await(10, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
@@ -65,6 +73,7 @@ class AgentDeadlineHooksTest {
         CountDownLatch go = new CountDownLatch(1);
         CompletableFuture<Object> attempt = AgentConcurrencyUtilHooks.supplyAsync(
                 after(go, () -> AgentCollectionHooks.mapPut(cast(ledger), "charge", 1)));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         CompletableFuture<Object> bounded = AgentConcurrencyUtilHooks.orTimeout(attempt, 1, TimeUnit.MILLISECONDS);
         ExecutionException late = assertThrows(ExecutionException.class, bounded::get);
         assertTrue(late.getCause() instanceof TimeoutException);
@@ -79,6 +88,7 @@ class AgentDeadlineHooksTest {
         go.countDown();
         CompletableFuture<Object> attempt = AgentConcurrencyUtilHooks.supplyAsync(
                 after(go, () -> AgentCollectionHooks.mapPut(cast(ledger), "charge", 1)));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         CompletableFuture<Object> bounded = AgentConcurrencyUtilHooks.orTimeout(attempt, 10, TimeUnit.SECONDS);
         assertEquals("done", bounded.get());
         assertFalse(reported(), "the write landed well inside the deadline");
@@ -91,6 +101,7 @@ class AgentDeadlineHooksTest {
             List<Object> scratch = new ArrayList<>();
             AgentCollectionHooks.collectionAdd(scratch, "line");
         }));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         CompletableFuture<Object> bounded = AgentConcurrencyUtilHooks.orTimeout(attempt, 1, TimeUnit.MILLISECONDS);
         assertThrows(ExecutionException.class, bounded::get);
         go.countDown();
@@ -103,6 +114,7 @@ class AgentDeadlineHooksTest {
         CountDownLatch go = new CountDownLatch(1);
         CompletableFuture<Object> attempt = AgentConcurrencyUtilHooks.supplyAsync(
                 after(go, () -> AgentCollectionHooks.mapPut(cast(ledger), "charge", 1)));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         assertThrows(TimeoutException.class,
                 () -> AgentConcurrencyUtilHooks.get(cast(attempt), 1, TimeUnit.MILLISECONDS));
         go.countDown();
@@ -115,6 +127,7 @@ class AgentDeadlineHooksTest {
         CountDownLatch go = new CountDownLatch(1);
         CompletableFuture<Object> attempt = AgentConcurrencyUtilHooks.supplyAsync(
                 after(go, () -> AgentCollectionHooks.mapPut(cast(ledger), "charge", 1)));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         CompletableFuture<Object> bounded = AgentConcurrencyUtilHooks.completeOnTimeout(attempt, "fallback", 1,
                 TimeUnit.MILLISECONDS);
         assertEquals("fallback", bounded.get());

@@ -794,13 +794,23 @@ class CorpusAgentPairLaneTest {
      * Charges through an attempt bounded by a 2 ms {@code orTimeout} that takes 40 ms, waits for the
      * attempt to finish, and lets it write the ledger unless {@code checks} and its future is done.
      */
+    /** A thread per payment attempt, so no attempt queues behind another one's sleep (#2186). */
+    private static final java.util.concurrent.ExecutorService ATTEMPTS =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread attempt = new Thread(r, "corpus-payment-attempt");
+                attempt.setDaemon(true);
+                return attempt;
+            });
+
     private static void chargeBounded(boolean checks) {
         java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<String>> self =
                 new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CompletableFuture<String> bounded = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+        java.util.concurrent.CompletableFuture<String> attempt = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             try {
-                Thread.sleep(40);
+                Thread.sleep(60);
                 boolean late = self.get() != null && self.get().isDone();
                 if (!checks || !late) {
                     PAYMENTS.merge(Thread.currentThread().getName(), 1, Integer::sum);
@@ -812,7 +822,15 @@ class CorpusAgentPairLaneTest {
             } finally {
                 finished.countDown();
             }
-        }).orTimeout(2, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }, ATTEMPTS);
+        // The deadline goes on once the attempt runs: a future its timeout completes before the
+        // task starts never runs the supplier at all (AsyncSupply skips a completed dependent).
+        try {
+            started.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        java.util.concurrent.CompletableFuture<String> bounded = attempt.orTimeout(5, java.util.concurrent.TimeUnit.MILLISECONDS);
         self.set(bounded);
         try {
             bounded.join();

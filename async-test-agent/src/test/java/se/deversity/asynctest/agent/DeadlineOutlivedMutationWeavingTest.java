@@ -49,8 +49,8 @@ class DeadlineOutlivedMutationWeavingTest {
         try {
             assertTrue(findings.violations().stream()
                             .anyMatch(v -> v.detector().contains("DeadlineOutlivedMutation")),
-                    "PaymentAttempts.chargeIgnoringTheDeadline lets an attempt bounded by a 2 ms orTimeout "
-                            + "merge into the ledger it captured 40 ms later, after its caller gave up. "
+                    "PaymentAttempts.chargeIgnoringTheDeadline lets an attempt bounded by a 5 ms orTimeout "
+                            + "merge into the ledger it captured 60 ms in, after its caller gave up. "
                             + "Nothing was reported, so the woven orTimeout did not put a deadline on the "
                             + "task, or the woven merge did not reach it. Findings were: "
                             + findings.violations());
