@@ -46,6 +46,8 @@ class AbandonedDrainSubmitWeavingTest {
 
     private static AsyncFindings findings;
     private static ExecutorService acks;
+    private static HeldAcks submittedAcks;
+    private static HeldAcks scheduledAcks;
     private static ScheduledExecutorService submitLoop;
     private static ScheduledExecutorService scheduleLoop;
     private static ScheduledExecutorService fixedLoop;
@@ -71,23 +73,25 @@ class AbandonedDrainSubmitWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         acks = Executors.newSingleThreadExecutor();
+        submittedAcks = new HeldAcks(THREADS);
+        scheduledAcks = new HeldAcks(THREADS);
         submitLoop = new SubmitLoop();
         scheduleLoop = new ScheduleLoop();
         fixedLoop = Executors.newSingleThreadScheduledExecutor();
-        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, acks, 2, false);
-        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, acks, 2, false);
+        submitted = new SubmittingPublisher(submitLoop, Via.SUBMIT, submittedAcks, 2, false);
+        scheduled = new SubmittingPublisher(scheduleLoop, Via.SCHEDULE, scheduledAcks, 2, false);
         fixedSubmitted = new SubmittingPublisher(fixedLoop, Via.SUBMIT, acks, 2, true);
         fixedScheduled = new SubmittingPublisher(fixedLoop, Via.SCHEDULE, acks, 2, true);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aSubmittedDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(submitted);
+        awaitOrCount(submitted, submittedAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aScheduledDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(scheduled);
+        awaitOrCount(scheduled, scheduledAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -102,9 +106,9 @@ class AbandonedDrainSubmitWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
-    private static void awaitOrCount(SubmittingPublisher publisher) throws Exception {
+    private static void awaitOrCount(SubmittingPublisher publisher, HeldAcks acks) throws Exception {
         try {
-            publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
+            acks.published(publisher.publish()).get(1_500, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             TIMED_OUT.incrementAndGet();
         }
@@ -136,6 +140,8 @@ class AbandonedDrainSubmitWeavingTest {
         } finally {
             findings.close();
             acks.shutdownNow();
+            submittedAcks.shutdownNow();
+            scheduledAcks.shutdownNow();
             submitLoop.shutdownNow();
             scheduleLoop.shutdownNow();
             fixedLoop.shutdownNow();
