@@ -184,7 +184,7 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
         int held = 1;
         Thread self = Thread.currentThread();
         for (Map.Entry<Thread, long[]> other : inside.entrySet()) {
-            if (other.getKey() != self && now - other.getValue()[0] >= longHold) {
+            if (other.getKey() != self && now - other.getValue()[0] >= longHold) { // NOPMD CompareObjectsWithEquals - the calling thread, by identity
                 held++;
             }
         }
