@@ -32,7 +32,9 @@ and every satellite Gradle build applies `versions/versions.settings.gradle.kts`
 outside the reactor is one line in `versions/pom.xml`; before, a JUnit bump rewrote 300 example
 files and the language fixtures' Gradle twins had drifted a release or more behind their poms.
 `SatelliteVersionsTest` fails if a satellite build names a version again, if a settings file does
-not apply the script, if `<async-test.version>` differs from the reactor version, or if one of
+not apply the script, if `<async-test.version>` differs from the reactor version, if a Gradle
+build lists `mavenCentral()` before `mavenLocal()` (it would test the released library, not the
+working tree CI publishes locally), or if one of
 the five properties both poms declare (JUnit Jupiter and Platform, Surefire, the compiler plugin,
 slf4j) differs between them. Dependabot bumps both poms in one PR (`group-by: dependency-name` in
 `.github/dependabot.yml`). The one satellite version left where it is, load-tests' JMH Gradle

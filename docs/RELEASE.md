@@ -130,7 +130,8 @@ the corpus take `<async-test.version>` from it, resolve `mavenLocal()` before `m
 and CI publishes the working tree there before building them. Left on anything other than the
 current version, every one of them silently resolves that **old release from Maven Central** and
 tests code that is not in this repo, passing while proving nothing about the current build.
-`SatelliteVersionsTest` fails the build when it disagrees with the reactor version.
+`SatelliteVersionsTest` fails the build when it disagrees with the reactor version, and when a
+Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Deliberately **not** rewritten by the bump script:
 

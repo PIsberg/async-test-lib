@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Gradle examples 01, 02 and 04 tested the released library instead of the working tree.** Their
+  `repositories {}` listed `mavenCentral()` before `mavenLocal()`, unlike the other 162, so while the
+  reactor version was already released Gradle took it from Central and never saw the build CI
+  publishes locally. It showed on the 1.16.0 release PR, where Central answered 429 to the lookup of
+  the unreleased version and the shards holding 01 and 04 failed. All three now look locally first,
+  and `SatelliteVersionsTest.everySatelliteGradleBuildLooksLocallyBeforeCentral` fails on a build that
+  does not (red on the three before the change, green after).
+
 - **`rendezvous()` no longer fails a worker that a peer interrupts just as the meeting completes** (#2204).
   `Phaser` checks the phase before the interrupt flag, so when the last worker arrived and at once
   interrupted a peer, the peer's wait could throw `InterruptedException` for a meeting that had
