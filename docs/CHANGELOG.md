@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-16
+
 ### Fixed
 
 - **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
