@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-`@AsyncTest` runs a test body on N threads for M rounds and reports what 149 detectors saw; what it
+`@AsyncTest` runs a test body on N threads for M rounds and reports what 163 detectors saw; what it
 is and how to use it is in [README.md](README.md). This file is the map: it loads on every session,
 so it holds the invariants, the index and the build commands, and everything else lives behind a
 link. Every rule names the gate that enforces it.

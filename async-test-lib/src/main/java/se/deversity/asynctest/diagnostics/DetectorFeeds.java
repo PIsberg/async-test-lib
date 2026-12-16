@@ -194,7 +194,38 @@ public final class DetectorFeeds {
             DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD,
             // Every woven kotlinx Mutex lock, unlock and tryLock, matched by name, since kotlinx may
             // not be on the agent's class path (#1007).
-            DetectorType.KOTLIN_MUTEX_REENTRANCY);
+            DetectorType.KOTLIN_MUTEX_REENTRANCY,
+            // File, socket, HTTP, DNS and JDBC calls woven in AgentIoHooks (#2185), judged against
+            // the lockset the woven monitors and Lock calls already kept.
+            DetectorType.BLOCKING_IO_UNDER_LOCK,
+            // FileChannel and AsynchronousFileChannel lock calls woven in AgentIoHooks (#2188), the
+            // file read from the channel itself.
+            DetectorType.NIO_FILE_LOCK_CONCURRENCY,
+            // Selector, SelectableChannel.register and SelectionKey interest setters woven in
+            // AgentIoHooks (#2189).
+            DetectorType.NIO_SELECTOR_CONCURRENCY,
+            // Asynchronous channel reads and writes, group factories and woven ByteBuffer calls,
+            // through AgentIoHooks (#2190).
+            DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
+            // FileChannel.map, truncate, the ByteBuffer views and accessors, and
+            // Unsafe.invokeCleaner, through AgentIoHooks (#2191).
+            DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
+            // The functional-interface dispatches made under a lock open its callback frames, and
+            // the woven lock acquisitions and blocking calls inside reach it (#2184).
+            DetectorType.ALIEN_CALL_UNDER_LOCK,
+            // A woven orTimeout, completeOnTimeout or timed get puts a deadline on the task a woven
+            // supplyAsync or runAsync handed over, and its woven writes to state it was handed reach
+            // it (#2186).
+            DetectorType.DEADLINE_OUTLIVED_MUTATION,
+            // A woven executor hand-off carries its submitter's MDC and inheritable thread-locals on
+            // the task, and the woven MDC.get and InheritableThreadLocal.get inside it reach it (#2187).
+            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
+            DetectorType.COROUTINE_CANCELLATION_SWALLOWING,
+            DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
+            DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+            DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+            DetectorType.CONCURRENT_CLOSE_RACE,
+            DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
 
     /**
      * Fed by the JVM and the harness with no recording call.

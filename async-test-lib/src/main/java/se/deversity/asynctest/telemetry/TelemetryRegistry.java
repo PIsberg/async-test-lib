@@ -2,6 +2,8 @@ package se.deversity.asynctest.telemetry;
 
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.AgentCoroutineHooks;
+import se.deversity.asynctest.AgentDeadlineHooks;
+import se.deversity.asynctest.AgentPoolHooks;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import se.deversity.asynctest.AgentMonitorHooks;
@@ -297,6 +299,11 @@ public final class TelemetryRegistry {
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, 0);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+        AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
+        if (isWrite) {
+            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
+            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
+        }
     }
 
     /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
@@ -623,6 +630,11 @@ public final class TelemetryRegistry {
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, storedIdentity);
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
+        AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
+        if (isWrite) {
+            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
+            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
+        }
         if (isWrite && !volatileField) {
             // A store over an object this thread loaded from the field under a lock it still
             // holds takes that object: every use of it under the lock came first (#1814).
@@ -5986,6 +5998,7 @@ public final class TelemetryRegistry {
         if (taken == null) {
             return;
         }
+        AgentPoolHooks.taken(taken, container); // a borrow from a confirmed pool (#2183)
         // Synchronous, on the taking thread, ahead of the buffer: the lock-aware detectors record
         // on the accessing thread as it runs, so the take must be visible to them before this
         // thread's next access rather than whenever the ring drains. Allocation-free unless the
@@ -6161,6 +6174,7 @@ public final class TelemetryRegistry {
         if (offered == null || container == null) {
             return;
         }
+        AgentPoolHooks.offered(offered, container); // a return to a confirmed pool (#2183)
         // The release half: published before the container accepts the element, so every take
         // that can return it finds the release. Not behind STOPPED, which guards the ring below:
         // the model is in memory and needs no drain (#891).

@@ -45,6 +45,17 @@ class DiscardedOfferWeavingTest {
      * because the weaver resolves the whole table against this class and throws for a missing one.
      */
     public static class StubConcurrencyHooks {
+        public static java.util.concurrent.CompletableFuture<Object> orTimeout(
+                java.util.concurrent.CompletableFuture<Object> f, long timeout, java.util.concurrent.TimeUnit unit) {
+            return f.orTimeout(timeout, unit);
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> completeOnTimeout(
+                java.util.concurrent.CompletableFuture<Object> f, Object value, long timeout,
+                java.util.concurrent.TimeUnit unit) {
+            return f.completeOnTimeout(value, timeout, unit);
+        }
+
         public static void acquire(Semaphore s) throws InterruptedException {
             s.acquire();
         }

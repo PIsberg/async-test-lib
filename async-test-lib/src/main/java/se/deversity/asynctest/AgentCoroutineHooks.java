@@ -4,13 +4,21 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -34,6 +42,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * coroutine of its own. A continuation without a {@code Job}, a {@code sequence} builder's, and
  * any step run outside a run, is not marked.
  *
+ * <p>The same steps settle a caught cancellation (#2192). With {@code fields=true} the agent calls
+ * {@link #coroutineCaught} at the start of every handler of a suspend function or lambda that can
+ * catch a {@code CancellationException}. When what was caught is one, and the coroutine's own
+ * {@code Job} is cancelled, the step then decides: one that throws rethrew it, one that returns,
+ * suspended again or finished, went on with its cancellation swallowed, and so did one that catches
+ * a second time.
+ *
  * @since 1.15.0
  */
 @API(status = Status.INTERNAL, since = "1.15.0")
@@ -55,6 +70,26 @@ public final class AgentCoroutineHooks {
     /** Set once a step has run, so a JVM without Kotlin pays one volatile read per field access. */
     private static volatile boolean stepsSeen;
 
+    /** A caught cancellation the step it was caught in has not settled yet (#2192), {@code null} outside one. */
+    private static final ThreadLocal<@Nullable Caught> CAUGHT = new ThreadLocal<>();
+
+    /** Set once a cancellation was caught, so a step pays one volatile read until then. */
+    private static volatile boolean catchesSeen;
+
+    /**
+     * The woven emit, send and receive calls that returned {@code COROUTINE_SUSPENDED}, by the
+     * continuation they were made with (#2194). The next step of that continuation, resumed with a
+     * value or a failure, is where the call returns, so it ends the wait. Weak keys, and a
+     * {@link Wait} reaches nothing strongly, so a coroutine that never resumes is not kept.
+     */
+    private static final Map<Object, Wait> WAITS = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Set once a call was followed into a suspension, so a step pays one volatile read until then. */
+    private static volatile boolean waitsSeen;
+
+    /** The {@code op} a {@link Wait} in {@code emit} carries. */
+    private static final String EMIT = "emit";
+
     /** Issues step numbers; each resumption of a coroutine is a new one. */
     private static final AtomicLong STEPS = new AtomicLong();
 
@@ -71,6 +106,50 @@ public final class AgentCoroutineHooks {
     /** One step: the coroutine, its number, the run it reports to, and the step it interrupted. */
     private record Step(Object coroutine, long number, AtomicityValidator validator,
                         @Nullable Step previous) {
+    }
+
+    /**
+     * A cancellation caught in the step of {@code continuation}, by the coroutine whose {@code Job} is
+     * {@code job}, in the handler {@code where} names for the report.
+     */
+    private record Caught(Object continuation, Object job, CoroutineCancellationSwallowingDetector detector,
+                          String where) {
+    }
+
+    /**
+     * A coroutine inside a woven {@code emit}, {@code send} or {@code receive} (#2194): the run's
+     * detector, the collector or channel, the operation, and for an emit the emitter its start named.
+     * Held weakly, since the channel's own waiter queue holds the continuation this is keyed by.
+     */
+    private static final class Wait {
+        private final WeakReference<KotlinFlowAndChannelConcurrencyDetector> detector;
+        private final WeakReference<Object> target;
+        private final String op;
+        private final WeakReference<Object> emitter;
+
+        Wait(KotlinFlowAndChannelConcurrencyDetector detector, Object target, String op, Object emitter) {
+            this.detector = new WeakReference<>(detector);
+            this.target = new WeakReference<>(target);
+            this.op = op;
+            this.emitter = new WeakReference<>(emitter);
+        }
+
+        /** The call returned: tells the detector the coroutine left it. */
+        void end() {
+            KotlinFlowAndChannelConcurrencyDetector d = detector.get();
+            Object on = target.get();
+            if (d == null || on == null) {
+                return;
+            }
+            if (EMIT.equals(op)) {
+                Object who = emitter.get();
+                if (who != null) {
+                    d.recordEmitEnd(on, who);
+                }
+            } else {
+                d.recordChannelWaitEnd(on, op);
+            }
+        }
     }
 
     /** {@code invokeSuspend} and the {@code Job} reader for one continuation class. */
@@ -92,25 +171,341 @@ public final class AgentCoroutineHooks {
         if (binding == null) {
             throw new IllegalStateException("no invokeSuspend on " + continuation.getClass().getName());
         }
+        if (waitsSeen) {
+            Wait wait = WAITS.remove(continuation);
+            if (wait != null) {
+                wait.end();
+            }
+        }
         Object running = RUNNING.get();
         RUNNING.set(continuation);
+        Object returned;
         try {
-            Step previous = CURRENT.get();
-            Step step = stepOf(binding, continuation, previous);
-            if (step == null) {
-                return binding.invokeSuspend().invokeExact(continuation, result);
+            returned = runStep(binding, continuation, result);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged, after the step is settled
+            if (catchesSeen) {
+                settle(continuation, false);
             }
-            stepsSeen = true;
-            CURRENT.set(step);
-            try {
-                return binding.invokeSuspend().invokeExact(continuation, result);
-            } finally {
-                CURRENT.set(previous);
-            }
+            throw thrown;
         } finally {
             RUNNING.set(running);
         }
+        if (catchesSeen) {
+            settle(continuation, true);
+        }
+        return returned;
     }
+
+    /** Runs one step with its coroutine marked for the field rules. */
+    private static @Nullable Object runStep(Binding binding, Object continuation, @Nullable Object result)
+            throws Throwable {
+        Step previous = CURRENT.get();
+            Step step = stepOf(binding, continuation, previous);
+        if (step == null) {
+            return binding.invokeSuspend().invokeExact(continuation, result);
+        }
+        stepsSeen = true;
+        CURRENT.set(step);
+        try {
+            return binding.invokeSuspend().invokeExact(continuation, result);
+        } finally {
+            CURRENT.set(previous);
+        }
+    }
+
+    /**
+     * Replaces {@code FlowCollector.emit(value, continuation)} (#2194). With the detector, the
+     * emitting coroutine is recorded inside {@code emit} from the call until it returns: at once,
+     * or, when it suspended, at the next step of {@code continuation}. Two coroutines inside one
+     * collector's emit at once is the finding. The call is made unchanged through a handle.
+     *
+     * @param collector    the receiver
+     * @param value        the value emitted
+     * @param continuation the calling coroutine's continuation
+     * @return what {@code emit} returned, {@code COROUTINE_SUSPENDED} included
+     * @throws Throwable whatever {@code emit} threw, unchanged
+     */
+    public static @Nullable Object flowEmit(Object collector, @Nullable Object value, Object continuation)
+            throws Throwable {
+        MethodHandle emit = KotlinChannels.emit(collector);
+        KotlinFlowAndChannelConcurrencyDetector detector =
+                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        if (detector == null) {
+            return emit.invokeExact(collector, value, continuation);
+        }
+        Object emitter = emitterOf(continuation);
+        detector.recordEmitStart(collector, emitter);
+        Wait wait = new Wait(detector, collector, EMIT, emitter);
+        boolean followed = follow(continuation, wait);
+        Object result;
+        try {
+            result = emit.invokeExact(collector, value, continuation);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged once the wait ended
+            ended(continuation, wait, followed);
+            throw thrown;
+        }
+        if (!followed || !KotlinMutexes.suspended(result)) {
+            ended(continuation, wait, followed);
+        }
+        return result;
+    }
+
+    /**
+     * Replaces {@code SendChannel.send(element, continuation)} (#2194). With the detector, the
+     * coroutine is counted inside {@code send} on the channel until the call returns, at once or at
+     * the next step of {@code continuation}; one still inside when the run ends, on a channel nobody
+     * closed or cancelled, is the finding. The call is made unchanged through a handle.
+     *
+     * @param channel      the receiver
+     * @param element      the element sent
+     * @param continuation the calling coroutine's continuation
+     * @return what {@code send} returned, {@code COROUTINE_SUSPENDED} included
+     * @throws Throwable whatever {@code send} threw, unchanged
+     */
+    public static @Nullable Object channelSend(Object channel, @Nullable Object element, Object continuation)
+            throws Throwable {
+        MethodHandle send = KotlinChannels.sending(channel).send();
+        KotlinFlowAndChannelConcurrencyDetector detector =
+                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        if (detector == null) {
+            return send.invokeExact(channel, element, continuation);
+        }
+        detector.recordChannelWaitStart(channel, "send");
+        Wait wait = new Wait(detector, channel, "send", channel);
+        boolean followed = follow(continuation, wait);
+        Object result;
+        try {
+            result = send.invokeExact(channel, element, continuation);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged once the wait ended
+            ended(continuation, wait, followed);
+            throw thrown;
+        }
+        if (!followed || !KotlinMutexes.suspended(result)) {
+            ended(continuation, wait, followed);
+        }
+        return result;
+    }
+
+    /**
+     * Replaces {@code ReceiveChannel.receive(continuation)} (#2194), as {@link #channelSend}.
+     *
+     * @param channel      the receiver
+     * @param continuation the calling coroutine's continuation
+     * @return what {@code receive} returned, {@code COROUTINE_SUSPENDED} included
+     * @throws Throwable whatever {@code receive} threw, unchanged
+     */
+    public static @Nullable Object channelReceive(Object channel, Object continuation) throws Throwable {
+        MethodHandle receive = KotlinChannels.receiving(channel).receive();
+        KotlinFlowAndChannelConcurrencyDetector detector =
+                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        if (detector == null) {
+            return receive.invokeExact(channel, continuation);
+        }
+        detector.recordChannelWaitStart(channel, "receive");
+        Wait wait = new Wait(detector, channel, "receive", channel);
+        boolean followed = follow(continuation, wait);
+        Object result;
+        try {
+            result = receive.invokeExact(channel, continuation);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged once the wait ended
+            ended(continuation, wait, followed);
+            throw thrown;
+        }
+        if (!followed || !KotlinMutexes.suspended(result)) {
+            ended(continuation, wait, followed);
+        }
+        return result;
+    }
+
+    /**
+     * Replaces {@code SendChannel.close(cause)} (#2194): the channel is recorded closed, so its
+     * waiters are not a finding, and the call is made unchanged.
+     *
+     * @param channel the receiver
+     * @param cause   the cause, or {@code null}
+     * @return what {@code close} returned
+     * @throws Throwable whatever {@code close} threw, unchanged
+     */
+    public static boolean channelClose(Object channel, @Nullable Object cause) throws Throwable {
+        closing(channel);
+        return (boolean) KotlinChannels.sending(channel).close().invokeExact(channel, cause);
+    }
+
+    /**
+     * Replaces {@code SendChannel.close$default}, the call a bare {@code close()} compiles to, as
+     * {@link #channelClose}.
+     *
+     * @param channel the receiver
+     * @param cause   the cause as passed
+     * @param mask    which parameters the call site left to their defaults
+     * @param marker  always {@code null} from a compiled call site
+     * @return what {@code close} returned
+     * @throws Throwable whatever the bridge threw, unchanged
+     */
+    public static boolean channelCloseDefault(Object channel, @Nullable Object cause, int mask,
+                                              @Nullable Object marker) throws Throwable {
+        closing(channel);
+        return (boolean) KotlinChannels.sending(channel).closeDefault().invokeExact(channel, cause, mask, marker);
+    }
+
+    /**
+     * Replaces {@code ReceiveChannel.cancel(cause)} (#2194), as {@link #channelClose}.
+     *
+     * @param channel the receiver
+     * @param cause   the cause, or {@code null}
+     * @throws Throwable whatever {@code cancel} threw, unchanged
+     */
+    public static void channelCancel(Object channel, @Nullable Object cause) throws Throwable {
+        closing(channel);
+        KotlinChannels.receiving(channel).cancel().invokeExact(channel, cause);
+    }
+
+    /**
+     * Replaces {@code ReceiveChannel.cancel$default}, the call a bare {@code cancel()} compiles to,
+     * as {@link #channelClose}.
+     *
+     * @param channel the receiver
+     * @param cause   the cause as passed
+     * @param mask    which parameters the call site left to their defaults
+     * @param marker  always {@code null} from a compiled call site
+     * @throws Throwable whatever the bridge threw, unchanged
+     */
+    public static void channelCancelDefault(Object channel, @Nullable Object cause, int mask,
+                                            @Nullable Object marker) throws Throwable {
+        closing(channel);
+        KotlinChannels.receiving(channel).cancelDefault().invokeExact(channel, cause, mask, marker);
+    }
+
+    private static void closing(Object channel) {
+        KotlinFlowAndChannelConcurrencyDetector detector =
+                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        if (detector != null) {
+            detector.recordChannelClosed(channel);
+        }
+    }
+
+    /** {@return the emitting coroutine's {@code Job}, or the calling thread where it has none} */
+    private static Object emitterOf(Object continuation) {
+        Binding binding = BINDINGS.get(continuation.getClass());
+        KotlinMutexes.JobReader jobs = binding == null ? null : binding.jobs();
+        Object job = jobs == null ? null : jobs.job(continuation);
+        return job != null ? job : Thread.currentThread();
+    }
+
+    /**
+     * Registers {@code wait} for the next step of {@code continuation}, before the call is made, so
+     * a resumption on another thread that runs before the call returns still ends it. Only a call
+     * made inside a woven step, with a {@code BaseContinuationImpl}, is followed: no step would
+     * follow anything else, and the wait then ends when the call returns.
+     *
+     * @return whether the wait was registered
+     */
+    private static boolean follow(Object continuation, Wait wait) {
+        if (RUNNING.get() == null || BINDINGS.get(continuation.getClass()) == null) {
+            return false;
+        }
+        waitsSeen = true;
+        Wait stale = WAITS.put(continuation, wait);
+        if (stale != null) {
+            // A continuation waits in one call at a time: one still here is over.
+            stale.end();
+        }
+        return true;
+    }
+
+    /** Ends {@code wait} unless the step of {@code continuation} already did. */
+    private static void ended(Object continuation, Wait wait, boolean followed) {
+        if (!followed || WAITS.remove(continuation, wait)) {
+            wait.end();
+        }
+    }
+
+    /**
+     * Called by the agent right after a woven {@code launch} or {@code async} returns (#2193), with
+     * the {@code Job} it returned and where it was called. Records nothing without the detector.
+     *
+     * @param job  what the call returned
+     * @param site the class, method and line of the call
+     */
+    public static void coroutineLaunched(@Nullable Object job, String site) {
+        if (job == null) {
+            return;
+        }
+        UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
+        if (detector != null) {
+            detector.recordLaunched(job, site);
+        }
+    }
+
+    /**
+     * Called by the agent at the start of a handler, in a suspend function or lambda, that can catch
+     * a {@code CancellationException} (#2192), with what it caught. Records nothing for anything
+     * else, outside a coroutine step, or without the detector.
+     *
+     * @param caught what the handler caught
+     * @param where  the class and method the handler is in, which the report names
+     */
+    public static void coroutineCaught(@Nullable Throwable caught, String where) {
+        if (!(caught instanceof CancellationException)) {
+            return;
+        }
+        Object continuation = RUNNING.get();
+        if (continuation == null) {
+            return;
+        }
+        CoroutineCancellationSwallowingDetector detector =
+                AsyncTestContext.currentCoroutineCancellationSwallowingDetector();
+        if (detector == null) {
+            return;
+        }
+        Binding binding = BINDINGS.get(continuation.getClass());
+        KotlinMutexes.JobReader jobs = binding == null ? null : binding.jobs();
+        List<Object> chain = jobs == null ? List.of() : jobs.waiting(continuation);
+        if (!chain.isEmpty()) {
+            caughtIn(detector, continuation, chain.get(0), caught, where);
+        }
+    }
+
+    /**
+     * Records a cancellation caught in the step of {@code continuation} by the coroutine whose own
+     * {@code Job} is {@code job}, left for the step to settle. A second catch in the same step means
+     * the coroutine went on from the first.
+     */
+    static void caughtIn(CoroutineCancellationSwallowingDetector detector, Object continuation, Object job,
+                         Throwable caught, String where) {
+        Caught pending = CAUGHT.get();
+        if (pending != null && caughtInStep(pending, continuation)) {
+            pending.detector().recordContinued(pending.job(), pending.where());
+        }
+        detector.recordCaught(job, caught);
+        catchesSeen = true;
+        CAUGHT.set(new Caught(continuation, job, detector, "the code after the handler in " + where));
+    }
+
+    /**
+     * Settles a cancellation caught in the step of {@code continuation}, once that step ends: it
+     * went on when the step returned, and rethrew when the step threw.
+     */
+    private static void settle(Object continuation, boolean wentOn) {
+        Caught pending = CAUGHT.get();
+        if (pending == null || !caughtInStep(pending, continuation)) {
+            return;
+        }
+        CAUGHT.remove();
+        if (wentOn) {
+            pending.detector().recordContinued(pending.job(), pending.where());
+        } else {
+            pending.detector().recordRethrown(pending.job());
+        }
+    }
+
+    /** {@return whether {@code pending} was caught in the step of {@code continuation}} */
+    @SuppressWarnings("ReferenceEquality") // the step, by identity: a continuation's equals is not its step
+    private static boolean caughtInStep(Caught pending, Object continuation) {
+        return pending.continuation() == continuation; // NOPMD CompareObjectsWithEquals - the step, by identity
+    }
+
+
 
     /**
      * {@return the continuation whose step is running on this thread, or {@code null} outside a

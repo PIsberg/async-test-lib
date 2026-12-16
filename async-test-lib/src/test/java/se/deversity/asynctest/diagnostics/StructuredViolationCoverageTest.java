@@ -328,6 +328,141 @@ class StructuredViolationCoverageTest {
                         d.holderAmong(mutex, List.of(new Object(), holder)), Thread.currentThread());
                 return d.analyze();
             }),
+            new Path("ConcurrentCloseRaceDetector", "a teardown started while another thread's was running", () -> {
+                var d = new ConcurrentCloseRaceDetector();
+                Object resource = new Object();
+                Thread first = new Thread(() -> d.recordCloseStart(resource), "closer-1");
+                first.start();
+                try {
+                    first.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                d.recordCloseStart(resource);
+                return d.analyze();
+            }),
+            new Path("PooledObjectUseAfterReturnDetector", "an object borrowed while still lent", () -> {
+                var d = new PooledObjectUseAfterReturnDetector();
+                Object pooled = new Object();
+                d.recordBorrowed(null, pooled);
+                d.recordBorrowed(null, pooled);
+                return d.analyze();
+            }),
+            new Path("AlienCallUnderLockDetector", "a listener that blocks under its notifier's monitor", () -> {
+                var d = new AlienCallUnderLockDetector();
+                Object owner = new Object();
+                synchronized (owner) {
+                    d.enterCallback(owner, "listener");
+                    d.recordBlocking("Future.get");
+                    d.exitCallback();
+                }
+                return d.analyze();
+            }),
+            new Path("BlockingIoUnderLockDetector", "a blocking read inside a held monitor", () -> {
+                var d = new BlockingIoUnderLockDetector();
+                Object cache = new Object();
+                synchronized (cache) {
+                    d.recordBlockingIo(cache, new Object(), "read");
+                }
+                return d.analyze();
+            }),
+            new Path("DeadlineOutlivedMutationDetector", "a write recorded after the attempt's deadline", () -> {
+                var d = new DeadlineOutlivedMutationDetector();
+                Object attempt = new Object();
+                d.recordDeadlineExpired(attempt);
+                d.recordMutation(attempt, "ledger");
+                return d.analyze();
+            }),
+            new Path("AsyncContextPropagationLossDetector", "a task that finds its submitter's tenant missing", () -> {
+                var d = new AsyncContextPropagationLossDetector();
+                Object task = new Object();
+                d.recordHandOff(task, "tenantId", "acme");
+                d.recordRead(task, "tenantId", null);
+                return d.analyze();
+            }),
+            new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
+                var d = new VirtualThreadNativeCarrierHoldDetector();
+                Thread vt = Thread.ofVirtual().start(() -> {
+                    d.recordNativeEnter("fsync");
+                    try {
+                        Thread.sleep(12);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        d.recordNativeExit("fsync");
+                    }
+                });
+                try {
+                    vt.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("KotlinFlowAndChannelConcurrencyDetector", "two emitters inside emit on one collector", () -> {
+                var d = new KotlinFlowAndChannelConcurrencyDetector();
+                Object collector = new Object();
+                d.recordEmitStart(collector, "a");
+                d.recordEmitStart(collector, "b");
+                return d.analyze();
+            }),
+            new Path("UnstructuredCoroutineLeakDetector", "a launched job still active when the run ends", () -> {
+                var d = new UnstructuredCoroutineLeakDetector();
+                d.recordLaunched(new ActiveJob(), "GlobalScope.launch");
+                return d.analyze();
+            }),
+            new Path("CoroutineCancellationSwallowingDetector", "a cancelled job that caught its cancellation and went on", () -> {
+                var d = new CoroutineCancellationSwallowingDetector();
+                java.util.concurrent.CompletableFuture<Void> job = new java.util.concurrent.CompletableFuture<>();
+                job.cancel(false);
+                d.recordCaught(job, new java.util.concurrent.CancellationException());
+                d.recordContinued(job, "poll");
+                return d.analyze();
+            }),
+            new Path("MappedByteBufferLifecycleRaceDetector", "a mapping used after its unmap", () -> {
+                var d = new MappedByteBufferLifecycleRaceDetector();
+                java.nio.ByteBuffer mapping = java.nio.ByteBuffer.allocateDirect(64);
+                d.recordMapped(java.nio.file.Path.of("segment.log"), mapping, 0);
+                d.recordUnmap(mapping);
+                d.recordAccess(mapping);
+                return d.analyze();
+            }),
+            new Path("NioAsyncChannelConcurrencyDetector", "a second write while one is pending", () -> {
+                var d = new NioAsyncChannelConcurrencyDetector();
+                Object channel = new Object();
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                return d.analyze();
+            }),
+            new Path("NioSelectorConcurrencyDetector", "a key set read off the selecting thread", () -> {
+                var d = new NioSelectorConcurrencyDetector();
+                try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+                    d.recordSelect(selector);
+                    Thread other = new Thread(() -> d.recordKeySetAccess(selector));
+                    other.start();
+                    other.join();
+                    return d.analyze();
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                }
+            }),
+            new Path("NioFileLockConcurrencyDetector", "two threads locking one file's whole range", () -> {
+                var d = new NioFileLockConcurrencyDetector();
+                java.nio.file.Path file = java.nio.file.Path.of("journal.bin");
+                d.recordLockAttempt(file, 0, Long.MAX_VALUE);
+                Thread other = new Thread(() -> d.recordLockAttempt(file, 0, Long.MAX_VALUE));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();
@@ -1861,5 +1996,12 @@ class StructuredViolationCoverageTest {
 
         @SuppressWarnings("unused")
         volatile int count;
+    }
+
+    /** A job that stays active, as a kotlinx Job read through its public isActive(). */
+    public static final class ActiveJob {
+        public boolean isActive() {
+            return true;
+        }
     }
 }

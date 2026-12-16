@@ -172,6 +172,15 @@ final class KotlinMutexes {
             this.scopeCoroutine = scopeCoroutine;
         }
 
+        /** {@return the caller's own {@code Job}, or {@code null} when the continuation has none (#2194)} */
+        @Nullable Object job(Object continuation) {
+            try {
+                return get.invokeExact(context.invokeExact(continuation), jobKey);
+            } catch (Throwable unreadable) { // NOPMD - a context kotlinx would not read names no Job
+                return null;
+            }
+        }
+
         /**
          * {@return the caller's {@code Job}, then each coroutine suspended until the one before it
          * completes, outward; empty when the continuation has no {@code Job}}
@@ -492,7 +501,7 @@ final class KotlinMutexes {
         }
     }
 
-    private static @Nullable Class<?> interfaceNamed(Class<?> type, String name) {
+    static @Nullable Class<?> interfaceNamed(Class<?> type, String name) {
         Deque<Class<?>> pending = new ArrayDeque<>();
         for (Class<?> c = type; c != null; c = c.getSuperclass()) {
             pending.addAll(List.of(c.getInterfaces()));

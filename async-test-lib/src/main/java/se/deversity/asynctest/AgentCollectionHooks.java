@@ -141,6 +141,10 @@ public final class AgentCollectionHooks {
         if (receiver == null) {
             return;
         }
+        if (isWrite) {
+            // Ahead of the type checks below: a late put into a ConcurrentHashMap is still late (#2186).
+            AgentDeadlineHooks.written(receiver, false, operation);
+        }
         if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
             // Which threads use a wrapper, or the map its views lock, decides whether an
             // iteration of it without the lock had anyone to race with (#1608).

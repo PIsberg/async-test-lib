@@ -158,6 +158,20 @@ import se.deversity.asynctest.diagnostics.LazyCollectionMisuseDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
+import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
+import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
+import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
+import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
+import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -491,6 +505,20 @@ public final class AsyncTestContext {
     final @Nullable ProcessStreamStarvationDetector processStreamStarvationDetector;
     final @Nullable BlockingOnNonBlockingThreadDetector blockingOnNonBlockingThreadDetector;
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
+    final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
+    final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
+    final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
+    final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
+    final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
+    final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
+    final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
+    final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
+    final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
+    final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
+    final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
+    final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
+    final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
+    final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -655,6 +683,20 @@ public final class AsyncTestContext {
         processStreamStarvationDetector = registry.processStreamStarvationDetector;
         blockingOnNonBlockingThreadDetector = registry.blockingOnNonBlockingThreadDetector;
         kotlinMutexReentrancyDetector = registry.kotlinMutexReentrancyDetector;
+        concurrentCloseRaceDetector = registry.concurrentCloseRaceDetector;
+        pooledObjectUseAfterReturnDetector = registry.pooledObjectUseAfterReturnDetector;
+        alienCallUnderLockDetector = registry.alienCallUnderLockDetector;
+        blockingIoUnderLockDetector = registry.blockingIoUnderLockDetector;
+        deadlineOutlivedMutationDetector = registry.deadlineOutlivedMutationDetector;
+        asyncContextPropagationLossDetector = registry.asyncContextPropagationLossDetector;
+        nioFileLockConcurrencyDetector = registry.nioFileLockConcurrencyDetector;
+        nioSelectorConcurrencyDetector = registry.nioSelectorConcurrencyDetector;
+        nioAsyncChannelConcurrencyDetector = registry.nioAsyncChannelConcurrencyDetector;
+        mappedByteBufferLifecycleRaceDetector = registry.mappedByteBufferLifecycleRaceDetector;
+        coroutineCancellationSwallowingDetector = registry.coroutineCancellationSwallowingDetector;
+        unstructuredCoroutineLeakDetector = registry.unstructuredCoroutineLeakDetector;
+        kotlinFlowAndChannelConcurrencyDetector = registry.kotlinFlowAndChannelConcurrencyDetector;
+        virtualThreadNativeCarrierHoldDetector = registry.virtualThreadNativeCarrierHoldDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -821,6 +863,21 @@ public final class AsyncTestContext {
      */
     public @Nullable DaemonThreadHygieneDetector sharedDaemonThreadHygieneDetector() {
         return daemonThreadHygieneDetector;
+    }
+
+    /**
+     * Internal: registry-backed {@link UnstructuredCoroutineLeakDetector} for this context, or
+     * {@code null} when {@link DetectorType#UNSTRUCTURED_COROUTINE_LEAK} is not enabled. Public only
+     * so {@code ConcurrencyRunner}, in another package, can hold its "still active" findings until
+     * the test's teardown has run (#2193); not part of the stable public API.
+     *
+     * @return the shared detector, or {@code null} when it is disabled
+     * @since 1.16.0
+     */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP",
+            justification = "the run's own detector, handed to the runner to hold and recheck; sharing it is the point")
+    public @Nullable UnstructuredCoroutineLeakDetector sharedUnstructuredCoroutineLeakDetector() {
+        return unstructuredCoroutineLeakDetector;
     }
 
     /**
@@ -2368,6 +2425,145 @@ public final class AsyncTestContext {
     static @Nullable JdbcConnectionSharedDetector currentJdbcConnectionSharedDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.jdbcConnectionSharedDetector;
+    }
+
+    /**
+     * {@return the {@link BlockingIoUnderLockDetector} for the run the calling thread works for,
+     * or {@code null}}: the woven file, socket, HTTP, DNS and JDBC calls in {@link AgentIoHooks}
+     * record a call made under a lock here (#2185).
+     */
+    static @Nullable BlockingIoUnderLockDetector currentBlockingIoUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.blockingIoUnderLockDetector;
+    }
+
+    /**
+     * {@return the {@link AlienCallUnderLockDetector} for the run the calling thread works for, or
+     * {@code null}}: the woven functional-interface dispatches in {@link AgentIoHooks} open their
+     * callback frames here (#2184).
+     */
+    static @Nullable AlienCallUnderLockDetector currentAlienCallUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.alienCallUnderLockDetector;
+    }
+
+    /**
+     * {@return the {@link AsyncContextPropagationLossDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven executor hand-off records its submitter's MDC and inheritable
+     * thread-locals here, and a woven read inside the task compares with them (#2187).
+     */
+    static @Nullable AsyncContextPropagationLossDetector currentAsyncContextPropagationLossDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.asyncContextPropagationLossDetector;
+    }
+
+    /**
+     * {@return the {@link KotlinFlowAndChannelConcurrencyDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven {@code emit}, {@code send}, {@code receive}, {@code close}
+     * or {@code cancel} hands its call here, and the coroutine step that resumes a suspended one ends
+     * it (#2194).
+     */
+    static @Nullable KotlinFlowAndChannelConcurrencyDetector currentKotlinFlowAndChannelConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.kotlinFlowAndChannelConcurrencyDetector;
+    }
+
+    /**
+     * {@return the {@link PooledObjectUseAfterReturnDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven pool borrow, return or field access reaches it here (#2183).
+     */
+    static @Nullable PooledObjectUseAfterReturnDetector currentPooledObjectUseAfterReturnDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.pooledObjectUseAfterReturnDetector;
+    }
+
+    /**
+     * {@return the {@link ConcurrentCloseRaceDetector} for the run the calling thread works for, or
+     * {@code null}}: a woven call to a {@code ZipFile}'s operations or {@code close()} brackets
+     * itself here (#2180).
+     */
+    static @Nullable ConcurrentCloseRaceDetector currentConcurrentCloseRaceDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.concurrentCloseRaceDetector;
+    }
+
+    /**
+     * {@return the {@link VirtualThreadNativeCarrierHoldDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven JNI call, or a call through a downcall handle a woven
+     * {@code Linker.downcallHandle} made, brackets itself here (#2195).
+     */
+    static @Nullable VirtualThreadNativeCarrierHoldDetector currentVirtualThreadNativeCarrierHoldDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.virtualThreadNativeCarrierHoldDetector;
+    }
+
+    /**
+     * {@return the {@link UnstructuredCoroutineLeakDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven {@code launch} or {@code async} hands the {@code Job} it returned
+     * here (#2193).
+     */
+    static @Nullable UnstructuredCoroutineLeakDetector currentUnstructuredCoroutineLeakDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.unstructuredCoroutineLeakDetector;
+    }
+
+    /**
+     * {@return the {@link CoroutineCancellationSwallowingDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven handler in a suspend function hands what it caught here,
+     * and the coroutine step it ran in settles it (#2192).
+     */
+    static @Nullable CoroutineCancellationSwallowingDetector currentCoroutineCancellationSwallowingDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.coroutineCancellationSwallowingDetector;
+    }
+
+    /**
+     * {@return the {@link DeadlineOutlivedMutationDetector} for the run the calling thread works for,
+     * or {@code null}}: a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get}
+     * puts a deadline on a handed task here (#2186).
+     */
+    static @Nullable DeadlineOutlivedMutationDetector currentDeadlineOutlivedMutationDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.deadlineOutlivedMutationDetector;
+    }
+
+    /**
+     * {@return the {@link MappedByteBufferLifecycleRaceDetector} for the run the calling thread
+     * works for, or {@code null}}: the woven map, view, access, truncate and cleaner calls in
+     * {@link AgentIoHooks} record here (#2191).
+     */
+    static @Nullable MappedByteBufferLifecycleRaceDetector currentMappedByteBufferLifecycleRaceDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.mappedByteBufferLifecycleRaceDetector;
+    }
+
+    /**
+     * {@return the {@link NioAsyncChannelConcurrencyDetector} for the run the calling thread works
+     * for, or {@code null}}: the woven asynchronous channel calls in {@link AgentIoHooks} record
+     * each submission here (#2190).
+     */
+    static @Nullable NioAsyncChannelConcurrencyDetector currentNioAsyncChannelConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nioAsyncChannelConcurrencyDetector;
+    }
+
+    /**
+     * {@return the {@link NioSelectorConcurrencyDetector} for the run the calling thread works for,
+     * or {@code null}}: the woven selector calls in {@link AgentIoHooks} record here (#2189).
+     */
+    static @Nullable NioSelectorConcurrencyDetector currentNioSelectorConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nioSelectorConcurrencyDetector;
+    }
+
+    /**
+     * {@return the {@link NioFileLockConcurrencyDetector} for the run the calling thread works for,
+     * or {@code null}}: the woven {@code FileChannel} and {@code AsynchronousFileChannel} lock calls
+     * in {@link AgentIoHooks} record each attempt here (#2188).
+     */
+    static @Nullable NioFileLockConcurrencyDetector currentNioFileLockConcurrencyDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nioFileLockConcurrencyDetector;
     }
 
     static @Nullable FutureIgnoredDetector currentFutureIgnoredDetector() {
@@ -3968,6 +4164,174 @@ public final class AsyncTestContext {
      */
     public static KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector() {
         return require(DetectorType.KOTLIN_MUTEX_REENTRANCY, c -> c.kotlinMutexReentrancyDetector);
+    }
+
+    /**
+     * Returns the {@link ConcurrentCloseRaceDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CONCURRENT_CLOSE_RACE} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link ConcurrentCloseRaceDetector} for the active {@code @AsyncTest} context
+     */
+    public static ConcurrentCloseRaceDetector concurrentCloseRaceDetector() {
+        return require(DetectorType.CONCURRENT_CLOSE_RACE, c -> c.concurrentCloseRaceDetector);
+    }
+
+    /**
+     * Returns the {@link PooledObjectUseAfterReturnDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link PooledObjectUseAfterReturnDetector} for the active {@code @AsyncTest} context
+     */
+    public static PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector() {
+        return require(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, c -> c.pooledObjectUseAfterReturnDetector);
+    }
+
+    /**
+     * Returns the {@link AlienCallUnderLockDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ALIEN_CALL_UNDER_LOCK} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link AlienCallUnderLockDetector} for the active {@code @AsyncTest} context
+     */
+    public static AlienCallUnderLockDetector alienCallUnderLockDetector() {
+        return require(DetectorType.ALIEN_CALL_UNDER_LOCK, c -> c.alienCallUnderLockDetector);
+    }
+
+    /**
+     * Returns the {@link BlockingIoUnderLockDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#BLOCKING_IO_UNDER_LOCK} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link BlockingIoUnderLockDetector} for the active {@code @AsyncTest} context
+     */
+    public static BlockingIoUnderLockDetector blockingIoUnderLockDetector() {
+        return require(DetectorType.BLOCKING_IO_UNDER_LOCK, c -> c.blockingIoUnderLockDetector);
+    }
+
+    /**
+     * Returns the {@link DeadlineOutlivedMutationDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link DeadlineOutlivedMutationDetector} for the active {@code @AsyncTest} context
+     */
+    public static DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector() {
+        return require(DetectorType.DEADLINE_OUTLIVED_MUTATION, c -> c.deadlineOutlivedMutationDetector);
+    }
+
+    /**
+     * Returns the {@link AsyncContextPropagationLossDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ASYNC_CONTEXT_PROPAGATION_LOSS} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link AsyncContextPropagationLossDetector} for the active {@code @AsyncTest} context
+     */
+    public static AsyncContextPropagationLossDetector asyncContextPropagationLossDetector() {
+        return require(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, c -> c.asyncContextPropagationLossDetector);
+    }
+
+    /**
+     * Returns the {@link NioFileLockConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_FILE_LOCK_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioFileLockConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector() {
+        return require(DetectorType.NIO_FILE_LOCK_CONCURRENCY, c -> c.nioFileLockConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link NioSelectorConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_SELECTOR_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioSelectorConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector() {
+        return require(DetectorType.NIO_SELECTOR_CONCURRENCY, c -> c.nioSelectorConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link NioAsyncChannelConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NIO_ASYNC_CHANNEL_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link NioAsyncChannelConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector() {
+        return require(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, c -> c.nioAsyncChannelConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link MappedByteBufferLifecycleRaceDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#MAPPED_BYTE_BUFFER_LIFECYCLE_RACE} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link MappedByteBufferLifecycleRaceDetector} for the active {@code @AsyncTest} context
+     */
+    public static MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector() {
+        return require(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, c -> c.mappedByteBufferLifecycleRaceDetector);
+    }
+
+    /**
+     * Returns the {@link CoroutineCancellationSwallowingDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#COROUTINE_CANCELLATION_SWALLOWING} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link CoroutineCancellationSwallowingDetector} for the active {@code @AsyncTest} context
+     */
+    public static CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector() {
+        return require(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, c -> c.coroutineCancellationSwallowingDetector);
+    }
+
+    /**
+     * Returns the {@link UnstructuredCoroutineLeakDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#UNSTRUCTURED_COROUTINE_LEAK} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link UnstructuredCoroutineLeakDetector} for the active {@code @AsyncTest} context
+     */
+    public static UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector() {
+        return require(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, c -> c.unstructuredCoroutineLeakDetector);
+    }
+
+    /**
+     * Returns the {@link KotlinFlowAndChannelConcurrencyDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link KotlinFlowAndChannelConcurrencyDetector} for the active {@code @AsyncTest} context
+     */
+    public static KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector() {
+        return require(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, c -> c.kotlinFlowAndChannelConcurrencyDetector);
+    }
+
+    /**
+     * Returns the {@link VirtualThreadNativeCarrierHoldDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is not enabled
+     * @since 1.16.0
+     *
+     * @return the {@link VirtualThreadNativeCarrierHoldDetector} for the active {@code @AsyncTest} context
+     */
+    public static VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector() {
+        return require(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, c -> c.virtualThreadNativeCarrierHoldDetector);
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

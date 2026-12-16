@@ -220,7 +220,35 @@ ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 
 `timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
 [#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
 
-With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
+With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
+active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
+[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
+
+With `collections=true` every call to a `native` method in `includes=`, and every call through a
+handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
+virtual thread holding its carrier in a blocking JNI call or FFM downcall is reported
+(`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
+The JDK's own native methods are left alone.
+
+With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
+`close()` is bracketed, so a zip read after, or during, another thread's close is reported
+(`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
+close is idempotent, so two closes are never a finding on their own.
+
+With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
+access to a field of the object it lent are a lease and its uses, so a connection read after it was
+returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
+[#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
+inside those calls are left out.
+
+With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
+`includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
+coroutine left suspended on a channel nobody closed are reported
+(`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`, [#2194](https://github.com/PIsberg/async-test-lib/issues/2194)).
+
+With `fields=true` the agent also weaves the handlers of suspend functions in `includes=`, so a
+coroutine that catches its own cancellation and goes on is reported (`COROUTINE_CANCELLATION_SWALLOWING`,
+[#2192](https://github.com/PIsberg/async-test-lib/issues/2192)), and one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
 step's length. `AtomicityValidator` then reports a lost update between two coroutines that share
@@ -398,6 +426,24 @@ call to a hook that records and then performs the original operation, so behavio
 `CollectionWeavingEndToEndTest` pins that a woven program still computes the same values.
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match.
+
+The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
+reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
+`DataSource.getConnection` and `execute*`, and reads and writes on a file or socket stream. Each is
+recorded only while the thread holds a lock, and a call outside any lock costs one field read. A
+stream behind a wrapper such as `BufferedInputStream`, and `Reader`/`Writer` calls, are not seen.
+The `FileChannel` and `AsynchronousFileChannel` lock calls are rewritten too, for
+`NIO_FILE_LOCK_CONCURRENCY` (#2188); to name the file a channel locks, the agent opens `sun.nio.ch`
+to the library. So are the `Selector` calls, `SelectableChannel.register` and the `SelectionKey`
+interest setters, for `NIO_SELECTOR_CONCURRENCY` (#2189), and the asynchronous channel reads,
+writes and group factories, for `NIO_ASYNC_CHANNEL_CONCURRENCY` (#2190), and the mapped buffer
+map, view, accessor, truncate and cleaner calls, for `MAPPED_BYTE_BUFFER_LIFECYCLE_RACE` (#2191), and the
+functional-interface calls made under a lock, for `ALIEN_CALL_UNDER_LOCK` (#2184), and
+`CompletableFuture.orTimeout` and `completeOnTimeout`, for `DEADLINE_OUTLIVED_MUTATION` (#2186), and
+SLF4J's `MDC.get`, `put`, `putCloseable`, `remove`, `clear` and `setContextMap`, for
+`ASYNC_CONTEXT_PROPAGATION_LOSS` (#2187), which also reads the `InheritableThreadLocal` calls the
+`ThreadLocal` rows already rewrite and, on JDK 25 and later, `ScopedValue.where`, `get`,
+`isBound`, `orElse` and `orElseThrow`.
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread

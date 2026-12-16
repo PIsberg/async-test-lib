@@ -167,5 +167,19 @@
         <module>150-process-stream-starvation</module>
         <module>151-blocking-on-non-blocking-thread</module>
         <module>152-kotlin-mutex-reentrancy</module>
+        <module>153-concurrent-close-race</module>
+        <module>154-pooled-object-use-after-return</module>
+        <module>155-alien-call-under-lock</module>
+        <module>156-blocking-io-under-lock</module>
+        <module>157-deadline-outlived-mutation</module>
+        <module>158-async-context-propagation-loss</module>
+        <module>159-nio-file-lock-concurrency</module>
+        <module>160-nio-selector-concurrency</module>
+        <module>161-nio-async-channel-concurrency</module>
+        <module>162-mapped-byte-buffer-lifecycle-race</module>
+        <module>163-coroutine-cancellation-swallowing</module>
+        <module>164-unstructured-coroutine-leak</module>
+        <module>165-kotlin-flow-and-channel-concurrency</module>
+        <module>166-virtual-thread-native-carrier-hold</module>
     </modules>
 </project>

@@ -450,6 +450,11 @@ public final class AsyncTestAgent {
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
+        // ... and the handlers of suspend functions, which that step settles: a coroutine that
+        // catches its own cancellation and goes on (#2192).
+        AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
+        // ... and the emit, send and receive calls whose suspensions that step ends (#2194).
+        AsmVisitorWrapper kotlinChannels = weaveFields ? kotlinChannelWeaving() : null;
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
@@ -494,7 +499,7 @@ public final class AsyncTestAgent {
                     // that the per-instance stream had already cleared.
                     DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? first.visit(fieldWeaving())
+                            ? first.visit(fieldWeaving()).visit(coroutineCatches).visit(kotlinChannels)
                             : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
@@ -693,6 +698,15 @@ public final class AsyncTestAgent {
             List<AsmVisitorWrapper> all =
                     new java.util.ArrayList<>(CollectionAccessWeaver.substitutions(hooks));
             all.addAll(CollectionAccessWeaver.lockSubstitutions(lockHooks));
+            // File, socket, HTTP, DNS and JDBC calls, for a lock held across blocking I/O (#2185).
+            // Ahead of the coordination table on purpose: a later wrapper sees an instruction
+            // first, so the piped-stream rows there take a PipedInputStream.read before the
+            // InputStream row here could (PipedStreamWeavingTest).
+            all.addAll(CollectionAccessWeaver.ioSubstitutions(
+                    Class.forName(CollectionAccessWeaver.ioHooksClassName(), false, loader)));
+            // A ZipFile's operations and close, for a close racing them (#2180).
+            all.addAll(CollectionAccessWeaver.closeSubstitutions(
+                    Class.forName(CollectionAccessWeaver.closeHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.sharedInstanceSubstitutions(sharedHooks));
             all.addAll(CollectionAccessWeaver.concurrencySubstitutions(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
@@ -722,6 +736,18 @@ public final class AsyncTestAgent {
             // by name and descriptor, for the same reason.
             all.add(KotlinMutexWeaver.of(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
+            // A Kotlin launch or async whose coroutine outlives the test (#2193): matched by name,
+            // for the same reason.
+            all.add(CoroutineLaunchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false, loader)));
+            // A JNI call or an FFM downcall on a virtual thread, holding its carrier (#2195): the
+            // downcall handle wrapped as it is made, a native call turned into a timed invokedynamic.
+            all.add(NativeCallWeaver.of(Class.forName(NativeCallWeaver.HOOKS, false, loader)));
+            // An MDC read or write in a task handed over, against its submitter's MDC (#2187):
+            // matched by name, since SLF4J may not be on the agent's class path.
+            all.add(MdcWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));
+            // A ScopedValue bound around a hand-off and read inside the task (#2187): matched by
+            // name, since the agent targets Java 21, where ScopedValue is a preview API.
+            all.add(ScopedValueWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));
             // A pool's own beforeExecute, afterExecute or rejection handler, handed the caller's
             // task instead of the wrapper a woven execute queues (#1173).
             all.add(PoolTaskWeaver.of(
@@ -811,6 +837,33 @@ public final class AsyncTestAgent {
             matcher = matcher.or(ElementMatchers.nameStartsWith(prefix));
         }
         return matcher;
+    }
+
+    /**
+     * {@return the weaving of kotlinx emit, send, receive, close and cancel calls, with
+     * {@code fields=true} (#2194)}, resolved once like the coroutine steps that end their waits.
+     */
+    private static AsmVisitorWrapper kotlinChannelWeaving() {
+        try {
+            return KotlinChannelWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS, e);
+        }
+    }
+
+    /**
+     * {@return the weaving of suspend functions' handlers, with {@code fields=true} (#2192)}, resolved
+     * once like the coroutine steps it relies on.
+     */
+    private static AsmVisitorWrapper coroutineCatchWeaving() {
+        try {
+            return CoroutineCatchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS
+                    + " on the agent's class path", e);
+        }
     }
 
     /**

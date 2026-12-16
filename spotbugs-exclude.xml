@@ -257,4 +257,23 @@
         <Class name="se.deversity.asynctest.AgentMonitorHooks"/>
     </Match>
 
+    <!-- AgentIoHooks stands in for the Statement.execute* call the agent substituted (#2185), so
+         each hook passes the caller's SQL text to that call unchanged. The SQL comes from the woven
+         caller, not from this class, and building it safely is the caller's business; refusing or
+         rewriting it here would change the behaviour of the code under test. Scoped to the class. -->
+    <Match>
+        <Bug pattern="SQL_INJECTION_JDBC"/>
+        <Class name="se.deversity.asynctest.AgentIoHooks"/>
+    </Match>
+
+    <!-- AgentIoHooks.unsafeInvokeCleaner stands in for the Unsafe.invokeCleaner call the agent
+         substituted in the code under test (#2191): it runs only where that code already called the
+         cleaner, on the Unsafe instance and buffer that code passed, and makes the same call. The
+         library obtains no Unsafe of its own. Scoped to the method, so any other use still fails. -->
+    <Match>
+        <Bug pattern="UNS_UNSAFE_CALL"/>
+        <Class name="se.deversity.asynctest.AgentIoHooks"/>
+        <Method name="unsafeInvokeCleaner"/>
+    </Match>
+
 </FindBugsFilter>

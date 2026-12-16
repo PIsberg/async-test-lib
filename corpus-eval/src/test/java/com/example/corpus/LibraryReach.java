@@ -114,6 +114,57 @@ final class LibraryReach {
                 "agent-fed through the woven Process.waitFor and pipe getters; a firing library "
                         + "row needs a library method that starts a child and waits before "
                         + "draining it, and no corpus library starts processes");
+        unreached(DetectorType.BLOCKING_IO_UNDER_LOCK,
+                "agent-fed since #2185 through the woven file, socket, HTTP, DNS and JDBC calls; a "
+                        + "firing library row needs a library method that does blocking I/O under "
+                        + "a lock it holds, and no corpus library reads a file or a socket there");
+        unreached(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
+                "agent-fed since #2187 through the woven executor hand-off, MDC calls and "
+                        + "InheritableThreadLocal reads; no corpus library hands a task to an executor "
+                        + "and then reads, inside it, an MDC key or inheritable its submitter had");
+        unreached(DetectorType.COROUTINE_CANCELLATION_SWALLOWING,
+                "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
+                        + "coroutine step; no corpus library catches its own coroutine's cancellation in "
+                        + "a suspend function and goes on");
+        unreached(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN,
+                "agent-fed since #2183 through the woven commons-pool2 borrowObject and returnObject "
+                        + "and the woven field stream; a firing library row needs a corpus library "
+                        + "whose own code touches a pooled object after returning it, and none ships "
+                        + "that defect");
+        unreached(DetectorType.CONCURRENT_CLOSE_RACE,
+                "agent-fed since #2180 through the woven ZipFile operations and close(); a firing "
+                        + "library row needs a corpus library that shares a ZipFile across threads "
+                        + "and closes it under a reader, and none ships that defect. The JDK pair "
+                        + "is in the agent lane");
+        unreached(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+                "agent-fed since #2195 through woven JNI calls and FFM downcall handles; no corpus "
+                        + "library makes a native call from its own code, and the JDK's are never woven");
+        unreached(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+                "agent-fed since #2194 through the woven emit, send and receive; no corpus library "
+                        + "emits into a collector, or sends on a channel, from its own code under a test");
+        unreached(DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
+                "agent-fed since #2193 through the woven launch and async; no corpus library launches "
+                        + "a coroutine from its own code that outlives the test");
+        unreached(DetectorType.DEADLINE_OUTLIVED_MUTATION,
+                "agent-fed since #2186 through the woven orTimeout, completeOnTimeout and timed get; no "
+                        + "corpus library bounds a task it submitted with a deadline and then lets the "
+                        + "task write state it was handed after that deadline");
+        unreached(DetectorType.ALIEN_CALL_UNDER_LOCK,
+                "agent-fed since #2184 through the woven functional-interface dispatches; no corpus "
+                        + "library calls a listener from another class under its own lock while that "
+                        + "listener takes a lock or blocks");
+        unreached(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
+                "agent-fed since #2191 through the woven map, view, accessor and cleaner calls; no "
+                        + "corpus library maps a file and unmaps it while another thread reads it");
+        unreached(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
+                "agent-fed since #2190 through the woven asynchronous channel calls; no corpus "
+                        + "library submits on an AsynchronousSocketChannel or AsynchronousFileChannel");
+        unreached(DetectorType.NIO_SELECTOR_CONCURRENCY,
+                "agent-fed since #2189 through the woven Selector, register and interestOps calls; "
+                        + "no corpus library runs a selector loop of its own");
+        unreached(DetectorType.NIO_FILE_LOCK_CONCURRENCY,
+                "agent-fed since #2188 through the woven FileChannel and AsynchronousFileChannel "
+                        + "lock calls; no corpus library takes a file lock");
         unreached(DetectorType.JDBC_CONNECTION_SHARED,
                 "agent-fed since #992 through calls on a JPA EntityManager or Hibernate Session, "
                         + "matched by name; no corpus library calls one, and the JDBC types it also "

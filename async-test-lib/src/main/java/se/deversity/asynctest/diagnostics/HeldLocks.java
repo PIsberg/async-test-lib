@@ -186,6 +186,8 @@ public final class HeldLocks {
     public static void acquired(@Nullable Object lock, boolean shared) {
         if (lock != null) {
             FRAMES.get().push(lock, shared, false);
+            // after the push, acquire-after: a callback the agent saw dispatched under a lock took this one (#2184)
+            AlienCallUnderLockDetector.wovenLockAcquired(lock);
         }
     }
 
@@ -348,6 +350,7 @@ public final class HeldLocks {
     public static void methodMonitorAcquired(@Nullable Object monitor) {
         if (monitor != null) {
             FRAMES.get().push(monitor, false, true);
+            AlienCallUnderLockDetector.wovenLockAcquired(monitor);
         }
     }
 

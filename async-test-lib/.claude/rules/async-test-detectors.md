@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 149 detectors and are therefore stated once here rather than restated as a
+These hold for all 163 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -36,6 +36,15 @@ a performance budget) are annotated individually and appear below.
 - **Coverage Goal**: 80%
 - **Frameworks**: JUNIT_5
 
+### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AlienCallUnderLockDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AsyncContextPropagationLossDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingIoUnderLockDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingOnNonBlockingThreadDetectorTest.java
 
@@ -54,11 +63,20 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureObtrudeDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConcurrentCloseRaceDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConfinedArenaThreadEscapeDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CoroutineCancellationSwallowingDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DaemonThreadHygieneDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DeadlineOutlivedMutationDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileChannelPositionRaceDetectorTest.java
@@ -75,6 +93,9 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/JdbcConnectionSharedDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/KotlinFlowAndChannelConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/KotlinMutexReentrancyDetectorTest.java
 
@@ -90,6 +111,18 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/MappedByteBufferLifecycleRaceDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioAsyncChannelConcurrencyDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioFileLockConcurrencyDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NioSelectorConcurrencyDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NonAtomicConcurrentMapUpdateDetectorTest.java
 
@@ -98,6 +131,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.PlatformThreadPerTaskDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/PlatformThreadPerTaskDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/PooledObjectUseAfterReturnDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ProcessStreamStarvationDetectorTest.java
@@ -168,11 +204,17 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/TryLockMisuseDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnstructuredCoroutineLeakDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.VarHandleNonAtomicUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VarHandleNonAtomicUpdateDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadMonitorSerializationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadMonitorSerializationDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadNativeCarrierHoldDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadPoolingDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/VirtualThreadPoolingDetectorTest.java
@@ -184,6 +226,18 @@ a performance budget) are annotated individually and appear below.
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/WeakHashMapSharedDetectorTest.java
 
 ## Thread-Safety Guarantee
+
+### se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector
+- **Strategy**: OTHER
+- **Note**: Open brackets live in a ThreadLocal stack, so each is touched only by its own thread; a round epoch in an AtomicInteger, bumped in markInvocationStart, makes every older stack stale without touching another thread's. Findings are tallies per lock in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, each updated under its own monitor.
+
+### se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector
+- **Strategy**: OTHER
+- **Note**: Per-task state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its hand-off snapshot and read keys changed under the state's own monitor; findings are tallied per key and issue in a ConcurrentHashMap, each tally under its own monitor.
+
+### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
+- **Strategy**: OTHER
+- **Note**: Per-lock state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the call count is a LongAdder, threads a concurrent set filled through SelfGuard.addThreadId, operations a ConcurrentHashMap key set, and the queued-waiter flag an AtomicBoolean.
 
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Strategy**: OTHER
@@ -209,13 +263,25 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap stores state per CF instance.
 
+### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
+- **Strategy**: OTHER
+- **Note**: Per-resource state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; records go on a ConcurrentLinkedQueue bounded by an AtomicInteger, each numbered from one AtomicLong, and are replayed in that order only after the round's workers have finished (markInvocationStart) or on a copy (analyze), so pairing never depends on a clock.
+
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER
 - **Note**: Per-segment and per-arena state in ConcurrentHashMap; thread sets are ConcurrentHashMap.newKeySet(); counters are LongAdder. The reflective Method handles are resolved once into immutable statics and are themselves thread-safe.
 
+### se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector
+- **Strategy**: OTHER
+- **Note**: Per-coroutine state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, changed under the state's own monitor; the isCancelled() method of each Job class is resolved once in a ClassValue (KotlinJobs); findings are tallies per step in a ConcurrentHashMap, each under its own monitor.
+
 ### se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector
 - **Strategy**: OTHER
 - **Note**: Per-thread access map is a ConcurrentHashMap; first-registration-wins via putIfAbsent.
+
+### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
+- **Strategy**: OTHER
+- **Note**: Per-attempt state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its expiry and watched future changed under the state's own monitor; late writes are tallied per target in a ConcurrentHashMap, each tally under its own monitor.
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER
@@ -237,6 +303,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap-backed JDBC-resource tracking; per-resource State holds ConcurrentHashMap.newKeySet() for accessing threads.
 
+### se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Per-collector and per-channel state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each state's emitters in flight, overlap count, waiter counts and closed flag change only under that state's own monitor, so an emit is judged against exactly the emitters inside when it starts.
+
 ### se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector
 - **Strategy**: OTHER
 - **Note**: Per-mutex state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the holdings are a ConcurrentLinkedDeque of weakly held Jobs, and a reentry writes its description before its count.
@@ -257,6 +327,22 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
 
+### se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector
+- **Strategy**: OTHER
+- **Note**: Per-buffer state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; a view points at its root's state, and a root's unmap and truncation are changed and read under that root's own lock object. Findings are tallies in a ConcurrentHashMap, each under its own monitor.
+
+### se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Pending operations and the round's groups are lists guarded by one monitor, so a submission is judged against exactly the operations pending when it arrives; findings are tallies in a ConcurrentHashMap, each under its own monitor.
+
+### se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector
+- **Strategy**: OTHER
+- **Note**: Attempts of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger; each attempt's FileLock link is volatile. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); judged findings are tallies in a ConcurrentHashMap, each under its own monitor.
+
+### se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector
+- **Strategy**: OTHER
+- **Note**: Events of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger, which keeps each thread's own events in program order. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); findings are tallies in a ConcurrentHashMap, each under its own monitor.
+
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Strategy**: OTHER
 - **Note**: Per (map,key) state in a ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
@@ -268,6 +354,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.PlatformThreadPerTaskDetector
 - **Strategy**: OTHER
 - **Note**: Created threads accumulate in a ConcurrentLinkedQueue; probe bookkeeping in ConcurrentHashMap; counters are AtomicInteger. analyze() reads a moment-in-time snapshot and is safe to call concurrently with recording.
+
+### se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: Per-object state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each object's lease state and tallies change only under that state's own monitor, so a borrow, return or use is judged against the lease exactly as the previous record left it.
 
 ### se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector
 - **Strategy**: OTHER
@@ -361,6 +451,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks tryLock attempts, results, and unlock violations.
 
+### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
+- **Strategy**: OTHER
+- **Note**: Per-job state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; each state's launch site is final and its job a final weak reference, so a state is read without a lock. analyze() reads every job's isActive() when it runs, after the workers quiesced.
+
 ### se.deversity.asynctest.diagnostics.VarHandleNonAtomicUpdateDetector
 - **Strategy**: OTHER
 - **Note**: Per-location state in ConcurrentHashMap keyed on a (handle, receiver) identity record; pending reads are a per-thread ConcurrentHashMap entry; counters are LongAdder and detail lists are CopyOnWriteArrayList bounded by MAX_DETAILS.
@@ -368,6 +462,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.VirtualThreadMonitorSerializationDetector
 - **Strategy**: OTHER
 - **Note**: One state object per monitor identity in a ConcurrentHashMap. Queue depth, and the virtual threads in it, are atomic counters whose peaks are raised with a CAS retry loop, so a peak observed under contention is never lower than the true peak.
+
+### se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
+- **Strategy**: OTHER
+- **Note**: The start of a thread's native call lives in a ThreadLocal, touched only by that thread; the virtual threads inside native calls are a ConcurrentHashMap, counted when a long hold returns, and the peak of that count is raised with a CAS loop; long holds are tallied per call name in a ConcurrentHashMap, each tally under its own monitor; the round number is an AtomicInteger.
 
 ### se.deversity.asynctest.diagnostics.VirtualThreadPoolingDetector
 - **Strategy**: OTHER

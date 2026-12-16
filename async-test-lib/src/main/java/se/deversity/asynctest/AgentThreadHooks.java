@@ -15,6 +15,7 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.InterruptMonitor;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
@@ -492,6 +493,7 @@ public final class AgentThreadHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void threadJoin(Thread receiver) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Thread.join");
         // A point that, for a child of a controlled round, waits inside the schedule (#1024).
         ControlledSchedule.joining(receiver);
         receiver.join();
@@ -507,6 +509,7 @@ public final class AgentThreadHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void threadJoin(Thread receiver, long millis) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Thread.join");
         receiver.join(millis);
         HappensBefore.join(receiver);
     }
@@ -521,6 +524,7 @@ public final class AgentThreadHooks {
      */
     public static void threadJoin(Thread receiver, long millis, int nanos)
             throws InterruptedException {
+                AlienCallUnderLockDetector.wovenBlocking("Thread.join");
         receiver.join(millis, nanos);
         HappensBefore.join(receiver);
     }
@@ -535,6 +539,7 @@ public final class AgentThreadHooks {
      */
     public static boolean threadJoin(Thread receiver, Duration duration)
             throws InterruptedException {
+                AlienCallUnderLockDetector.wovenBlocking("Thread.join");
         boolean terminated = receiver.join(duration);
         if (terminated) {
             HappensBefore.join(receiver);

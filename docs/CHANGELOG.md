@@ -7,6 +7,307 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
+  (macos-latest)` leg on PR #2196 waited 24 minutes for a runner, ran no step and was cancelled, a
+  required check that could only be re-run, never fixed. Both `tests.yml` jobs that used macOS now
+  run on Windows only, the manual dispatch included, and `OsSensitiveTestsBlockOnEveryOsTest` pins
+  the Windows leg alone. The `OS-Sensitive Tests (macos-latest)` required check has to come off
+  `main`'s branch protection with it, or every pull request waits for a check that never runs.
+
+### Added
+
+- **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`: virtual threads holding their carrier in native calls** (#2168).
+  A virtual thread blocked inside a JNI method or FFM downcall never parks, so it keeps its carrier
+  for the whole call and no JFR pinning event is emitted. `VirtualThreadNativeCarrierHoldDetector`
+  reports `longNativeHold` (MEDIUM) for calls on virtual threads of 10 ms or more, recurring in two
+  rounds of a multi-round run, and `nativeCarrierExhaustion` (HIGH) when as many virtual threads had
+  been held 10 ms or more at once as there are carriers. Platform threads are ignored, and fast calls
+  never count toward exhaustion however many run at once. A third finding, `repeatedNativeHolds`
+  (LOW), reports calls of 2 to 10 ms that recur ten times or more; the report grades each finding
+  (`GradedFindings`, #2195): the exhaustion and the long holds are FACT, the repeated short holds
+  ADVISORY, which is also the detector's tier as its weakest grade. Evidence `OBSERVED`: with the
+  agent (`collections=true`, #2195) nothing needs recording. The new `NativeCallWeaver` turns
+  every woven call to a method declared `native` (the class's own, or another's read from its class
+  file; not the JDK's) into an `invokedynamic` whose bootstrap, `AgentNativeHooks.nativeCall`,
+  links the same method wrapped in `MethodHandles.tryFinally`, and hands every `MethodHandle` a
+  woven `Linker.downcallHandle` returns to `AgentNativeHooks.downcall`, which gives it back
+  wrapped with the same type, so a call that throws ends its hold too. Not split by CPU time:
+  `ThreadMXBean` answers -1 for a virtual thread's CPU time on JDK 21, 25 and 27, measured. Proven
+  with the agent by `NativeCallWeavingTest` (the woven call site, read back), `NativeCallTimingTest`,
+  `NativeDowncallWeavingTest` (kernel32 `Sleep` or libc `usleep` through FFM, JDK 22+) and the
+  corpus agent pair `agent_jniCall_*` (a JNA direct-mapped sleep on the virtual worker fires, the
+  same call on a platform pool is silent); JNA 5.19.1 is a new test-scope corpus dependency. Proven
+  both ways in `DetectorAccuracyEvalTest` (a 15 ms call on a
+  virtual thread fires, the same call offloaded to a platform thread is silent; two holders against
+  two carriers fire, a Semaphore of one is silent on exhaustion), the corpus recording lane and the
+  example 166. Catalog entry 163.
+
+- **`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`: overlapping emit and stuck channel waiters** (#2172).
+  Two coroutines emitting into one `FlowCollector` at once corrupt it and the operators after it,
+  and a coroutine suspended in `send` or `receive` on a channel nobody closed hangs where no
+  thread-based detector looks. `KotlinFlowAndChannelConcurrencyDetector` reports `concurrentEmit`
+  (HIGH) when an emit starts while another emitter is inside one on the same collector
+  (`MutableSharedFlow`/`MutableStateFlow` exempt by type name), and `stuckChannelWaiter` (HIGH)
+  for open channels with senders or receivers still inside when the run ends, after a 200 ms grace.
+  FACT on `OBSERVED`. With the agent (`fields=true`, #2194) nothing needs recording: the new
+  `KotlinChannelWeaver` replaces each `FlowCollector.emit`, `send`, `receive`, `close` and
+  `cancel` (and the `$default` bridges) with a hook that calls through a handle; a call that
+  returns `COROUTINE_SUSPENDED` stays open until the woven coroutine step resumes its
+  continuation, registered before the call so a resumption on another thread cannot overtake it.
+  The Kotlin fixture `KotlinFlowAndChannelConcurrencyTest` fires on two launches sharing a
+  collector and an abandoned sender, and stays silent on one emit at a time, `merge`, a
+  `MutableSharedFlow`, a cancelled or closed channel and a consumed `produce`; it goes red
+  both ways when suspensions are not followed, or not ended. Corpus agent pairs
+  `agent_flowEmit_*` and `agent_channelSend_*`. Heard on the run's own threads only, as every
+  agent feed. Proven both ways in `DetectorAccuracyEvalTest`
+  (two producers emitting into one sink fire, funnelled through one collecting thread silent; a
+  producer left in send fires, a consumer that closes silent), the corpus recording lane on real
+  kotlinx collectors, `MutableSharedFlow` and channels, and the Kotlin example 165. Catalog entry 162.
+
+- **`UNSTRUCTURED_COROUTINE_LEAK`: coroutines still running after the run ends** (#2171).
+  A `GlobalScope.launch` or a fire-and-forget scope runs on kotlinx's shared dispatcher, so no
+  thread or executor of the test's own leaks and nothing reported it. `UnstructuredCoroutineLeakDetector`
+  reads each recorded `Job`'s public `isActive()` when the run ends and reports
+  `coroutineOutlivedRun` (HIGH) per launch site for those still active after a 200 ms grace.
+  Structured children and scopes cancelled before the run ends are silent; jobs are held weakly.
+  FACT on `OBSERVED`. The verdict waits for the test's teardown (#2193), held by `ConcurrencyRunner`
+  as the `THREAD_LEAKS` verdict is, so a scope cancelled in `@AfterEach` is silent and one
+  cancelled in `@AfterAll` is a prompt until it has run (`CoroutineCancelledInTeardownTest`,
+  whose three cases all fail with the hold removed). With the agent (`collections=true`, #2193)
+  nothing needs recording: the new `CoroutineLaunchWeaver` hands every `launch` and `async`
+  call's `Job` and call site to `AgentCoroutineHooks.coroutineLaunched` (corpus agent pair
+  `agent_coroutineLaunch_*`: `GlobalScope.launch` fires, a `runBlocking` child stays silent).
+  `Job()` and `SupervisorJob()` are deliberately not followed: they run nothing themselves.
+  Proven both ways
+  in `DetectorAccuracyEvalTest` (a fire-and-forget refresher left running fires; the same refresher
+  stopped by its owner stays silent), the corpus recording lane on real `GlobalScope.launch`
+  coroutines and the Kotlin example 164. Catalog entry 161.
+
+- **`COROUTINE_CANCELLATION_SWALLOWING`: coroutines that catch their own cancellation and go on** (#2164).
+  `catch (e: Exception)` and `runCatching` around a suspending call catch
+  `CancellationException`, so a cancelled coroutine runs its next retry or write and a poll loop
+  spins while `cancelAndJoin()` waits. `CoroutineCancellationSwallowingDetector` reports
+  `swallowedCancellation` (HIGH) when a recorded catch of a `CancellationException`, made while
+  the coroutine's own `Job` is cancelled, is followed by a recorded next step. The `Job` is read
+  through its public `isCancelled()`, so there is no Kotlin dependency; a cancelled `Deferred`
+  caught under an active `Job` is silent. FACT on `OBSERVED`. With the agent (`fields=true`,
+  #2192) nothing needs recording: the new `CoroutineCatchWeaver` hands every suspend-function
+  handler that can catch a `CancellationException`, `runCatching`'s inlined one included, to
+  `AgentCoroutineHooks.coroutineCaught`, and the woven coroutine step settles the catch: a step
+  that throws rethrew it, one that returns or catches again went on. kotlin's and kotlinx's own
+  handlers are left unwoven. Proven by `KotlinCancellationSwallowingTest` on real kotlinc state
+  machines (`catch (e: Exception)` and `runCatching` around `delay` fire; a rethrow and a
+  cancelled child's `await` under an active parent stay silent) and the corpus agent pair
+  `agent_coroutineCancel_*`.
+  Proven both ways in `DetectorAccuracyEvalTest` (a poll loop catching `Exception` keeps turning
+  after cancel and fires; the same loop rethrowing stays silent), the corpus recording lane on real
+  kotlinx Jobs and the Kotlin example 163. Catalog entry 160.
+
+- **`MAPPED_BYTE_BUFFER_LIFECYCLE_RACE`: mapped buffers used after unmap or past truncation** (#2174).
+  A slice of a `MappedByteBuffer` used after `Unsafe.invokeCleaner` crashes the JVM or reads
+  another mapping, and a truncate below a live mapping makes later accesses fault; neither is an
+  exception a test can catch. `MappedByteBufferLifecycleRaceDetector` follows each mapping and its
+  views (with their file regions) and judges each recorded call: `useAfterUnmap` and
+  `accessPastTruncation` (CRITICAL), `truncatedUnderMapping` (HIGH). Concurrent reads of a live
+  mapping and an unmap after the last use are silent. FACT on `ASSERTED` evidence. With the agent
+  (`collections=true`) nothing needs recording (#2191): `FileChannel.map` and `truncate`, the
+  `ByteBuffer` and `MappedByteBuffer` views, the `ByteBuffer` accessors and `force`, and
+  `Unsafe.invokeCleaner` feed it; an accessor records only for a buffer it tracks and costs one
+  volatile read before any mapping was woven. Woven unmaps are also judged for order:
+  `unorderedUnmap` (CRITICAL) is an unmap with neither a happens-before edge nor a confirmed JVM
+  lock in common with another thread's last use in the round, reported even when the use had
+  finished in time. The evidence class moves from `ASSERTED` to `CONTEXTUAL` with it; the tier
+  stays FACT. An unmap through a `MethodHandle` (netty, kafka) has no call site and still needs
+  `recordUnmap`. Seen failing first: `MappedBufferUnmapWeavingTest` reported nothing without the
+  `FileChannel.map` row. Proven both ways in `DetectorAccuracyEvalTest`
+  on a real mapping (a reader passing a closed-flag check and reading after the unmap fires; the
+  same pair under a read-write lock stays silent), the corpus recording lane and example 162.
+  Catalog entry 159.
+
+- **`NIO_ASYNC_CHANNEL_CONCURRENCY`: overlapping async socket operations and buffers in flight** (#2173).
+  An `AsynchronousSocketChannel` allows one pending read and one pending write, and the proactor
+  owns a buffer until its operation completes. `NioAsyncChannelConcurrencyDetector` tracks
+  recorded submissions and completions: `pendingOverlap` (HIGH) for a second read or write while
+  one is pending (not for `AsynchronousFileChannel`), `bufferInFlight` (CRITICAL) for a buffer used
+  or resubmitted while leased, and `unshutdownGroup` (MEDIUM). Completion-chained writes and buffer
+  reuse after completion are silent. FACT on `ASSERTED` evidence. With the agent
+  (`collections=true`) nothing needs recording (#2190): the asynchronous channel reads and writes,
+  the `AsynchronousChannelGroup` factories and the woven `ByteBuffer` calls feed it, a handler is
+  wrapped inside the hook (the call site stays stack-neutral) to record its completion, and a
+  returned `Future` is recorded as completed once it is done. Agent-fed submissions are also judged
+  for order: `unorderedSubmission` (HIGH) is a second read or write on a channel from another
+  thread with neither a happens-before edge nor a confirmed JVM lock in common, reported even when
+  the two did not meet; a write chained from the handler is ordered because the handler's thread
+  receives the submitter's clock. The evidence class moves from `ASSERTED` to `CONTEXTUAL` with it,
+  since the detector now reads the lockset and the happens-before model; the tier stays FACT. Seen failing first: `NioAsyncChannelWeavingTest` reported nothing
+  without the `AsynchronousByteChannel.write` row, and `NioAsyncChannelUnorderedWeavingTest`
+  (staggered awaited writes that never meet) reported nothing with the order rule disabled. Proven both ways in `DetectorAccuracyEvalTest` on a
+  real loopback socket (a writer clearing its buffer under a pending 4 MB write fires; the same
+  writer waiting for the completion stays silent), the corpus recording lane and example 161.
+  Catalog entry 158.
+
+- **`NIO_SELECTOR_CONCURRENCY`: selector key sets used off the loop and registrations with no wakeup** (#2166).
+  A `Selector`'s key sets are not thread-safe (off-loop iteration threw
+  `ConcurrentModificationException` 795 times in 1.5 s on JDK 21), and a `register()` from
+  another thread is not seen by a `select()` already in progress unless `wakeup()` follows (the
+  loop slept 2.8 s of a 3 s timeout). `NioSelectorConcurrencyDetector` records selects, key-set
+  uses, registrations, interest changes, wakeups and opens, and judges each round:
+  `keySetRace` and `registerWithoutWakeup` (HIGH), `unclosedSelector` (MEDIUM). A selection counts
+  as holding the selector and its selected-key set, so key-set use synchronized on that set is
+  silent, as are single-threaded loops and the queue-plus-wakeup reactor. FACT on `CONTEXTUAL`
+  evidence. With the agent (`collections=true`) nothing needs recording (#2189): `Selector.open`,
+  `select`, `selectNow`, `selectedKeys`, `keys` and `wakeup`, `SelectableChannel.register` and the
+  `SelectionKey.interestOps(int)`/`interestOpsOr`/`interestOpsAnd` calls are woven. Seen failing
+  first: `NioSelectorWeavingTest` reported nothing with the `selectNow` and `selectedKeys` rows
+  removed. Proven both ways in `DetectorAccuracyEvalTest`
+  (a stats thread iterating the selected keys of a real selector fires; the same count run as a
+  task on the loop stays silent), the corpus recording lane and example 160. Catalog entry 157.
+
+- **`NIO_FILE_LOCK_CONCURRENCY`: FileLocks two threads of one JVM take on one file** (#2167).
+  A `FileLock` belongs to the whole JVM, so two threads locking overlapping ranges of one file,
+  even through two channels, throw `OverlappingFileLockException` whenever the holds meet.
+  `NioFileLockConcurrencyDetector` records each attempt (`recordLockAttempt`,
+  `recordLockAcquired`) with the JVM locks the thread holds, confirmed through `HeldLocks`, and
+  judges each round: `unserializedFileLock` (HIGH) whether or not the holds met, and
+  `leakedFileLock` (MEDIUM) for a lock still valid at round end. Disjoint ranges and spans
+  serialized by a shared JVM lock are silent. FACT on `CONTEXTUAL` evidence. With the agent
+  (`collections=true`) the attempts need no probe (#2188): the woven `FileChannel` and
+  `AsynchronousFileChannel` `lock`/`tryLock` calls record the range and the returned lock, the file
+  read from the channel's own `path` field (`sun.nio.ch` is opened to the library for it) or, for an
+  asynchronous channel, remembered from the woven `open`. An asynchronous `lock` records only the
+  attempt, since its lock arrives later. Seen failing first: `NioFileLockWeavingTest` reported
+  nothing with the `FileChannel.lock` rows removed. Proven both ways in `DetectorAccuracyEvalTest` (two appenders locking one journal
+  through their own channels fire; the same appenders under one `ReentrantLock` stay silent), the
+  corpus recording lane and example 159. Catalog entry 156.
+
+- **`ASYNC_CONTEXT_PROPAGATION_LOSS`: context a task finds missing or stale after an async
+  hand-off** (#2175). A tenant in a `ThreadLocal` or `MDC` does not travel with
+  `Executor.execute`, and an `InheritableThreadLocal` on a pre-started pool holds another
+  request's value. `AsyncContextPropagationLossDetector` compares the submitter's value at
+  `recordHandOff` with what the task sees at `recordRead` (`ThreadLocal` overloads read the
+  real thread locals on each side): `contextLost` and `contextStale` (HIGH) per key, FACT on
+  `OBSERVED`; a propagating wrapper stays silent, and no value is ever printed. With the agent the
+  MDC, `InheritableThreadLocal` and `ScopedValue` shapes need no recording (#2187): a woven
+  executor hand-off carries the submitter's MDC, the inheritable thread-locals it set and the
+  scoped values it has bound through a woven `where`, and a woven `MDC.get`,
+  `InheritableThreadLocal.get` or `ScopedValue` read inside the task is the read (`ScopedValue`
+  from JDK 25, matched by name and read reflectively, since the library targets Java 21, where it is
+  a preview API); a key the task writes itself first is
+  no longer judged, and a plain `ThreadLocal` is left to the recording API, since a per-thread
+  cache differs per thread by design. `AgentContextHooksTest`, `ContextPropagationLossWeavingTest`
+  and `ScopedValueContextLossWeavingTest` prove it. Proven both ways in `DetectorAccuracyEvalTest` (two requests' audit tasks on a shared
+  pool find no tenant; the propagating wrapper stays silent), the corpus recording lane and example
+  158. Catalog entry 155.
+
+- **`DEADLINE_OUTLIVED_MUTATION`: a timed-out attempt that still writes shared state**
+  (#2169). `orTimeout` and a timed `get` bound only the caller's wait, so a retry and its zombie
+  predecessor can both commit. `DeadlineOutlivedMutationDetector` watches an attempt's bounded
+  future (`watch(future, attempt)`, or `recordDeadlineExpired(attempt)` after a timed `get`) and
+  reports `recordMutation(attempt, target)` calls made after the deadline, read from the future
+  at the write so the verdict does not depend on callback order: `mutationAfterDeadline` (HIGH)
+  per target, FACT on `OBSERVED` (the bounded future is asked at each write). An attempt that checks its deadline and stops is silent. With
+  the agent the common shape needs no recording (#2186): a woven `orTimeout`, `completeOnTimeout`
+  or timed-out `get` puts the deadline on the task a woven `supplyAsync` or `runAsync` handed over,
+  and its woven field writes and collection mutations afterwards are judged, but only on state it
+  was handed (a static field, or an object its function captured or reaches within three
+  references), so an object it allocates for itself is never judged. Seen failing first:
+  `AgentDeadlineHooksTest` had three red cases before the write taps existed, and
+  `DeadlineOutlivedMutationWeavingTest` reported nothing without the `orTimeout` row. Proven both ways in `DetectorAccuracyEvalTest` (a charge whose first
+  attempt outlives `orTimeout` and writes beside its retry fires; the attempt that checks its
+  bounded future stays silent), the corpus recording lane and example 157. Catalog entry 154.
+
+- **`BLOCKING_IO_UNDER_LOCK`: blocking network, database, DNS or disk I/O made under a lock**
+  (#2170). A cache that reads a file or calls a remote service inside its monitor makes every lookup
+  wait for one caller's I/O; since JEP 491 the pinning detectors go quiet while the convoy stays.
+  `BlockingIoUnderLockDetector.recordBlockingIo(target, operation)` walks the thread's
+  `HeldLocks` set (declared locks, and with the agent every woven `synchronized` block and
+  `Lock` call) and charges the call to the innermost lock it confirms against the lock itself, so
+  the same probe outside the lock stays silent. `ioUnderSharedLock` (HIGH) needs two threads or a
+  queued waiter, `ioUnderLock` (MEDIUM) one thread; in-memory streams and a stream's own lock are
+  silent. FACT on `CONTEXTUAL` evidence. With the agent (`collections=true`) the I/O half needs no
+  probe either (#2185): `AgentIoHooks` weaves `Files` reads and writes, `InetAddress` lookups of a
+  host name, `HttpClient.send`, `Socket.connect`, `FileChannel` reads, writes and `force`,
+  `DataSource.getConnection`, the `execute*` calls of `Statement` and `PreparedStatement`, and
+  `InputStream`/`OutputStream` reads, writes and `flush` on a stream that is itself a file or socket
+  stream. A call outside any lock costs one field read. Not woven: wrapped streams, `Reader` and
+  `Writer`, and the caller-sensitive `DriverManager.getConnection`. Seen failing first: the agent
+  test `BlockingIoUnderLockWeavingTest` reported nothing with the I/O table unwired; its silent twin
+  and an agent-lane corpus pair stay as stated. The detector is agent-fed: 55 agent-fed, 103
+  recording-only. Proven both ways in
+  `DetectorAccuracyEvalTest` (two threads reading a real file inside a cache's monitor fire; the
+  same reads outside it stay silent), the corpus recording lane and example 156. Catalog entry 153.
+
+- **`ALIEN_CALL_UNDER_LOCK`: a callback run under its caller's lock that takes another lock,
+  blocks or calls back in** (#2165). The open-call rule (JCiP 10.1.4, Effective Java Item 79): a
+  listener that takes its own lock inside a notifier's monitor is a lock-order deadlock that
+  `LOCK_ORDER` sees only when both orders run in one test. `AlienCallUnderLockDetector` brackets
+  each callback (`enterCallback(lock, name)` / `exitCallback()`) and asks the lock itself whether
+  it is held, so the open-call fix keeps the same probes and stays silent; `externalLock`,
+  `blockingCall` and `reentry` are HIGH, FACT on `CONTEXTUAL` evidence. With the agent
+  (`collections=true`) the common shape needs no recording (#2184): a `Runnable`, `Callable`,
+  `Supplier`, `Consumer`, `Function` or `Predicate` (and their two-argument forms) called under a
+  lock opens a frame when its target's class lies in another package than the dispatching class's
+  (a nest was too narrow: Caffeine's maintenance tasks, other classes of its own package, re-take its
+  eviction lock by design, and the corpus idiom lane flagged that; the dispatcher is the first frame
+  outside the library's own `Agent*Hooks`, because Caffeine's `Runnable::run` executor runs the
+  task from a hidden frame inside the woven `Executor.execute`), and the woven lock
+  acquisitions and blocking waits inside it are charged to it; a callback through an interface of
+  the code's own still needs the bracket. Seen failing first: `AlienCallWeavingTest` reported
+  nothing without the `Consumer.accept` row, and `AlienCallWeavingSparesSamePackageTest` fired
+  under the nest rule the package rule replaced. Proven both ways in `DetectorAccuracyEvalTest` (a listener taking the audit log's lock
+  inside the notifier's monitor fires; the same listener called after a snapshot stays silent),
+  the corpus recording lane and example 155. Catalog entry 152.
+
+- **`POOLED_OBJECT_USE_AFTER_RETURN`: a pooled object used after return, returned twice, or lent
+  twice** (#2163). A caller that releases a connection in both a `catch` and a `finally` leaves it
+  in a queue-backed pool's idle queue twice, and the next two borrowers share it; a caller that
+  reads a connection after releasing it interleaves with the next borrower.
+  `PooledObjectUseAfterReturnDetector` keeps each object's lease (`recordBorrowed`,
+  `recordReturned` once the pool accepted it, `recordUse`) and reports `dualActiveLease` and
+  `doubleReturn` (CRITICAL) and `useAfterReturn` (HIGH), FACT on `ASSERTED`. A helper the holder
+  hands the object to inside its lease, and a pool's own prefill, stay silent. With the agent and
+  `fields=true`, commons-pool2 needs no recording (#2183): `AgentPoolHooks` turns the woven
+  `borrowObject` into a borrow, the woven `returnObject` into a return while the object is lent
+  (`recordPoolReturned`; the pool refuses a second one), and every woven field access into a use
+  (`recordFieldUse`), except one made inside the pool's own call, such as a factory's
+  `passivateObject` (#2141), which a stack check made only for a would-be finding excuses. Those
+  uses are graded on `OBSERVED` evidence and recorded ones on `ASSERTED` (the report implements
+  `GradedFindings`). Proven both ways in `DetectorAccuracyEvalTest` (a double release lends one
+  connection to two borrowers; the pool that refuses an unlent release stays silent), the corpus
+  recording lane, the agent lane (`agent_genericObjectPool_readAfterReturn` fires,
+  `agent_genericObjectPool_readBeforeReturn`, whose factory resets the connection on return,
+  stays silent; commons-pool2 2.13.1 joins the corpus as a test dependency),
+  `PooledUseAfterReturnWeavingTest` and its twin, and example 154. Catalog entry 151.
+
+- **`CONCURRENT_CLOSE_RACE`: a `close()` that races its own operations or a second `close()`**
+  (#2162). A shared resource guarding its teardown with a plain `boolean closed` lets two
+  closers both free what it owns (LmdbJava `Env.close()`, async-findings #1991), and lets a
+  close land inside an operation another thread is running (Apache CXF, #1995) or before one it
+  is about to start (Axon, #1893). `ConcurrentCloseRaceDetector` takes four records,
+  `recordOperationStart/End` and `recordCloseStart/End`, numbers them from one sequence and
+  replays each round in that order, so the verdict never reads a clock: `concurrentClose`,
+  `doubleClose`, `useDuringClose` and `useAfterClose`, all HIGH, trust tier FACT. Records on
+  one thread never pair, and neither do records from two rounds, so a close that flushes through
+  its own operations, a thread closing twice and the loser of an `AtomicBoolean` gate stay
+  silent. With the agent and `collections=true`, a `ZipFile` or `JarFile` needs no recording
+  (#2180): `AgentCloseHooks` brackets every woven `getEntry`, `getInputStream`, `entries`,
+  `stream`, `size`, `getComment`, `getJarEntry`, `getManifest` and `close()`, and records the
+  close with the new `recordIdempotentCloseStart`, since a zip's close is idempotent by contract:
+  its closes are judged against operations only. Those findings are graded on `OBSERVED`
+  evidence and recorded ones on `ASSERTED` (the report implements `GradedFindings`). A resource
+  of your own stays recording-only: a woven `close()` call site cannot tell a gated close from
+  an unguarded one. Proven both ways: `DetectorAccuracyEvalTest` races a
+  plain-flag handle against a compare-and-set twin and a read against a close with and without a
+  read-write lock, the corpus recording lane pairs
+  `recorded_closeRace_plainFlagLetsBothClosersTearDown` with
+  `recorded_closeRace_compareAndSetGateLetsOneCloserThrough`, the agent lane pairs
+  `agent_zipFile_readAfterAnotherWorkerClosedIt` with `agent_zipFile_everyReadEndsBeforeAnyClose`,
+  `ZipCloseRaceWeavingTest` and its twin run the zip pair through the attached agent, and example 153 runs the guarded
+  connection clean under `@AsyncTest`. Catalog entry 150, in the new
+  `docs/detector-catalog/13-lifecycle-and-io.md`.
+
 ## [1.15.3] - 2026-12-14
 
 ### Upgrading

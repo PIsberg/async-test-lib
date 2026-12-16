@@ -108,6 +108,7 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
@@ -1730,6 +1731,10 @@ public final class AgentConcurrencyUtilHooks {
             completionObserved(receiver);
             failureRead(receiver);
             throw failed;
+        } catch (TimeoutException late) {
+            // The caller stops waiting: what the task writes from here on outlives its deadline (#2186).
+            AgentDeadlineHooks.missed(receiver);
+            throw late;
         } finally {
             siblingWaitEnds(siblingPool);
         }
@@ -4235,6 +4240,46 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Weaves {@code CompletableFuture.orTimeout(long, TimeUnit)}: when a woven submission on this
+     * thread made the future, its task gets a deadline, so a write it makes to state it was handed
+     * after the timeout fired is reported on {@code DEADLINE_OUTLIVED_MUTATION} (#2186).
+     *
+     * @param receiver the future to bound
+     * @param timeout  how long before it completes with a {@code TimeoutException}
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code orTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> orTimeout(CompletableFuture<Object> receiver, long timeout,
+                                                      TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.orTimeout(timeout, unit);
+        AgentDeadlineHooks.bound(bounded, false);
+        return bounded;
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.completeOnTimeout(Object, long, TimeUnit)}, as
+     * {@link #orTimeout}: the substituted value cannot be told from the task's own, so the deadline
+     * counts as passed once the future is done while its task still runs (#2186).
+     *
+     * @param receiver the future to bound
+     * @param value    the value it completes with on timeout
+     * @param timeout  how long before it does
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code completeOnTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> completeOnTimeout(CompletableFuture<Object> receiver,
+                                                              @Nullable Object value, long timeout,
+                                                              TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.completeOnTimeout(value, timeout, unit);
+        AgentDeadlineHooks.bound(bounded, true);
+        return bounded;
+    }
+
+    /**
      * Weaves {@code Future.isDone()}: a {@code true} answer read the completion, the read a get
      * would have made, so the caller is ordered after the task as after a returned get. A
      * {@code false} answer orders nothing. The work stays remembered for a later get.
@@ -4344,6 +4389,8 @@ public final class AgentConcurrencyUtilHooks {
      *                 only the callback detector hears it
      */
     static void blocking(String callType, boolean managed) {
+        // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
+        AlienCallUnderLockDetector.wovenBlocking(callType);
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();
@@ -9580,6 +9627,7 @@ public final class AgentConcurrencyUtilHooks {
                 monitor.agentTaskRead(receiver, task);
             }
         }
+        AgentContextHooks.threadLocalRead(receiver, value); // an inheritable one, for #2187
         return value;
     }
 
@@ -9595,6 +9643,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         ((ThreadLocal<Object>) receiver).set(value);
+        AgentContextHooks.threadLocalWritten(receiver, false); // an inheritable one, for #2187
         long task = RUNNING_TASK.get()[0];
         if (task != 0) {
             ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
@@ -9613,6 +9662,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void threadLocalRemove(ThreadLocal<?> receiver) {
         ControlledSchedule.point();
         receiver.remove();
+        AgentContextHooks.threadLocalWritten(receiver, true); // an inheritable one, for #2187
         ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
         if (monitor != null) {
             monitor.agentRemove(receiver);
@@ -10031,7 +10081,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** {@code MDC.getCopyOfContextMap()}, or {@code null} where the backend refuses. */
-    private static @Nullable Map<String, String> mdcCopy() {
+    static @Nullable Map<String, String> mdcCopy() {
         try {
             return org.slf4j.MDC.getCopyOfContextMap();
         } catch (RuntimeException | LinkageError e) { // NOPMD - a broken backend must not fail the task

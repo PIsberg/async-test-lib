@@ -439,6 +439,34 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingOnNonBlockingThread;
     /** Whether {@link DetectorType#KOTLIN_MUTEX_REENTRANCY} is enabled for this run. */
     public final boolean detectKotlinMutexReentrancy;
+    /** Whether {@link DetectorType#CONCURRENT_CLOSE_RACE} is enabled for this run. */
+    public final boolean detectConcurrentCloseRace;
+    /** Whether {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is enabled for this run. */
+    public final boolean detectPooledObjectUseAfterReturn;
+    /** Whether {@link DetectorType#ALIEN_CALL_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectAlienCallUnderLock;
+    /** Whether {@link DetectorType#BLOCKING_IO_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectBlockingIoUnderLock;
+    /** Whether {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is enabled for this run. */
+    public final boolean detectDeadlineOutlivedMutation;
+    /** Whether {@link DetectorType#ASYNC_CONTEXT_PROPAGATION_LOSS} is enabled for this run. */
+    public final boolean detectAsyncContextPropagationLoss;
+    /** Whether {@link DetectorType#NIO_FILE_LOCK_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioFileLockConcurrency;
+    /** Whether {@link DetectorType#NIO_SELECTOR_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioSelectorConcurrency;
+    /** Whether {@link DetectorType#NIO_ASYNC_CHANNEL_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioAsyncChannelConcurrency;
+    /** Whether {@link DetectorType#MAPPED_BYTE_BUFFER_LIFECYCLE_RACE} is enabled for this run. */
+    public final boolean detectMappedByteBufferLifecycleRace;
+    /** Whether {@link DetectorType#COROUTINE_CANCELLATION_SWALLOWING} is enabled for this run. */
+    public final boolean detectCoroutineCancellationSwallowing;
+    /** Whether {@link DetectorType#UNSTRUCTURED_COROUTINE_LEAK} is enabled for this run. */
+    public final boolean detectUnstructuredCoroutineLeak;
+    /** Whether {@link DetectorType#KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY} is enabled for this run. */
+    public final boolean detectKotlinFlowAndChannelConcurrency;
+    /** Whether {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is enabled for this run. */
+    public final boolean detectVirtualThreadNativeCarrierHold;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -634,6 +662,20 @@ public final class AsyncTestConfig {
         detectProcessStreamStarvation = enabled.contains(DetectorType.PROCESS_STREAM_STARVATION);
         detectBlockingOnNonBlockingThread = enabled.contains(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD);
         detectKotlinMutexReentrancy = enabled.contains(DetectorType.KOTLIN_MUTEX_REENTRANCY);
+        detectConcurrentCloseRace = enabled.contains(DetectorType.CONCURRENT_CLOSE_RACE);
+        detectPooledObjectUseAfterReturn = enabled.contains(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
+        detectAlienCallUnderLock = enabled.contains(DetectorType.ALIEN_CALL_UNDER_LOCK);
+        detectBlockingIoUnderLock = enabled.contains(DetectorType.BLOCKING_IO_UNDER_LOCK);
+        detectDeadlineOutlivedMutation = enabled.contains(DetectorType.DEADLINE_OUTLIVED_MUTATION);
+        detectAsyncContextPropagationLoss = enabled.contains(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
+        detectNioFileLockConcurrency = enabled.contains(DetectorType.NIO_FILE_LOCK_CONCURRENCY);
+        detectNioSelectorConcurrency = enabled.contains(DetectorType.NIO_SELECTOR_CONCURRENCY);
+        detectNioAsyncChannelConcurrency = enabled.contains(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY);
+        detectMappedByteBufferLifecycleRace = enabled.contains(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE);
+        detectCoroutineCancellationSwallowing = enabled.contains(DetectorType.COROUTINE_CANCELLATION_SWALLOWING);
+        detectUnstructuredCoroutineLeak = enabled.contains(DetectorType.UNSTRUCTURED_COROUTINE_LEAK);
+        detectKotlinFlowAndChannelConcurrency = enabled.contains(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY);
+        detectVirtualThreadNativeCarrierHold = enabled.contains(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1816,6 +1858,104 @@ public final class AsyncTestConfig {
          * @return this builder
          */
         public Builder detectKotlinMutexReentrancy(boolean v) { return flag(DetectorType.KOTLIN_MUTEX_REENTRANCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectConcurrentCloseRace}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectConcurrentCloseRace(boolean v) { return flag(DetectorType.CONCURRENT_CLOSE_RACE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectPooledObjectUseAfterReturn}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectPooledObjectUseAfterReturn(boolean v) { return flag(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAlienCallUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAlienCallUnderLock(boolean v) { return flag(DetectorType.ALIEN_CALL_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectBlockingIoUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectBlockingIoUnderLock(boolean v) { return flag(DetectorType.BLOCKING_IO_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectDeadlineOutlivedMutation}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectDeadlineOutlivedMutation(boolean v) { return flag(DetectorType.DEADLINE_OUTLIVED_MUTATION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAsyncContextPropagationLoss}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAsyncContextPropagationLoss(boolean v) { return flag(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioFileLockConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioFileLockConcurrency(boolean v) { return flag(DetectorType.NIO_FILE_LOCK_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioSelectorConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioSelectorConcurrency(boolean v) { return flag(DetectorType.NIO_SELECTOR_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioAsyncChannelConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioAsyncChannelConcurrency(boolean v) { return flag(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectMappedByteBufferLifecycleRace}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectMappedByteBufferLifecycleRace(boolean v) { return flag(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectCoroutineCancellationSwallowing}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectCoroutineCancellationSwallowing(boolean v) { return flag(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnstructuredCoroutineLeak}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectUnstructuredCoroutineLeak(boolean v) { return flag(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectKotlinFlowAndChannelConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectKotlinFlowAndChannelConcurrency(boolean v) { return flag(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectVirtualThreadNativeCarrierHold}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectVirtualThreadNativeCarrierHold(boolean v) { return flag(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

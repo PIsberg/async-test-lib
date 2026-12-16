@@ -247,7 +247,7 @@ before the report and the 70%/65% check read it, so coverage is still judged ove
 The shards skip the static gates, which `Build Maven Project (JDK)` runs instead
 (`mvn clean install -DskipTests`); it no longer waits for the tests. `gradle-tests.yml` does the
 same with four `Gradle Test Shard` jobs and `Gradle Build Checks (21)` (the agent jar, PMD,
-SpotBugs and the fixtures), gathered by `Gradle Test Suite (21)`. The Windows and macOS legs,
+SpotBugs and the fixtures), gathered by `Gradle Test Suite (21)`. The Windows legs,
 which run on `main` and never on a pull request, still run the whole suite in one job.
 `CiRunsEverySuiteTest` fails if a shard matrix drops a suite or an aggregator stops waiting for
 one, either of which would let a suite stop running in CI with every check green.
@@ -288,7 +288,8 @@ The default stays at `forkCount=1`. CI runners have 2 to 4 cores and run the tim
 tier, so two forks went into CI only after a soak: Tests & Build's Ubuntu legs pass
 `-Dsurefire.forkCount=2` (#898). Over 17 runs (51 Ubuntu legs) no leg failed and none timed out,
 and the test step's median fell from 1,049 to 619 s on JDK 25 and from 1,066 to 947 s on JDK 21,
-which still runs JaCoCo; the pom comment has the full numbers. macOS and Windows keep one fork.
+which still runs JaCoCo; the pom comment has the full numbers. Windows keeps one fork; macOS is
+not run in CI since 2026-12-15.
 Tune any run with `-Dsurefire.forkCount=N`. Note that `-DforkCount=N` does **not** work: the POM
 sets Surefire's own parameter from the `surefire.forkCount` property, and a configured value beats
 a user property, so the flag is silently accepted and ignored.

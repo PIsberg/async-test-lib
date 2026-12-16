@@ -30,6 +30,7 @@ import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
 import se.deversity.asynctest.diagnostics.Phase1DetectorSet;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
+import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadStressConfig;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -123,12 +124,14 @@ public class ConcurrencyRunner {
     /**
      * What {@link #afterTeardown} needs: the run's executor detector, holding its "never shut
      * down" verdicts (#996), its thread-leak detector, holding its "still alive" ones (#1576), and
-     * its daemon-hygiene detector, holding its own "still alive" ones (#1601), each absent when
-     * disabled, and whether the run reached the failOn gate, which only then applies to them.
+     * its daemon-hygiene detector, holding its own "still alive" ones (#1601), and its coroutine-leak
+     * detector, holding its "still active" ones (#2193), each absent when disabled, and whether the
+     * run reached the failOn gate, which only then applies to them.
      */
     private record PendingTeardown(@Nullable ExecutorShutdownDetector detector,
                                    @Nullable ThreadLeakDetector threads,
-                                   @Nullable DaemonThreadHygieneDetector daemons, AsyncTestConfig config,
+                                   @Nullable DaemonThreadHygieneDetector daemons,
+                                   @Nullable UnstructuredCoroutineLeakDetector coroutines, AsyncTestConfig config,
                                    Method testMethod, boolean gate) { }
 
     /**
@@ -356,10 +359,17 @@ public class ConcurrencyRunner {
         if (heldDaemons != null) {
             heldDaemons.holdAliveUntilTeardown();
         }
-        boolean heldForTeardown = heldShutdowns != null || heldThreads != null || heldDaemons != null;
+        // ... and the coroutines a scope the test class cancels in teardown launched (#2193).
+        @Nullable UnstructuredCoroutineLeakDetector heldCoroutines =
+                teardownFollows ? phase2Context.sharedUnstructuredCoroutineLeakDetector() : null;
+        if (heldCoroutines != null) {
+            heldCoroutines.holdActiveUntilTeardown();
+        }
+        boolean heldForTeardown = heldShutdowns != null || heldThreads != null || heldDaemons != null
+                || heldCoroutines != null;
         if (heldForTeardown) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
-                    testMethod, false));
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, heldCoroutines,
+                    config, testMethod, false));
         }
 
         // Discover @BeforeEachInvocation / @AfterEachInvocation methods once
@@ -649,8 +659,8 @@ public class ConcurrencyRunner {
         // report-only (see reportFailure and timeoutError).
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
         if (heldForTeardown) {
-            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, config,
-                    testMethod, true));
+            PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, heldCoroutines,
+                    config, testMethod, true));
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
@@ -1235,6 +1245,14 @@ public class ConcurrencyRunner {
             DaemonThreadHygieneDetector.Report report = daemons.analyzeAfterTeardown();
             if (report.hasIssues()) {
                 held(DaemonThreadHygieneDetector.class.getSimpleName(), report.toString(),
+                        report.structuredViolations, null, reports, grades, severities, messages);
+            }
+        }
+        UnstructuredCoroutineLeakDetector coroutines = pending.coroutines();
+        if (coroutines != null) {
+            UnstructuredCoroutineLeakDetector.Report report = coroutines.analyzeAfterTeardown();
+            if (report.hasIssues()) {
+                held(UnstructuredCoroutineLeakDetector.class.getSimpleName(), report.toString(),
                         report.structuredViolations, null, reports, grades, severities, messages);
             }
         }

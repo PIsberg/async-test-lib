@@ -52,7 +52,9 @@ import org.jspecify.annotations.Nullable;
  * a map's view guarded by the map included (#996); and {@code java.io}, so it can read the reading
  * end a {@code PipedOutputStream} writes into and pair a woven write with its pipe (#994); and
  * {@code java.util.concurrent}, so a woven {@code CyclicBarrier.await} can take the barrier's own
- * lock and read the generation it is arriving in, which keys its happens-before edge (#1246).
+ * lock and read the generation it is arriving in, which keys its happens-before edge (#1246); and
+ * {@code sun.nio.ch}, so a woven {@code FileChannel.lock} can read the file a channel was opened on,
+ * which the public API does not expose (#2188).
  *
  * <p>Failure is silent, like {@link AtomicFieldRegistry}: without the opening an updater bound
  * before the attach stays unresolved and its spinlock undeclared, and a lock's owner is judged by
@@ -70,6 +72,8 @@ final class UpdaterAccess {
     private static final String IO_PACKAGE = "java.io";
 
     private static final String CONCURRENT_PACKAGE = "java.util.concurrent";
+
+    private static final String NIO_CHANNEL_IMPL_PACKAGE = "sun.nio.ch";
 
     /**
      * The library class every woven hook call goes through. Named, not referenced as a class
@@ -151,6 +155,9 @@ final class UpdaterAccess {
             }
             if (util && !javaBase.isOpen(CONCURRENT_PACKAGE, library)) {
                 opens.put(CONCURRENT_PACKAGE, Set.of(library));
+            }
+            if (util && !javaBase.isOpen(NIO_CHANNEL_IMPL_PACKAGE, library)) {
+                opens.put(NIO_CHANNEL_IMPL_PACKAGE, Set.of(library));
             }
             if (!opens.isEmpty()) {
                 inst.redefineModule(javaBase, Set.of(), Map.of(), opens, Set.of(), Map.of());

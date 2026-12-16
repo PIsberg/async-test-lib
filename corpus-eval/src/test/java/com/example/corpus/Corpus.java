@@ -33,6 +33,8 @@ final class Corpus {
     private static final String HIKARI = "HikariCP:7.0.2";
     private static final String GROOVY = "groovy:5.1.2";
     private static final String KOTLINX = "kotlinx-coroutines-core-jvm:1.11.0";
+    private static final String JNA = "jna:5.19.1";
+    private static final String POOL2 = "commons-pool2:2.13.1";
     private static final String JGROUPS = "jgroups:5.5.8.Final";
     private static final String MINA = "mina-core:2.2.10";
 
@@ -1201,6 +1203,147 @@ final class Corpus {
                             + "a detector that reported this one would fire on every backoff loop "
                             + "and every poll interval ever written"),
 
+            new RecordingSubject("agent_blockingIo_fileReadHoldingTheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "reading a file inside a synchronized method holds the monitor for the whole "
+                            + "read, so every other caller waits on the disk. The woven "
+                            + "Files.readString asks the woven lockset, which knows the monitor "
+                            + "(#2185)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_blockingIo_fileReadBeforeTheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same Files.readString made before the monitor is taken, only to publish "
+                            + "what was read. Reading a file is not the finding; holding a lock "
+                            + "across the read is"),
+
+            new RecordingSubject("agent_contextLoss_auditTaskReadsTheInheritableTenant", JDK,
+                    "java.lang.InheritableThreadLocal",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a request sets its tenant in an InheritableThreadLocal and audits on a pool whose "
+                            + "worker started before any tenant was set, so the audit task finds none. "
+                            + "The woven submit carries the tenant the submitter set, and the woven get "
+                            + "inside the task is compared with it (#2187)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_contextLoss_auditTaskRestoresTheTenant", JDK,
+                    "java.lang.InheritableThreadLocal",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same audit task sets the tenant its submitter captured before reading it, "
+                            + "as a propagating executor wrapper does"),
+
+            new RecordingSubject("agent_deadline_attemptWritesAfterItsOrTimeout", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a payment attempt bounded by orTimeout outlives its deadline and merges into the "
+                            + "ledger it was handed after the caller gave up, so a retry and the "
+                            + "timed-out attempt can both apply. The woven orTimeout puts the deadline "
+                            + "on the task the woven supplyAsync handed over (#2186)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_deadline_attemptChecksItsFutureFirst", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same attempt asks its bounded future before writing and stops once the "
+                            + "caller gave up: the cooperative-cancellation fix"),
+
+            new RecordingSubject("agent_alienCall_listenerNotifiedUnderTheBusMonitor", JDK,
+                    "java.util.function.Consumer",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the open-call rule of Java Concurrency in Practice 10.1.4: a bus notifies a "
+                            + "listener declared in another package while holding its own monitor, and the "
+                            + "listener takes a lock of its own, so one call in the other order "
+                            + "deadlocks the two. The woven Consumer.accept opens the frame and the "
+                            + "listener's monitor is taken inside it (#2184)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_alienCall_listenerNotifiedAfterTheMonitor", JDK,
+                    "java.util.function.Consumer",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same bus and listener, notified from a copy taken under the monitor after "
+                            + "it was released: the open-call fix"),
+
+            new RecordingSubject("agent_mappedBuffer_unmapsOnceTheReaderLooksDone", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a closer unmaps a mapped segment through Unsafe.invokeCleaner once its reader "
+                            + "thread's state reads TERMINATED: no synchronization action orders the "
+                            + "unmap after the read, so the woven read and cleaner call share no "
+                            + "happens-before edge (#2191)",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("agent_mappedBuffer_unmapsAfterJoiningTheReader", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same segment, reader and state wait, after Thread.join, which orders the "
+                            + "unmap after the read"),
+
+            new RecordingSubject("agent_asyncChannel_everyThreadWritesTheSocket", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "AsynchronousSocketChannel's javadoc: at most one write operation may be "
+                            + "outstanding at any time, or WritePendingException is thrown. Every "
+                            + "thread writing a frame with nothing ordering it after the others' "
+                            + "overlaps when they meet; the woven writes find neither a "
+                            + "happens-before edge nor a lock in common (#2190)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_asyncChannel_writesUnderOneLock", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same awaited writes, each inside one ReentrantLock every thread shares, so the "
+                            + "next write starts only after the previous one completed"),
+
+            new RecordingSubject("agent_selector_everyThreadTicksTheLoop", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "Selector's javadoc: its key sets are not safe for use by multiple concurrent "
+                            + "threads. Every thread selecting and clearing the selected keys of one "
+                            + "selector corrupts the set or throws ConcurrentModificationException; "
+                            + "the woven selectNow and selectedKeys find no lock in common (#2189)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_selector_ticksUnderOneMonitor", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same select-and-clear ticks, each inside one monitor every thread shares, "
+                            + "so no key-set use meets a selection without the lock in common"),
+
+            new RecordingSubject("agent_fileLock_ownChannelPerThread", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a FileLock is held for the whole JVM, so two threads locking one file through "
+                            + "channels of their own throw OverlappingFileLockException whenever "
+                            + "their holds meet; FileChannel's javadoc says file locks are not for "
+                            + "coordinating threads. The woven lock reads the channel's file and "
+                            + "finds no JVM lock in common (#2188)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_fileLock_underOneJvmLock", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same file locks, each taken inside a ReentrantLock every thread shares, "
+                            + "which is how an embedded store pairs file locks with an in-JVM lock "
+                            + "table; no two holds can meet"),
+
             new RecordingSubject("agent_jctoolsHandOff_offererWritesAfterTheOffer", NETTY,
                     "io.netty.util.internal.shaded.org.jctools.queues.MpscArrayQueue",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
@@ -1715,6 +1858,125 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same coroutine, the same fresh mutex and the same two locks, with an "
                             + "unlock between them: the second lock finds the mutex free"),
+
+            new RecordingSubject("agent_coroutineLaunch_globalScopeOutlivesTheTest", KOTLINX,
+                    "kotlinx.coroutines.BuildersKt",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker launches on GlobalScope a coroutine that waits until it is cancelled, "
+                            + "and nothing in the test awaits or cancels it, so it is still active after "
+                            + "the test's teardown. Nothing is recorded: the woven launch hands its Job "
+                            + "to the detector (#2193)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_coroutineLaunch_childOfRunBlocking", KOTLINX,
+                    "kotlinx.coroutines.BuildersKt",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same woven launch, as a child of runBlocking, which returns only once its "
+                            + "children have finished: structured concurrency leaves nothing behind"),
+
+            new RecordingSubject("agent_flowEmit_twoLaunchesIntoOneCollector", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two launches inside runBlocking emit into one hand-written collector whose emit "
+                            + "suspends, so the second enters emit while the first is still inside it. "
+                            + "Nothing is recorded: the woven emit stays open until the woven coroutine "
+                            + "step resumes it (#2194)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_flowEmit_oneCollectorPerLaunch", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two launches through the same woven emit, each into a collector of its "
+                            + "own: no collector has two emitters inside it"),
+
+            new RecordingSubject("agent_jniCall_sleepOnTheVirtualWorker", JNA, "com.sun.jna.Native",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every virtual worker calls a native method JNA direct mapping bound to usleep (or "
+                            + "kernel32's Sleep) for 20 ms, which never parks, so the worker keeps its carrier "
+                            + "for the whole call in every round. Nothing is recorded: the woven call is an "
+                            + "invokedynamic the library times (#2195)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_jniCall_sleepOnAPlatformThread", JNA, "com.sun.jna.Native",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same woven native call, run on a fixed pool of platform threads while the "
+                            + "virtual worker waits for its result and parks: no carrier is held"),
+
+            new RecordingSubject("agent_genericObjectPool_readAfterReturn", POOL2,
+                    "org.apache.commons.pool2.impl.GenericObjectPool",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker borrows a connection, returns it and then reads its field, which is "
+                            + "idle again or already another worker's lease. Nothing is recorded: the "
+                            + "woven borrowObject, returnObject and field read are the feed (#2183)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_genericObjectPool_readBeforeReturn", POOL2,
+                    "org.apache.commons.pool2.impl.GenericObjectPool",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same borrow, write and return with the read before the return; the factory "
+                            + "still writes the connection in passivateObject on the returning thread, "
+                            + "inside returnObject, which is the pool's write. The pair separates on "
+                            + "which side of the return the read sits"),
+
+            new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker closes the round's shared ZipFile and the others read it after the "
+                            + "close returned, the use after close Axon's closed stream showed "
+                            + "(async-findings #1893). Nothing is recorded: the woven getEntry and "
+                            + "close() bracket themselves (#2180)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_zipFile_everyReadEndsBeforeAnyClose", JDK, "java.util.zip.ZipFile",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same zip and the same claimed close, with every read ended at a barrier "
+                            + "before it, and the other workers closing again after it: the JDK's "
+                            + "close is idempotent, so six closes are one teardown and no read "
+                            + "follows it. The pair separates on whether a read can start after a "
+                            + "close"),
+
+            new RecordingSubject("agent_channelSend_leftWaiting", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a coroutine suspends in send on a rendezvous channel nobody receives from and "
+                            + "nobody closes, and is still suspended when the run ends. Nothing is "
+                            + "recorded: the woven send stays open until a step resumes it (#2194)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_channelSend_channelCancelled", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same sender through the same woven send, and the worker cancels the channel, "
+                            + "which resumes the sender and marks the channel closed"),
+
+            new RecordingSubject("agent_coroutineCancel_caughtAndReturned", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker's coroutine cancels its own Job, catches the CancellationException "
+                            + "ensureActive() throws and returns normally: a cancelled coroutine that "
+                            + "swallows its cancellation goes on to run work nobody wants. The "
+                            + "handler is woven in the block, and kotlin stdlib's coroutine step "
+                            + "settles it (#2192)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_coroutineCancel_caughtAndRethrown", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same cancelled coroutine and the same catch, which rethrows what it caught, "
+                            + "so the cancellation leaves the step"),
 
             new RecordingSubject("agent_pipe_bothEndsOnOneThread", JDK,
                     "java.io.PipedInputStream",
@@ -4567,6 +4829,273 @@ final class Corpus {
                     "the same handle read after the join completed and before the close, which "
                             + "is the only window the API defines it in. The pair separates on "
                             + "which side of the close the read sits"),
+
+            new RecordingSubject("recorded_closeRace_plainFlagLetsBothClosersTearDown", JDK,
+                    "java.lang.AutoCloseable",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a handle whose close() is guarded by a plain boolean, closed from two "
+                            + "threads whose checks interleave: both read the flag as false and "
+                            + "both run the teardown, the native double free of LmdbJava's "
+                            + "Env.close() (async-findings #1991)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_closeRace_compareAndSetGateLetsOneCloserThrough", JDK,
+                    "java.lang.AutoCloseable",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same handle and the same interleaved schedule, with the flag replaced "
+                            + "by AtomicBoolean.compareAndSet: the loser returns before the "
+                            + "teardown. The pair separates on whether the check is atomic"),
+
+            new RecordingSubject("recorded_pooledObject_doubleReleaseLendsItTwice", JDK,
+                    "java.util.concurrent.ConcurrentLinkedDeque",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a last-in-first-out pool whose release accepts any object, released twice by "
+                            + "one caller (finally plus error path) and then borrowed by two: the "
+                            + "idle stack held the object twice on top, so both borrowers got it",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("recorded_pooledObject_poolRefusesAnUnlentRelease", JDK,
+                    "java.util.concurrent.ConcurrentLinkedDeque",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same caller and the same two borrowers, with a release that ignores an "
+                            + "object the pool has not lent. The pair separates on whether the "
+                            + "pool accepts a return it has no lease for"),
+
+            new RecordingSubject("recorded_alienCall_listenerInsideTheNotifiersMonitor", JDK,
+                    "java.lang.Object (monitor)",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a notifier that calls its listeners inside its own monitor, with a listener "
+                            + "that takes the audit log's lock: a lock taken under another, which "
+                            + "deadlocks on the first call in the other order",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_alienCall_listenerCalledAfterASnapshot", JDK,
+                    "java.lang.Object (monitor)",
+                    DetectorType.ALIEN_CALL_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same notifier, listener and probes, with the listener list copied under "
+                            + "the monitor and the listeners called after releasing it. The pair "
+                            + "separates on whether the notifier's monitor is held at the call"),
+
+            new RecordingSubject("recorded_blockingIo_fileReadInsideTheCacheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a shared cache that reads a real file inside its own monitor on every miss: "
+                            + "every worker waits for whichever one is on the disk",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_blockingIo_fileReadOutsideTheCacheMonitor", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.BLOCKING_IO_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same cache, file and probe, with the read made outside the monitor and "
+                            + "the result published with putIfAbsent. The pair separates on whether "
+                            + "the monitor is held during the read"),
+
+            new RecordingSubject("recorded_deadlineOutlived_timedOutChargeStillWritesTheLedger", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a charge bounded by orTimeout whose attempt is held past the timeout, then "
+                            + "writes the ledger beside the caller's retry: the charge lands twice",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_deadlineOutlived_attemptChecksItsDeadlineFirst", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.DEADLINE_OUTLIVED_MUTATION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same charge, timeout and retry, with the attempt checking its bounded "
+                            + "future before writing. The pair separates on whether a timed-out "
+                            + "attempt still applies its write"),
+
+            new RecordingSubject("recorded_asyncContext_auditTaskLosesTheTenant", JDK,
+                    "java.util.concurrent.ExecutorService",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker binds its own tenant in a ThreadLocal and hands an audit task to a "
+                            + "shared pool: the pool thread has no tenant when the task reads it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_asyncContext_wrapperRestoresTheTenant", JDK,
+                    "java.util.concurrent.ExecutorService",
+                    DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same tenant, pool and probes, with the task wrapped to restore the "
+                            + "submitter's tenant around it. The pair separates on whether the "
+                            + "context travels with the task"),
+
+            new RecordingSubject("recorded_fileLock_workersLockOneJournalUnserialized", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker locks the whole of one journal file through its own channel "
+                            + "with nothing in the JVM between them: a FileLock is per JVM, so "
+                            + "overlapping holds throw OverlappingFileLockException",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_fileLock_jvmLockSerializesTheJournal", JDK,
+                    "java.nio.channels.FileChannel",
+                    DetectorType.NIO_FILE_LOCK_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same workers and journal, with one shared ReentrantLock held from "
+                            + "lock() to release(). The pair separates on whether the JVM "
+                            + "serializes its own file locking"),
+
+            new RecordingSubject("recorded_selector_workerRegistersOffTheLoopWithoutWakeup", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker starts an event loop on its own selector and registers a pipe "
+                            + "with it from the worker thread, never calling wakeup(): a selection "
+                            + "in progress does not see the registration",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_selector_loopRegistersItsOwnChannel", JDK,
+                    "java.nio.channels.Selector",
+                    DetectorType.NIO_SELECTOR_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same loop, selector and pipe, with the registration handed to the loop "
+                            + "thread, which registers between selections. The pair separates on "
+                            + "which thread registers"),
+
+            new RecordingSubject("recorded_asyncChannel_workersWriteAStalledSocketDirectly", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker writes a heartbeat straight to one socket whose earlier write is "
+                            + "still pending (the peer is not reading), catching the "
+                            + "WritePendingException: one write may be pending per channel",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_asyncChannel_workersQueueBehindThePendingWrite", JDK,
+                    "java.nio.channels.AsynchronousSocketChannel",
+                    DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same stalled socket and heartbeats, queued behind the pending write and "
+                            + "written only when no write is in flight. The pair separates on "
+                            + "whether a second write is submitted while one is pending"),
+
+            new RecordingSubject("recorded_nativeHold_virtualThreadBlocksInANativeCall", JDK,
+                    "java.lang.VirtualThread",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker's virtual thread holds a recorded native call for 12 ms, every round; "
+                            + "the sleep inside the span stands for the call waiting in the kernel",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_nativeHold_callOffloadedToAPlatformPool", JDK,
+                    "java.lang.VirtualThread",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same 12 ms call made by a platform pool thread while the virtual thread "
+                            + "waits for its result. The pair separates on the thread that makes the call"),
+
+            new RecordingSubject("recorded_nativeHold_fastRealNativeCrc32", JDK,
+                    "java.util.zip.CRC32",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every worker's virtual thread makes a real native CRC32.update on 4 KiB at once: "
+                            + "fast calls, however many, hold nothing"),
+
+            new RecordingSubject("recorded_flowCollector_workersEmitIntoOneCollector", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker emits into one shared kotlinx FlowCollector at once, as two "
+                            + "launches collecting into one sink do",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_flowCollector_emitsSerializedByALock", KOTLINX,
+                    "kotlinx.coroutines.flow.FlowCollector",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same collector and emits, one at a time under a lock as a single "
+                            + "collecting coroutine makes them. The pair separates on overlap"),
+
+            new RecordingSubject("recorded_flowCollector_mutableSharedFlowAllowsConcurrentEmit", KOTLINX,
+                    "kotlinx.coroutines.flow.MutableSharedFlow",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "every worker emits into one real MutableSharedFlow at once, which its "
+                            + "contract allows: the exemption by type name holds on the real class"),
+
+            new RecordingSubject("recorded_channel_producerLeftInSendAfterConsumerStops", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker's producer enters send on a real rendezvous Channel after its "
+                            + "consumer took the first reply and returned without closing it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_channel_consumerCancelsWhenItStops", KOTLINX,
+                    "kotlinx.coroutines.channels.Channel",
+                    DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same producer and consumer, with the consumer cancelling the channel, "
+                            + "which ends the producer's send"),
+
+            new RecordingSubject("recorded_coroutineLeak_globalScopeLaunchOutlivesTheRun", KOTLINX,
+                    "kotlinx.coroutines.GlobalScope",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker launches a real coroutine on GlobalScope that delays for 5 s and "
+                            + "returns without awaiting or cancelling it: every job is still active "
+                            + "when the run ends",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_coroutineLeak_scopeCancelledBeforeTheRunEnds", KOTLINX,
+                    "kotlinx.coroutines.CoroutineScope",
+                    DetectorType.UNSTRUCTURED_COROUTINE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same 5 s coroutine launched in a CoroutineScope the worker owns and cancels "
+                            + "before returning. The pair separates on whether anything ends the job"),
+
+            new RecordingSubject("recorded_coroutineCancellation_pollLoopCatchesException", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker runs a poll loop on a real kotlinx Job whose suspension point is "
+                            + "ensureActive(); another thread cancels the Job, and the loop's catch "
+                            + "(Exception) catches the JobCancellationException and goes round again",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_coroutineCancellation_pollLoopRethrows", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same loop and cancel with catch (CancellationException) { throw it } first. "
+                            + "The pair separates on whether the cancelled loop goes on"),
+
+            new RecordingSubject("recorded_coroutineCancellation_awaitedJobCancelledOwnJobActive", KOTLINX,
+                    "kotlinx.coroutines.Job",
+                    DetectorType.COROUTINE_CANCELLATION_SWALLOWING, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "a worker whose own Job is active catches the CancellationException of another, "
+                            + "cancelled Job it awaited and falls back: recovery, not a swallowed "
+                            + "cancellation"),
+
+            new RecordingSubject("recorded_mappedBuffer_readerPassesTheClosedFlagThenReadsUnmapped", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker reads a slice of a mapped log segment behind a volatile closed "
+                            + "flag while a closer flips the flag and unmaps between the check and "
+                            + "the read: the slice is read at an unmapped address",
+                    IssueSeverity.CRITICAL),
+
+            new RecordingSubject("recorded_mappedBuffer_readWriteLockHoldsTheCloser", JDK,
+                    "java.nio.MappedByteBuffer",
+                    DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same segment, reader and closer, with the read under a read lock and the "
+                            + "unmap under the write lock. The pair separates on whether the unmap "
+                            + "can land between the check and the read"),
 
             // --- The harness-model family: detectors whose subject is a value or a lifecycle
             //     the body describes rather than an object it holds. Each pair varies the one
@@ -7529,7 +8058,19 @@ final class Corpus {
             "agent_nettyThread_runBlockingOnAnEventLoopThread",
             "agent_nettyThread_runBlockingOnAnOrdinaryThread",
             "agent_kotlinMutex_lockedAgainByItsHolder",
-            "agent_kotlinMutex_unlockedBetweenLocks");
+            "agent_kotlinMutex_unlockedBetweenLocks",
+            "agent_coroutineCancel_caughtAndReturned",
+            "agent_coroutineCancel_caughtAndRethrown",
+            "agent_coroutineLaunch_globalScopeOutlivesTheTest",
+            "agent_coroutineLaunch_childOfRunBlocking",
+            "agent_flowEmit_twoLaunchesIntoOneCollector",
+            "agent_flowEmit_oneCollectorPerLaunch",
+            "agent_channelSend_leftWaiting",
+            "agent_channelSend_channelCancelled",
+            "agent_jniCall_sleepOnTheVirtualWorker",
+            "agent_jniCall_sleepOnAPlatformThread",
+            "agent_genericObjectPool_readAfterReturn",
+            "agent_genericObjectPool_readBeforeReturn");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings

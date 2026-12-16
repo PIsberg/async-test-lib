@@ -1546,6 +1546,8 @@ public final class AgentSharedInstanceHooks {
     }
 
     private static void recordByteBuffer(ByteBuffer receiver) {
+        AgentIoHooks.asyncBufferAccess(receiver);
+        AgentIoHooks.mappedAccess(receiver);
         SharedByteBufferDetector detector = AsyncTestContext.currentSharedByteBufferDetector();
         if (detector != null) {
             detector.recordAccess(receiver, receiver.getClass().getName(),

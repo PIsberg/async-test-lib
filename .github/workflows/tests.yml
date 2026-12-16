@@ -429,8 +429,8 @@ jobs:
     name: Test Suite
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    # These legs must not block anything. macos-latest runs only under a manual dispatch (#1668):
-    # its legs failed LateBodyThreadDeathWeavingTest on half the runs after #1351.
+    # These legs must not block anything. macOS is off entirely since 2026-12-15, at the owner's
+    # request: its runners were not acquired for 24 minutes at a time and cancelled the job.
     continue-on-error: true
     # A hung test held the runner for GitHub's default 360 minutes before anyone could read its log
     # (#1516). The whole job normally takes 11 to 31 minutes; this also covers set-up and uploads.
@@ -440,15 +440,10 @@ jobs:
       fail-fast: false
       matrix:
         java-version: [ '21', '25', '26', '27' ]
-        # Windows on a push or a schedule; a manual dispatch adds macOS, so whether
-        # LateBodyThreadDeathWeavingTest passes there again can be checked on any branch before
-        # macOS goes back into the push and schedule legs (#1668). Not on pull requests: these legs
+        # Windows on a push, a schedule or a manual dispatch. Not on pull requests: these legs
         # cannot fail one, so they were jobs no one could act on before merging (#484). An
-        # OS-specific break is caught on main within the hour instead.
-        os: >-
-          ${{ github.event_name == 'workflow_dispatch'
-              && fromJson('["windows-latest","macos-latest"]')
-              || fromJson('["windows-latest"]') }}
+        # OS-specific break is caught on main within the hour instead. macOS is off (see above).
+        os: [ windows-latest ]
 
     # Slow/shared CI runners (e.g. 3-core macOS/windows-latest runners) can turn ~121
     # detectors' setup overhead in ConcurrencyRunner.execute into a meaningful fraction of a
@@ -544,8 +539,8 @@ jobs:
 
   os-sensitive:
     name: OS-Sensitive Tests
-    # The Test Suite legs on windows and macos are continue-on-error and skip pull requests
-    # (#484), so a defect only those platforms produce could fail no check at all:
+    # The Test Suite legs on windows are continue-on-error and skip pull requests
+    # (#484), so a defect only that platform produces could fail no check at all:
     # LicenseValidationCacheDogfoodTest guards one (#904), a temp-file leak Linux cannot
     # reproduce. This job runs only the @OsSensitive classes, on every event and without
     # continue-on-error, so it costs minutes instead of the full suite's 18 and a red result
@@ -555,7 +550,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-latest, macos-latest ]
+        # macOS is off since 2026-12-15, at the owner's request: its runners were not acquired
+        # for 24 minutes at a time and cancelled the job.
+        os: [ windows-latest ]
 
     env:
       # Same scaling as the Test Suite legs on these runners; see the comment there.

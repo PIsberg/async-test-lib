@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 149;
+    public static final int DETECTOR_COUNT = 163;
 
     /**
      * One detector's classification.
@@ -196,7 +196,11 @@ public final class DetectorTrust {
      * probe are verdicts, while a use after a recorded close and two recorded executions on one
      * thread are {@link Evidence#ASSERTED} facts. Memory-segment race and static-init deadlock stay
      * {@link Evidence#ASSERTED}, since neither has a finding above FACT: the one close either sees is
-     * a recorded one, and a cycle of recorded init requests is the recording's claim. Lock leak is
+     * a recorded one, and a cycle of recorded init requests is the recording's claim. Pooled object use after return is
+     * {@link Evidence#OBSERVED} since #2183: a use a woven field access drew is observed, a recorded
+     * one an {@link Evidence#ASSERTED} fact. Concurrent close race is
+     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s own call
+     * is observed, while a span a test recorded stays an {@link Evidence#ASSERTED} fact. Lock leak is
      * {@link Evidence#OBSERVED} since #837: a counted leak the {@code ReentrantLock} still holds for
      * a holder that has stopped working is a verdict, and the counts alone stay facts. Blocking queue
      * stays {@link Evidence#ASSERTED}: a discarded {@code false} is an event in the past that no
@@ -361,7 +365,21 @@ public final class DetectorTrust {
             row(DetectorType.LAZY_COLLECTION_MISUSE, "LazyCollectionMisuseDetector", "LazyCollectionMisuse", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.PROCESS_STREAM_STARVATION, "ProcessStreamStarvationDetector", "ProcessStreamStarvation", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD, "BlockingOnNonBlockingThreadDetector", "BlockingOnNonBlockingThread", TrustTier.PROMPT, Evidence.OBSERVED),
-            row(DetectorType.KOTLIN_MUTEX_REENTRANCY, "KotlinMutexReentrancyDetector", "KotlinMutexReentrancy", TrustTier.VERDICT, Evidence.OBSERVED)
+            row(DetectorType.KOTLIN_MUTEX_REENTRANCY, "KotlinMutexReentrancyDetector", "KotlinMutexReentrancy", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.CONCURRENT_CLOSE_RACE, "ConcurrentCloseRaceDetector", "ConcurrentCloseRace", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, "PooledObjectUseAfterReturnDetector", "PooledObjectUseAfterReturn", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.ALIEN_CALL_UNDER_LOCK, "AlienCallUnderLockDetector", "AlienCallUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.BLOCKING_IO_UNDER_LOCK, "BlockingIoUnderLockDetector", "BlockingIoUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.DEADLINE_OUTLIVED_MUTATION, "DeadlineOutlivedMutationDetector", "DeadlineOutlivedMutation", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, "AsyncContextPropagationLossDetector", "AsyncContextPropagationLoss", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.NIO_FILE_LOCK_CONCURRENCY, "NioFileLockConcurrencyDetector", "NioFileLockConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, "NioAsyncChannelConcurrencyDetector", "NioAsyncChannelConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, "MappedByteBufferLifecycleRaceDetector", "MappedByteBufferLifecycleRace", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, "CoroutineCancellationSwallowingDetector", "CoroutineCancellationSwallowing", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, "KotlinFlowAndChannelConcurrencyDetector", "KotlinFlowAndChannelConcurrency", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, "VirtualThreadNativeCarrierHoldDetector", "VirtualThreadNativeCarrierHold", TrustTier.ADVISORY, Evidence.OBSERVED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());
