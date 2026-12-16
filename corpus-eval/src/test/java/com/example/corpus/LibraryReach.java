@@ -126,6 +126,11 @@ final class LibraryReach {
                 "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
                         + "coroutine step; no corpus library catches its own coroutine's cancellation in "
                         + "a suspend function and goes on");
+        unreached(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN,
+                "agent-fed since #2183 through the woven commons-pool2 borrowObject and returnObject "
+                        + "and the woven field stream; a firing library row needs a corpus library "
+                        + "whose own code touches a pooled object after returning it, and none ships "
+                        + "that defect");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(); a firing "
                         + "library row needs a corpus library that shares a ZipFile across threads "

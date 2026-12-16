@@ -139,6 +139,12 @@
             <version>${jna.version}</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-pool2</artifactId>
+            <version>${commons-pool2.version}</version>
+            <scope>test</scope>
+        </dependency>
         <!-- Three libraries whose concurrency defects the async-findings hunt confirmed with plain
              java, no agent attached (#1707). The agent-pair lane, where each row measures whether a
              detector names the library's own defect, and, for jgroups and mina-core,

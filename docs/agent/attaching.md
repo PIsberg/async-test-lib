@@ -235,6 +235,12 @@ With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'
 (`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
 close is idempotent, so two closes are never a finding on their own.
 
+With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
+access to a field of the object it lent are a lease and its uses, so a connection read after it was
+returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
+[#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
+inside those calls are left out.
+
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
 coroutine left suspended on a channel nobody closed are reported

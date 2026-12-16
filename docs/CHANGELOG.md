@@ -267,11 +267,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PooledObjectUseAfterReturnDetector` keeps each object's lease (`recordBorrowed`,
   `recordReturned` once the pool accepted it, `recordUse`) and reports `dualActiveLease` and
   `doubleReturn` (CRITICAL) and `useAfterReturn` (HIGH), FACT on `ASSERTED`. A helper the holder
-  hands the object to inside its lease, and a pool's own prefill, stay silent. Recording-only:
-  commons-pool2, the one pool the agent weaves, refuses both protocol violations itself (#2183).
-  Proven both ways in `DetectorAccuracyEvalTest` (a double release lends one connection to two
-  borrowers; the pool that refuses an unlent release stays silent), the corpus recording lane and
-  example 154. Catalog entry 151.
+  hands the object to inside its lease, and a pool's own prefill, stay silent. With the agent and
+  `fields=true`, commons-pool2 needs no recording (#2183): `AgentPoolHooks` turns the woven
+  `borrowObject` into a borrow, the woven `returnObject` into a return while the object is lent
+  (`recordPoolReturned`; the pool refuses a second one), and every woven field access into a use
+  (`recordFieldUse`), except one made inside the pool's own call, such as a factory's
+  `passivateObject` (#2141), which a stack check made only for a would-be finding excuses. Those
+  uses are graded on `OBSERVED` evidence and recorded ones on `ASSERTED` (the report implements
+  `GradedFindings`). Proven both ways in `DetectorAccuracyEvalTest` (a double release lends one
+  connection to two borrowers; the pool that refuses an unlent release stays silent), the corpus
+  recording lane, the agent lane (`agent_genericObjectPool_readAfterReturn` fires,
+  `agent_genericObjectPool_readBeforeReturn`, whose factory resets the connection on return,
+  stays silent; commons-pool2 2.13.1 joins the corpus as a test dependency),
+  `PooledUseAfterReturnWeavingTest` and its twin, and example 154. Catalog entry 151.
 
 - **`CONCURRENT_CLOSE_RACE`: a `close()` that races its own operations or a second `close()`**
   (#2162). A shared resource guarding its teardown with a plain `boolean closed` lets two

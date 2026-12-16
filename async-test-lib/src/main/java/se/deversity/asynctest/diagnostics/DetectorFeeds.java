@@ -224,7 +224,8 @@ public final class DetectorFeeds {
             DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
             DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
             DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
-            DetectorType.CONCURRENT_CLOSE_RACE);
+            DetectorType.CONCURRENT_CLOSE_RACE,
+            DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
 
     /**
      * Fed by the JVM and the harness with no recording call.

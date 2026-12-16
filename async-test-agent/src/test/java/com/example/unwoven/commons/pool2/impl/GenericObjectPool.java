@@ -17,6 +17,14 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.O
 
     private final LinkedBlockingDeque<T> idle = new LinkedBlockingDeque<>();
 
+    /** Run on the returning thread inside {@link #returnObject}, as a factory's passivateObject is (#2183). */
+    private volatile java.util.function.Consumer<T> passivate = object -> { };
+
+    /** @param passivate what the pool does to an object handed back, before it is idle again */
+    public void onReturn(java.util.function.Consumer<T> passivate) {
+        this.passivate = passivate;
+    }
+
     /** @param object an idle object for the pool to lend */
     public void addObject(T object) {
         idle.offerLast(object);
@@ -45,6 +53,7 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.O
 
     /** @param object an object this pool lent, given back */
     public void returnObject(T object) {
+        passivate.accept(object);
         idle.offerFirst(object);
     }
 }

@@ -34,6 +34,7 @@ final class Corpus {
     private static final String GROOVY = "groovy:5.1.2";
     private static final String KOTLINX = "kotlinx-coroutines-core-jvm:1.11.0";
     private static final String JNA = "jna:5.19.1";
+    private static final String POOL2 = "commons-pool2:2.13.1";
     private static final String JGROUPS = "jgroups:5.5.8.Final";
     private static final String MINA = "mina-core:2.2.10";
 
@@ -1906,6 +1907,24 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same woven native call, run on a fixed pool of platform threads while the "
                             + "virtual worker waits for its result and parks: no carrier is held"),
+
+            new RecordingSubject("agent_genericObjectPool_readAfterReturn", POOL2,
+                    "org.apache.commons.pool2.impl.GenericObjectPool",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker borrows a connection, returns it and then reads its field, which is "
+                            + "idle again or already another worker's lease. Nothing is recorded: the "
+                            + "woven borrowObject, returnObject and field read are the feed (#2183)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_genericObjectPool_readBeforeReturn", POOL2,
+                    "org.apache.commons.pool2.impl.GenericObjectPool",
+                    DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same borrow, write and return with the read before the return; the factory "
+                            + "still writes the connection in passivateObject on the returning thread, "
+                            + "inside returnObject, which is the pool's write. The pair separates on "
+                            + "which side of the return the read sits"),
 
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
@@ -8049,7 +8068,9 @@ final class Corpus {
             "agent_channelSend_leftWaiting",
             "agent_channelSend_channelCancelled",
             "agent_jniCall_sleepOnTheVirtualWorker",
-            "agent_jniCall_sleepOnAPlatformThread");
+            "agent_jniCall_sleepOnAPlatformThread",
+            "agent_genericObjectPool_readAfterReturn",
+            "agent_genericObjectPool_readBeforeReturn");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings

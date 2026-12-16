@@ -2574,6 +2574,69 @@ class CorpusAgentPairLaneTest {
         zip.close();
     }
 
+    // --- commons-pool2 use after return (#2183) -------------------------------------------------
+
+    /** A pooled connection whose state is a plain field, read and written by woven field instructions. */
+    static final class PooledConn {
+        int rows;
+    }
+
+    /** Resets each connection as it comes back, on the returning thread, as a real factory does (#2141). */
+    static final class PooledConnFactory
+            extends org.apache.commons.pool2.BasePooledObjectFactory<PooledConn> {
+        @Override
+        public PooledConn create() {
+            return new PooledConn();
+        }
+
+        @Override
+        public org.apache.commons.pool2.PooledObject<PooledConn> wrap(PooledConn conn) {
+            return new org.apache.commons.pool2.impl.DefaultPooledObject<>(conn);
+        }
+
+        @Override
+        public void passivateObject(org.apache.commons.pool2.PooledObject<PooledConn> pooled) {
+            pooled.getObject().rows = 0;
+        }
+    }
+
+    private static final org.apache.commons.pool2.impl.GenericObjectPool<PooledConn> CONN_POOL = connPool();
+
+    private static org.apache.commons.pool2.impl.GenericObjectPool<PooledConn> connPool() {
+        var pool = new org.apache.commons.pool2.impl.GenericObjectPool<>(new PooledConnFactory());
+        pool.setMaxTotal(THREADS);
+        return pool;
+    }
+
+    /**
+     * Each worker borrows a connection, writes it, returns it and then reads it: the read lands on a
+     * connection that is idle again, or already another worker's. Nothing is recorded: the woven
+     * borrowObject, returnObject and field read are the feed.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_genericObjectPool_readAfterReturn() throws Exception {
+        PooledConn conn = CONN_POOL.borrowObject();
+        conn.rows = 7;
+        CONN_POOL.returnObject(conn);
+        if (conn.rows < 0) {
+            throw new IllegalStateException("unreachable: keeps the read");
+        }
+    }
+
+    /**
+     * The same borrow, write and return, with the read before the return. The factory still
+     * writes the connection inside returnObject on the returning thread; that write is the pool's.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_genericObjectPool_readBeforeReturn() throws Exception {
+        PooledConn conn = CONN_POOL.borrowObject();
+        conn.rows = 7;
+        if (conn.rows < 0) {
+            throw new IllegalStateException("unreachable: keeps the read");
+        }
+        CONN_POOL.returnObject(conn);
+    }
+
     /**
      * A 20 ms sleep in the kernel through a JNI call: JNA direct mapping binds this class's own
      * {@code static native} methods to the C library's {@code usleep}, or to kernel32's

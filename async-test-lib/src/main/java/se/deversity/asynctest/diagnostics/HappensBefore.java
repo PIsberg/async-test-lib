@@ -1394,7 +1394,14 @@ public final class HappensBefore {
         }
     };
 
-    private static boolean isPoolClassName(String name) {
+    /**
+     * {@return whether {@code name} is one of the commons-pool2 pools whose lending this class
+     * trusts}, by the tail of the name, so shaded and repackaged copies count; also asks whether a
+     * stack frame is inside such a pool's own call (PooledObjectUseAfterReturnDetector, #2183)
+     *
+     * @param name a binary class name
+     */
+    static boolean isPoolClassName(String name) {
         return name.endsWith(".pool2.impl.GenericObjectPool")
                 || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
                 || name.endsWith(".pool2.impl.SoftReferenceObjectPool");

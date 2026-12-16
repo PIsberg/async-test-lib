@@ -199,6 +199,70 @@ class PooledObjectUseAfterReturnDetectorTest {
     }
 
     @Test
+    @DisplayName("a woven return counts only while the object is lent, as the pool refuses another (#2183)")
+    void aWovenReturnCountsOnlyWhileLent() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        on("t1", () -> {
+            d.recordPoolReturned(pool, conn); // never lent: nothing
+            d.recordBorrowed(pool, conn);
+            d.recordPoolReturned(pool, conn);
+            d.recordPoolReturned(pool, conn); // refused by the pool: nothing
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        on("t1", () -> d.recordFieldUse(conn, "Conn.rows"));
+        assertEquals(List.of("useAfterReturn"), issues(d.analyze()), "the return still ended the lease");
+    }
+
+    @Test
+    @DisplayName("a woven take of a lease the thread already holds is the pool's nested call, not a second lease (#2183)")
+    void aNestedWovenBorrowIsTheSameLease() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        on("t1", () -> {
+            d.recordPoolBorrowed(pool, conn); // borrowObject(Duration), inside the pool
+            d.recordPoolBorrowed(pool, conn); // borrowObject(), at the caller
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        on("t2", () -> d.recordPoolBorrowed(pool, conn));
+        assertEquals(List.of("dualActiveLease"), issues(d.analyze()), "another thread's take is still a second lease");
+    }
+
+    @Test
+    @DisplayName("a woven field use after return fires and is graded OBSERVED; a recorded one ASSERTED (#2183)")
+    void aFieldUseAfterReturnIsObserved() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        Object recorded = new Object();
+        on("t1", () -> {
+            d.recordBorrowed(pool, conn);
+            d.recordFieldUse(conn, "Conn.rows"); // the holder's own use
+            d.recordPoolReturned(pool, conn);
+            d.recordFieldUse(conn, "Conn.rows");
+            d.recordBorrowed(pool, recorded);
+            d.recordReturned(pool, recorded);
+            d.recordUse(recorded, "query");
+        });
+        var report = d.analyze();
+        assertEquals(List.of("useAfterReturn", "useAfterReturn"), issues(report));
+        assertEquals(java.util.Set.of(DetectorTrust.Evidence.OBSERVED, DetectorTrust.Evidence.ASSERTED),
+                report.grades().stream().map(GradedFindings.Grade::evidence)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertTrue(report.grades().stream().allMatch(g -> g.tier() == TrustTier.FACT
+                && g.severity() == IssueSeverity.HIGH));
+    }
+
+    @Test
+    @DisplayName("a field use inside the pool's own call is the pool's, not the caller's (#2141, #2183)")
+    void aFieldUseInsideThePoolsCallIsExcused() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        on("t1", () -> {
+            d.recordBorrowed(pool, conn);
+            d.recordPoolReturned(pool, conn);
+            com.example.fakepool.pool2.impl.GenericObjectPool.returnObject(
+                    () -> d.recordFieldUse(conn, "Conn.rows"));
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
     @DisplayName("a pooled object is not kept alive by the detector")
     void pooledObjectIsNotRetained() throws InterruptedException {
         var d = new PooledObjectUseAfterReturnDetector();

@@ -2469,6 +2469,15 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link PooledObjectUseAfterReturnDetector} for the run the calling thread works
+     * for, or {@code null}}: a woven pool borrow, return or field access reaches it here (#2183).
+     */
+    static @Nullable PooledObjectUseAfterReturnDetector currentPooledObjectUseAfterReturnDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.pooledObjectUseAfterReturnDetector;
+    }
+
+    /**
      * {@return the {@link ConcurrentCloseRaceDetector} for the run the calling thread works for, or
      * {@code null}}: a woven call to a {@code ZipFile}'s operations or {@code close()} brackets
      * itself here (#2180).
