@@ -201,7 +201,7 @@ out the timeout:
 |---|---|
 | a peer threw before reaching it | "The rendezvous was broken", reported next to the peer's own exception; a worker the rendezvous had already released is not failed when a peer throws right after it |
 | a peer returned, or is blocked, before calling it | "The rendezvous timed out after N ms with K of M workers arrived" |
-| the round was cancelled | "Interrupted while waiting at the rendezvous" |
+| the round was cancelled | "Interrupted while waiting at the rendezvous"; a worker a peer interrupts just as the meeting completes is not failed, and returns with its interrupt flag set ([#2204](https://github.com/PIsberg/async-test-lib/issues/2204)) |
 
 Called outside an `@AsyncTest` worker it throws `IllegalStateException`. A round of more than
 65,535 workers opens no rendezvous, and calling it there throws the same.

@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`rendezvous()` no longer fails a worker that a peer interrupts just as the meeting completes** (#2204).
+  `Phaser` checks the phase before the interrupt flag, so when the last worker arrived and at once
+  interrupted a peer, the peer's wait could throw `InterruptedException` for a meeting that had
+  happened, and the round failed "Interrupted while waiting at the rendezvous; the round was
+  cancelled". The runner releases a round's workers together, so they reach a rendezvous almost at
+  once and the window is wide: the Ignite regression's twin (`InterruptedPutOfNewClassTest`), whose
+  canceller interrupts the task it just met, failed 2 of 3 CI runs on PR #2203. The worker now asks
+  whether the phase moved past its own and, if so, returns with its interrupt flag set; only a wait
+  that did not complete still cancels the round. `RendezvousFailureE2eTest` runs that pattern for
+  3,000 rounds: it failed 5 of 6 local runs before the fix and passed 6 of 6 after.
+
 - **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
   (macos-latest)` leg on PR #2196 waited 24 minutes for a runner, ran no step and was cancelled, a
   required check that could only be re-run, never fixed. Both `tests.yml` jobs that used macOS now
