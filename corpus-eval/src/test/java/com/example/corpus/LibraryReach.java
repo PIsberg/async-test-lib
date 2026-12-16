@@ -126,6 +126,9 @@ final class LibraryReach {
                 "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
                         + "coroutine step; no corpus library catches its own coroutine's cancellation in "
                         + "a suspend function and goes on");
+        unreached(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+                "agent-fed since #2195 through woven JNI calls and FFM downcall handles; no corpus "
+                        + "library makes a native call from its own code, and the JDK's are never woven");
         unreached(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
                 "agent-fed since #2194 through the woven emit, send and receive; no corpus library "
                         + "emits into a collector, or sends on a channel, from its own code under a test");

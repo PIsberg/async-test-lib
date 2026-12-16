@@ -340,7 +340,7 @@ not brings back the accesses since the latest earlier hand-off it is ordered aft
 access when there is none.
 
 **Classified, and now mostly measured.** Every detector carries a tier, because a finding with no
-tier is one a reader has to rank alone. The split is 33 VERDICT, 81 PROMPT, 42 FACT and 7
+tier is one a reader has to rank alone. The split is 33 VERDICT, 81 PROMPT, 41 FACT and 8
 ADVISORY. PROMPT is the honest default: it says nobody has measured that detector's
 silent-on-correct-code direction, or that what it decides from is a thread count or a threshold,
 not that the detector is wrong. FACT and ADVISORY are statements about the kind of claim a finding
@@ -364,7 +364,7 @@ wondering about the silence, know which kind each detector is. The classificatio
 the two drift or when the agent-fed set stops matching the classes the woven streams are wired
 into.
 
-### Agent-fed (65)
+### Agent-fed (66)
 
 Read the agent's woven streams (field accesses, collection call sites, lock acquisitions) and fire
 on unmodified code, third-party code included, whenever the agent is attached:
@@ -720,6 +720,10 @@ returned and its call site (#2193).
 `FlowCollector.emit`, `send` and `receive`, open until the coroutine step that resumes a
 suspended one, and every `close` and `cancel` (#2194).
 
+`VirtualThreadNativeCarrierHoldDetector` hears every woven call to a `native` method, turned into
+an `invokedynamic` the library times, and every call through a downcall handle a woven
+`Linker.downcallHandle` made, which the agent hands back wrapped (#2195).
+
 `CoroutineCancellationSwallowingDetector` hears, with `fields=true`, every handler of a suspend
 function that can catch a `CancellationException`, and the woven coroutine step that settles the
 catch as a rethrow or as going on (#2192).
@@ -842,7 +846,7 @@ VERDICT, so a `minTrust = VERDICT` gate keeps failing on it.
 `ThreadLocalMonitor`, `MdcContextLeakDetector`, `BlockingOnNonBlockingThreadDetector`,
 `ThreadLeakDetector`, `ThreadPoolMonitor`, `CompletableFutureCompletionLeakDetector`,
 `AtomicNonAtomicUpdateDetector`, `ExecutorDeadlockDetector`, `KotlinMutexReentrancyDetector`,
-`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`
+`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`
 
 ### Zero-config (5)
 
@@ -918,7 +922,7 @@ describe a shape in the code rather
 than any particular method, and no substitution can see a shape; the one shape the agent reads,
 an `InterruptedException` handler's, is read by a weaver of its own, above.
 
-### Recording-only (93)
+### Recording-only (92)
 
 Fire only when the test body records what it did, through the detector's `record*`/`register*`
 API, usually reached via `AsyncTestContext`. Attaching the agent changes nothing for these; the
@@ -969,4 +973,4 @@ recording is the feed:
 `VirtualThreadResourceSaturationDetector`, `VirtualThreadMonitorSerializationDetector`,
 `ThreadLocalCacheDegradationDetector`, `ScopeJoinerMisuseDetector`,
 `ScopeConfigurationMisuseDetector`, `ScopeResultEscapeDetector`, `LazyCollectionMisuseDetector`,
-`ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`, `VirtualThreadNativeCarrierHoldDetector`
+`ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`

@@ -224,6 +224,12 @@ With `collections=true` every `launch` and `async` in `includes=` is followed, s
 active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
 [#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
 
+With `collections=true` every call to a `native` method in `includes=`, and every call through a
+handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
+virtual thread holding its carrier in a blocking JNI call or FFM downcall is reported
+(`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
+The JDK's own native methods are left alone.
+
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
 coroutine left suspended on a channel nobody closed are reported

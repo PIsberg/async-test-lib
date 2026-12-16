@@ -736,6 +736,9 @@ public final class AsyncTestAgent {
             // A Kotlin launch or async whose coroutine outlives the test (#2193): matched by name,
             // for the same reason.
             all.add(CoroutineLaunchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false, loader)));
+            // A JNI call or an FFM downcall on a virtual thread, holding its carrier (#2195): the
+            // downcall handle wrapped as it is made, a native call turned into a timed invokedynamic.
+            all.add(NativeCallWeaver.of(Class.forName(NativeCallWeaver.HOOKS, false, loader)));
             // An MDC read or write in a task handed over, against its submitter's MDC (#2187):
             // matched by name, since SLF4J may not be on the agent's class path.
             all.add(MdcWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));

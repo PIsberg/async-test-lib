@@ -39,8 +39,22 @@ import java.util.concurrent.atomic.AtomicReference;
  *       must recur in at least two rounds, so a library load or symbol lookup in the first round
  *       alone stays silent.</li>
  * </ul>
- * The hold is wall time: the CPU time of a virtual thread is not available, so a long CPU-bound
- * native computation is reported the same way, and it holds the carrier just as long.
+ * A third finding is graded {@link TrustTier#ADVISORY} ({@link GradedFindings}), a note on throughput
+ * rather than a fault: {@code repeatedNativeHolds} ({@code LOW}), native calls of
+ * {@value #ADVISORY_HOLD_MILLIS} ms up to {@value #LONG_HOLD_MILLIS} ms that recur, at least
+ * {@value #ADVISORY_MIN_CALLS} times per call name and, in a run of more than one round, in two
+ * rounds. Each one holds a carrier for milliseconds; none is long on its own.
+ *
+ * <p>The hold is wall time: the CPU time of a virtual thread is not available
+ * ({@code ThreadMXBean} answers -1 for a virtual thread on JDK 21, 25 and 27, measured for #2195), so
+ * a long CPU-bound native computation is reported the same way, and it holds the carrier just as
+ * long.
+ *
+ * <p>With the agent attached and {@code collections=true}, nothing needs recording (#2195): every
+ * call a woven class makes to a {@code native} method, and every call through a downcall handle a
+ * woven {@code Linker.downcallHandle} made, is bracketed by the library ({@code AgentNativeHooks}).
+ * A native method reached through a virtual call to a method the caller's view of the type does not
+ * declare native, and the JDK's own native methods, are not.
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD)}:
  * <pre>{@code
@@ -70,6 +84,12 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
     /** A native call on a virtual thread that takes this long or longer is a long hold. */
     static final long LONG_HOLD_MILLIS = 10;
 
+    /** A native call on a virtual thread that takes this long or longer, but is not long, is a short hold. */
+    static final long ADVISORY_HOLD_MILLIS = 2;
+
+    /** Short holds of one call name needed for the advisory note. */
+    static final int ADVISORY_MIN_CALLS = 10;
+
     private static final String REMEDY = "Run blocking native calls on a bounded platform-thread "
             + "executor (Executors.newFixedThreadPool) and have the virtual thread wait for its "
             + "result, or bound the virtual threads that may enter them with a Semaphore smaller "
@@ -97,6 +117,8 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
     private final AtomicInteger round = new AtomicInteger();
     private final AtomicInteger roundsSeen = new AtomicInteger();
     private final Map<String, Tally> tallies = new ConcurrentHashMap<>();
+    /** Short holds per call name: multi-millisecond, below {@link #LONG_HOLD_MILLIS}. */
+    private final Map<String, Tally> shortTallies = new ConcurrentHashMap<>();
 
     /** Judges against the virtual-thread scheduler's carrier count. */
     public VirtualThreadNativeCarrierHoldDetector() {
@@ -153,17 +175,28 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
         long now = System.nanoTime();
         long held = now - e[0];
         long longHold = TimeUnit.MILLISECONDS.toNanos(LONG_HOLD_MILLIS);
+        String name = call == null ? "native call" : call;
         if (held < longHold) {
             inside.remove(Thread.currentThread());
+            if (held >= TimeUnit.MILLISECONDS.toNanos(ADVISORY_HOLD_MILLIS)) {
+                tally(shortTallies, name, held);
+            }
             return;
         }
-        String name = call == null ? "native call" : call;
         // Counted before this thread leaves: two holds returning at once, each removing itself
         // first, could each miss the other and report no exhaustion at all. This way the one that
         // counts last still finds the other inside.
         raisePeak(now, longHold, name);
         inside.remove(Thread.currentThread());
-        Tally t = tallies.computeIfAbsent(name, Tally::new);
+        tally(tallies, name, held);
+    }
+
+    /** Adds one hold of {@code held} nanoseconds to the tally of {@code name} in {@code into}. */
+    private void tally(Map<String, Tally> into, String name, long held) {
+        Tally t = into.get(name);
+        if (t == null) {
+            t = into.computeIfAbsent(name, Tally::new);
+        }
         int r = round.get();
         synchronized (t) {
             t.count++;
@@ -218,6 +251,7 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
             attributes.put("call", topCall == null ? "native call" : topCall);
             ReportSections.addFinding(r.violations, r.structuredViolations, "VirtualThreadNativeCarrierHold",
                     IssueSeverity.HIGH, msg, attributes);
+            r.grade(IssueSeverity.HIGH, TrustTier.FACT, "native carrier exhaustion");
         }
         boolean multiRound = roundsSeen.get() > 1;
         for (Tally t : tallies.values()) {
@@ -245,6 +279,34 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
             attributes.put("rounds", rounds);
             ReportSections.addFinding(r.violations, r.structuredViolations, "VirtualThreadNativeCarrierHold",
                     IssueSeverity.MEDIUM, msg, attributes);
+            r.grade(IssueSeverity.MEDIUM, TrustTier.FACT, "long native hold in " + t.call);
+        }
+        for (Tally t : shortTallies.values()) {
+            int count;
+            int rounds;
+            long longest;
+            synchronized (t) {
+                count = t.count;
+                rounds = t.rounds;
+                longest = t.longestNanos;
+            }
+            if (count < ADVISORY_MIN_CALLS || (multiRound && rounds < 2)) {
+                continue;
+            }
+            String msg = String.format("Repeated native holds in %s: %d call(s) on virtual threads took %d to %d "
+                    + "ms, the longest %d ms, in %d round(s). None is long, but each holds its carrier for "
+                    + "milliseconds, and together they take carrier time from every other virtual thread.",
+                    t.call, count, ADVISORY_HOLD_MILLIS, LONG_HOLD_MILLIS,
+                    TimeUnit.NANOSECONDS.toMillis(longest), Math.max(1, rounds));
+            Map<String, Object> attributes = new LinkedHashMap<>();
+            attributes.put("issue", "repeatedNativeHolds");
+            attributes.put("call", t.call);
+            attributes.put("count", count);
+            attributes.put("longestMillis", TimeUnit.NANOSECONDS.toMillis(longest));
+            attributes.put("rounds", rounds);
+            ReportSections.addFinding(r.violations, r.structuredViolations, "VirtualThreadNativeCarrierHold",
+                    IssueSeverity.LOW, msg, attributes);
+            r.grade(IssueSeverity.LOW, TrustTier.ADVISORY, "repeated native holds in " + t.call);
         }
         return DetectorFailurePolicy.checkedReport(this, r);
     }
@@ -252,17 +314,35 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
     /** Forgets every hold, the peak and the rounds. */
     public void reset() {
         tallies.clear();
+        shortTallies.clear();
         peak.set(0);
         peakCall.set(null);
         roundsSeen.set(0);
     }
 
-    /** What {@link #analyze()} found. */
-    public static final class Report {
+    /**
+     * What {@link #analyze()} found, each finding graded: the exhaustion and the long holds are
+     * {@link TrustTier#FACT}, the repeated short holds {@link TrustTier#ADVISORY}.
+     */
+    public static final class Report implements GradedFindings {
         /** Findings as human-readable lines, for the text report. */
         public final List<String> violations = new ArrayList<>();
         /** The same findings as {@link Violation} objects, for machine-readable reports. */
         public final List<Violation> structuredViolations = new ArrayList<>();
+        private final List<GradedFindings.Grade> grades = new ArrayList<>();
+
+        /**
+         * Grades the finding just added. Every grade names {@code OBSERVED}: with the agent the native
+         * calls are woven, and a recorded call is held to no lower cap than the grade's tier.
+         */
+        void grade(IssueSeverity severity, TrustTier tier, String summary) {
+            grades.add(new GradedFindings.Grade(severity, tier, summary, DetectorTrust.Evidence.OBSERVED));
+        }
+
+        @Override
+        public List<GradedFindings.Grade> grades() {
+            return List.copyOf(grades);
+        }
 
         /**
          * {@return whether there are issues}

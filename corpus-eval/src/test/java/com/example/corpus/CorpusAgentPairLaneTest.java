@@ -232,6 +232,7 @@ class CorpusAgentPairLaneTest {
         System.clearProperty(PROPERTY);
         SHARED_POOL.shutdownNow();
         SHARED_SCHEDULER.shutdownNow();
+        NATIVE_CALLS_OFF_THE_CARRIER.shutdownNow();
         CorpusRecorder.uninstall();
         SHARED_FORMATTER.close();
         SHARED_DEFLATER.end();
@@ -2450,6 +2451,80 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_channelSend_channelCancelled() {
         counted(() -> sendNobodyReceives(true));
+    }
+
+    /** The platform threads the silent native-call row hands its sleep to: the detector's own remedy. */
+    private static final ExecutorService NATIVE_CALLS_OFF_THE_CARRIER = Executors.newFixedThreadPool(THREADS);
+
+    /** Every virtual worker sleeps 20 ms in a JNI call, holding its carrier the whole time (#2195). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jniCall_sleepOnTheVirtualWorker() {
+        counted(NativeSleep::sleep20);
+    }
+
+    /** The same JNI call, handed to a platform thread while the virtual worker waits for it and parks. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jniCall_sleepOnAPlatformThread() {
+        counted(() -> {
+            try {
+                NATIVE_CALLS_OFF_THE_CARRIER.submit(NativeSleep::sleep20).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            }
+        });
+    }
+
+    /**
+     * A 20 ms sleep in the kernel through a JNI call: JNA direct mapping binds this class's own
+     * {@code static native} methods to the C library's {@code usleep}, or to kernel32's
+     * {@code Sleep} on Windows, so the call in {@link #sleep20} is the {@code INVOKESTATIC} of a
+     * native method of the woven class that {@code NativeCallWeaver} rewrites.
+     */
+    static final class NativeSleep {
+        private static final boolean WINDOWS = com.sun.jna.Platform.isWindows();
+
+        static {
+            com.sun.jna.Native.register(WINDOWS ? WindowsSleep.class : PosixSleep.class,
+                    WINDOWS ? "kernel32" : com.sun.jna.Platform.C_LIBRARY_NAME);
+        }
+
+        private NativeSleep() {
+        }
+
+        static void sleep20() {
+            if (WINDOWS) {
+                WindowsSleep.sleep(20);
+            } else {
+                PosixSleep.sleep(20);
+            }
+        }
+    }
+
+    /** kernel32's {@code Sleep}, bound by {@link NativeSleep}. */
+    static final class WindowsSleep {
+        private WindowsSleep() {
+        }
+
+        @SuppressWarnings("MethodName") // the C function's own name: direct mapping binds by it
+        static native void Sleep(int milliseconds);
+
+        static void sleep(int milliseconds) {
+            Sleep(milliseconds);
+        }
+    }
+
+    /** The C library's {@code usleep}, bound by {@link NativeSleep}. */
+    static final class PosixSleep {
+        private PosixSleep() {
+        }
+
+        static native int usleep(int microseconds);
+
+        static void sleep(int milliseconds) {
+            usleep(milliseconds * 1000);
+        }
     }
 
     /**

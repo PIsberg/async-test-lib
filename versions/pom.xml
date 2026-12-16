@@ -93,6 +93,8 @@
         <netty.version>4.2.21.Final</netty.version>
         <spring.version>7.1.0</spring.version>
         <hikaricp.version>7.1.0</hikaricp.version>
+        <!-- JNA direct mapping, for the native-call agent pair (#2195). -->
+        <jna.version>5.19.1</jna.version>
         <!-- The three libraries with confirmed defects (#1707). datasketches is held at 7.0.1, the
              newest release the Java 21 leg can load: 8.0.0 pulls in datasketches-memory 6.0.0, whose
              classes are compiled for JDK 21 with preview features and load on no other JDK, and

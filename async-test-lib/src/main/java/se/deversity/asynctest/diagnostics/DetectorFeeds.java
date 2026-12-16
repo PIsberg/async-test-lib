@@ -222,7 +222,8 @@ public final class DetectorFeeds {
             DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
             DetectorType.COROUTINE_CANCELLATION_SWALLOWING,
             DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
-            DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY);
+            DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+            DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD);
 
     /**
      * Fed by the JVM and the harness with no recording call.

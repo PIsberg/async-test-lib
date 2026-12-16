@@ -2469,6 +2469,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link VirtualThreadNativeCarrierHoldDetector} for the run the calling thread
+     * works for, or {@code null}}: a woven JNI call, or a call through a downcall handle a woven
+     * {@code Linker.downcallHandle} made, brackets itself here (#2195).
+     */
+    static @Nullable VirtualThreadNativeCarrierHoldDetector currentVirtualThreadNativeCarrierHoldDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.virtualThreadNativeCarrierHoldDetector;
+    }
+
+    /**
      * {@return the {@link UnstructuredCoroutineLeakDetector} for the run the calling thread works
      * for, or {@code null}}: a woven {@code launch} or {@code async} hands the {@code Job} it returned
      * here (#2193).

@@ -24,8 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports `longNativeHold` (MEDIUM) for calls on virtual threads of 10 ms or more, recurring in two
   rounds of a multi-round run, and `nativeCarrierExhaustion` (HIGH) when as many virtual threads had
   been held 10 ms or more at once as there are carriers. Platform threads are ignored, and fast calls
-  never count toward exhaustion however many run at once. FACT on `ASSERTED`; the agent feed and a
-  CPU-time split are #2195. Proven both ways in `DetectorAccuracyEvalTest` (a 15 ms call on a
+  never count toward exhaustion however many run at once. A third finding, `repeatedNativeHolds`
+  (LOW), reports calls of 2 to 10 ms that recur ten times or more; the report grades each finding
+  (`GradedFindings`, #2195): the exhaustion and the long holds are FACT, the repeated short holds
+  ADVISORY, which is also the detector's tier as its weakest grade. Evidence `OBSERVED`: with the
+  agent (`collections=true`, #2195) nothing needs recording. The new `NativeCallWeaver` turns
+  every woven call to a method declared `native` (the class's own, or another's read from its class
+  file; not the JDK's) into an `invokedynamic` whose bootstrap, `AgentNativeHooks.nativeCall`,
+  links the same method wrapped in `MethodHandles.tryFinally`, and hands every `MethodHandle` a
+  woven `Linker.downcallHandle` returns to `AgentNativeHooks.downcall`, which gives it back
+  wrapped with the same type, so a call that throws ends its hold too. Not split by CPU time:
+  `ThreadMXBean` answers -1 for a virtual thread's CPU time on JDK 21, 25 and 27, measured. Proven
+  with the agent by `NativeCallWeavingTest` (the woven call site, read back), `NativeCallTimingTest`,
+  `NativeDowncallWeavingTest` (kernel32 `Sleep` or libc `usleep` through FFM, JDK 22+) and the
+  corpus agent pair `agent_jniCall_*` (a JNA direct-mapped sleep on the virtual worker fires, the
+  same call on a platform pool is silent); JNA 5.19.1 is a new test-scope corpus dependency. Proven
+  both ways in `DetectorAccuracyEvalTest` (a 15 ms call on a
   virtual thread fires, the same call offloaded to a platform thread is silent; two holders against
   two carriers fire, a Semaphore of one is silent on exhaustion), the corpus recording lane and the
   example 166. Catalog entry 163.

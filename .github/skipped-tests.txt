@@ -63,3 +63,5 @@ se.deversity.asynctest.AgentContextHooksTest#aScopedValueTheTaskFindsUnboundIsRe
 se.deversity.asynctest.AgentContextHooksTest#aScopedValueTheTaskBindsItselfIsNotJudged tests/jdk21/*,gradle/jdk21/* # ScopedValue is final in JDK 25
 se.deversity.asynctest.agent.ScopedValueContextLossWeavingTest#* tests/jdk21/*,gradle/jdk21/* # ScopedValue is final in JDK 25; @BeforeAll assumes it, so the class skips
 se.deversity.asynctest.agent.ScopedValueContextLossSparesRebindingTest#* tests/jdk21/*,gradle/jdk21/* # ScopedValue is final in JDK 25; @BeforeAll assumes it, so the class skips
+# java.lang.foreign is final API from JDK 22; on 21 the FFM downcall e2e assumes it and skips (#2195).
+se.deversity.asynctest.agent.NativeDowncallWeavingTest#* tests/jdk21/*,gradle/jdk21/* # java.lang.foreign is final in JDK 22; @BeforeAll assumes it, so the class skips

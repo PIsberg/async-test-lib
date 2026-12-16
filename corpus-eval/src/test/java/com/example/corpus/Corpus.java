@@ -33,6 +33,7 @@ final class Corpus {
     private static final String HIKARI = "HikariCP:7.0.2";
     private static final String GROOVY = "groovy:5.1.2";
     private static final String KOTLINX = "kotlinx-coroutines-core-jvm:1.11.0";
+    private static final String JNA = "jna:5.19.1";
     private static final String JGROUPS = "jgroups:5.5.8.Final";
     private static final String MINA = "mina-core:2.2.10";
 
@@ -1890,6 +1891,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same two launches through the same woven emit, each into a collector of its "
                             + "own: no collector has two emitters inside it"),
+
+            new RecordingSubject("agent_jniCall_sleepOnTheVirtualWorker", JNA, "com.sun.jna.Native",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every virtual worker calls a native method JNA direct mapping bound to usleep (or "
+                            + "kernel32's Sleep) for 20 ms, which never parks, so the worker keeps its carrier "
+                            + "for the whole call in every round. Nothing is recorded: the woven call is an "
+                            + "invokedynamic the library times (#2195)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_jniCall_sleepOnAPlatformThread", JNA, "com.sun.jna.Native",
+                    DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same woven native call, run on a fixed pool of platform threads while the "
+                            + "virtual worker waits for its result and parks: no carrier is held"),
 
             new RecordingSubject("agent_channelSend_leftWaiting", KOTLINX,
                     "kotlinx.coroutines.channels.Channel",
@@ -8013,7 +8029,9 @@ final class Corpus {
             "agent_flowEmit_twoLaunchesIntoOneCollector",
             "agent_flowEmit_oneCollectorPerLaunch",
             "agent_channelSend_leftWaiting",
-            "agent_channelSend_channelCancelled");
+            "agent_channelSend_channelCancelled",
+            "agent_jniCall_sleepOnTheVirtualWorker",
+            "agent_jniCall_sleepOnAPlatformThread");
 
     /**
      * What the named detector's report must mention on a row whose library draws other findings

@@ -226,4 +226,62 @@ class VirtualThreadNativeCarrierHoldDetectorTest {
                             + "moment; each must still see the other: " + detector.analyze());
         }
     }
+
+    /** Spins for {@code millis} inside a native bracket: a short hold whose length a sleep could overshoot. */
+    private static void spinHold(VirtualThreadNativeCarrierHoldDetector d, String call, long millis) {
+        d.recordNativeEnter(call);
+        try {
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+            while (System.nanoTime() < until) {
+                Thread.onSpinWait();
+            }
+        } finally {
+            d.recordNativeExit(call);
+        }
+    }
+
+    @Test
+    @DisplayName("repeated multi-millisecond holds are a LOW finding graded ADVISORY")
+    void repeatedShortHoldsAreAdvisory() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> {
+            for (int i = 0; i < VirtualThreadNativeCarrierHoldDetector.ADVISORY_MIN_CALLS; i++) {
+                spinHold(d, "crc_update", 4);
+            }
+        });
+
+        var report = d.analyze();
+        assertEquals(1, report.structuredViolations.size(), report::toString);
+        Violation v = report.structuredViolations.get(0);
+        assertEquals(IssueSeverity.LOW, v.severity());
+        assertEquals("repeatedNativeHolds", v.attributes().get("issue"));
+        assertEquals("crc_update", v.attributes().get("call"));
+        assertEquals(List.of(new GradedFindings.Grade(IssueSeverity.LOW, TrustTier.ADVISORY,
+                "repeated native holds in crc_update", DetectorTrust.Evidence.OBSERVED)), report.grades());
+    }
+
+    @Test
+    @DisplayName("short holds fewer than the advisory count stay silent")
+    void fewShortHoldsAreSilent() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> {
+            for (int i = 0; i < VirtualThreadNativeCarrierHoldDetector.ADVISORY_MIN_CALLS - 1; i++) {
+                spinHold(d, "crc_update", 4);
+            }
+        });
+
+        var report = d.analyze();
+        assertFalse(report.hasIssues(), report::toString);
+        assertTrue(report.grades().isEmpty());
+    }
+
+    @Test
+    @DisplayName("a long hold is graded FACT, so a FACT gate still acts on it")
+    void longHoldIsGradedFact() throws InterruptedException {
+        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        onVirtualThread(() -> hold(d, "sqlite3_step", 15));
+
+        assertEquals(List.of(new GradedFindings.Grade(IssueSeverity.MEDIUM, TrustTier.FACT,
+                "long native hold in sqlite3_step", DetectorTrust.Evidence.OBSERVED)), d.analyze().grades());
+    }
 }

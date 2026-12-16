@@ -375,7 +375,7 @@ public final class DetectorTrust {
             row(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, "CoroutineCancellationSwallowingDetector", "CoroutineCancellationSwallowing", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, "KotlinFlowAndChannelConcurrencyDetector", "KotlinFlowAndChannelConcurrency", TrustTier.FACT, Evidence.OBSERVED),
-            row(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, "VirtualThreadNativeCarrierHoldDetector", "VirtualThreadNativeCarrierHold", TrustTier.FACT, Evidence.ASSERTED)
+            row(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, "VirtualThreadNativeCarrierHoldDetector", "VirtualThreadNativeCarrierHold", TrustTier.ADVISORY, Evidence.OBSERVED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());
