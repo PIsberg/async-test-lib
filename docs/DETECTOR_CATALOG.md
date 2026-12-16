@@ -364,7 +364,7 @@ wondering about the silence, know which kind each detector is. The classificatio
 the two drift or when the agent-fed set stops matching the classes the woven streams are wired
 into.
 
-### Agent-fed (66)
+### Agent-fed (67)
 
 Read the agent's woven streams (field accesses, collection call sites, lock acquisitions) and fire
 on unmodified code, third-party code included, whenever the agent is attached:
@@ -846,7 +846,7 @@ VERDICT, so a `minTrust = VERDICT` gate keeps failing on it.
 `ThreadLocalMonitor`, `MdcContextLeakDetector`, `BlockingOnNonBlockingThreadDetector`,
 `ThreadLeakDetector`, `ThreadPoolMonitor`, `CompletableFutureCompletionLeakDetector`,
 `AtomicNonAtomicUpdateDetector`, `ExecutorDeadlockDetector`, `KotlinMutexReentrancyDetector`,
-`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`
+`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`, `ConcurrentCloseRaceDetector`
 
 ### Zero-config (5)
 
@@ -922,7 +922,7 @@ describe a shape in the code rather
 than any particular method, and no substitution can see a shape; the one shape the agent reads,
 an `InterruptedException` handler's, is read by a weaver of its own, above.
 
-### Recording-only (92)
+### Recording-only (91)
 
 Fire only when the test body records what it did, through the detector's `record*`/`register*`
 API, usually reached via `AsyncTestContext`. Attaching the agent changes nothing for these; the
@@ -973,4 +973,4 @@ recording is the feed:
 `VirtualThreadResourceSaturationDetector`, `VirtualThreadMonitorSerializationDetector`,
 `ThreadLocalCacheDegradationDetector`, `ScopeJoinerMisuseDetector`,
 `ScopeConfigurationMisuseDetector`, `ScopeResultEscapeDetector`, `LazyCollectionMisuseDetector`,
-`ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`
+`PooledObjectUseAfterReturnDetector`

@@ -248,6 +248,73 @@ class ConcurrentCloseRaceDetectorTest {
     }
 
     @Test
+    @DisplayName("idempotent closes on two threads, overlapping or not, are silent (#2180)")
+    void idempotentClosesNeverPairWithEachOther() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer-1", () -> d.recordIdempotentCloseStart(resource));
+        on("closer-2", () -> d.recordIdempotentCloseStart(resource));
+        on("closer-3", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues(), "a close the resource makes idempotent tears down once");
+    }
+
+    @Test
+    @DisplayName("an operation after another thread's idempotent close is a use after close (#2180)")
+    void idempotentCloseStillJudgesOperations() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("closer", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("reader", () -> d.recordOperationStart(resource, "getEntry"));
+        assertEquals(List.of("useAfterClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("an idempotent close during another thread's operation is a use during close (#2180)")
+    void idempotentCloseDuringAnOperationFires() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("reader", () -> d.recordOperationStart(resource, "getInputStream"));
+        on("closer", () -> d.recordIdempotentCloseStart(resource));
+        assertEquals(List.of("useDuringClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("a ZipFile's findings are graded OBSERVED, a recorded resource's ASSERTED (#2180)")
+    void gradesNameThePathTheSpansCameFrom() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("ccr", ".zip");
+        try {
+            try (var out = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(file))) {
+                out.putNextEntry(new java.util.zip.ZipEntry("a"));
+                out.closeEntry();
+            }
+            try (var zip = new java.util.zip.ZipFile(file.toFile())) {
+                on("closer", () -> {
+                    d.recordIdempotentCloseStart(zip);
+                    d.recordCloseEnd(zip);
+                    d.recordCloseStart(resource);
+                    d.recordCloseEnd(resource);
+                });
+                on("reader", () -> {
+                    d.recordOperationStart(zip, "getEntry");
+                    d.recordOperationStart(resource, "read");
+                });
+                var grades = d.analyze().grades();
+                assertEquals(2, grades.size());
+                assertEquals(java.util.Set.of(DetectorTrust.Evidence.OBSERVED, DetectorTrust.Evidence.ASSERTED),
+                        grades.stream().map(GradedFindings.Grade::evidence).collect(java.util.stream.Collectors.toSet()));
+                assertTrue(grades.stream().allMatch(g -> g.tier() == TrustTier.FACT
+                        && g.severity() == IssueSeverity.HIGH));
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
     @DisplayName("reset forgets every resource")
     void resetClears() throws InterruptedException {
         var d = new ConcurrentCloseRaceDetector();

@@ -1907,6 +1907,24 @@ final class Corpus {
                     "the same woven native call, run on a fixed pool of platform threads while the "
                             + "virtual worker waits for its result and parks: no carrier is held"),
 
+            new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker closes the round's shared ZipFile and the others read it after the "
+                            + "close returned, the use after close Axon's closed stream showed "
+                            + "(async-findings #1893). Nothing is recorded: the woven getEntry and "
+                            + "close() bracket themselves (#2180)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_zipFile_everyReadEndsBeforeAnyClose", JDK, "java.util.zip.ZipFile",
+                    DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same zip and the same claimed close, with every read ended at a barrier "
+                            + "before it, and the other workers closing again after it: the JDK's "
+                            + "close is idempotent, so six closes are one teardown and no read "
+                            + "follows it. The pair separates on whether a read can start after a "
+                            + "close"),
+
             new RecordingSubject("agent_channelSend_leftWaiting", KOTLINX,
                     "kotlinx.coroutines.channels.Channel",
                     DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, Contract.NOT_THREAD_SAFE,

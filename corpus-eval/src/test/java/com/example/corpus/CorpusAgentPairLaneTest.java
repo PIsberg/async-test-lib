@@ -57,6 +57,9 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2474,6 +2477,101 @@ class CorpusAgentPairLaneTest {
                 throw new IllegalStateException(e.getCause());
             }
         });
+    }
+
+    // --- ZipFile close race (#2180) --------------------------------------------------------------
+
+    /** A one-entry zip, written once; every round opens it afresh. */
+    private static final Path ZIP_FIXTURE = writeZipFixture();
+
+    /** This round's zip, opened by the barrier action once every worker of the round has arrived. */
+    private static volatile ZipFile roundZip;
+    private static volatile CountDownLatch roundZipClosed = new CountDownLatch(1);
+    private static final AtomicBoolean ROUND_ZIP_CLOSER = new AtomicBoolean();
+    private static final CyclicBarrier ZIP_ROUND_START = new CyclicBarrier(THREADS, CorpusAgentPairLaneTest::openRoundZip);
+    private static final CyclicBarrier ZIP_READS_DONE = new CyclicBarrier(THREADS);
+
+    private static Path writeZipFixture() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-zip", ".zip");
+            file.toFile().deleteOnExit();
+            try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(file);
+                 ZipOutputStream zip = new ZipOutputStream(out)) {
+                zip.putNextEntry(new ZipEntry("a.txt"));
+                zip.write('a');
+                zip.closeEntry();
+            }
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void openRoundZip() {
+        try {
+            roundZip = new ZipFile(ZIP_FIXTURE.toFile());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        roundZipClosed = new CountDownLatch(1);
+        ROUND_ZIP_CLOSER.set(false);
+    }
+
+    private static void awaitZip(CyclicBarrier gate) {
+        try {
+            gate.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (BrokenBarrierException | TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * One worker of each round closes the round's shared zip, and the others read it once the close
+     * has returned. The JDK refuses the read ("zip file closed"); nothing told the readers the zip
+     * was gone. Nothing is recorded: the woven getEntry and close() are the feed.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_zipFile_readAfterAnotherWorkerClosedIt() throws Exception {
+        awaitZip(ZIP_ROUND_START);
+        ZipFile zip = roundZip;
+        if (ROUND_ZIP_CLOSER.compareAndSet(false, true)) {
+            zip.close();
+            roundZipClosed.countDown();
+            return;
+        }
+        if (!roundZipClosed.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("the round's closer never closed");
+        }
+        try {
+            zip.getEntry("a.txt");
+        } catch (IllegalStateException closed) {
+            // what the race costs a real reader
+        }
+    }
+
+    /**
+     * Every worker reads the round's zip and all reads end at a barrier; then one worker claims the
+     * close, as in the bug, and the others close it again once it has. A ZipFile's close is
+     * idempotent, so the closes after the first tear nothing down, and no read follows any of them.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_zipFile_everyReadEndsBeforeAnyClose() throws Exception {
+        awaitZip(ZIP_ROUND_START);
+        ZipFile zip = roundZip;
+        assertTrue(zip.getEntry("a.txt") != null, "fixture entry missing");
+        awaitZip(ZIP_READS_DONE);
+        if (ROUND_ZIP_CLOSER.compareAndSet(false, true)) {
+            zip.close();
+            roundZipClosed.countDown();
+            return;
+        }
+        if (!roundZipClosed.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("the round's closer never closed");
+        }
+        zip.close();
     }
 
     /**

@@ -2469,6 +2469,16 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the {@link ConcurrentCloseRaceDetector} for the run the calling thread works for, or
+     * {@code null}}: a woven call to a {@code ZipFile}'s operations or {@code close()} brackets
+     * itself here (#2180).
+     */
+    static @Nullable ConcurrentCloseRaceDetector currentConcurrentCloseRaceDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.concurrentCloseRaceDetector;
+    }
+
+    /**
      * {@return the {@link VirtualThreadNativeCarrierHoldDetector} for the run the calling thread
      * works for, or {@code null}}: a woven JNI call, or a call through a downcall handle a woven
      * {@code Linker.downcallHandle} made, brackets itself here (#2195).

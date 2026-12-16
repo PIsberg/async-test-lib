@@ -704,6 +704,9 @@ public final class AsyncTestAgent {
             // InputStream row here could (PipedStreamWeavingTest).
             all.addAll(CollectionAccessWeaver.ioSubstitutions(
                     Class.forName(CollectionAccessWeaver.ioHooksClassName(), false, loader)));
+            // A ZipFile's operations and close, for a close racing them (#2180).
+            all.addAll(CollectionAccessWeaver.closeSubstitutions(
+                    Class.forName(CollectionAccessWeaver.closeHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.sharedInstanceSubstitutions(sharedHooks));
             all.addAll(CollectionAccessWeaver.concurrencySubstitutions(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));

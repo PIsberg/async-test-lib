@@ -126,6 +126,11 @@ final class LibraryReach {
                 "agent-fed since #2192 through the woven handlers of suspend functions and the woven "
                         + "coroutine step; no corpus library catches its own coroutine's cancellation in "
                         + "a suspend function and goes on");
+        unreached(DetectorType.CONCURRENT_CLOSE_RACE,
+                "agent-fed since #2180 through the woven ZipFile operations and close(); a firing "
+                        + "library row needs a corpus library that shares a ZipFile across threads "
+                        + "and closes it under a reader, and none ships that defect. The JDK pair "
+                        + "is in the agent lane");
         unreached(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
                 "agent-fed since #2195 through woven JNI calls and FFM downcall handles; no corpus "
                         + "library makes a native call from its own code, and the JDK's are never woven");

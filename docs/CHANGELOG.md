@@ -280,15 +280,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is about to start (Axon, #1893). `ConcurrentCloseRaceDetector` takes four records,
   `recordOperationStart/End` and `recordCloseStart/End`, numbers them from one sequence and
   replays each round in that order, so the verdict never reads a clock: `concurrentClose`,
-  `doubleClose`, `useDuringClose` and `useAfterClose`, all HIGH, trust tier FACT
-  (`ASSERTED`). Records on one thread never pair, and neither do records from two rounds, so a
-  close that flushes through its own operations, a thread closing twice and the loser of an
-  `AtomicBoolean` gate stay silent. Recording-only: a woven `close()` call site cannot tell a
-  gated close from an unguarded one. Proven both ways: `DetectorAccuracyEvalTest` races a
+  `doubleClose`, `useDuringClose` and `useAfterClose`, all HIGH, trust tier FACT. Records on
+  one thread never pair, and neither do records from two rounds, so a close that flushes through
+  its own operations, a thread closing twice and the loser of an `AtomicBoolean` gate stay
+  silent. With the agent and `collections=true`, a `ZipFile` or `JarFile` needs no recording
+  (#2180): `AgentCloseHooks` brackets every woven `getEntry`, `getInputStream`, `entries`,
+  `stream`, `size`, `getComment`, `getJarEntry`, `getManifest` and `close()`, and records the
+  close with the new `recordIdempotentCloseStart`, since a zip's close is idempotent by contract:
+  its closes are judged against operations only. Those findings are graded on `OBSERVED`
+  evidence and recorded ones on `ASSERTED` (the report implements `GradedFindings`). A resource
+  of your own stays recording-only: a woven `close()` call site cannot tell a gated close from
+  an unguarded one. Proven both ways: `DetectorAccuracyEvalTest` races a
   plain-flag handle against a compare-and-set twin and a read against a close with and without a
   read-write lock, the corpus recording lane pairs
   `recorded_closeRace_plainFlagLetsBothClosersTearDown` with
-  `recorded_closeRace_compareAndSetGateLetsOneCloserThrough`, and example 153 runs the guarded
+  `recorded_closeRace_compareAndSetGateLetsOneCloserThrough`, the agent lane pairs
+  `agent_zipFile_readAfterAnotherWorkerClosedIt` with `agent_zipFile_everyReadEndsBeforeAnyClose`,
+  `ZipCloseRaceWeavingTest` and its twin run the zip pair through the attached agent, and example 153 runs the guarded
   connection clean under `@AsyncTest`. Catalog entry 150, in the new
   `docs/detector-catalog/13-lifecycle-and-io.md`.
 

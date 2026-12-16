@@ -211,6 +211,9 @@ final class CollectionAccessWeaver {
     private static final String GC_HOOKS = LIBRARY_ROOT + "AgentGcHooks";
     private static final String IO_HOOKS = LIBRARY_ROOT + "AgentIoHooks";
 
+    /** The library-side class holding the zip operation and close hooks (#2180). */
+    private static final String CLOSE_HOOKS = LIBRARY_ROOT + "AgentCloseHooks";
+
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
 
@@ -355,7 +358,7 @@ final class CollectionAccessWeaver {
     static Set<String> wovenCallSites() {
         Set<String> sites = new LinkedHashSet<>();
         for (List<Entry> table : List.of(ENTRIES, SHARED_INSTANCE_ENTRIES, CONCURRENCY_ENTRIES,
-                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES, IO_ENTRIES)) {
+                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES, IO_ENTRIES, CLOSE_ENTRIES)) {
             for (Entry entry : table) {
                 StringBuilder site = new StringBuilder(entry.declaredBy().getName())
                         .append('#').append(entry.method()).append('(');
@@ -1585,6 +1588,28 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
+     * The close-race table (#2180): a {@code ZipFile}'s operations and its {@code close()}, each
+     * made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
+     *
+     * <p>Only a JDK closeable whose close is idempotent by contract belongs here. A woven call
+     * site cannot see whether a close won its resource's own gate, so a user type's close cannot
+     * be fed from one: its gated twin would fire. A zip's close is the JDK's own, and the hook
+     * records it as idempotent, so its closes are judged against operations only. The rows match
+     * by assignability, so a call typed to {@code JarFile} reaches the {@code ZipFile} hooks.
+     */
+    private static final List<Entry> CLOSE_ENTRIES = List.of(
+            Entry.call(java.util.zip.ZipFile.class, "getEntry", "zipGetEntry", String.class),
+            Entry.call(java.util.zip.ZipFile.class, "getInputStream", "zipGetInputStream",
+                    java.util.zip.ZipEntry.class),
+            Entry.call(java.util.zip.ZipFile.class, "entries", "zipEntries"),
+            Entry.call(java.util.zip.ZipFile.class, "stream", "zipStream"),
+            Entry.call(java.util.zip.ZipFile.class, "size", "zipSize"),
+            Entry.call(java.util.zip.ZipFile.class, "getComment", "zipGetComment"),
+            Entry.call(java.util.jar.JarFile.class, "getJarEntry", "jarGetJarEntry", String.class),
+            Entry.call(java.util.jar.JarFile.class, "getManifest", "jarGetManifest"),
+            Entry.call(java.util.zip.ZipFile.class, "close", "zipClose"));
+
+    /**
      * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to
      * {@code BlockingIoUnderLockDetector} when the calling thread holds a lock.
      *
@@ -2248,6 +2273,20 @@ final class CollectionAccessWeaver {
      */
     static List<AsmVisitorWrapper> ioSubstitutions(Class<?> ioHooks) {
         return List.of(new SubstitutionWrapper(targets(IO_ENTRIES, ioHooks)));
+    }
+
+    /**
+     * {@return the zip operation and close substitutions (#2180)}
+     *
+     * @param closeHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> closeSubstitutions(Class<?> closeHooks) {
+        return List.of(new SubstitutionWrapper(targets(CLOSE_ENTRIES, closeHooks)));
+    }
+
+    /** {@return the hook class name the substituted zip operations and closes land in} */
+    static String closeHooksClassName() {
+        return CLOSE_HOOKS;
     }
 
     /** {@return the hook class name the substituted blocking I/O calls land in} */

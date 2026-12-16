@@ -230,6 +230,11 @@ virtual thread holding its carrier in a blocking JNI call or FFM downcall is rep
 (`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
 The JDK's own native methods are left alone.
 
+With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
+`close()` is bracketed, so a zip read after, or during, another thread's close is reported
+(`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
+close is idempotent, so two closes are never a finding on their own.
+
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
 coroutine left suspended on a channel nobody closed are reported
