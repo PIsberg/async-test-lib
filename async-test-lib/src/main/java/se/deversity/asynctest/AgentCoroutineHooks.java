@@ -90,6 +90,32 @@ public final class AgentCoroutineHooks {
     /** The {@code op} a {@link Wait} in {@code emit} carries. */
     private static final String EMIT = "emit";
 
+    /**
+     * The run each coroutine was launched or stepped in, by the coroutine's own {@code Job}, for a step
+     * resumed on a thread no run owns: one of kotlinx's shared {@code Dispatchers.Default} or
+     * {@code IO} workers (#2202). Weak keys and a weakly held run, so neither a finished coroutine nor
+     * a run that has ended is kept.
+     */
+    private static final Map<Object, WeakReference<AsyncTestContext>> ROOT_RUNS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
+    private static volatile boolean rootsSeen;
+
+    /** Per thread, the coroutine it last remembered and for which run, so a run's thread remembers each once per streak. */
+    private static final ThreadLocal<@Nullable Remembered> LAST_ROOT = new ThreadLocal<>();
+
+    /** A coroutine a thread remembered, and the run it remembered it for; both held weakly. */
+    private static final class Remembered {
+        private final WeakReference<Object> root;
+        private final WeakReference<AsyncTestContext> run;
+
+        Remembered(Object root, WeakReference<AsyncTestContext> run) {
+            this.root = new WeakReference<>(root);
+            this.run = run;
+        }
+    }
+
     /** Issues step numbers; each resumption of a coroutine is a new one. */
     private static final AtomicLong STEPS = new AtomicLong();
 
@@ -171,6 +197,63 @@ public final class AgentCoroutineHooks {
         if (binding == null) {
             throw new IllegalStateException("no invokeSuspend on " + continuation.getClass().getName());
         }
+        AsyncTestContext lent = lentRun(binding, continuation);
+        if (lent == null) {
+            return step(binding, continuation, result);
+        }
+        AsyncTestContext before = AsyncTestContext.lend(lent);
+        try {
+            return step(binding, continuation, result);
+        } finally {
+            AsyncTestContext.restoreLent(before);
+        }
+    }
+
+    /**
+     * {@return the run to lend this thread for one step of {@code continuation}, or {@code null}}
+     * (#2202). A coroutine stepped on a thread a run owns is remembered for that run, and nothing is
+     * lent; one stepped on a thread no run owns, a kotlinx {@code Dispatchers.Default} or {@code IO}
+     * worker, is lent the run it was remembered for, as a pool thread is lent the run that handed it
+     * a task, unless that run's analysis has started.
+     */
+    private static @Nullable AsyncTestContext lentRun(Binding binding, Object continuation) {
+        KotlinMutexes.JobReader jobs = binding.jobs();
+        if (jobs == null) {
+            return null;
+        }
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        if (context != null) {
+            Object root = jobs.root(continuation);
+            if (root != null) {
+                rememberOnThread(root, context);
+            }
+            return null;
+        }
+        if (!rootsSeen) {
+            return null;
+        }
+        Object root = jobs.root(continuation);
+        WeakReference<AsyncTestContext> run = root == null ? null : ROOT_RUNS.get(root);
+        AsyncTestContext remembered = run == null ? null : run.get();
+        return remembered == null || remembered.isAnalysed() ? null : remembered;
+    }
+
+    /** Remembers {@code root} for {@code context}, unless this thread's last remembered pair was the same. */
+    @SuppressWarnings("ReferenceEquality") // the coroutine and the run, by identity
+    private static void rememberOnThread(Object root, AsyncTestContext context) {
+        Remembered last = LAST_ROOT.get();
+        if (last != null && last.root.get() == root && last.run.get() == context) { // NOPMD CompareObjectsWithEquals - identity
+            return;
+        }
+        WeakReference<AsyncTestContext> run = new WeakReference<>(context);
+        LAST_ROOT.set(new Remembered(root, run));
+        ROOT_RUNS.put(root, run);
+        rootsSeen = true;
+    }
+
+    /** Runs one step: ends a suspended call it resumes, marks the continuation, settles a caught cancellation. */
+    private static @Nullable Object step(Binding binding, Object continuation, @Nullable Object result)
+            throws Throwable {
         if (waitsSeen) {
             Wait wait = WAITS.remove(continuation);
             if (wait != null) {
@@ -430,6 +513,13 @@ public final class AgentCoroutineHooks {
     public static void coroutineLaunched(@Nullable Object job, String site) {
         if (job == null) {
             return;
+        }
+        // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
+        // on the launching thread, a step there is lent the run that launched it (#2202).
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        if (context != null) {
+            ROOT_RUNS.put(job, new WeakReference<>(context));
+            rootsSeen = true;
         }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
         if (detector != null) {

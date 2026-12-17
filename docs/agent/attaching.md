@@ -257,7 +257,11 @@ one thread, a read, a suspension and a write after another coroutine's write
 accesses held the monitor of the field's owner, which is how kotlinx guards its own event-loop
 state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coroutines' own code must be in
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
-its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. Where
+its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
+shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine was
+launched from, or first stepped in on one of the run's threads, so the coroutine feeds above hear it
+too; nothing is lent once that run's analysis has started
+([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). Where
 kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
 read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,
 since the hook opens the protected `invokeSuspend` to make the call; if it cannot, the class is

@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
+  (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` and `UNSTRUCTURED_COROUTINE_LEAK` (#2193, #2194)
+  heard an `emit`, `send` or `launch` only on a thread the run owned, so a producer launched on
+  `Dispatchers.Default`, or two emits inside `withContext(Dispatchers.Default)`, reached no detector
+  once the dispatcher's workers had been started outside the run. With `fields=true` the woven
+  coroutine step now remembers, by the coroutine's own `Job`, the run it was launched from or first
+  stepped in on a run's thread, and a step resumed on a worker no run owns is lent that run for its
+  length, as a pool thread is lent the run that handed it a task; nothing is lent once that run's
+  analysis has started. `KotlinFlowAndChannelConcurrencyTest` gains both shapes on Default workers
+  started before any run, and their silent twins. A coroutine kotlinx starts itself rather than
+  through a woven `launch` or `async`, such as a `produce` or `flowOn` producer, is still not heard
+  when it only ever runs on such workers.
+
 - **Gradle examples 01, 02 and 04 tested the released library instead of the working tree.** Their
   `repositories {}` listed `mavenCentral()` before `mavenLocal()`, unlike the other 162, so while the
   reactor version was already released Gradle took it from Central and never saw the build CI

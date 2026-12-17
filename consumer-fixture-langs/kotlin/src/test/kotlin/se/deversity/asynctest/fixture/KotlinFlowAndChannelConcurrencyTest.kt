@@ -1,6 +1,9 @@
 package se.deversity.asynctest.fixture
 
 import com.example.kotlincoroutines.FlowsAndChannels
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.cancel
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
@@ -17,8 +20,10 @@ import se.deversity.asynctest.FailOn
  * Overlapping emits on one FlowCollector, and a producer left suspended in send on a channel nobody
  * closed, are reported with nothing recorded (#2194), from real kotlinc call sites. The same
  * collector emitted into one at a time, merge, a MutableSharedFlow, a cancelled or closed channel,
- * and produce { } with a consumer that reads everything stay silent. Runs in the coroutine-fields
- * execution, since the woven coroutine step is what ends a suspended call.
+ * and produce { } with a consumer that reads everything stay silent. The same two shapes on kotlinx's
+ * shared Default workers are reported too, since the coroutines were started from the run's thread
+ * (#2202), and their twins stay silent. Runs in the coroutine-fields execution, since the woven
+ * coroutine step is what ends a suspended call.
  */
 class KotlinFlowAndChannelConcurrencyTest {
 
@@ -34,20 +39,33 @@ class KotlinFlowAndChannelConcurrencyTest {
         @BeforeAll
         fun collect() {
             findings = AsyncFindings.collect()
+            // Every Default worker started here, outside any run: a worker a run's woven Thread.start
+            // starts works for that run, which would hear the OnDefault cases without #2202.
+            runBlocking {
+                repeat(4 * Runtime.getRuntime().availableProcessors()) {
+                    launch(Dispatchers.Default) { Thread.sleep(20) }
+                }
+            }
         }
 
         @JvmStatic
         @AfterAll
         fun judge() {
             try {
-                val emits = byTest["twoProducersIntoOneCollector"].orEmpty()
-                assertTrue(emits.isNotEmpty() && emits.all { it.contains("Concurrent emit on FlowCollector") },
-                    "the two producers sharing one collector overlap inside emit: $byTest")
-                val stuck = byTest["abandonedSender"].orEmpty()
-                assertTrue(stuck.isNotEmpty() && stuck.all { it.contains("Stuck channel waiter") && it.contains("still in send") },
-                    "the abandoned producer is left suspended in send: $byTest")
-                val silent = byTest.filterKeys { it != "twoProducersIntoOneCollector" && it != "abandonedSender" }
-                assertEquals(6, silent.size, "every silent case ran: $byTest")
+                for (test in listOf("twoProducersIntoOneCollector", "twoProducersOnDefault")) {
+                    val emits = byTest[test].orEmpty()
+                    assertTrue(emits.isNotEmpty() && emits.all { it.contains("Concurrent emit on FlowCollector") },
+                        "$test: the two producers sharing one collector overlap inside emit: $byTest")
+                }
+                for (test in listOf("abandonedSender", "abandonedSenderOnDefault")) {
+                    val stuck = byTest[test].orEmpty()
+                    assertTrue(stuck.isNotEmpty() && stuck.all { it.contains("Stuck channel waiter") && it.contains("still in send") },
+                        "$test: the abandoned producer is left suspended in send: $byTest")
+                }
+                val firing = setOf("twoProducersIntoOneCollector", "abandonedSender", "twoProducersOnDefault",
+                    "abandonedSenderOnDefault")
+                val silent = byTest.filterKeys { it !in firing }
+                assertEquals(8, silent.size, "every silent case ran: $byTest")
                 assertTrue(silent.values.all { it.isEmpty() }, "one emit at a time, merge, a SharedFlow, a "
                     + "cancelled or closed channel and a consumed produce are not findings: $silent")
             } finally {
@@ -105,6 +123,30 @@ class KotlinFlowAndChannelConcurrencyTest {
         timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
     fun closedChannel() {
         assertEquals(1, fixture.closedChannel())
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun abandonedSenderOnDefault() {
+        fixture.abandonedSenderOnDefault()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun cancelledChannelOnDefault() {
+        fixture.cancelledChannelOnDefault()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun twoProducersOnDefault() {
+        assertEquals(2, fixture.twoProducersOnDefault())
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun oneEmitAtATimeOnDefault() {
+        assertEquals(2, fixture.oneEmitAtATimeOnDefault())
     }
 
     @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,

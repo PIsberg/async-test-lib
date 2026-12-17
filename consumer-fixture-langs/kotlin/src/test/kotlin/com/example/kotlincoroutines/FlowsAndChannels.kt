@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -101,6 +102,57 @@ class FlowsAndChannels {
             delay(PAUSE_MS)
             channel.cancel()
         }
+    }
+
+    /**
+     * The abandoned producer on kotlinx's shared Default workers (#2202): the send suspends on a thread
+     * no run owns, and is heard because the coroutine was launched from the run's thread.
+     */
+    fun abandonedSenderOnDefault() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        abandoned.add(scope)
+        val channel = Channel<Int>()
+        runBlocking {
+            scope.launch { channel.send(1) }
+            delay(PAUSE_MS)
+        }
+    }
+
+    /** The same producer on Default, and the consumer cancels the channel when it stops. */
+    fun cancelledChannelOnDefault() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        abandoned.add(scope)
+        val channel = Channel<Int>()
+        runBlocking {
+            scope.launch { channel.send(1) }
+            delay(PAUSE_MS)
+            channel.cancel()
+        }
+    }
+
+    /**
+     * Two coroutines emit into one collector at once on Default workers (#2202): the withContext block
+     * steps on a thread no run owns, and its launches are heard through the run it was entered from.
+     */
+    fun twoProducersOnDefault(): Int = runBlocking {
+        val sink: FlowCollector<Int> = Tally()
+        withContext(Dispatchers.Default) {
+            coroutineScope {
+                launch { sink.emit(1) }
+                launch { sink.emit(2) }
+            }
+        }
+        (sink as Tally).items.size
+    }
+
+    /** The same collector on a Default worker, one emit after the other. */
+    fun oneEmitAtATimeOnDefault(): Int = runBlocking {
+        val sink: FlowCollector<Int> = Tally()
+        withContext(Dispatchers.Default) {
+            sink.emit(1)
+            sink.emit(2)
+        }
+        (sink as Tally).items.size
     }
 
     /** The same producer, closed instead: close leaves the sent element to a later receive. */
