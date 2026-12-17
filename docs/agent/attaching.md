@@ -239,7 +239,10 @@ With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject
 access to a field of the object it lent are a lease and its uses, so a connection read after it was
 returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
 [#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
-inside those calls are left out.
+inside those calls are left out. The default mode, with no option set, reports the same through the
+object's getters and setters, the only accesses it weaves: a connection read through its getter
+after it went back is reported too, and a field read directly needs `fields=true`
+([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)).
 
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a

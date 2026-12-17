@@ -52,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
+  was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
+  commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and
+  setter, and both reach the same pool feed, so a connection read through its getter after it went
+  back is reported there too. `DefaultModeUseAfterReturnTest` pins the fire with no option set, and
+  its twin, which reads before returning while the pool resets the connection through its setter
+  inside `returnObject`, stays silent. A field read directly, not through an accessor, still needs
+  `fields=true`. Catalog entry and attaching guide updated.
+
 - **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`: virtual threads holding their carrier in native calls** (#2168).
   A virtual thread blocked inside a JNI method or FFM downcall never parks, so it keeps its carrier
   for the whole call and no JFR pinning event is emitted. `VirtualThreadNativeCarrierHoldDetector`
