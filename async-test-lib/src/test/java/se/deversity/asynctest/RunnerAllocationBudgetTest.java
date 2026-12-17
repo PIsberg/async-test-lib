@@ -182,14 +182,15 @@ class RunnerAllocationBudgetTest {
      * it, which the body checks happened, and what a return cost before them.
      *
      * <p>Measured 2026-12-17 on Windows 11 from a 1-byte ceiling's failure message, one JVM per
-     * reading: JDK 27 67,666 / 67,973 / 68,645; JDK 25 74,445; JDK 21 90,516 / 90,706. JDK 26, a CI
-     * leg, was not measured locally. The same body with a whole-stack walk added to each decision,
-     * what the first version of #2141 did, read 109,019 / 109,116 on JDK 27 and 146,327 on JDK 21.
+     * reading: JDK 27 66,373 / 66,668; JDK 25 73,078; JDK 21 89,626 / 89,724. JDK 26, a CI leg, was
+     * not measured locally. The same body with a whole-stack walk added to each decision, what the
+     * first version of #2141 did, read 107,960 on JDK 27 and 145,420 on JDK 21.
      *
-     * <p>105,000 is 1.16x the highest reading, 14,294 bytes above it, and below the whole-stack
-     * version's lowest reading, so walking to the bottom of the stack again is red on both JDKs.
+     * <p>105,000 is 1.17x the highest reading, 15,276 bytes above it, and below the whole-stack
+     * version's lowest reading, so a decision that walks the whole stack again is red on both JDKs.
      * The walks go down from the access to the woven call site and stop, and never read more than
-     * 64 frames: the frames of the caller's caller, JUnit's and the runner's, are not read.
+     * 64 frames: the frames of the caller's caller, JUnit's and the runner's, are not read. Removing
+     * that cap alone is not seen here, since this body's stack is shallower than 64 frames.
      */
     static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 105_000L;
 
@@ -349,8 +350,9 @@ class RunnerAllocationBudgetTest {
                 });
                 synchronized (pooled) {
                     // As a woven call site: the hook, then the pool's call as the very next instruction.
-                    TelemetryRegistry.ownershipOffered(pooled, pool);
-                    com.example.fakepool.pool2.impl.GenericObjectPool.returnObject();
+                    // One line: JaCoCo puts a probe between two lines when the second one calls a
+                    // method, which would move the call off the hook's index plus 3.
+                    TelemetryRegistry.ownershipOffered(pooled, pool); com.example.fakepool.pool2.impl.GenericObjectPool.returnObject();
                     TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", false, false,
                             Integer.MIN_VALUE, false, false);
                 }

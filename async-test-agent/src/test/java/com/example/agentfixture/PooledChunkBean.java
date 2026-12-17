@@ -60,6 +60,15 @@ public final class PooledChunkBean {
     /** A resetting pool reached only through the interface, as dbcp2 reaches its pool (#2141 review). */
     private final ObjectPool<Chunk> resettingInterfacePool;
 
+    /** A resetting pool holding five chunks, returned in a loop; another worker borrows only the last (#2141 third review). */
+    private final GenericObjectPool<Chunk> batchOfFivePool = new GenericObjectPool<>();
+
+    /** Pools for a return made from inside another return's passivate step, by the same method (#2141 third review). */
+    private final GenericObjectPool<Chunk> outerPool = new GenericObjectPool<>();
+    private final GenericObjectPool<Chunk> innerPool = new GenericObjectPool<>();
+    private Chunk innerHeld;
+    private final Part recursionShared = new Part();
+
     /**
      * A resetting pool holding four chunks, returned in a loop (#2141 review). Four, not five: a
      * return released later on the same thread carries that thread's whole clock, so only the last
@@ -85,6 +94,20 @@ public final class PooledChunkBean {
         reachedThroughInterface.addObject(new Chunk());
         resettingInterfacePool = reachedThroughInterface;
         batchPool.onReturn(chunk -> chunk.part.written = 0);
+        batchOfFivePool.onReturn(chunk -> chunk.part.written = 0);
+        for (int i = 0; i < 5; i++) {
+            batchOfFivePool.addObject(new Chunk());
+        }
+        outerPool.addObject(new Chunk());
+        innerPool.addObject(new Chunk());
+        outerPool.onReturn(chunk -> {
+            Chunk inner = innerHeld;
+            if (inner != null) {
+                innerHeld = null;
+                giveBackThrough(inner, innerPool);
+            }
+            recursionShared.written = 0;
+        });
         for (int i = 0; i < 4; i++) {
             batchPool.addObject(new Chunk());
         }
@@ -272,6 +295,62 @@ public final class PooledChunkBean {
             if (chunk != null) {
                 pool.returnObject(chunk);
             }
+        }
+    }
+
+    /** Borrows all five chunks of the five-chunk pool, uses each, gives them back from one instruction. */
+    public void useAllOfTheFiveChunkPool() {
+        Chunk[] held = new Chunk[5];
+        for (int i = 0; i < held.length; i++) {
+            held[i] = batchOfFivePool.borrowObject();
+            usePart(held[i]);
+        }
+        GenericObjectPool<Chunk> pool = batchOfFivePool;
+        for (Chunk chunk : held) {
+            if (chunk != null) {
+                pool.returnObject(chunk);
+            }
+        }
+    }
+
+    /** Borrows one chunk of the five-chunk pool, the last one given back, uses it, gives it back. */
+    public void useOneOfTheFiveChunkPool() {
+        Chunk chunk = batchOfFivePool.borrowObject();
+        usePart(chunk);
+        if (chunk != null) {
+            batchOfFivePool.returnObject(chunk);
+        }
+    }
+
+    /**
+     * Gives {@code chunk} back to {@code to}; the outer pool's passivate step calls this again for
+     * the inner chunk, so the method is on the stack twice, at the same instruction.
+     *
+     * @param chunk the chunk to give back
+     * @param to    the pool it came from
+     */
+    public void giveBackThrough(Chunk chunk, GenericObjectPool<Chunk> to) {
+        to.returnObject(chunk);
+    }
+
+    /**
+     * Borrows a chunk from each pool and gives the outer one back; the outer pool's passivate step
+     * gives the inner one back from inside, then writes state no pool lends.
+     */
+    public void returnOuterWithInnerInside() {
+        Chunk outer = outerPool.borrowObject();
+        innerHeld = innerPool.borrowObject();
+        if (outer != null) {
+            giveBackThrough(outer, outerPool);
+        }
+    }
+
+    /** Borrows the inner chunk, writes the state the outer passivate step writes, gives the chunk back. */
+    public void borrowInnerAndTouchShared() {
+        Chunk inner = innerPool.borrowObject();
+        recursionShared.written = recursionShared.written + 1;
+        if (inner != null) {
+            innerPool.returnObject(inner);
         }
     }
 

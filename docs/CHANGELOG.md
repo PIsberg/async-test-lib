@@ -24,14 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again (`reuseCapacity`), and another pool's `returnObject` the agent did not see are still
   reported. Reproduced first in `OwnershipTransferWeavingTest` (red, then green); twins pin each
   guard by going red without it: a second pool's return the agent did not see, a write after the
-  chunk is idle again, and four returns in a loop from one instruction, besides keyed and
+  chunk is idle again, four returns in a loop from one instruction, five whose last chunk alone
+  changes hands, and a return made again inside its own callback, besides keyed and
   interface-typed passivate writes that stay silent; the default mode, which follows
-  the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered:
-  a collection or array access in the callback, and an `activateObject` on the borrower.
+  the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered,
+  each keeping its finding: a collection or array access in the callback, an `activateObject` on
+  the borrower, more than four returns nested inside each other's callbacks, a return made again
+  from the same instruction inside its own callback (a recursion), and an access more than 64
+  frames above the call site (#2208).
   The cost is a stack walk per access on a thread with a return in progress, from the access
   down to the woven call site only, at most 64 frames; `RunnerAllocationBudgetTest` gains a
-  pool-return body held to 105,000 bytes per execution (67,666 to 90,706 measured on JDK 21, 25
-  and 27; walking the whole stack read 109,019 and up).
+  pool-return body held to 105,000 bytes per execution (66,373 to 89,724 measured on JDK 21, 25
+  and 27; walking the whole stack read 107,960 and up).
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a

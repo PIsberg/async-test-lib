@@ -25,7 +25,9 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
  *
  * <p>Until a confirmed pool has lent something in this JVM, a field access costs one volatile read
  * here, and a take or offer one class lookup; after that, a field access also costs a context
- * lookup and, for a receiver the detector does not track, one map lookup.
+ * lookup and, for a receiver the detector does not track, one map lookup. A return to a confirmed
+ * pool also walks the top of the stack to name its call site, and while a thread has a return in
+ * progress, every access and offer on it walks down to that call site (#2141, {@link #accessStamped}).
  *
  * @since 1.16.0
  */
@@ -63,6 +65,13 @@ public final class AgentPoolHooks {
         final int[] calls = new int[MAX];
         int size;
 
+        /**
+         * Set when marks were dropped while their returns may still run (a clear, a walk cut short):
+         * an unmarked outer return could then be matched by an inner one from the same method, so
+         * every offer scans for one ({@link #callSite}) until a scan finds no pool return below.
+         */
+        boolean blind;
+
         void push(Object returned, StackWalker.StackFrame site) {
             String className = site.getClassName();
             String method = site.getMethodName();
@@ -89,6 +98,7 @@ public final class AgentPoolHooks {
             while (size > 0) {
                 pop();
             }
+            blind = true;
         }
 
         void pop() {
@@ -132,19 +142,25 @@ public final class AgentPoolHooks {
      * @param container what it was offered to; anything but a confirmed pool records nothing
      */
     public static void offered(@Nullable Object offered, @Nullable Object container) {
+        Returns returns = returnsSeen ? RETURNING.get() : null;
+        if (returns != null) {
+            // A return that ended with no access after it is still marked: forget it before any
+            // other offer, so a loop of returns from one call site keeps one mark, not one per
+            // object, and a later return to a pool that is not confirmed cannot match it.
+            forgetEnded(returns);
+        }
         if (offered == null || !HappensBefore.lendsAsAPool(container)) {
             return;
         }
         // The pool may still write it, in its passivateObject, before the next borrower can take it.
-        Returns returns = RETURNING.get();
         if (returns == null) {
-            returns = new Returns();
-            RETURNING.set(returns);
+            returns = RETURNING.get();
+            if (returns == null) {
+                returns = new Returns();
+                RETURNING.set(returns);
+            }
         }
-        // A return that ended with no access after it is still marked: forget it now, so a loop of
-        // returns from one call site keeps one mark, not one per object.
-        forgetEnded(returns);
-        StackWalker.StackFrame site = callSite();
+        StackWalker.StackFrame site = callSite(returns);
         if (site != null) {
             returns.push(offered, site);
         }
@@ -168,7 +184,11 @@ public final class AgentPoolHooks {
      *
      * <p>Costs one volatile read until a pool took something back. After that, on a thread with a
      * return in progress, one stack walk per access from the access down to the woven call site,
-     * which stops there, and a clock release per access in the callback.
+     * which stops there (at most {@link #MAX_WALK} frames), and a clock release per access in the
+     * callback; each offer on such a thread also walks to forget returns that ended. Limits, each
+     * of which only keeps a finding: more than {@link Returns#MAX} nested returns, a recursion
+     * through a callback from the same instruction, and an access more than {@link #MAX_WALK}
+     * frames above the call site.
      */
     public static void accessStamped() {
         if (!returnsSeen) {
@@ -176,8 +196,13 @@ public final class AgentPoolHooks {
         }
         Returns returns = RETURNING.get();
         while (returns != null && returns.size > 0) {
-            int verdict = walk(returns);
+            int verdict = walk(returns, returns.blind);
+            if (verdict == CUT) {
+                returns.blind = true;
+                verdict = GONE;
+            }
             if (verdict != GONE) {
+                // RUNNING and AMBIGUOUS release nothing and keep the mark.
                 if (verdict == CALLBACK) {
                     Object returned = ((WeakReference<?>) returns.objects[returns.size - 1]).get();
                     if (returned != null) {
@@ -192,13 +217,20 @@ public final class AgentPoolHooks {
 
     /** Pops every innermost return whose call has ended. */
     private static void forgetEnded(Returns returns) {
-        while (returns.size > 0 && walk(returns) == GONE) {
+        while (returns.size > 0) {
+            // An offer may be a recursion's inner return: the moved-on frame may be the inner one.
+            int verdict = walk(returns, true);
+            if (verdict == CUT) {
+                returns.blind = true;
+            } else if (verdict != GONE) {
+                return;
+            }
             returns.pop();
         }
     }
 
-    private static int walk(Returns returns) {
-        return FRAMES.walk(frames -> inside(frames.iterator(), returns));
+    private static int walk(Returns returns, boolean deeper) {
+        return FRAMES.walk(frames -> inside(frames.iterator(), returns, deeper));
     }
 
     /**
@@ -217,31 +249,66 @@ public final class AgentPoolHooks {
     private static final int CALLBACK = 2;
 
     /**
+     * {@link #inside}: the method that made the innermost return is on the stack twice, a recursion
+     * through a factory callback, and which frame made it cannot be told: release nothing, forget
+     * nothing.
+     */
+    private static final int AMBIGUOUS = 3;
+
+    /** {@link #inside}: {@link #MAX_WALK} frames read without finding the frame: treated as gone. */
+    private static final int CUT = 4;
+
+    /**
      * Walks down from the access to the frame that made the innermost return's woven call, and
      * stops there, so the walk is as deep as the access is above that frame, and never past
      * {@link #MAX_WALK} frames: a frame not found by then counts as gone, which only keeps a
      * finding.
      *
+     * <p>When that method's first frame has moved on, a deeper frame of it may still be at the call,
+     * a recursion through a factory callback; {@code deeper} looks for it, which an offer always
+     * does and an access does only while the thread is {@link Returns#blind}: otherwise every
+     * return in progress is marked and {@link Returns#push} has refused such a recursion.
+     *
      * @return {@link #GONE} when that frame is no longer at the pool call (or is not on the stack),
      *     {@link #CALLBACK} when the frame above it is the trusted pool's {@code returnObject} and the
-     *     one above that a {@code passivateObject} or {@code validateObject}, else {@link #RUNNING}
+     *     one above that a {@code passivateObject} or {@code validateObject}, {@link #AMBIGUOUS} when
+     *     the first frame of that method is elsewhere but a deeper one is at the pool call, else
+     *     {@link #RUNNING}
      */
-    private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns) {
+    private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns, boolean deeper) {
         StackWalker.StackFrame above = null;
         StackWalker.StackFrame twoAbove = null;
-        for (int read = 0; read < MAX_WALK && frames.hasNext(); read++) {
+        int call = returns.calls[returns.size - 1];
+        int read = 0;
+        for (; read < MAX_WALK && frames.hasNext(); read++) {
             StackWalker.StackFrame frame = frames.next();
             if (returns.madeBy(frame)) {
-                if (frame.getByteCodeIndex() != returns.calls[returns.size - 1]
-                        || above == null || !isPoolReturn(above)) {
-                    return GONE;
+                if (frame.getByteCodeIndex() == call && above != null && isPoolReturn(above)) {
+                    return twoAbove != null && isFactoryCallback(twoAbove) ? CALLBACK : RUNNING;
                 }
-                return twoAbove != null && isFactoryCallback(twoAbove) ? CALLBACK : RUNNING;
+                above = frame;
+                read++;
+                break;
             }
             twoAbove = above;
             above = frame;
         }
-        return GONE;
+        if (read >= MAX_WALK) {
+            return CUT; // not found within reach: forgotten, which only keeps findings
+        }
+        if (above == null || !returns.madeBy(above) || !deeper) {
+            return GONE; // the method that made the return is not on the stack, or has moved on
+        }
+        // That method's first frame has moved on. A deeper frame of it still at the pool call is a
+        // recursion through a factory callback: the mark may belong to either.
+        for (; read < MAX_WALK && frames.hasNext(); read++) {
+            StackWalker.StackFrame frame = frames.next();
+            if (returns.madeBy(frame) && frame.getByteCodeIndex() == call && isPoolReturn(above)) {
+                return AMBIGUOUS;
+            }
+            above = frame;
+        }
+        return read >= MAX_WALK ? CUT : GONE;
     }
 
     private static final StackWalker FRAMES = StackWalker.getInstance();
@@ -252,9 +319,53 @@ public final class AgentPoolHooks {
      */
     private static final int INVOKESTATIC_LENGTH = 3;
 
-    /** {@return the frame that made the woven call, the first below the hooks, or {@code null}} */
-    private static StackWalker.@Nullable StackFrame callSite() {
-        return FRAMES.walk(frames -> frames.filter(f -> !isHookFrame(f.getClassName())).findFirst().orElse(null));
+    /**
+     * {@return the frame that made the woven call, the first below the hooks, or {@code null} when
+     * there is none or when the same method, deeper on the stack, is still in a pool's
+     * {@code returnObject} called from the same instruction}: a recursion through a factory callback,
+     * whose returns cannot be told apart, so every mark is forgotten and none is made.
+     *
+     * <p>That scan runs only while the thread is {@link Returns#blind}: with every return in progress
+     * marked, {@link Returns#push} already refuses a second one from a live instruction. A scan that
+     * reaches the bottom of the stack with no trusted pool's {@code returnObject} below clears it.
+     */
+    private static StackWalker.@Nullable StackFrame callSite(Returns returns) {
+        return FRAMES.walk(frames -> {
+            Iterator<StackWalker.StackFrame> it = frames.iterator();
+            StackWalker.StackFrame found = null;
+            int read = 0;
+            while (it.hasNext() && read < MAX_WALK) {
+                StackWalker.StackFrame frame = it.next();
+                read++;
+                if (!isHookFrame(frame.getClassName())) {
+                    found = frame;
+                    break;
+                }
+            }
+            if (found == null || !returns.blind) {
+                return found;
+            }
+            int call = found.getByteCodeIndex() + INVOKESTATIC_LENGTH;
+            StackWalker.StackFrame above = found;
+            boolean poolBelow = false;
+            for (; read < MAX_WALK && it.hasNext(); read++) {
+                StackWalker.StackFrame frame = it.next();
+                if (isPoolReturn(above)) {
+                    poolBelow = true;
+                    if (frame.getByteCodeIndex() == call
+                            && frame.getMethodName().equals(found.getMethodName())
+                            && frame.getClassName().equals(found.getClassName())) {
+                        returns.clear();
+                        return null;
+                    }
+                }
+                above = frame;
+            }
+            if (!poolBelow && !it.hasNext()) {
+                returns.blind = false; // no return in progress anywhere below: every mark is sound again
+            }
+            return found;
+        });
     }
 
     private static boolean isHookFrame(String className) {

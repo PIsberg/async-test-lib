@@ -272,6 +272,59 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("the last of five returns in a loop hands its reset to its own borrower (#2141 third review)")
+    void theLastOfFiveReturnsHandsItsResetToItsOwnBorrower() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 borrows all five chunks and gives them back in a loop; worker 1 then borrows only
+        // one, the last given back (the pool lends last in, first out), and writes its part. Its
+        // reset must have been released with that chunk, not with the one returned before it.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.useAllOfTheFiveChunkPool();
+            }
+            await(step);
+            if (!first) {
+                bean.useOneOfTheFiveChunkPool();
+            }
+            await(step);
+        });
+
+        assertFalse(report.hasIssues(),
+                "four marks fit; the fifth return must not lose its own. Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a write after a recursive return inside a passivate step is not handed on with the inner chunk (#2141 third review)")
+    void aRecursiveReturnInsideAPassivateStepHandsNothingOnWrongly() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 gives the outer chunk back through giveBackThrough; the outer pool's passivate
+        // step gives the inner chunk back through the same method and instruction, then writes
+        // shared state. Worker 1 then borrows only the inner chunk and writes the same state. The
+        // write was made after the inner return ended: the inner chunk's hand-off orders nothing
+        // of it, and the two frames of giveBackThrough cannot be told apart.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.returnOuterWithInnerInside();
+            }
+            await(step);
+            if (!first) {
+                bean.borrowInnerAndTouchShared();
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Part.written"),
+                "released with the inner chunk, the outer passivate step's write would be ordered "
+                        + "before worker 1's and hidden. Findings: " + findings);
+    }
+
+    @Test
     @DisplayName("returns in a loop each hand off their own passivate write (#2141 review)")
     void returnsInALoopEachHandOffTheirOwnPassivateWrite() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();
