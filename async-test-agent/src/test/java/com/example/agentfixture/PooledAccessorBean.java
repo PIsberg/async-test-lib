@@ -31,6 +31,12 @@ public final class PooledAccessorBean {
 
     private final GenericObjectPool<Conn> pool = new GenericObjectPool<>();
 
+    /**
+     * A pool whose factory resets the connection as it comes back, the way a {@code passivateObject}
+     * clears a connection's state on the returning thread, inside {@code returnObject} (#2141).
+     */
+    private final GenericObjectPool<Conn> resettingPool = new GenericObjectPool<>();
+
     private final GenericKeyedObjectPool<String, Conn> keyedPool = new GenericKeyedObjectPool<>();
     private final SoftReferenceObjectPool<Conn> softPool = new SoftReferenceObjectPool<>();
     private final SubclassedPool<Conn> subclassedPool = new SubclassedPool<>();
@@ -47,6 +53,8 @@ public final class PooledAccessorBean {
 
     public PooledAccessorBean() {
         pool.addObject(new Conn());
+        resettingPool.onReturn(conn -> conn.setUses(0));
+        resettingPool.addObject(new Conn());
         keyedPool.addObject("db", new Conn());
         softPool.addObject(new Conn());
         subclassedPool.addObject(new Conn());
@@ -205,6 +213,15 @@ public final class PooledAccessorBean {
         if (conn != null) {
             use(conn);
             pool.returnObject(conn);
+        }
+    }
+
+    /** Borrows from the pool that resets what comes back, uses the connection, returns it (#2141). */
+    public void useThroughResettingPool() {
+        Conn conn = resettingPool.borrowObject();
+        if (conn != null) {
+            use(conn);
+            resettingPool.returnObject(conn);
         }
     }
 

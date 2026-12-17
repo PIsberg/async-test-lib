@@ -170,6 +170,19 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a part the pool's passivate step clears inside returnObject is still handed off (#2141)")
+    void aPassivateWriteStaysInsideTheHandOff() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughResettingPool);
+
+        assertFalse(report.hasIssues(),
+                "the pool writes the part on the returning thread inside returnObject, after the woven "
+                        + "call site released the chunk and before the idle deque hands it on, so the "
+                        + "deque's lock orders it before the next borrower's write (#2141). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a chunk borrowed with a Duration wait is taken like one borrowed without")
     void aTimedBorrowTakesOwnership() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

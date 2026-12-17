@@ -111,6 +111,24 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a pool that resets a returned connection in its passivate step is still a hand-off (#2141)")
+    void aPassivateResetStaysInsideTheHandOff() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughResettingPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "the pool writes the connection on the returning thread inside returnObject, after the "
+                        + "woven call site published it and before the idle deque hands it on; that "
+                        + "write is ordered before the next borrower's by the deque's lock (#2141). "
+                        + "Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a connection borrowed with a Duration wait is taken in the default mode")
     void aDurationBorrowTakesOwnershipInTheDefaultMode() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

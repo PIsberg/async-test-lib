@@ -1128,8 +1128,13 @@ Three limits worth knowing before switching it on:
   `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
   (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
   the pool's class at run time is one of the three pools, or a subclass declaring neither
-  `borrowObject` nor `returnObject`. Writes a pool factory makes in `activateObject` or
-  `passivateObject` fall outside the hand-off and are still reported (#2141). Its `returnObject` publishes what the returning
+  `borrowObject` nor `returnObject`. What a pool factory does to the object inside `returnObject` on
+  the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
+  of the hand-off (#2141): an access made while one of the three pools' `returnObject` frames is on
+  the thread's stack is released again with the object, as the pool's idle deque orders it before
+  the next borrow; the first access outside that call ends the window, so a write after
+  `returnObject` has returned is still reported. An `activateObject` on the borrower, which runs
+  inside `borrowObject` before the woven take, is still outside the hand-off. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

@@ -298,6 +298,7 @@ public final class TelemetryRegistry {
         int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, 0);
+        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
         AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
         if (isWrite) {
@@ -629,6 +630,7 @@ public final class TelemetryRegistry {
         // hashes collide; the ring lends it for one callback and then clears the slot.
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, storedIdentity);
+        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
         AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
         if (isWrite) {

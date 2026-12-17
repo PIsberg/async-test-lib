@@ -31,12 +31,21 @@ public final class PooledChunkBean {
 
     private final GenericObjectPool<Chunk> pool = new GenericObjectPool<>();
 
+    /**
+     * A pool whose factory clears the chunk's part as it comes back, inside {@code returnObject} on
+     * the returning thread, after the woven call site released it, as a {@code passivateObject}
+     * does (#2141).
+     */
+    private final GenericObjectPool<Chunk> resettingPool = new GenericObjectPool<>();
+
     private final GenericKeyedObjectPool<String, Chunk> keyedPool = new GenericKeyedObjectPool<>();
     private final SubclassedPool<Chunk> subclassedPool = new SubclassedPool<>();
     private final SoftReferenceObjectPool<Chunk> softPool = new SoftReferenceObjectPool<>();
 
     public PooledChunkBean() {
         pool.addObject(new Chunk());
+        resettingPool.onReturn(chunk -> chunk.part.written = 0);
+        resettingPool.addObject(new Chunk());
         keyedPool.addObject("k", new Chunk());
         subclassedPool.addObject(new Chunk());
         softPool.addObject(new Chunk());
@@ -86,6 +95,17 @@ public final class PooledChunkBean {
             Part part = chunk.part;
             part.written = part.written + 1;
             subclassedPool.returnObject(chunk);
+        }
+    }
+
+    /** Borrows from the pool that clears what comes back, uses the chunk and its part, returns it (#2141). */
+    public void useThroughResettingPool() {
+        Chunk chunk = resettingPool.borrowObject();
+        if (chunk != null) {
+            chunk.allocated = chunk.allocated + 1;
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            resettingPool.returnObject(chunk);
         }
     }
 

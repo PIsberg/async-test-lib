@@ -3,6 +3,8 @@ package se.deversity.asynctest;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
+
+import java.lang.ref.WeakReference;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 
@@ -31,6 +33,15 @@ public final class AgentPoolHooks {
 
     /** Set once a confirmed pool lent an object on a run thread, which is when field uses can matter. */
     private static volatile boolean poolLent;
+
+    /**
+     * Per thread, the object it last gave back to a confirmed pool, held weakly, until an access
+     * shows the thread has left that pool's {@code returnObject} (#2141); {@code null} otherwise.
+     */
+    private static final ThreadLocal<@Nullable WeakReference<Object>> RETURNING = new ThreadLocal<>();
+
+    /** Set once an object went back to a confirmed pool, so an access pays one volatile read until then. */
+    private static volatile boolean returnsSeen;
 
     private AgentPoolHooks() {
     }
@@ -63,10 +74,37 @@ public final class AgentPoolHooks {
         if (offered == null || !HappensBefore.lendsAsAPool(container)) {
             return;
         }
+        // The pool may still write it, in its passivateObject, before the next borrower can take it.
+        RETURNING.set(new WeakReference<>(offered));
+        returnsSeen = true;
         PooledObjectUseAfterReturnDetector detector = AsyncTestContext.currentPooledObjectUseAfterReturnDetector();
         if (detector != null) {
             detector.recordPoolReturned(container, offered);
         }
+    }
+
+    /**
+     * Called after a woven access was stamped with the thread's clock (#2141). On a thread that just
+     * gave an object back to a confirmed pool, an access made inside that pool's own
+     * {@code returnObject}, a factory's {@code passivateObject} resetting the object, is released
+     * again with the object, so the next borrower is ordered after it as the pool's idle deque
+     * orders it; the first access outside that call ends the window. Costs one volatile read until a
+     * pool took something back, then one stack walk per return.
+     */
+    public static void accessStamped() {
+        if (!returnsSeen) {
+            return;
+        }
+        WeakReference<Object> pending = RETURNING.get();
+        if (pending == null) {
+            return;
+        }
+        Object returning = pending.get();
+        if (returning != null && HappensBefore.insidePoolReturn()) {
+            HappensBefore.release(returning);
+            return;
+        }
+        RETURNING.remove();
     }
 
     /**

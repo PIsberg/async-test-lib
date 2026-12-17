@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A pool factory's `passivateObject` no longer reads as a race with the next borrower** (#2141).
+  With `fields=true`, a commons-pool2 pool whose factory reset state reached through the pooled
+  object (a connection's buffer, say) in `passivateObject` was reported by `ATOMICITY_VIOLATIONS`
+  as a mixed read/write compound access and a check/use window race on that state, although the
+  pool's idle deque orders the reset before the next `borrowObject`. The woven call site releases
+  the object before `returnObject` runs, so the reset, made inside it, fell after the release.
+  After a return, each access the returning thread makes while a trusted pool's `returnObject` is
+  on its stack now releases the object again, and the first access outside it ends that; a write
+  after `returnObject` has returned is still reported. Reproduced first in
+  `OwnershipTransferWeavingTest` (red, then green); the default mode, which follows the pooled
+  object only, was already silent (`DefaultModePoolHandOffTest` pins it). `PoolReturnReleaseTest`
+  pins both directions in the happens-before model. An `activateObject` on the borrower is still
+  outside the hand-off.
+
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a
   thread the run owned, so a producer launched on `Dispatchers.Default`, or two emits inside

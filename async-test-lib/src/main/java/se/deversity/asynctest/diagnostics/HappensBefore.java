@@ -1408,6 +1408,20 @@ public final class HappensBefore {
     }
 
     /**
+     * {@return whether the calling thread is inside the {@code returnObject} of a pool this class
+     * trusts} (#2141). A factory's {@code passivateObject} or {@code validateObject} runs there, on
+     * the returning thread, after the woven call site released the object and before the pool's
+     * idle deque offers it to the next borrower, so what the thread does there is ordered before
+     * that borrower's take. Walks the stack, so asked only of a thread that just returned an
+     * object.
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean insidePoolReturn() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                f -> "returnObject".equals(f.getMethodName()) && isPoolClassName(f.getClassName())));
+    }
+
+    /**
      * {@return whether {@code pool} lends as one of the pools {@link #publishesElements} trusts}
      *
      * <p>For a {@code borrowObject} or {@code returnObject} typed by commons-pool2's
