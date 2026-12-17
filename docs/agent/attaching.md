@@ -234,7 +234,7 @@ With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'
 `close()` is bracketed, so a zip read after, or during, another thread's close is reported
 (`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
 close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
-bracketed the same way, `end()` being its idempotent close, so one used after or while another
+bracketed the same way, `end()` (or JDK 25's `close()`) being its idempotent close, so one used after or while another
 thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)).
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
@@ -264,9 +264,11 @@ accesses held the monitor of the field's owner, which is how kotlinx guards its 
 state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coroutines' own code must be in
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
 its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
-shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine was
-launched from, or first stepped in on one of the run's threads, so the coroutine feeds above hear it
-too; nothing is lent once that run's analysis has started
+shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
+its nearest remembered ancestor, was first stepped in on one of the run's threads, or with
+`collections=true` was launched from, or the run whose thread a `runBlocking(Dispatchers.Default)`
+holds, so the coroutine feeds above hear it too; a coroutine keeps the run that launched it, and
+nothing is lent once that run's analysis has started
 ([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). Where
 kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
 read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,

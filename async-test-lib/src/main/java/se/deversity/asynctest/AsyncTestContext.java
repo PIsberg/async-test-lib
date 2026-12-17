@@ -2498,7 +2498,8 @@ public final class AsyncTestContext {
     /**
      * {@return the {@link ConcurrentCloseRaceDetector} for the run the calling thread works for, or
      * {@code null}}: a woven call to a {@code ZipFile}'s operations or {@code close()} brackets
-     * itself here (#2180).
+     * itself here (#2180), and so does one to a {@code Deflater}'s or {@code Inflater}'s, through the
+     * shared-instance hooks (#2200).
      */
     static @Nullable ConcurrentCloseRaceDetector currentConcurrentCloseRaceDetector() {
         AsyncTestContext context = agentContext();

@@ -46,6 +46,10 @@ class KotlinFlowAndChannelConcurrencyTest {
                     launch(Dispatchers.Default) { Thread.sleep(20) }
                 }
             }
+            val core = maxOf(2, Runtime.getRuntime().availableProcessors())
+            val started = Thread.getAllStackTraces().keys.count { it.name.startsWith("DefaultDispatcher-worker") }
+            assertTrue(started >= core, "the warm-up started $started of the $core core Default workers; "
+                + "one a run starts works for that run, so the OnDefault cases would pass without #2202")
         }
 
         @JvmStatic
@@ -65,7 +69,7 @@ class KotlinFlowAndChannelConcurrencyTest {
                 val firing = setOf("twoProducersIntoOneCollector", "abandonedSender", "twoProducersOnDefault",
                     "abandonedSenderOnDefault")
                 val silent = byTest.filterKeys { it !in firing }
-                assertEquals(8, silent.size, "every silent case ran: $byTest")
+                assertEquals(9, silent.size, "every silent case ran: $byTest")
                 assertTrue(silent.values.all { it.isEmpty() }, "one emit at a time, merge, a SharedFlow, a "
                     + "cancelled or closed channel and a consumed produce are not findings: $silent")
             } finally {
@@ -135,6 +139,12 @@ class KotlinFlowAndChannelConcurrencyTest {
         timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
     fun cancelledChannelOnDefault() {
         fixture.cancelledChannelOnDefault()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun closedInBlockingOnDefault() {
+        fixture.closedInBlockingOnDefault()
     }
 
     @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,

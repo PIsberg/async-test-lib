@@ -891,6 +891,8 @@ final class CollectionAccessWeaver {
             Entry.call(Deflater.class, "finish", "finish"),
             Entry.call(Deflater.class, "reset", "reset"),
             Entry.call(Deflater.class, "end", "end"),
+            // JDK 25 made both AutoCloseable; close() is end() by spec, so it is the same close (#2200).
+            Entry.call(Deflater.class, "close", "close"),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class, int.class, int.class),
             Entry.call(Inflater.class, "setInput", "setInput", ByteBuffer.class),
@@ -899,6 +901,7 @@ final class CollectionAccessWeaver {
             Entry.call(Inflater.class, "inflate", "inflate", ByteBuffer.class),
             Entry.call(Inflater.class, "reset", "reset"),
             Entry.call(Inflater.class, "end", "end"),
+            Entry.call(Inflater.class, "close", "close"),
             // SplittableRandom is final and advances its seed with a plain non-atomic += gamma.
             Entry.call(SplittableRandom.class, "nextInt", "nextInt"),
             Entry.call(SplittableRandom.class, "nextInt", "nextInt", int.class),

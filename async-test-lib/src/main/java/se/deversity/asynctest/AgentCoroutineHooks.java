@@ -13,10 +13,12 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.WeakHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -40,7 +42,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@code withContext} or {@code withTimeout} block runs as a coroutine of its own while its
  * caller waits for it, so it counts as its caller. A {@code launch} or {@code async} child is a
  * coroutine of its own. A continuation without a {@code Job}, a {@code sequence} builder's, and
- * any step run outside a run, is not marked.
+ * any step run outside a run, is not marked. A step on a thread no run owns, one of kotlinx's shared
+ * {@code Dispatchers.Default} or {@code IO} workers, is lent the run its coroutine, or the nearest
+ * ancestor of it, was launched from or stepped in on a run's thread, or the run whose thread a
+ * {@code runBlocking} coroutine blocks (#2202), and is then marked as on that run's own threads.
  *
  * <p>The same steps settle a caught cancellation (#2192). With {@code fields=true} the agent calls
  * {@link #coroutineCaught} at the start of every handler of a suspend function or lambda that can
@@ -102,17 +107,55 @@ public final class AgentCoroutineHooks {
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
 
-    /** Per thread, the coroutine it last remembered and for which run, so a run's thread remembers each once per streak. */
-    private static final ThreadLocal<@Nullable Remembered> LAST_ROOT = new ThreadLocal<>();
+    /**
+     * Each run thread that entered {@code runBlocking}, with its run (#2202 review): a
+     * {@code runBlocking(Dispatchers.Default)} body steps only on workers while its caller blocks,
+     * so its coroutine is found through the thread it blocks. Weak keys and a weakly held run.
+     */
+    private static final Map<Thread, WeakReference<AsyncTestContext>> BLOCKED_RUNS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** kotlinx's {@code BlockingCoroutine.blockedThread}, read where the class can be opened; empty elsewhere. */
+    private static final ClassValue<Optional<MethodHandle>> BLOCKED_THREAD = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            if (!"kotlinx.coroutines.BlockingCoroutine".equals(type.getName())) {
+                return Optional.empty();
+            }
+            try {
+                Field field = type.getDeclaredField("blockedThread");
+                field.setAccessible(true);
+                return Optional.of(MethodHandles.lookup().unreflectGetter(field)
+                        .asType(MethodType.methodType(Object.class, Object.class)));
+            } catch (ReflectiveOperationException | RuntimeException closed) { // NOPMD - a named kotlinx not opened: its body is not followed
+                return Optional.empty();
+            }
+        }
+    };
+
+    /** The most parents a step on a worker walks to find a coroutine a run remembered. */
+    private static final int MAX_ANCESTORS = 64;
+
+    /**
+     * Per thread, the coroutine it last remembered or was lent for, and the run, so neither a run's
+     * thread nor a worker reads the shared map again while it keeps stepping one coroutine.
+     */
+    private static final ThreadLocal<Remembered> LAST_ROOT = ThreadLocal.withInitial(Remembered::new);
 
     /** A coroutine a thread remembered, and the run it remembered it for; both held weakly. */
     private static final class Remembered {
-        private final WeakReference<Object> root;
-        private final WeakReference<AsyncTestContext> run;
+        private WeakReference<@Nullable Object> root = new WeakReference<>(null);
+        private WeakReference<AsyncTestContext> run = new WeakReference<>(null);
 
-        Remembered(Object root, WeakReference<AsyncTestContext> run) {
-            this.root = new WeakReference<>(root);
-            this.run = run;
+        /** {@return the run remembered for {@code coroutine} on this thread, or {@code null}} */
+        @SuppressWarnings("ReferenceEquality") // the coroutine, by identity
+        @Nullable AsyncTestContext runOf(Object coroutine) {
+            return root.get() == coroutine ? run.get() : null; // NOPMD CompareObjectsWithEquals - identity
+        }
+
+        void set(Object coroutine, WeakReference<AsyncTestContext> owner) {
+            root = new WeakReference<>(coroutine);
+            run = owner;
         }
     }
 
@@ -233,21 +276,85 @@ public final class AgentCoroutineHooks {
             return null;
         }
         Object root = jobs.root(continuation);
-        WeakReference<AsyncTestContext> run = root == null ? null : ROOT_RUNS.get(root);
-        AsyncTestContext remembered = run == null ? null : run.get();
+        if (root == null) {
+            return null;
+        }
+        Remembered last = LAST_ROOT.get();
+        AsyncTestContext remembered = last.runOf(root);
+        if (remembered == null || remembered.isAnalysed()) {
+            WeakReference<AsyncTestContext> found = runOf(jobs, root);
+            remembered = found == null ? null : found.get();
+            if (remembered != null) {
+                last.set(root, found);
+            }
+        }
         return remembered == null || remembered.isAnalysed() ? null : remembered;
     }
 
-    /** Remembers {@code root} for {@code context}, unless this thread's last remembered pair was the same. */
-    @SuppressWarnings("ReferenceEquality") // the coroutine and the run, by identity
+    /**
+     * {@return the run {@code root} or its nearest remembered ancestor belongs to, or {@code null}}
+     * An ancestor covers a child whose first step on a worker beats the launch hook, which runs only
+     * after {@code launch} has dispatched it (#2202 review); a {@code runBlocking} coroutine is found
+     * through the run thread it blocks.
+     */
+    private static @Nullable WeakReference<AsyncTestContext> runOf(KotlinMutexes.JobReader jobs, Object root) {
+        Object job = root;
+        for (int depth = 0; job != null && depth < MAX_ANCESTORS; depth++) {
+            WeakReference<AsyncTestContext> run = ROOT_RUNS.get(job);
+            if (run != null && run.get() != null) {
+                return run;
+            }
+            Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
+            if (blocked.isPresent()) {
+                run = BLOCKED_RUNS.get(blockedThread(blocked.get(), job));
+                if (run != null && run.get() != null) {
+                    return run;
+                }
+            }
+            job = jobs.parentOf(job);
+        }
+        return null;
+    }
+
+    /** {@return the thread a {@code BlockingCoroutine} blocks, or {@code null} when it cannot be read} */
+    private static @Nullable Object blockedThread(MethodHandle getter, Object job) {
+        try {
+            return (Object) getter.invokeExact(job);
+        } catch (Throwable unreadable) { // NOPMD AvoidCatchingThrowable - an unreadable field follows nothing
+            return null;
+        }
+    }
+
+    /**
+     * Remembers {@code root} for {@code context}, unless this thread already did, or another live
+     * run already owns it: the run that launched a coroutine keeps it when a thread another run
+     * spawned steps it (#2202 review).
+     */
     private static void rememberOnThread(Object root, AsyncTestContext context) {
         Remembered last = LAST_ROOT.get();
-        if (last != null && last.root.get() == root && last.run.get() == context) { // NOPMD CompareObjectsWithEquals - identity
+        AsyncTestContext known = last.runOf(root);
+        if (known != null && !known.isAnalysed()) {
             return;
         }
-        WeakReference<AsyncTestContext> run = new WeakReference<>(context);
-        LAST_ROOT.set(new Remembered(root, run));
-        ROOT_RUNS.put(root, run);
+        WeakReference<AsyncTestContext> owner = ROOT_RUNS.get(root);
+        AsyncTestContext owning = owner == null ? null : owner.get();
+        if (owner == null || owning == null || owning.isAnalysed()) {
+            owner = new WeakReference<>(context);
+            ROOT_RUNS.put(root, owner);
+            rootsSeen = true;
+        }
+        last.set(root, owner);
+    }
+
+    /**
+     * Remembers the calling run thread as blocked in a {@code runBlocking} for {@code context}
+     * (#2202 review), from the hook woven before the call, so a body dispatched to a shared worker is
+     * lent the run.
+     *
+     * @param context the run the calling thread works for
+     */
+    static void blockingIn(AsyncTestContext context) {
+        BLOCKED_RUNS.put(Thread.currentThread(), new WeakReference<>(context));
         rootsSeen = true;
     }
 

@@ -28,7 +28,7 @@ class FlowsAndChannels {
 
     /** A hand-written collector whose list is not thread-safe; emit takes a while, as real work does. */
     class Tally : FlowCollector<Int> {
-        val items = ArrayList<Int>()
+        val items: MutableList<Int> = java.util.Collections.synchronizedList(ArrayList<Int>())
 
         override suspend fun emit(value: Int) {
             delay(PAUSE_MS)
@@ -47,6 +47,22 @@ class FlowsAndChannels {
             launch { sink.emit(2) }
         }
         (sink as Tally).items.size
+    }
+
+    /**
+     * The producer on Default again, and the consumer closes the channel inside a
+     * runBlocking(Dispatchers.Default), whose body only ever steps on Default workers (#2202 review):
+     * the close is heard through the run thread the block holds, so the sender is not stuck.
+     */
+    fun closedInBlockingOnDefault() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        abandoned.add(scope)
+        val channel = Channel<Int>()
+        scope.launch { channel.send(1) }
+        runBlocking(Dispatchers.Default) {
+            delay(PAUSE_MS)
+            channel.close()
+        }
     }
 
     /** The same collector, the same two values, one emit after the other. */

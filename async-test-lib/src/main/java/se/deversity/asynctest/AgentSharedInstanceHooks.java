@@ -1789,16 +1789,33 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordDeflater(receiver);
         // An end is idempotent, as the JDK 25 close() it backs says: closes pair with uses only (#2200).
-        ConcurrentCloseRaceDetector closes = AsyncTestContext.currentConcurrentCloseRaceDetector();
-        if (closes != null) {
-            closes.recordIdempotentCloseStart(receiver);
-        }
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {
             receiver.end();
         } finally {
-            if (closes != null) {
-                closes.recordCloseEnd(receiver);
+            endCloseRaceOperation(closes, receiver);
+        }
+    }
+
+    /**
+     * Weaves {@code Deflater.close()}, which JDK 25 added with {@code AutoCloseable} and specifies as
+     * {@code end()} (#2200 review): the same idempotent close. On an older JDK no call site exists,
+     * so only a reflective caller reaches this, and it ends the stream as that close would.
+     *
+     * @param receiver the stream
+     */
+    public static void close(Deflater receiver) {
+        ControlledSchedule.point();
+        recordDeflater(receiver);
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            if (receiver instanceof AutoCloseable closeable) {
+                closeQuietlyTyped(closeable);
+            } else {
+                receiver.end();
             }
+        } finally {
+            endCloseRaceOperation(closes, receiver);
         }
     }
 
@@ -1883,16 +1900,33 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordDeflater(receiver);
         // An end is idempotent, as the JDK 25 close() it backs says: closes pair with uses only (#2200).
-        ConcurrentCloseRaceDetector closes = AsyncTestContext.currentConcurrentCloseRaceDetector();
-        if (closes != null) {
-            closes.recordIdempotentCloseStart(receiver);
-        }
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {
             receiver.end();
         } finally {
-            if (closes != null) {
-                closes.recordCloseEnd(receiver);
+            endCloseRaceOperation(closes, receiver);
+        }
+    }
+
+    /**
+     * Weaves {@code Inflater.close()}, which JDK 25 added with {@code AutoCloseable} and specifies as
+     * {@code end()} (#2200 review): the same idempotent close. On an older JDK no call site exists,
+     * so only a reflective caller reaches this, and it ends the stream as that close would.
+     *
+     * @param receiver the stream
+     */
+    public static void close(Inflater receiver) {
+        ControlledSchedule.point();
+        recordDeflater(receiver);
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            if (receiver instanceof AutoCloseable closeable) {
+                closeQuietlyTyped(closeable);
+            } else {
+                receiver.end();
             }
+        } finally {
+            endCloseRaceOperation(closes, receiver);
         }
     }
 
@@ -1903,11 +1937,46 @@ public final class AgentSharedInstanceHooks {
      * run that has it}
      */
     private static @Nullable ConcurrentCloseRaceDetector closeRaceOperation(Object receiver, String operation) {
-        ConcurrentCloseRaceDetector closes = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        ConcurrentCloseRaceDetector closes = closeRaceDetectorFor(receiver);
         if (closes != null) {
             closes.recordOperationStart(receiver, operation);
         }
         return closes;
+    }
+
+    /** Starts the idempotent close an {@code end()} or {@code close()} is; {@link #closeRaceOperation} for a close. */
+    private static @Nullable ConcurrentCloseRaceDetector closeRaceClose(Object receiver) {
+        ConcurrentCloseRaceDetector closes = closeRaceDetectorFor(receiver);
+        if (closes != null) {
+            closes.recordIdempotentCloseStart(receiver);
+        }
+        return closes;
+    }
+
+    /**
+     * {@return the run's close-race detector for a {@code Deflater} or {@code Inflater} itself, or
+     * {@code null}} A subclass may override {@code end()} to do anything, return the object to a pool
+     * among them, so only the JDK's own classes are taken at their idempotent word (#2200 review).
+     */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // exact classes
+    private static @Nullable ConcurrentCloseRaceDetector closeRaceDetectorFor(Object receiver) {
+        Class<?> type = receiver.getClass();
+        return type == Deflater.class || type == Inflater.class
+                ? AsyncTestContext.currentConcurrentCloseRaceDetector() : null;
+    }
+
+    /**
+     * Calls {@code close()} on a JDK 25+ {@code Deflater} or {@code Inflater}, which declares no
+     * checked exception and whose subclasses cannot add one, so a checked one cannot arrive here.
+     */
+    private static void closeQuietlyTyped(AutoCloseable closeable) {
+        try {
+            closeable.close();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception impossible) { // NOPMD - Deflater.close() declares none
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /** Ends what {@link #closeRaceOperation} started, whether the call returned or threw. */

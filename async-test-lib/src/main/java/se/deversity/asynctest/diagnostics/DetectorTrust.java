@@ -199,7 +199,7 @@ public final class DetectorTrust {
      * a recorded one, and a cycle of recorded init requests is the recording's claim. Pooled object use after return is
      * {@link Evidence#OBSERVED} since #2183: a use a woven field access, or in the default mode a woven accessor call (#2201), drew is observed, a recorded
      * one an {@link Evidence#ASSERTED} fact. Concurrent close race is
-     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s own call
+     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s, {@code Deflater}'s or {@code Inflater}'s own call (#2200)
      * is observed, while a span a test recorded stays an {@link Evidence#ASSERTED} fact. Lock leak is
      * {@link Evidence#OBSERVED} since #837: a counted leak the {@code ReentrantLock} still holds for
      * a holder that has stopped working is a verdict, and the counts alone stay facts. Blocking queue

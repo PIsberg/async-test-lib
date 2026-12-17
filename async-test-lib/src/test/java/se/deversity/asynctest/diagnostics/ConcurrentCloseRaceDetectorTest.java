@@ -234,17 +234,50 @@ class ConcurrentCloseRaceDetectorTest {
     }
 
     @Test
-    @DisplayName("past the per-round cap, events are counted as dropped rather than kept")
-    void eventsPastTheCapAreDropped() throws InterruptedException {
+    @DisplayName("past the per-round cap, operations are counted as dropped rather than kept")
+    void operationsPastTheCapAreDropped() throws InterruptedException {
         var d = new ConcurrentCloseRaceDetector();
         on("busy", () -> {
-            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2; i++) {
                 d.recordOperationStart(resource, "read");
+                d.recordOperationEnd(resource);
             }
         });
-        on("closer", () -> d.recordCloseStart(resource));
-        assertFalse(d.analyze().hasIssues(), "the close past the cap was dropped, so nothing pairs");
+        on("late", () -> d.recordOperationStart(resource, "read"));
         assertEquals(1, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("past the cap, a close and the use after it are still kept (#2200 review)")
+    void aCloseAfterALongLoopStillPairs() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("busy", () -> {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2; i++) {
+                d.recordOperationStart(resource, "deflate");
+                d.recordOperationEnd(resource);
+            }
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("reader", () -> d.recordOperationStart(resource, "inflate"));
+        assertEquals(List.of("useAfterClose"), issues(d.analyze()),
+                "a compress loop of 2,048 calls fills the cap; dropping the end() would hide the race");
+        assertEquals(0, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("after a close, records past twice the cap are dropped")
+    void aClosedRoundIsStillBounded() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("busy", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+                d.recordOperationStart(resource, "read");
+                d.recordOperationEnd(resource);
+            }
+        });
+        assertEquals(2, d.droppedEvents());
     }
 
     @Test

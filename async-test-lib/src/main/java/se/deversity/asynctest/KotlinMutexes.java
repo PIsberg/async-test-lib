@@ -204,6 +204,18 @@ final class KotlinMutexes {
             return job;
         }
 
+        /** {@return the parent of {@code job}, or {@code null} at the top, on a kotlinx without one, or when unreadable} */
+        @Nullable Object parentOf(Object job) {
+            if (parent == null) {
+                return null;
+            }
+            try {
+                return parent.invokeExact(job);
+            } catch (Throwable unreadable) { // NOPMD - an unreadable parent ends the walk
+                return null;
+            }
+        }
+
         /**
          * {@return the caller's {@code Job}, then each coroutine suspended until the one before it
          * completes, outward; empty when the continuation has no {@code Job}}

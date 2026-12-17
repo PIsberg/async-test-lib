@@ -52,7 +52,7 @@ class InflaterEndRaceWeavingTest {
         try {
             assertTrue(findings.violationsFrom("ConcurrentCloseRace").toString().contains("Use after close"),
                     "SharedInflaterEnder.endWhileTheOtherInflates uses an Inflater another worker ended. "
-                            + "Nothing was reported, so the woven setInput or end() did not reach "
+                            + "Nothing was reported, so the woven inflate or end() did not reach "
                             + "the close race. Findings were: " + findings.violations());
         } finally {
             findings.close();

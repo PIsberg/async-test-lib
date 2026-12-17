@@ -12,17 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
-  (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` and `UNSTRUCTURED_COROUTINE_LEAK` (#2193, #2194)
-  heard an `emit`, `send` or `launch` only on a thread the run owned, so a producer launched on
-  `Dispatchers.Default`, or two emits inside `withContext(Dispatchers.Default)`, reached no detector
-  once the dispatcher's workers had been started outside the run. With `fields=true` the woven
-  coroutine step now remembers, by the coroutine's own `Job`, the run it was launched from or first
-  stepped in on a run's thread, and a step resumed on a worker no run owns is lent that run for its
-  length, as a pool thread is lent the run that handed it a task; nothing is lent once that run's
-  analysis has started. `KotlinFlowAndChannelConcurrencyTest` gains both shapes on Default workers
-  started before any run, and their silent twins. A coroutine kotlinx starts itself rather than
-  through a woven `launch` or `async`, such as a `produce` or `flowOn` producer, is still not heard
-  when it only ever runs on such workers.
+  (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a
+  thread the run owned, so a producer launched on `Dispatchers.Default`, or two emits inside
+  `withContext(Dispatchers.Default)`, reached no detector once the dispatcher's workers had been
+  started outside the run. With `fields=true` the woven coroutine step now remembers, by the
+  coroutine's own `Job`, the run it was first stepped in on a run's thread, and with
+  `collections=true` also the run it was launched from (the launch and `runBlocking` hooks are
+  woven only there). A step resumed on a worker no run owns is lent that run for its length, as a
+  pool thread is lent the run that handed it a task: found through the coroutine, its nearest
+  remembered ancestor (a child whose first step beats the launch hook), or, for a
+  `runBlocking(Dispatchers.Default)` body, the run thread the block holds. A coroutine another run
+  launched keeps its owner when a thread of a second run steps it, and nothing is lent once the
+  owning run's analysis has started. Every feed that reads the run from the thread (cancellation
+  swallowing, `Mutex` reentrancy, unstructured launches, coroutine field accesses) hears lent steps
+  too, but only the flow-and-channel cases are tested on Default workers:
+  `KotlinFlowAndChannelConcurrencyTest` gains both bug shapes on Default workers started, and
+  asserted started, before any run, and three silent twins, one closing the channel inside
+  `runBlocking(Dispatchers.Default)`. `IO` shares Default's workers and has no case of its own. A
+  coroutine kotlinx starts itself rather than through a woven `launch` or `async`, such as a
+  `produce` or `flowOn` producer, is still not heard when it only ever runs on such workers, and an
+  unstructured `launch` whose first step on a worker beats the launch hook misses that step.
 
 - **Gradle examples 01, 02 and 04 tested the released library instead of the working tree.** Their
   `repositories {}` listed `mavenCentral()` before `mavenLocal()`, unlike the other 162, so while the
@@ -54,14 +63,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`CONCURRENT_CLOSE_RACE` follows a `Deflater` and an `Inflater` with the agent** (#2200). The #2180
   feed covered `ZipFile` and `JarFile` only, so an inflater one thread ended while another still
-  called it, which then fails with "Inflater has been closed", reached the detector only through
-  hand-written records. A woven call is substituted by one hook, and these types' calls already go
-  to the `SHARED_DEFLATER` hooks, so those hooks now also bracket `setInput`, `deflate`, `inflate`,
-  `finish` and `reset` as operations and `end()` as an idempotent close: `end()` frees the zlib
-  stream once and does nothing after, as the JDK 25 `close()` it backs documents. Findings on them
-  are graded `OBSERVED`, as a zip's are. `InflaterEndRaceWeavingTest` fires on a use after another
-  worker's `end()`; its twin, where both workers use the inflater and then both end it, stays
-  silent. `Scanner` and other closeables are still recording-only.
+  called `inflate` (which then throws, a `NullPointerException` on JDK 21 and an
+  `IllegalStateException` from JDK 25) reached the detector only through hand-written records. A
+  woven call is substituted by one hook, and these types' calls already go to the `SHARED_DEFLATER`
+  hooks, so those hooks now also bracket `setInput`, `deflate`, `inflate`, `finish` and `reset` as
+  operations and `end()` as an idempotent close; JDK 25's `close()`, specified as `end()`, gets
+  rows and hooks of its own. Only the two JDK classes are followed, never a subclass, whose `end()`
+  may do anything. Findings on them are graded `OBSERVED`, as a zip's are. Since one woven call is
+  now two records, a round that recorded a close keeps records past the 4,096 cap, up to 8,192, so
+  a compress loop cannot drop the `end()` and the use after it. `InflaterEndRaceWeavingTest` fires
+  on an `inflate` after another worker's `end()`; its twin, where both workers use the inflater and
+  then both end it, stays silent; `AgentZlibCloseRaceHooksTest` runs every one of the 21 hooks.
+  `Scanner` and other closeables are still recording-only.
 
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a

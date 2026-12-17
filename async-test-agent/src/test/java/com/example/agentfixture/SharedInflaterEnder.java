@@ -8,8 +8,8 @@ import java.util.zip.Inflater;
 
 /**
  * One {@code Inflater} two workers share, ended by one of them while the other still uses it, or
- * ended by both once both are done (#2200). It records nothing: the woven {@code setInput} and
- * {@code end()} calls are the only feed.
+ * ended by both once both are done (#2200). It records nothing: the woven {@code setInput},
+ * {@code inflate} and {@code end()} calls are the only feed.
  */
 public final class SharedInflaterEnder {
 
@@ -20,8 +20,9 @@ public final class SharedInflaterEnder {
 
     /**
      * The bug: the first worker ends the inflater it shares, and the other uses it afterwards, with
-     * nothing in between telling it the inflater is gone. The call throws, as one on an ended
-     * inflater does.
+     * nothing in between telling it the inflater is gone. The inflate throws, as one on an ended
+     * inflater does: a {@code NullPointerException} on JDK 21, an {@code IllegalStateException} from
+     * JDK 25.
      */
     public void endWhileTheOtherInflates() throws InterruptedException {
         if (enderClaimed.compareAndSet(false, true)) {
@@ -33,9 +34,11 @@ public final class SharedInflaterEnder {
             throw new IllegalStateException("the ender never ended");
         }
         try {
-            inflater.setInput(new byte[] {1, 2, 3});
-        } catch (NullPointerException expected) {
+            inflater.inflate(new byte[8]);
+        } catch (NullPointerException | IllegalStateException expected) {
             // "Inflater has been closed": what the race costs a real user
+        } catch (java.util.zip.DataFormatException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 

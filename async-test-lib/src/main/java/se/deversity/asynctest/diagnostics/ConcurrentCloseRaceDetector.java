@@ -148,6 +148,11 @@ public final class ConcurrentCloseRaceDetector
         volatile boolean closeIdempotent;
         final Queue<Event> events = new ConcurrentLinkedQueue<>();
         final AtomicInteger eventCount = new AtomicInteger();
+        /**
+         * Set by a close recorded in the current round: past the cap, records are then kept up to
+         * twice it, so a long operation loop cannot drop the close and the use after it (#2200 review).
+         */
+        volatile boolean closedInRound;
         /** The findings of rounds already closed; written on the runner thread between rounds. */
         final Tally[] closed = newTallies();
 
@@ -179,8 +184,9 @@ public final class ConcurrentCloseRaceDetector
 
     @Override
     ResourceState newState(Object instance, String label) {
+        Class<?> type = instance.getClass();
         return new ResourceState(label, instance instanceof java.util.zip.ZipFile
-                || instance instanceof java.util.zip.Deflater || instance instanceof java.util.zip.Inflater);
+                || type == java.util.zip.Deflater.class || type == java.util.zip.Inflater.class);
     }
 
     @Override
@@ -248,7 +254,11 @@ public final class ConcurrentCloseRaceDetector
             return;
         }
         ResourceState state = stateFor(resource, null);
-        if (state.eventCount.incrementAndGet() > MAX_EVENTS_PER_ROUND) {
+        if (kind == Kind.CLOSE_START || kind == Kind.CLOSE_END) {
+            state.closedInRound = true;
+        }
+        int count = state.eventCount.incrementAndGet();
+        if (count > MAX_EVENTS_PER_ROUND && (!state.closedInRound || count > 2 * MAX_EVENTS_PER_ROUND)) {
             state.eventCount.decrementAndGet();
             dropped.increment();
             return;
@@ -277,6 +287,7 @@ public final class ConcurrentCloseRaceDetector
             }
             s.events.clear();
             s.eventCount.set(0);
+            s.closedInRound = false;
         }
     }
 
@@ -483,8 +494,8 @@ public final class ConcurrentCloseRaceDetector
         }
 
         /**
-         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile the
-         * agent bracketed and on ASSERTED evidence for a resource a test recorded}
+         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile, Deflater or
+         * Inflater the agent bracketed and on ASSERTED evidence for a resource a test recorded}
          */
         @Override
         public List<Grade> grades() {
