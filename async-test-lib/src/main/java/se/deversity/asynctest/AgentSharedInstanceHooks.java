@@ -15,6 +15,9 @@ import java.text.ParseException;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -1793,7 +1796,7 @@ public final class AgentSharedInstanceHooks {
         try {
             receiver.end();
         } finally {
-            endCloseRaceOperation(closes, receiver);
+            endCloseRaceClose(closes, receiver);
         }
     }
 
@@ -1809,13 +1812,13 @@ public final class AgentSharedInstanceHooks {
         recordDeflater(receiver);
         ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {
-            if (receiver instanceof AutoCloseable closeable) {
-                closeQuietlyTyped(closeable);
+            if (ZLIB_CLOSE != null) {
+                callClose(ZLIB_CLOSE, receiver);
             } else {
                 receiver.end();
             }
         } finally {
-            endCloseRaceOperation(closes, receiver);
+            endCloseRaceClose(closes, receiver);
         }
     }
 
@@ -1904,7 +1907,7 @@ public final class AgentSharedInstanceHooks {
         try {
             receiver.end();
         } finally {
-            endCloseRaceOperation(closes, receiver);
+            endCloseRaceClose(closes, receiver);
         }
     }
 
@@ -1920,13 +1923,13 @@ public final class AgentSharedInstanceHooks {
         recordDeflater(receiver);
         ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {
-            if (receiver instanceof AutoCloseable closeable) {
-                closeQuietlyTyped(closeable);
+            if (ZLIB_CLOSE != null) {
+                callClose(ZLIB_CLOSE, receiver);
             } else {
                 receiver.end();
             }
         } finally {
-            endCloseRaceOperation(closes, receiver);
+            endCloseRaceClose(closes, receiver);
         }
     }
 
@@ -1966,16 +1969,39 @@ public final class AgentSharedInstanceHooks {
     }
 
     /**
-     * Calls {@code close()} on a JDK 25+ {@code Deflater} or {@code Inflater}, which declares no
-     * checked exception and whose subclasses cannot add one, so a checked one cannot arrive here.
+     * {@code AutoCloseable.close()} taking any receiver, where {@code Deflater} and {@code Inflater}
+     * implement it (JDK 25 and later); {@code null} before, when no call site of their
+     * {@code close()} can exist. Resolved once, so the library still compiles for JDK 21.
      */
-    private static void closeQuietlyTyped(AutoCloseable closeable) {
+    private static final @Nullable MethodHandle ZLIB_CLOSE = zlibClose();
+
+    private static @Nullable MethodHandle zlibClose() {
+        if (!AutoCloseable.class.isAssignableFrom(Deflater.class)
+                || !AutoCloseable.class.isAssignableFrom(Inflater.class)) {
+            return null;
+        }
         try {
-            closeable.close();
-        } catch (RuntimeException e) {
-            throw e;
-        } catch (Exception impossible) { // NOPMD - Deflater.close() declares none
-            throw new IllegalStateException(impossible);
+            return MethodHandles.publicLookup()
+                    .findVirtual(AutoCloseable.class, "close", MethodType.methodType(void.class))
+                    .asType(MethodType.methodType(void.class, Object.class));
+        } catch (ReflectiveOperationException unreachable) { // NOPMD - a public interface method
+            return null;
+        }
+    }
+
+    /** Calls {@code close()} on {@code receiver} and hands on whatever it throws, unchanged. */
+    private static void callClose(MethodHandle close, Object receiver) {
+        try {
+            close.invokeExact(receiver);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged
+            throw KotlinMutexes.rethrow(thrown);
+        }
+    }
+
+    /** Ends what {@link #closeRaceClose} started, whether the close returned or threw. */
+    private static void endCloseRaceClose(@Nullable ConcurrentCloseRaceDetector closes, Object receiver) {
+        if (closes != null) {
+            closes.recordCloseEnd(receiver);
         }
     }
 

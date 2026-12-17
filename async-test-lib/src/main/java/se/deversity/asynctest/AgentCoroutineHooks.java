@@ -283,9 +283,12 @@ public final class AgentCoroutineHooks {
         AsyncTestContext remembered = last.runOf(root);
         if (remembered == null || remembered.isAnalysed()) {
             WeakReference<AsyncTestContext> found = runOf(jobs, root);
-            remembered = found == null ? null : found.get();
-            if (remembered != null) {
-                last.set(root, found);
+            remembered = null;
+            if (found != null) {
+                remembered = found.get();
+                if (remembered != null) {
+                    last.set(root, found);
+                }
             }
         }
         return remembered == null || remembered.isAnalysed() ? null : remembered;

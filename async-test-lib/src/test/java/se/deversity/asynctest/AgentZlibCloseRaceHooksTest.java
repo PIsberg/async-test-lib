@@ -1,8 +1,8 @@
 package se.deversity.asynctest;
 
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.TestFactory;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -26,11 +26,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AgentZlibCloseRaceHooksTest {
 
-    private final AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
-            .detectAll(false).detectConcurrentCloseRace(true).build());
+    /** The run the steps of one case work for; a fresh one per case, as each case judges its own records. */
+    private AsyncTestContext run = newRun();
+
+    private static AsyncTestContext newRun() {
+        return new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectConcurrentCloseRace(true).build());
+    }
+
+    /** One dynamic case per hook, each against a fresh run. */
+    private Stream<DynamicTest> each(Stream<Method> hooks, Step.Of body) {
+        return hooks.map(hook -> DynamicTest.dynamicTest(hook.toString(), () -> {
+            run = newRun();
+            body.run(hook);
+        }));
+    }
 
     interface Step {
         void run() throws Exception;
+
+        /** A case's body, given the hook it is about. */
+        interface Of {
+            void run(Method hook) throws Exception;
+        }
     }
 
     private void inRun(Step step) throws InterruptedException {
@@ -109,9 +127,12 @@ class AgentZlibCloseRaceHooksTest {
         assertEquals(4, closeHooks().count(), "end() and close() on each type");
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("operationHooks")
-    void anOperationAfterAnotherThreadsEndIsAUseAfterClose(Method hook) throws Exception {
+    @TestFactory
+    Stream<DynamicTest> anOperationAfterAnotherThreadsEndIsAUseAfterClose() {
+        return each(operationHooks(), this::useAfterEnd);
+    }
+
+    private void useAfterEnd(Method hook) throws Exception {
         Object receiver = receiverFor(hook);
         Method end = endOf(hook);
         inRun(() -> end.invoke(null, receiver));
@@ -122,9 +143,12 @@ class AgentZlibCloseRaceHooksTest {
                         + "would make the last end a use during close as well");
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("closeHooks")
-    void closesOnSeveralThreadsAreNotADoubleClose(Method hook) throws Exception {
+    @TestFactory
+    Stream<DynamicTest> closesOnSeveralThreadsAreNotADoubleClose() {
+        return each(closeHooks(), this::twoCloses);
+    }
+
+    private void twoCloses(Method hook) throws Exception {
         Object receiver = receiverFor(hook);
         inRun(() -> hook.invoke(null, receiver));
         inRun(() -> hook.invoke(null, receiver));
@@ -132,9 +156,12 @@ class AgentZlibCloseRaceHooksTest {
                 hook + " is idempotent, so a second one tears nothing down: " + issues());
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("closeHooks")
-    void aCloseIsAClose(Method hook) throws Exception {
+    @TestFactory
+    Stream<DynamicTest> aCloseIsAClose() {
+        return each(closeHooks(), this::useAfterClose);
+    }
+
+    private void useAfterClose(Method hook) throws Exception {
         Object receiver = receiverFor(hook);
         Method setInput = AgentSharedInstanceHooks.class.getMethod("setInput", receiver.getClass(), byte[].class);
         inRun(() -> hook.invoke(null, receiver));

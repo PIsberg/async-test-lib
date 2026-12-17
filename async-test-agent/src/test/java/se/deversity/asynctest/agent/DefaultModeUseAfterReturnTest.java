@@ -8,10 +8,7 @@ import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.DetectorType;
-import se.deversity.asynctest.report.Violation;
-
-import java.util.List;
-
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -61,23 +58,18 @@ class DefaultModeUseAfterReturnTest {
     @AfterAll
     static void verdict() {
         try {
-            List<Violation> reported = findings.violationsFrom("PooledObjectUseAfterReturn");
-            assertTrue(reported.stream().anyMatch(v -> pooled(v).startsWith("Conn")
-                            && String.valueOf(v.attributes().get("operation")).contains("getRows")),
+            String reported = findings.violationsFrom("PooledObjectUseAfterReturn").toString();
+            assertTrue(reported.contains("pooled 'Conn@") && reported.contains("$Conn.getRows"),
                     "ReturnedAccessorReader.readAfterReturning calls getRows() after returnObject. No "
                             + "finding on a Conn names getRows in the default mode, so the woven borrow "
                             + "or return, or the accessor advice, did not reach AgentPoolHooks. "
                             + "Findings were: " + reported);
-            assertTrue(reported.stream().noneMatch(v -> pooled(v).startsWith("SparedConn")),
+            assertFalse(reported.contains("'SparedConn@"),
                     "ReturnedAccessorReader.readBeforeReturning reads before returnObject, and the "
                             + "pool's reset inside returnObject is the pool's own write, yet a SparedConn "
                             + "was reported: " + reported);
         } finally {
             findings.close();
         }
-    }
-
-    private static String pooled(Violation violation) {
-        return String.valueOf(violation.attributes().get("pooled"));
     }
 }
