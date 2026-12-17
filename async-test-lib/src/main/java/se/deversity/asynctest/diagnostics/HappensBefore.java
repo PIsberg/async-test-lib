@@ -86,6 +86,11 @@ import org.jspecify.annotations.Nullable;
  *       node read through a volatile {@code next} included (#742, #804). A volatile clock is kept
  *       per object and field, the field compared by its simple name. An {@code AtomicReference}
  *       store and a {@code get} or {@code getAcquire} are the same model, on the slot (#741).
+ *   <li>Since #2141: what a commons-pool2 factory's {@code passivateObject} or
+ *       {@code validateObject} does on the returning thread, inside the {@code returnObject} the
+ *       woven call site just released an object to, is released again with that object, since the
+ *       pool's idle deque orders it before the next borrow. {@code AgentPoolHooks} decides, from
+ *       the stack: the callback must sit right above that very {@code returnObject} frame.
  *   <li>Since #741: a {@code CompletableFuture} completed through {@code complete},
  *       {@code completeExceptionally} or an {@code obtrude} call, and a {@code join} or
  *       {@code get} that observed it, where a {@code complete} the future refused is withdrawn;
@@ -1408,17 +1413,15 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return whether the calling thread is inside the {@code returnObject} of a pool this class
-     * trusts} (#2141). A factory's {@code passivateObject} or {@code validateObject} runs there, on
-     * the returning thread, after the woven call site released the object and before the pool's
-     * idle deque offers it to the next borrower, so what the thread does there is ordered before
-     * that borrower's take. Walks the stack, so asked only of a thread that just returned an
-     * object.
+     * {@return whether {@code className} names one of the pools whose lending this class trusts}
+     * ({@link #isPoolClassName}), for a stack frame: {@code AgentPoolHooks} asks it of the frame
+     * a factory callback runs under (#2141).
+     *
+     * @param className a binary class name
      */
     @API(status = Status.INTERNAL)
-    public static boolean insidePoolReturn() {
-        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
-                f -> "returnObject".equals(f.getMethodName()) && isPoolClassName(f.getClassName())));
+    public static boolean isTrustedPool(String className) {
+        return isPoolClassName(className);
     }
 
     /**

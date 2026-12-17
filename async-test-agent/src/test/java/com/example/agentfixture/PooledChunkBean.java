@@ -1,6 +1,7 @@
 package com.example.agentfixture;
 
 import com.example.unwoven.SubclassedPool;
+import com.example.unwoven.commons.pool2.TrackedPool;
 import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
 import com.example.unwoven.commons.pool2.impl.SoftReferenceObjectPool;
@@ -38,6 +39,17 @@ public final class PooledChunkBean {
      */
     private final GenericObjectPool<Chunk> resettingPool = new GenericObjectPool<>();
 
+    /**
+     * A second pool whose passivate step writes {@link #shared}, reached only through a call the
+     * weaver does not see (#2141 review).
+     */
+    private final GenericObjectPool<Chunk> otherPool = new GenericObjectPool<>();
+    private final TrackedPool<Chunk> unseenPool = otherPool;
+    private final Chunk other = new Chunk();
+
+    /** State no pool lends, written by {@link #otherPool}'s passivate step and by {@link #touchShared}. */
+    private final Part shared = new Part();
+
     private final GenericKeyedObjectPool<String, Chunk> keyedPool = new GenericKeyedObjectPool<>();
     private final SubclassedPool<Chunk> subclassedPool = new SubclassedPool<>();
     private final SoftReferenceObjectPool<Chunk> softPool = new SoftReferenceObjectPool<>();
@@ -46,6 +58,7 @@ public final class PooledChunkBean {
         pool.addObject(new Chunk());
         resettingPool.onReturn(chunk -> chunk.part.written = 0);
         resettingPool.addObject(new Chunk());
+        otherPool.onReturn(chunk -> shared.written = 0);
         keyedPool.addObject("k", new Chunk());
         subclassedPool.addObject(new Chunk());
         softPool.addObject(new Chunk());
@@ -155,6 +168,28 @@ public final class PooledChunkBean {
     /** @return the chunk, borrowed with a wait in milliseconds, or {@code null} while another thread holds it */
     public Chunk borrowWaitingMillis() {
         return pool.borrowObject(5L);
+    }
+
+    /**
+     * Gives {@code chunk} back, then gives another chunk to a second pool through a call the weaver
+     * does not see, whose passivate step writes {@link #shared}: that write is inside a pool's
+     * {@code returnObject}, but not the one {@code chunk} went back through, so it is not handed on
+     * with {@code chunk} (#2141 review).
+     *
+     * @param chunk the chunk {@link #borrow} lent
+     */
+    public void giveBackThenReturnUnseen(Chunk chunk) {
+        // Loaded first: a field read between the two calls would end the first return's window
+        // before the second one starts, and the test would pass without the check it is for.
+        TrackedPool<Chunk> unseen = unseenPool;
+        Chunk second = other;
+        pool.returnObject(chunk);
+        unseen.returnObject(second);
+    }
+
+    /** Reads and writes {@link #shared} with no lock. */
+    public void touchShared() {
+        shared.written = shared.written + 1;
     }
 
     /** @param chunk the chunk {@link #borrow} lent, given back */

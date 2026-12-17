@@ -5,6 +5,7 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.util.Iterator;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 
@@ -35,13 +36,54 @@ public final class AgentPoolHooks {
     private static volatile boolean poolLent;
 
     /**
-     * Per thread, the object it last gave back to a confirmed pool, held weakly, until an access
-     * shows the thread has left that pool's {@code returnObject} (#2141); {@code null} otherwise.
+     * Per thread, the objects it gave back to a confirmed pool whose {@code returnObject} may still be
+     * running (#2141), innermost last; empty otherwise. Made on the thread's first return.
      */
-    private static final ThreadLocal<@Nullable WeakReference<Object>> RETURNING = new ThreadLocal<>();
+    private static final ThreadLocal<@Nullable Returns> RETURNING = new ThreadLocal<>();
 
     /** Set once an object went back to a confirmed pool, so an access pays one volatile read until then. */
     private static volatile boolean returnsSeen;
+
+    /** The library frames between a woven call site and the hooks: skipped to find the call site. */
+    private static final String REGISTRY = "se.deversity.asynctest.telemetry.TelemetryRegistry";
+
+    /**
+     * A thread's returns in progress, innermost last: each object, held weakly, and the frame that
+     * made its woven {@code returnObject} call, named by its class, its method and the bytecode
+     * index of that call, the instruction after the hook's. At most {@link #MAX} nested returns are
+     * followed; past it the inner ones are not, which only keeps a finding.
+     */
+    private static final class Returns {
+        static final int MAX = 4;
+        final Object[] objects = new Object[MAX];
+        final String[] classes = new String[MAX];
+        final String[] methods = new String[MAX];
+        final int[] calls = new int[MAX];
+        int size;
+
+        void push(Object returned, StackWalker.StackFrame site) {
+            if (size < MAX) {
+                objects[size] = new WeakReference<>(returned);
+                classes[size] = site.getClassName();
+                methods[size] = site.getMethodName();
+                // The pool's own call is the instruction right after the hook's INVOKESTATIC.
+                calls[size] = site.getByteCodeIndex() + INVOKESTATIC_LENGTH;
+                size++;
+            }
+        }
+
+        void pop() {
+            size--;
+            objects[size] = null;
+            classes[size] = null;
+            methods[size] = null;
+        }
+
+        boolean madeBy(StackWalker.StackFrame frame) {
+            int top = size - 1;
+            return methods[top].equals(frame.getMethodName()) && classes[top].equals(frame.getClassName());
+        }
+    }
 
     private AgentPoolHooks() {
     }
@@ -75,7 +117,15 @@ public final class AgentPoolHooks {
             return;
         }
         // The pool may still write it, in its passivateObject, before the next borrower can take it.
-        RETURNING.set(new WeakReference<>(offered));
+        Returns returns = RETURNING.get();
+        if (returns == null) {
+            returns = new Returns();
+            RETURNING.set(returns);
+        }
+        StackWalker.StackFrame site = callSite();
+        if (site != null) {
+            returns.push(offered, site);
+        }
         returnsSeen = true;
         PooledObjectUseAfterReturnDetector detector = AsyncTestContext.currentPooledObjectUseAfterReturnDetector();
         if (detector != null) {
@@ -84,27 +134,99 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * Called after a woven access was stamped with the thread's clock (#2141). On a thread that just
-     * gave an object back to a confirmed pool, an access made inside that pool's own
-     * {@code returnObject}, a factory's {@code passivateObject} resetting the object, is released
-     * again with the object, so the next borrower is ordered after it as the pool's idle deque
-     * orders it; the first access outside that call ends the window. Costs one volatile read until a
-     * pool took something back, then one stack walk per return.
+     * Called after a woven access was stamped with the thread's clock (#2141). While the thread is
+     * inside a factory's {@code passivateObject} or {@code validateObject} that a confirmed pool's
+     * {@code returnObject} called for an object this thread gave back, the access is released again
+     * with that object: the pool's idle deque orders it before the next borrower takes the object.
+     * Only that call counts: the {@code returnObject} frame must be the one the woven call site
+     * made, its caller at the instruction after the hook's, with the callback directly above it.
+     * Work the pool does after offering the object idle ({@code reuseCapacity}), another pool's
+     * {@code returnObject} the agent did not see, and anything after the return has ended add
+     * nothing; the first access that finds the return ended forgets it.
+     *
+     * <p>Costs one volatile read until a pool took something back. After that, on a thread with a
+     * return in progress, one stack walk per access from the access down to the woven call site,
+     * which stops there, and a clock release per access in the callback.
      */
     public static void accessStamped() {
         if (!returnsSeen) {
             return;
         }
-        WeakReference<Object> pending = RETURNING.get();
-        if (pending == null) {
-            return;
+        Returns returns = RETURNING.get();
+        while (returns != null && returns.size > 0) {
+            int verdict = FRAMES.walk(frames -> inside(frames.iterator(), returns));
+            if (verdict != GONE) {
+                if (verdict == CALLBACK) {
+                    Object returned = ((WeakReference<?>) returns.objects[returns.size - 1]).get();
+                    if (returned != null) {
+                        HappensBefore.release(returned);
+                    }
+                }
+                return;
+            }
+            returns.pop();
         }
-        Object returning = pending.get();
-        if (returning != null && HappensBefore.insidePoolReturn()) {
-            HappensBefore.release(returning);
-            return;
+    }
+
+    /** {@link #inside}: the innermost return has ended. */
+    private static final int GONE = 0;
+
+    /** {@link #inside}: the innermost return is still running, outside its factory callback. */
+    private static final int RUNNING = 1;
+
+    /** {@link #inside}: the access is in the factory callback the innermost return made. */
+    private static final int CALLBACK = 2;
+
+    /**
+     * Walks down from the access to the frame that made the innermost return's woven call, and
+     * stops there, so the walk is as deep as the access is above that frame.
+     *
+     * @return {@link #GONE} when that frame is no longer at the pool call (or is not on the stack),
+     *     {@link #CALLBACK} when the frame above it is the trusted pool's {@code returnObject} and the
+     *     one above that a {@code passivateObject} or {@code validateObject}, else {@link #RUNNING}
+     */
+    private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns) {
+        StackWalker.StackFrame above = null;
+        StackWalker.StackFrame twoAbove = null;
+        while (frames.hasNext()) {
+            StackWalker.StackFrame frame = frames.next();
+            if (returns.madeBy(frame)) {
+                if (frame.getByteCodeIndex() != returns.calls[returns.size - 1]
+                        || above == null || !isPoolReturn(above)) {
+                    return GONE;
+                }
+                return twoAbove != null && isFactoryCallback(twoAbove) ? CALLBACK : RUNNING;
+            }
+            twoAbove = above;
+            above = frame;
         }
-        RETURNING.remove();
+        return GONE;
+    }
+
+    private static final StackWalker FRAMES = StackWalker.getInstance();
+
+    /**
+     * The bytes of the hook's {@code INVOKESTATIC}, which both pool weavers insert as the last
+     * instruction before the {@code returnObject} call (PoolHandOffWeaver.offerReturned).
+     */
+    private static final int INVOKESTATIC_LENGTH = 3;
+
+    /** {@return the frame that made the woven call, the first below the hooks, or {@code null}} */
+    private static StackWalker.@Nullable StackFrame callSite() {
+        return FRAMES.walk(frames -> frames.filter(f -> !isHookFrame(f.getClassName())).findFirst().orElse(null));
+    }
+
+    private static boolean isHookFrame(String className) {
+        return AgentPoolHooks.class.getName().equals(className) || REGISTRY.equals(className);
+    }
+
+    private static boolean isPoolReturn(StackWalker.StackFrame frame) {
+        return "returnObject".equals(frame.getMethodName()) && HappensBefore.isTrustedPool(frame.getClassName());
+    }
+
+    private static boolean isFactoryCallback(StackWalker.StackFrame frame) {
+        String method = frame.getMethodName();
+        return "passivateObject".equals(method) || "validateObject".equals(method);
     }
 
     /**

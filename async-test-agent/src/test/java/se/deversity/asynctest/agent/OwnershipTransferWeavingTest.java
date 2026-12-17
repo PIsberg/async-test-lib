@@ -183,6 +183,35 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a write inside another pool's returnObject is not handed on with the chunk (#2141 review)")
+    void aWriteInsideAnUnseenReturnIsNotHandedOn() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 gives the chunk back, then, from the same method, gives another chunk to a second
+        // pool through a call the weaver does not see; that pool's passivate step writes shared
+        // state. Worker 1 then borrows the chunk and writes the same state. Nothing orders the two
+        // writes: the chunk's hand-off covers only what its own returnObject did.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.giveBackThenReturnUnseen(bean.borrow());
+            }
+            await(step);
+            if (!first) {
+                PooledChunkBean.Chunk chunk = bean.borrow();
+                bean.touchShared();
+                bean.giveBack(chunk);
+            }
+            await(step);
+        });
+
+        assertTrue(report.hasIssues(),
+                "the second pool's passivate write sits in a returnObject frame at the depth the "
+                        + "chunk's own return used, but is called from another instruction; released "
+                        + "with the chunk, it would be ordered before the borrower's write and hidden");
+    }
+
+    @Test
     @DisplayName("a chunk borrowed with a Duration wait is taken like one borrowed without")
     void aTimedBorrowTakesOwnership() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

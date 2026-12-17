@@ -1130,11 +1130,14 @@ Three limits worth knowing before switching it on:
   the pool's class at run time is one of the three pools, or a subclass declaring neither
   `borrowObject` nor `returnObject`. What a pool factory does to the object inside `returnObject` on
   the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
-  of the hand-off (#2141): an access made while one of the three pools' `returnObject` frames is on
-  the thread's stack is released again with the object, as the pool's idle deque orders it before
-  the next borrow; the first access outside that call ends the window, so a write after
-  `returnObject` has returned is still reported. An `activateObject` on the borrower, which runs
-  inside `borrowObject` before the woven take, is still outside the hand-off. Its `returnObject` publishes what the returning
+  of the hand-off (#2141): a field access made in that callback, called directly by the
+  `returnObject` the woven call site just released the object to, is released again with the
+  object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
+  object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
+  did not see, and a write after `returnObject` has returned stay outside it and are still
+  reported. Two limits: a collection or array access in the callback is not released again (only
+  field accesses are), and an `activateObject` on the borrower, which runs inside `borrowObject`
+  before the woven take, is still outside the hand-off. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

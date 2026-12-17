@@ -127,7 +127,9 @@ an inner-loop half and a ring half, and the two are deliberately different instr
   cannot see a record path, so the same test also runs a body that records through the common
   ones and fails when that costs more than 25,000 bytes per execution beyond the empty body
   (1.37x the highest of 10,897 to 18,203 measured on JDK 21, 24 and 26, #752, #812), close
-  enough that a 16-byte object per access turns it red.
+  enough that a 16-byte object per access turns it red. A third body also gives an object back
+  to a pool 16 times and fails above 65,000 bytes per execution beyond the recording body (1.25x
+  the highest of 45,736 to 51,827 measured on JDK 21, 25 and 27, #2141).
 - **Nightly ring, compared:** `load-tests.yml` runs this fast sweep every night at 04:00 UTC and
   `tools/compare-baseline.sh` joins the fresh `throughput.csv` / `memory.csv` rows with the newest
   committed `results/<version>/` set, printing a `::warning::` above 1.5x (median ms) or 2.0x

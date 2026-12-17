@@ -174,6 +174,60 @@ class RunnerAllocationBudgetTest {
                         + "RECORDING_CEILING_BYTES_PER_EXECUTION).");
     }
 
+    /**
+     * Bytes per body execution a body that gives an object back to a confirmed pool
+     * {@value #POOL_RETURNS} times, with one field access inside each {@code returnObject} and one
+     * after it, allocates beyond the recording body without those returns (#2141): the stack walks
+     * that decide whether an access is inside the pool's call, three per return here, and what a
+     * return cost before them.
+     *
+     * <p>Measured 2026-12-17 on Windows 11 from a 1-byte ceiling's failure message, one JVM per
+     * reading: JDK 27 46,230 / 45,835 / 45,736; JDK 21 50,919 / 50,706; JDK 25 51,827. With the
+     * walks switched off the same body read 18,093 / 18,293 on JDK 27, so they cost about 27,600,
+     * some 575 bytes a walk. A first version that walked the whole stack each time read 68,928 /
+     * 69,035 / 68,978 on JDK 27.
+     *
+     * <p>65,000 is 1.25x the highest reading, 13,173 bytes above it, and below the whole-stack
+     * version's lowest reading, so walking to the bottom of the stack again is red. The walks here
+     * go down from the access to the woven call site and stop: the frames of the caller's caller,
+     * JUnit's and the runner's, are never read. In the real pool the callback's access releases the
+     * object, a clock release this unwoven body does not reach.
+     */
+    static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 65_000L;
+
+    /** Returns to a pool per execution of the pool body. */
+    static final int POOL_RETURNS = 16;
+
+    @Test
+    void returningToAPoolStaysUnderItsAllocationCeiling() {
+        var bean = allocationBean();
+        TelemetryRegistry.start();
+        List<Long> recording = new ArrayList<>();
+        List<Long> returning = new ArrayList<>();
+        try {
+            for (int i = 0; i < WARMUPS; i++) {
+                run(RecordingBodyAllDetectors.class);
+                run(PoolReturnBodyAllDetectors.class);
+            }
+            for (int i = 0; i < MEASURED; i++) {
+                recording.add(perExecution(bean, RecordingBodyAllDetectors.class));
+                returning.add(perExecution(bean, PoolReturnBodyAllDetectors.class));
+            }
+        } finally {
+            TelemetryRegistry.stop();
+        }
+        long returnCost = returning.stream().mapToLong(Long::longValue).min().orElseThrow()
+                - recording.stream().mapToLong(Long::longValue).min().orElseThrow();
+
+        assertTrue(returnCost <= POOL_RETURN_CEILING_BYTES_PER_EXECUTION,
+                "Returning to a pool allocated " + returnCost + " bytes per body execution beyond the "
+                        + "recording body (returning " + returning + ", recording " + recording
+                        + ", the least of each counts), above the ceiling of "
+                        + POOL_RETURN_CEILING_BYTES_PER_EXECUTION + ". AgentPoolHooks' stack walks "
+                        + "after a return started costing more, or the ceiling needs re-deriving (see "
+                        + "POOL_RETURN_CEILING_BYTES_PER_EXECUTION).");
+    }
+
     /** {@return the bytes allocated JVM-wide per body execution over one run of {@code subject}} */
     private static long perExecution(com.sun.management.ThreadMXBean bean, Class<?> subject) {
         long before = bean.getTotalThreadAllocatedBytes();
@@ -268,6 +322,35 @@ class RunnerAllocationBudgetTest {
                 TelemetryRegistry.volatileStore(box, 1, "Box.ready");
             }
             HappensBefore.release(handOff);
+        }
+    }
+
+    /**
+     * The subject: the recording body, then {@value #POOL_RETURNS} returns to a pool named like
+     * commons-pool2's, as the woven call site reports them, each with a field access inside the
+     * pool's {@code returnObject} and one after it.
+     */
+    public static class PoolReturnBodyAllDetectors extends RecordingBodyAllDetectors {
+
+        final Object pool = new com.example.fakepool.pool2.impl.GenericObjectPool();
+        final Box pooled = new Box();
+
+        @Override
+        @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true,
+                failOn = FailOn.NONE)
+        void records() {
+            super.records();
+            long threadId = Thread.currentThread().threadId();
+            for (int i = 0; i < POOL_RETURNS; i++) {
+                synchronized (pooled) {
+                    TelemetryRegistry.ownershipOffered(pooled, pool);
+                    com.example.fakepool.pool2.impl.GenericObjectPool.returnObject(() ->
+                            TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", true, false,
+                                    Integer.MIN_VALUE, false, false));
+                    TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", false, false,
+                            Integer.MIN_VALUE, false, false);
+                }
+            }
         }
     }
 }

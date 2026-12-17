@@ -13,7 +13,7 @@ import java.util.concurrent.LinkedBlockingDeque;
  *
  * @param <T> the pooled type
  */
-public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.ObjectPool<T> {
+public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.TrackedPool<T> {
 
     private final LinkedBlockingDeque<T> idle = new LinkedBlockingDeque<>();
 
@@ -53,7 +53,12 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.O
 
     /** @param object an object this pool lent, given back */
     public void returnObject(T object) {
-        passivate.accept(object);
+        passivateObject(object);
         idle.offerFirst(object);
+    }
+
+    /** Named as a factory's callback is, the frame the library looks for right above returnObject (#2141). */
+    private void passivateObject(T object) {
+        passivate.accept(object);
     }
 }
