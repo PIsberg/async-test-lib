@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.platform.testkit.engine.EngineTestKit;
@@ -129,6 +130,45 @@ class RendezvousFailureE2eTest {
                 tasks.get(round).interrupt();
             }
         });
+    }
+
+    /**
+     * The other direction of #2204: a worker interrupted while its peer has not arrived still fails
+     * the round as cancelled. The peer interrupts it once it is parked at the rendezvous and never
+     * arrives, so the phase cannot have moved and the interrupt is no meeting's.
+     */
+    @Test
+    void aWorkerInterruptedBeforeItsPeerArrivesFailsTheRoundAsCancelled() {
+        AtomicInteger role = new AtomicInteger();
+        AtomicReference<Thread> waiter = new AtomicReference<>();
+        Throwable failure = null;
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1).useVirtualThreads(false)
+                    .timeoutMs(60_000).licenseMockMode(true).failOn(FailOn.NONE).build(), () -> {
+                if (role.getAndIncrement() == 0) {
+                    waiter.set(Thread.currentThread());
+                    AsyncTestContext.rendezvous();
+                    return;
+                }
+                long deadline = System.nanoTime() + 30_000_000_000L;
+                Thread first = waiter.get();
+                while (first == null || first.getState() != Thread.State.TIMED_WAITING) {
+                    if (System.nanoTime() > deadline) {
+                        throw new AssertionError("the first worker never parked at the rendezvous");
+                    }
+                    Thread.onSpinWait();
+                    first = waiter.get();
+                }
+                first.interrupt();
+            });
+        } catch (Throwable t) { // NOPMD - the run is expected to fail; what it reports is the test
+            failure = t;
+        }
+        assertTrue(failure != null, "a worker interrupted before its peer arrived must fail the round");
+        StringWriter text = new StringWriter();
+        failure.printStackTrace(new PrintWriter(text));
+        assertTrue(text.toString().contains("Interrupted while waiting at the rendezvous; the round was cancelled"),
+                text.toString());
     }
 
     private static Events run(Class<?> dummy) {
