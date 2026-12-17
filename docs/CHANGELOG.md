@@ -67,10 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
   commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and
   setter, and both reach the same pool feed, so a connection read through its getter after it went
-  back is reported there too. `DefaultModeUseAfterReturnTest` pins the fire with no option set, and
-  its twin, which reads before returning while the pool resets the connection through its setter
-  inside `returnObject`, stays silent. A field read directly, not through an accessor, still needs
-  `fields=true`. Catalog entry and attaching guide updated.
+  back is reported there too, when the object's class is in `includes=`. `DefaultModeUseAfterReturnTest`
+  pins the fire with no option set and, in the same JVM, the fix: a reader that reads before
+  returning, while the pool resets the connection through its setter inside `returnObject`, stays
+  silent. Another method call on the object is not a use in that mode, and a field read directly
+  still needs `fields=true`. Catalog entry, attaching guide, weaving page and the detector's
+  javadoc updated.
 
 - **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`: virtual threads holding their carrier in native calls** (#2168).
   A virtual thread blocked inside a JNI method or FFM downcall never parks, so it keeps its carrier

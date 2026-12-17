@@ -14,7 +14,7 @@ import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
 public final class ReturnedAccessorReader {
 
     /** A pooled connection whose one piece of state is read and written through accessors only. */
-    public static final class Conn {
+    public static class Conn {
         private int rows;
 
         public int getRows() {
@@ -26,14 +26,30 @@ public final class ReturnedAccessorReader {
         }
     }
 
+    /**
+     * The connection of a reader that runs the fix: a class of its own, so a finding names which of
+     * two readers in one run it came from.
+     */
+    public static final class SparedConn extends Conn {
+    }
+
     private final GenericObjectPool<Conn> pool = new GenericObjectPool<>();
 
     /** Fills the pool with {@code size} connections and installs the reset on return. */
     public ReturnedAccessorReader(int size) {
+        this(size, Conn::new);
+    }
+
+    private ReturnedAccessorReader(int size, java.util.function.Supplier<? extends Conn> connections) {
         for (int i = 0; i < size; i++) {
-            pool.addObject(new Conn());
+            pool.addObject(connections.get());
         }
         pool.onReturn(conn -> conn.setRows(0));
+    }
+
+    /** @return a reader whose connections are {@link SparedConn}s, for the fix's half of a test */
+    public static ReturnedAccessorReader withSparedConnections(int size) {
+        return new ReturnedAccessorReader(size, SparedConn::new);
     }
 
     /** The bug: the caller reads the row count through the getter after it returned the connection. */

@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.report.Violation;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -18,14 +21,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * borrow and the return, and the accessor advice hands each getter and setter call to the pool feed
  * as a use. {@link PooledUseAfterReturnWeavingTest} pins the same bug with {@code fields=true}.
  *
- * <p>{@link DefaultModeUseAfterReturnSparesReadBeforeReturnTest} runs the fix in a class of its own,
- * since {@code selfAttach} is at-most-once per JVM.
+ * <p>The fix runs in the same JVM on {@code SparedConn}s, so its silence is judged in a run whose
+ * weaving the bug's finding proves live: the pool's reset of each returned connection, a setter call
+ * inside {@code returnObject}, must not read as a use.
  */
 @Tag("e2e")
 class DefaultModeUseAfterReturnTest {
 
     private static AsyncFindings findings;
-    private static final ReturnedAccessorReader BEAN = new ReturnedAccessorReader(2);
+    private static final ReturnedAccessorReader BUGGY = new ReturnedAccessorReader(2);
+    private static final ReturnedAccessorReader FIXED = ReturnedAccessorReader.withSparedConnections(2);
 
     @BeforeAll
     static void attachInTheDefaultMode() {
@@ -45,19 +50,34 @@ class DefaultModeUseAfterReturnTest {
 
     @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
     void readAfterReturning() {
-        BEAN.readAfterReturning();
+        BUGGY.readAfterReturning();
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+    void readBeforeReturning() {
+        FIXED.readBeforeReturning();
     }
 
     @AfterAll
     static void verdict() {
         try {
-            assertTrue(findings.violationsFrom("PooledObjectUseAfterReturn").toString().contains("Use after return"),
-                    "ReturnedAccessorReader.readAfterReturning calls getRows() after returnObject. Nothing "
-                            + "was reported in the default mode, so the woven borrow or return, or the "
-                            + "accessor advice, did not reach AgentPoolHooks. Findings were: "
-                            + findings.violations());
+            List<Violation> reported = findings.violationsFrom("PooledObjectUseAfterReturn");
+            assertTrue(reported.stream().anyMatch(v -> pooled(v).startsWith("Conn")
+                            && String.valueOf(v.attributes().get("operation")).contains("getRows")),
+                    "ReturnedAccessorReader.readAfterReturning calls getRows() after returnObject. No "
+                            + "finding on a Conn names getRows in the default mode, so the woven borrow "
+                            + "or return, or the accessor advice, did not reach AgentPoolHooks. "
+                            + "Findings were: " + reported);
+            assertTrue(reported.stream().noneMatch(v -> pooled(v).startsWith("SparedConn")),
+                    "ReturnedAccessorReader.readBeforeReturning reads before returnObject, and the "
+                            + "pool's reset inside returnObject is the pool's own write, yet a SparedConn "
+                            + "was reported: " + reported);
         } finally {
             findings.close();
         }
+    }
+
+    private static String pooled(Violation violation) {
+        return String.valueOf(violation.attributes().get("pooled"));
     }
 }

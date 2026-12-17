@@ -52,8 +52,11 @@ import java.util.Map;
  * woven {@code borrowObject} records the borrow, a woven {@code returnObject} the return while the
  * object is lent ({@link #recordPoolReturned}), and every woven access to a field of a lent or
  * returned object is a use ({@link #recordFieldUse}), so a caller reading a connection after
- * returning it is reported. Those pools refuse a second return and never lend one object twice, so
- * through them only {@code useAfterReturn} can occur.
+ * returning it is reported. The agent's default mode does the same without {@code fields=true}
+ * (#2201): {@code PoolHandOffWeaver} weaves the same borrow and return, and a woven getter or setter
+ * of the object, when its class is in {@code includes=}, is the use; any other method call on it is
+ * not. Those pools refuse a second return and never lend one object twice, so through them only
+ * {@code useAfterReturn} can occur.
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)}:
  * <pre>{@code
@@ -247,14 +250,16 @@ public final class PooledObjectUseAfterReturnDetector
     }
 
     /**
-     * Records a woven access to a field of {@code pooled} by the calling thread (#2183): a use, as
+     * Records a woven access to a field of {@code pooled} by the calling thread (#2183), or in the
+     * agent's default mode a woven call of one of its getters or setters (#2201): a use, as
      * {@link #recordUse} judges one, except that an access made inside the pool's own call, a
      * factory's {@code passivateObject} or {@code activateObject} that commons-pool2 runs on the
      * returning or borrowing thread (#2141), is the pool's and not the caller's. That is asked of
      * the stack only for an access that would otherwise be reported.
      *
      * @param pooled the object whose field was accessed, by identity; one never lent records nothing
-     * @param field  the field, {@code declaringClass.name}, for the report
+     * @param field  the field, or in the default mode the accessor, {@code declaringClass.name},
+     *               for the report
      */
     public void recordFieldUse(@Nullable Object pooled, String field) {
         if (pooled == null) {

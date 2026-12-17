@@ -8,7 +8,8 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 
 /**
  * The agent feed of {@code POOLED_OBJECT_USE_AFTER_RETURN} (#2183): the telemetry registry hands
- * over every woven take and offer and every woven field access, and the ones that concern a pool
+ * over every woven take and offer and every woven field access (in the default mode, every woven
+ * getter and setter call, #2201), and the ones that concern a pool
  * {@link HappensBefore#lendsAsAPool} confirms reach the detector.
  *
  * <p>The take is published after a woven {@code borrowObject} returns, so it is a borrow
@@ -69,8 +70,8 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * A woven access to {@code qualifiedName} on {@code receiver}: a use of the receiver, when a pool
-     * lent it.
+     * A woven access to {@code qualifiedName} on {@code receiver}, a field or, in the default mode,
+     * an accessor (#2201): a use of the receiver, when a pool lent it.
      *
      * @param receiver      the object whose field was accessed; {@code null} records nothing
      * @param staticField   whether the field is static, which belongs to no pooled object
