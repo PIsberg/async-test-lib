@@ -233,7 +233,9 @@ The JDK's own native methods are left alone.
 With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
 `close()` is bracketed, so a zip read after, or during, another thread's close is reported
 (`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
-close is idempotent, so two closes are never a finding on their own.
+close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
+bracketed the same way, `end()` being its idempotent close, so one used after or while another
+thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)).
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
 access to a field of the object it lent are a lease and its uses, so a connection read after it was

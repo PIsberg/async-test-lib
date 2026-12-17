@@ -62,7 +62,9 @@ import java.util.concurrent.atomic.LongAdder;
  * {@code getInputStream}, {@code entries}, {@code stream}, {@code size}, {@code getComment},
  * {@code getJarEntry}, {@code getManifest}) and to its {@code close()} is bracketed by the library.
  * Its close is the JDK's, idempotent by the {@code Closeable} contract, so only an operation that
- * overlaps or follows another thread's close is reported for it. A resource of your own keeps its
+ * overlaps or follows another thread's close is reported for it. A {@code Deflater} or
+ * {@code Inflater} is bracketed the same way (#2200): its {@code setInput}, {@code deflate} or
+ * {@code inflate}, {@code finish} and {@code reset}, with {@code end()} as its idempotent close. A resource of your own keeps its
  * record calls: a woven call site cannot tell a close that won its gate from one that returned at
  * it, so the gated twin would fire too.
  *
@@ -150,9 +152,10 @@ public final class ConcurrentCloseRaceDetector
         final Tally[] closed = newTallies();
 
         /**
-         * Whether the resource is a JDK {@code ZipFile}, whose operations and close the agent
-         * brackets at the call itself (#2180): its findings are graded {@code OBSERVED}, every other
-         * resource's {@code ASSERTED}, since a test placed its spans.
+         * Whether the resource is a JDK {@code ZipFile}, {@code Deflater} or {@code Inflater}, whose
+         * operations and close the agent brackets at the call itself (#2180, #2200): its findings are
+         * graded {@code OBSERVED}, every other resource's {@code ASSERTED}, since a test placed its
+         * spans.
          */
         final boolean wovenType;
 
@@ -176,7 +179,8 @@ public final class ConcurrentCloseRaceDetector
 
     @Override
     ResourceState newState(Object instance, String label) {
-        return new ResourceState(label, instance instanceof java.util.zip.ZipFile);
+        return new ResourceState(label, instance instanceof java.util.zip.ZipFile
+                || instance instanceof java.util.zip.Deflater || instance instanceof java.util.zip.Inflater);
     }
 
     @Override

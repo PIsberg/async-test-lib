@@ -315,6 +315,33 @@ class ConcurrentCloseRaceDetectorTest {
     }
 
     @Test
+    @DisplayName("an Inflater's and a Deflater's findings are graded OBSERVED, as the agent brackets them (#2200)")
+    void zlibStreamsAreGradedAsWoven() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        var inflater = new java.util.zip.Inflater();
+        var deflater = new java.util.zip.Deflater();
+        try {
+            on("closer", () -> {
+                d.recordIdempotentCloseStart(inflater);
+                d.recordCloseEnd(inflater);
+                d.recordIdempotentCloseStart(deflater);
+                d.recordCloseEnd(deflater);
+            });
+            on("user", () -> {
+                d.recordOperationStart(inflater, "setInput");
+                d.recordOperationStart(deflater, "deflate");
+            });
+            var grades = d.analyze().grades();
+            assertEquals(2, grades.size());
+            assertTrue(grades.stream().allMatch(g -> g.evidence() == DetectorTrust.Evidence.OBSERVED),
+                    "both are bracketed by the agent's own hooks: " + grades);
+        } finally {
+            inflater.end();
+            deflater.end();
+        }
+    }
+
+    @Test
     @DisplayName("reset forgets every resource")
     void resetClears() throws InterruptedException {
         var d = new ConcurrentCloseRaceDetector();

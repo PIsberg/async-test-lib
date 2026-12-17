@@ -52,6 +52,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`CONCURRENT_CLOSE_RACE` follows a `Deflater` and an `Inflater` with the agent** (#2200). The #2180
+  feed covered `ZipFile` and `JarFile` only, so an inflater one thread ended while another still
+  called it, which then fails with "Inflater has been closed", reached the detector only through
+  hand-written records. A woven call is substituted by one hook, and these types' calls already go
+  to the `SHARED_DEFLATER` hooks, so those hooks now also bracket `setInput`, `deflate`, `inflate`,
+  `finish` and `reset` as operations and `end()` as an idempotent close: `end()` frees the zlib
+  stream once and does nothing after, as the JDK 25 `close()` it backs documents. Findings on them
+  are graded `OBSERVED`, as a zip's are. `InflaterEndRaceWeavingTest` fires on a use after another
+  worker's `end()`; its twin, where both workers use the inflater and then both end it, stays
+  silent. `Scanner` and other closeables are still recording-only.
+
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
   commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and
