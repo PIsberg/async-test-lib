@@ -1,6 +1,7 @@
 package com.example.agentfixture;
 
 import com.example.unwoven.SubclassedPool;
+import com.example.unwoven.commons.pool2.ObjectPool;
 import com.example.unwoven.commons.pool2.TrackedPool;
 import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
@@ -50,6 +51,22 @@ public final class PooledChunkBean {
     /** State no pool lends, written by {@link #otherPool}'s passivate step and by {@link #touchShared}. */
     private final Part shared = new Part();
 
+    /** A pool that clears the chunk's part on the returning thread after the chunk is idle again (#2141 review). */
+    private final GenericObjectPool<Chunk> idleResettingPool = new GenericObjectPool<>();
+
+    /** A keyed pool whose passivate step clears the chunk's part (#2141 review). */
+    private final GenericKeyedObjectPool<String, Chunk> resettingKeyedPool = new GenericKeyedObjectPool<>();
+
+    /** A resetting pool reached only through the interface, as dbcp2 reaches its pool (#2141 review). */
+    private final ObjectPool<Chunk> resettingInterfacePool;
+
+    /**
+     * A resetting pool holding four chunks, returned in a loop (#2141 review). Four, not five: a
+     * return released later on the same thread carries that thread's whole clock, so only the last
+     * return's reset going unreleased can show.
+     */
+    private final GenericObjectPool<Chunk> batchPool = new GenericObjectPool<>();
+
     private final GenericKeyedObjectPool<String, Chunk> keyedPool = new GenericKeyedObjectPool<>();
     private final SubclassedPool<Chunk> subclassedPool = new SubclassedPool<>();
     private final SoftReferenceObjectPool<Chunk> softPool = new SoftReferenceObjectPool<>();
@@ -59,6 +76,18 @@ public final class PooledChunkBean {
         resettingPool.onReturn(chunk -> chunk.part.written = 0);
         resettingPool.addObject(new Chunk());
         otherPool.onReturn(chunk -> shared.written = 0);
+        idleResettingPool.onIdle(chunk -> chunk.part.written = 0);
+        idleResettingPool.addObject(new Chunk());
+        resettingKeyedPool.onReturn(chunk -> chunk.part.written = 0);
+        resettingKeyedPool.addObject("k", new Chunk());
+        GenericObjectPool<Chunk> reachedThroughInterface = new GenericObjectPool<>();
+        reachedThroughInterface.onReturn(chunk -> chunk.part.written = 0);
+        reachedThroughInterface.addObject(new Chunk());
+        resettingInterfacePool = reachedThroughInterface;
+        batchPool.onReturn(chunk -> chunk.part.written = 0);
+        for (int i = 0; i < 4; i++) {
+            batchPool.addObject(new Chunk());
+        }
         keyedPool.addObject("k", new Chunk());
         subclassedPool.addObject(new Chunk());
         softPool.addObject(new Chunk());
@@ -119,6 +148,26 @@ public final class PooledChunkBean {
             Part part = chunk.part;
             part.written = part.written + 1;
             resettingPool.returnObject(chunk);
+        }
+    }
+
+    /** Borrows from the keyed pool whose passivate step clears the part, uses it, returns it. */
+    public void useThroughResettingKeyedPool() {
+        Chunk chunk = resettingKeyedPool.borrowObject("k");
+        if (chunk != null) {
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            resettingKeyedPool.returnObject("k", chunk);
+        }
+    }
+
+    /** Borrows through the interface from a pool whose passivate step clears the part, uses it, returns it. */
+    public void useThroughResettingInterface() {
+        Chunk chunk = resettingInterfacePool.borrowObject();
+        if (chunk != null) {
+            Part part = chunk.part;
+            part.written = part.written + 1;
+            resettingInterfacePool.returnObject(chunk);
         }
     }
 
@@ -190,6 +239,48 @@ public final class PooledChunkBean {
     /** Reads and writes {@link #shared} with no lock. */
     public void touchShared() {
         shared.written = shared.written + 1;
+    }
+
+    /** @return the idle-resetting pool's chunk, or {@code null} while another thread holds it */
+    public Chunk borrowFromIdleResetting() {
+        return idleResettingPool.borrowObject();
+    }
+
+    /** @param chunk the chunk {@link #borrowFromIdleResetting} lent, given back */
+    public void giveBackToIdleResetting(Chunk chunk) {
+        idleResettingPool.returnObject(chunk);
+    }
+
+    /** @return every chunk the batch pool will lend now, {@code null} where it had none */
+    public Chunk[] borrowBatch() {
+        Chunk[] held = new Chunk[4];
+        for (int i = 0; i < held.length; i++) {
+            held[i] = batchPool.borrowObject();
+        }
+        return held;
+    }
+
+    /**
+     * Gives {@code held} back one after another from one instruction, with no field access between
+     * the returns, while each passivate step clears the chunk it gets (#2141 review).
+     *
+     * @param held what {@link #borrowBatch} lent
+     */
+    public void giveBackBatch(Chunk[] held) {
+        GenericObjectPool<Chunk> pool = batchPool;
+        for (Chunk chunk : held) {
+            if (chunk != null) {
+                pool.returnObject(chunk);
+            }
+        }
+    }
+
+    /** @param chunk the chunk whose part to read and write, with no lock; {@code null} is skipped */
+    public static void usePart(Chunk chunk) {
+        if (chunk != null) {
+            Part part = chunk.part;
+            part.written = part.written + 1;
+        }
     }
 
     /** @param chunk the chunk {@link #borrow} lent, given back */

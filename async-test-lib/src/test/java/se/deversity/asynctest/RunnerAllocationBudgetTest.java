@@ -178,22 +178,20 @@ class RunnerAllocationBudgetTest {
      * Bytes per body execution a body that gives an object back to a confirmed pool
      * {@value #POOL_RETURNS} times, with one field access inside each {@code returnObject} and one
      * after it, allocates beyond the recording body without those returns (#2141): the stack walks
-     * that decide whether an access is inside the pool's call, three per return here, and what a
-     * return cost before them.
+     * that decide whether an access is inside the pool's call, and the release of the one inside
+     * it, which the body checks happened, and what a return cost before them.
      *
      * <p>Measured 2026-12-17 on Windows 11 from a 1-byte ceiling's failure message, one JVM per
-     * reading: JDK 27 46,230 / 45,835 / 45,736; JDK 21 50,919 / 50,706; JDK 25 51,827. With the
-     * walks switched off the same body read 18,093 / 18,293 on JDK 27, so they cost about 27,600,
-     * some 575 bytes a walk. A first version that walked the whole stack each time read 68,928 /
-     * 69,035 / 68,978 on JDK 27.
+     * reading: JDK 27 67,666 / 67,973 / 68,645; JDK 25 74,445; JDK 21 90,516 / 90,706. JDK 26, a CI
+     * leg, was not measured locally. The same body with a whole-stack walk added to each decision,
+     * what the first version of #2141 did, read 109,019 / 109,116 on JDK 27 and 146,327 on JDK 21.
      *
-     * <p>65,000 is 1.25x the highest reading, 13,173 bytes above it, and below the whole-stack
-     * version's lowest reading, so walking to the bottom of the stack again is red. The walks here
-     * go down from the access to the woven call site and stop: the frames of the caller's caller,
-     * JUnit's and the runner's, are never read. In the real pool the callback's access releases the
-     * object, a clock release this unwoven body does not reach.
+     * <p>105,000 is 1.16x the highest reading, 14,294 bytes above it, and below the whole-stack
+     * version's lowest reading, so walking to the bottom of the stack again is red on both JDKs.
+     * The walks go down from the access to the woven call site and stop, and never read more than
+     * 64 frames: the frames of the caller's caller, JUnit's and the runner's, are not read.
      */
-    static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 65_000L;
+    static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 105_000L;
 
     /** Returns to a pool per execution of the pool body. */
     static final int POOL_RETURNS = 16;
@@ -342,13 +340,23 @@ class RunnerAllocationBudgetTest {
             super.records();
             long threadId = Thread.currentThread().threadId();
             for (int i = 0; i < POOL_RETURNS; i++) {
+                HappensBefore.Stamp[] around = new HappensBefore.Stamp[2];
+                com.example.fakepool.pool2.impl.GenericObjectPool.onReturn(() -> {
+                    around[0] = HappensBefore.current();
+                    TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", true, false,
+                            Integer.MIN_VALUE, false, false);
+                    around[1] = HappensBefore.current();
+                });
                 synchronized (pooled) {
+                    // As a woven call site: the hook, then the pool's call as the very next instruction.
                     TelemetryRegistry.ownershipOffered(pooled, pool);
-                    com.example.fakepool.pool2.impl.GenericObjectPool.returnObject(() ->
-                            TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", true, false,
-                                    Integer.MIN_VALUE, false, false));
+                    com.example.fakepool.pool2.impl.GenericObjectPool.returnObject();
                     TelemetryRegistry.recordAccess(pooled, null, threadId, "Box.value", false, false,
                             Integer.MIN_VALUE, false, false);
+                }
+                if (around[0] == around[1]) {
+                    throw new AssertionError("the access inside passivateObject released nothing: the "
+                            + "body no longer measures the path it is for");
                 }
             }
         }

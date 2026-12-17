@@ -205,10 +205,99 @@ class OwnershipTransferWeavingTest {
             await(step);
         });
 
-        assertTrue(report.hasIssues(),
-                "the second pool's passivate write sits in a returnObject frame at the depth the "
-                        + "chunk's own return used, but is called from another instruction; released "
-                        + "with the chunk, it would be ordered before the borrower's write and hidden");
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Part.written"),
+                "the second pool's passivate write is inside a returnObject called from another "
+                        + "instruction; released with the chunk, it would be ordered before the "
+                        + "borrower's write and hidden. Findings: " + findings);
+    }
+
+    @Test
+    @DisplayName("a write the pool makes after the chunk is idle again is not handed on (#2141 review)")
+    void aWriteAfterTheIdleOfferIsNotHandedOn() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 borrows, writes and gives back; the pool clears the part on worker 0 after the
+        // chunk is idle again. Only then does worker 1 borrow and write it. Nothing orders the
+        // late clear before worker 1's take: the deque released the chunk before it.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                PooledChunkBean.Chunk chunk = bean.borrowFromIdleResetting();
+                PooledChunkBean.usePart(chunk);
+                if (chunk != null) {
+                    bean.giveBackToIdleResetting(chunk);
+                }
+            }
+            await(step);
+            if (!first) {
+                PooledChunkBean.Chunk chunk = bean.borrowFromIdleResetting();
+                PooledChunkBean.usePart(chunk);
+                if (chunk != null) {
+                    bean.giveBackToIdleResetting(chunk);
+                }
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Part.written"),
+                "the pool clears the part inside returnObject but after offering the chunk idle, in a "
+                        + "step that is no factory callback (a keyed pool's reuseCapacity), so it is not "
+                        + "handed on with the chunk. Findings: " + findings);
+    }
+
+    @Test
+    @DisplayName("a keyed pool's passivate write stays inside the hand-off (#2141 review)")
+    void aKeyedPassivateWriteStaysInsideTheHandOff() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughResettingKeyedPool);
+
+        assertFalse(report.hasIssues(),
+                "returnObject(K, V) is woven with the object copied over the key; its passivate write "
+                        + "is handed off as the unkeyed one is. Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("a passivate write behind a return through the interface stays inside the hand-off (#2141 review)")
+    void aPassivateWriteThroughTheInterfaceStaysInsideTheHandOff() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        AtomicityValidator.AtomicityReport report = driveInStep(bean::useThroughResettingInterface);
+
+        assertFalse(report.hasIssues(),
+                "an INVOKEINTERFACE return goes to ownershipOfferedToPool, one more registry frame "
+                        + "under the hook; the call site is the same. Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("returns in a loop each hand off their own passivate write (#2141 review)")
+    void returnsInALoopEachHandOffTheirOwnPassivateWrite() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Each worker in turn borrows all four chunks, writes each, and gives them back from one
+        // instruction in a loop; each passivate step clears the chunk it gets. The other worker
+        // borrows them only after that, so every chunk changes threads every pass.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            for (int turn = 0; turn < 2; turn++) {
+                if (first == (turn == 0)) {
+                    PooledChunkBean.Chunk[] held = bean.borrowBatch();
+                    for (PooledChunkBean.Chunk chunk : held) {
+                        PooledChunkBean.usePart(chunk);
+                    }
+                    bean.giveBackBatch(held);
+                }
+                await(step);
+            }
+        });
+
+        assertFalse(report.hasIssues(),
+                "four returns from one instruction with no access between them: each return's mark "
+                        + "must be forgotten before the next, or later chunks' resets are released with "
+                        + "the wrong chunk or not at all. Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
     }
 
     @Test

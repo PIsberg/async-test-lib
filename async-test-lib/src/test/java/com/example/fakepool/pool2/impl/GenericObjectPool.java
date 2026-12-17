@@ -10,4 +10,27 @@ public final class GenericObjectPool {
     public static void returnObject(Runnable passivate) {
         passivate.run();
     }
+
+    private static final ThreadLocal<Runnable> PASSIVATE = new ThreadLocal<>();
+
+    /** @param passivate what the next {@link #returnObject()} on this thread runs as its factory callback */
+    public static void onReturn(Runnable passivate) {
+        PASSIVATE.set(passivate);
+    }
+
+    /**
+     * Runs the callback {@link #onReturn} set through a {@code passivateObject} frame, as commons-pool2
+     * calls its factory. Takes no argument, so a caller's call comes right after the hook's, as a
+     * woven call site's does (#2141).
+     */
+    public static void returnObject() {
+        passivateObject();
+    }
+
+    private static void passivateObject() {
+        Runnable passivate = PASSIVATE.get();
+        if (passivate != null) {
+            passivate.run();
+        }
+    }
 }

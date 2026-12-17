@@ -16,6 +16,14 @@ public class GenericKeyedObjectPool<K, T> implements com.example.unwoven.commons
 
     private final Map<K, LinkedBlockingDeque<T>> idle = new ConcurrentHashMap<>();
 
+    /** Run on the returning thread inside {@link #returnObject}, as a factory's passivateObject is (#2141 review). */
+    private volatile java.util.function.Consumer<T> passivate = object -> { };
+
+    /** @param passivate what the pool does to an object handed back, before it is idle again */
+    public void onReturn(java.util.function.Consumer<T> passivate) {
+        this.passivate = passivate;
+    }
+
     private LinkedBlockingDeque<T> idle(K key) {
         return idle.computeIfAbsent(key, k -> new LinkedBlockingDeque<>());
     }
@@ -59,6 +67,12 @@ public class GenericKeyedObjectPool<K, T> implements com.example.unwoven.commons
      * @param object an object this pool lent, given back
      */
     public void returnObject(K key, T object) {
+        passivateObject(key, object);
         idle(key).offerFirst(object);
+    }
+
+    /** Named as a keyed factory's callback is, the frame the library looks for right above returnObject. */
+    private void passivateObject(K key, T object) {
+        passivate.accept(object);
     }
 }

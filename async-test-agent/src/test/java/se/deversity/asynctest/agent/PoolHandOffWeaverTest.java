@@ -21,6 +21,35 @@ class PoolHandOffWeaverTest {
 
     private static final String KEYED = "org/apache/commons/pool2/impl/GenericKeyedObjectPool";
 
+    /**
+     * The hook's INVOKESTATIC is the last instruction before the {@code returnObject} call, in
+     * every return form and both hook flavours: {@code AgentPoolHooks} finds the pool call at the
+     * hook's bytecode index plus 3 (#2141), and anything inserted after the hook would make every
+     * factory callback's write read as a race again.
+     */
+    @Test
+    void theOfferHookIsTheLastInstructionBeforeTheReturn() {
+        for (String descriptor : List.of("(Ljava/lang/Object;)V", "(Ljava/lang/Object;Ljava/lang/Object;)V")) {
+            for (boolean confirm : new boolean[] {false, true}) {
+                List<String> emitted = new java.util.ArrayList<>();
+                PoolHandOffWeaver.offerReturned(new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitInsn(int opcode) {
+                        emitted.add("insn " + opcode);
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
+                        emitted.add((opcode == Opcodes.INVOKESTATIC ? "invokestatic " : "call ") + owner + "." + name);
+                    }
+                }, descriptor, confirm);
+                assertTrue(emitted.get(emitted.size() - 1).equals("invokestatic se/deversity/asynctest/telemetry/TelemetryRegistry."
+                                + (confirm ? "ownershipOfferedToPool" : "ownershipOffered")),
+                        descriptor + " confirm=" + confirm + " must end on the hook's INVOKESTATIC: " + emitted);
+            }
+        }
+    }
+
     @Test
     void everyRecognisedKeyedBorrowAndReturnHasACopy() {
         for (String descriptor : List.of("(Ljava/lang/Object;)Ljava/lang/Object;",

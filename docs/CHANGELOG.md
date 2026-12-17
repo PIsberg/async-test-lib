@@ -19,17 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the object before `returnObject` runs, so the reset, made inside it, fell after the release.
   Now a field access made in a `passivateObject` or `validateObject` that the very
   `returnObject` the woven call site released the object to calls directly is released again
-  with the object; the frame is told by its stack depth and its caller's bytecode index. A write
+  with the object; the frame is told by its caller's class, method and bytecode index. A write
   after `returnObject` has returned, the work a keyed pool does there after the object is idle
   again (`reuseCapacity`), and another pool's `returnObject` the agent did not see are still
-  reported. Reproduced first in `OwnershipTransferWeavingTest` (red, then green), with a twin
-  (`aWriteInsideAnUnseenReturnIsNotHandedOn`) that still fires; the default mode, which follows
+  reported. Reproduced first in `OwnershipTransferWeavingTest` (red, then green); twins pin each
+  guard by going red without it: a second pool's return the agent did not see, a write after the
+  chunk is idle again, and four returns in a loop from one instruction, besides keyed and
+  interface-typed passivate writes that stay silent; the default mode, which follows
   the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered:
   a collection or array access in the callback, and an `activateObject` on the borrower.
   The cost is a stack walk per access on a thread with a return in progress, from the access
-  down to the woven call site only; `RunnerAllocationBudgetTest` gains a pool-return body held
-  to 65,000 bytes per execution (45,736 to 51,827 measured on JDK 21, 25 and 27; a first
-  version that walked the whole stack read 68,928).
+  down to the woven call site only, at most 64 frames; `RunnerAllocationBudgetTest` gains a
+  pool-return body held to 105,000 bytes per execution (67,666 to 90,706 measured on JDK 21, 25
+  and 27; walking the whole stack read 109,019 and up).
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a

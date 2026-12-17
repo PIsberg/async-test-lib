@@ -20,6 +20,14 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
     /** Run on the returning thread inside {@link #returnObject}, as a factory's passivateObject is (#2183). */
     private volatile java.util.function.Consumer<T> passivate = object -> { };
 
+    /** Run on the returning thread after the object is idle again, as a keyed pool's reuseCapacity runs (#2141 review). */
+    private volatile java.util.function.Consumer<T> afterIdle = object -> { };
+
+    /** @param afterIdle what the pool does on the returning thread once the object is idle again */
+    public void onIdle(java.util.function.Consumer<T> afterIdle) {
+        this.afterIdle = afterIdle;
+    }
+
     /** @param passivate what the pool does to an object handed back, before it is idle again */
     public void onReturn(java.util.function.Consumer<T> passivate) {
         this.passivate = passivate;
@@ -55,6 +63,12 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
     public void returnObject(T object) {
         passivateObject(object);
         idle.offerFirst(object);
+        reuseCapacity(object);
+    }
+
+    /** Named as the real pool's step after the offer is: already outside the hand-off (#2141 review). */
+    private void reuseCapacity(T object) {
+        afterIdle.accept(object);
     }
 
     /** Named as a factory's callback is, the frame the library looks for right above returnObject (#2141). */

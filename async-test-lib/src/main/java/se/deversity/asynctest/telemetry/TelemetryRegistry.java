@@ -6118,7 +6118,9 @@ public final class TelemetryRegistry {
      * A rejected offer's happens-before release is not harmless, and the hook withdraws it with
      * {@link #ownershipRefused} (#742).
      *
-     * <p>Allocation-free and non-throwing like every other hook on this path.
+     * <p>Non-throwing like every other hook on this path, and allocation-free except on a return
+     * to a confirmed pool, where {@code AgentPoolHooks} walks the top of the stack to find the call
+     * site (#2141).
      *
      * @param offered   the element being offered, or {@code null}
      * @param container the queue it is offered to

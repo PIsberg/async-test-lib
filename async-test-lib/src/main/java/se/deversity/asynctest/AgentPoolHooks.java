@@ -37,7 +37,8 @@ public final class AgentPoolHooks {
 
     /**
      * Per thread, the objects it gave back to a confirmed pool whose {@code returnObject} may still be
-     * running (#2141), innermost last; empty otherwise. Made on the thread's first return.
+     * running (#2141), innermost last; empty otherwise. Made on the thread's first return and kept,
+     * one small object per thread that ever returned to a pool, so a return allocates no holder.
      */
     private static final ThreadLocal<@Nullable Returns> RETURNING = new ThreadLocal<>();
 
@@ -51,7 +52,8 @@ public final class AgentPoolHooks {
      * A thread's returns in progress, innermost last: each object, held weakly, and the frame that
      * made its woven {@code returnObject} call, named by its class, its method and the bytecode
      * index of that call, the instruction after the hook's. At most {@link #MAX} nested returns are
-     * followed; past it the inner ones are not, which only keeps a finding.
+     * followed; a deeper nesting, or a second live return made from the same instruction (a
+     * recursion through a callback), forgets them all, which only keeps findings.
      */
     private static final class Returns {
         static final int MAX = 4;
@@ -62,13 +64,30 @@ public final class AgentPoolHooks {
         int size;
 
         void push(Object returned, StackWalker.StackFrame site) {
-            if (size < MAX) {
-                objects[size] = new WeakReference<>(returned);
-                classes[size] = site.getClassName();
-                methods[size] = site.getMethodName();
-                // The pool's own call is the instruction right after the hook's INVOKESTATIC.
-                calls[size] = site.getByteCodeIndex() + INVOKESTATIC_LENGTH;
-                size++;
+            String className = site.getClassName();
+            String method = site.getMethodName();
+            int call = site.getByteCodeIndex() + INVOKESTATIC_LENGTH;
+            for (int i = 0; i < size; i++) {
+                if (calls[i] == call && methods[i].equals(method) && classes[i].equals(className)) {
+                    clear(); // two live returns from one instruction cannot be told apart
+                    return;
+                }
+            }
+            if (size == MAX) {
+                clear();
+                return;
+            }
+            objects[size] = new WeakReference<>(returned);
+            classes[size] = className;
+            methods[size] = method;
+            // The pool's own call is the instruction right after the hook's INVOKESTATIC.
+            calls[size] = call;
+            size++;
+        }
+
+        void clear() {
+            while (size > 0) {
+                pop();
             }
         }
 
@@ -122,6 +141,9 @@ public final class AgentPoolHooks {
             returns = new Returns();
             RETURNING.set(returns);
         }
+        // A return that ended with no access after it is still marked: forget it now, so a loop of
+        // returns from one call site keeps one mark, not one per object.
+        forgetEnded(returns);
         StackWalker.StackFrame site = callSite();
         if (site != null) {
             returns.push(offered, site);
@@ -154,7 +176,7 @@ public final class AgentPoolHooks {
         }
         Returns returns = RETURNING.get();
         while (returns != null && returns.size > 0) {
-            int verdict = FRAMES.walk(frames -> inside(frames.iterator(), returns));
+            int verdict = walk(returns);
             if (verdict != GONE) {
                 if (verdict == CALLBACK) {
                     Object returned = ((WeakReference<?>) returns.objects[returns.size - 1]).get();
@@ -168,6 +190,23 @@ public final class AgentPoolHooks {
         }
     }
 
+    /** Pops every innermost return whose call has ended. */
+    private static void forgetEnded(Returns returns) {
+        while (returns.size > 0 && walk(returns) == GONE) {
+            returns.pop();
+        }
+    }
+
+    private static int walk(Returns returns) {
+        return FRAMES.walk(frames -> inside(frames.iterator(), returns));
+    }
+
+    /**
+     * Frames {@link #inside} reads before it gives up and calls the return ended: deep enough for a
+     * factory callback's own calls, short of the runner's and JUnit's frames below a body.
+     */
+    private static final int MAX_WALK = 64;
+
     /** {@link #inside}: the innermost return has ended. */
     private static final int GONE = 0;
 
@@ -179,7 +218,9 @@ public final class AgentPoolHooks {
 
     /**
      * Walks down from the access to the frame that made the innermost return's woven call, and
-     * stops there, so the walk is as deep as the access is above that frame.
+     * stops there, so the walk is as deep as the access is above that frame, and never past
+     * {@link #MAX_WALK} frames: a frame not found by then counts as gone, which only keeps a
+     * finding.
      *
      * @return {@link #GONE} when that frame is no longer at the pool call (or is not on the stack),
      *     {@link #CALLBACK} when the frame above it is the trusted pool's {@code returnObject} and the
@@ -188,7 +229,7 @@ public final class AgentPoolHooks {
     private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns) {
         StackWalker.StackFrame above = null;
         StackWalker.StackFrame twoAbove = null;
-        while (frames.hasNext()) {
+        for (int read = 0; read < MAX_WALK && frames.hasNext(); read++) {
             StackWalker.StackFrame frame = frames.next();
             if (returns.madeBy(frame)) {
                 if (frame.getByteCodeIndex() != returns.calls[returns.size - 1]
