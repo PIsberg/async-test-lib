@@ -89,7 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silent twin, and runs a second time with only its own package in `includes=`. A `LAZY` coroutine
   belongs to the run that built it. One started by a woven static initializer belongs to no run, and
   neither does what it starts, so a singleton's consumer, waiting in `receive` for the life of the
-  process, is not reported as stuck or leaked by the first run that touches the class.
+  process, is not reported as stuck or leaked by the first run that touches the class. With
+  `collections=true` alone the leak feed skips a `launch` made inside an initializer too, but not
+  what that coroutine launches later.
 - **Flows merged into a slow collector are no longer a concurrent emit.** `merge` hands all its flows
   one collector of its own, whose `emit` is a channel's send, so flows written against `Flow`
   directly overlapped in it and drew `concurrentEmit` from `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`.

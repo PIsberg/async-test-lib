@@ -358,6 +358,9 @@ public final class AgentCoroutineHooks {
         if (known != null && !known.isAnalysed()) {
             return;
         }
+        if (ClassInitHooks.inside()) {
+            return; // a class's own, stepped inside launch before the hook after it can mark it
+        }
         WeakReference<AsyncTestContext> owner = ROOT_RUNS.get(root);
         if (owner == OF_ITS_CLASS) { // NOPMD CompareObjectsWithEquals - one marker
             return;
@@ -668,6 +671,16 @@ public final class AgentCoroutineHooks {
         return true;
     }
 
+    /**
+     * {@return whether the calling thread is in a static initializer, read off its stack} Without
+     * {@code fields=true} no initializer is woven and {@link ClassInitHooks} knows of none. No step is
+     * woven then either, so inside a step there is nothing to look for.
+     */
+    private static boolean inUnwovenInitializer() {
+        return RUNNING.get() == null && StackWalker.getInstance().walk(frames ->
+                frames.anyMatch(frame -> "<clinit>".equals(frame.getMethodName())));
+    }
+
     /** {@return whether the coroutine of {@code continuation} is {@link #OF_ITS_CLASS}} */
     private static boolean isOfItsClass(@Nullable Object continuation) {
         if (!classCoroutinesSeen || continuation == null) {
@@ -679,14 +692,16 @@ public final class AgentCoroutineHooks {
             return false;
         }
         Object root = jobs.root(continuation);
-        return root != null && runOf(jobs, root) == OF_ITS_CLASS; // NOPMD CompareObjectsWithEquals - one marker
+        // This thread's own note first: a run's coroutines must not meet on the shared map for each call.
+        return root != null && LAST_ROOT.get().runOf(root) == null
+                && runOf(jobs, root) == OF_ITS_CLASS; // NOPMD CompareObjectsWithEquals - one marker
     }
 
     /** {@return the flow and channel detector for a call by {@code continuation}'s coroutine}; none for a class's own. */
     private static @Nullable KotlinFlowAndChannelConcurrencyDetector detectorFor(Object continuation) {
         KotlinFlowAndChannelConcurrencyDetector detector =
                 AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
-        return detector == null || isOfItsClass(continuation) ? null : detector;
+        return detector == null || ClassInitHooks.inside() || isOfItsClass(continuation) ? null : detector;
     }
 
     /**
@@ -707,7 +722,7 @@ public final class AgentCoroutineHooks {
             return;
         }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        if (detector != null) {
+        if (detector != null && !inUnwovenInitializer()) {
             detector.recordLaunched(job, site);
         }
     }

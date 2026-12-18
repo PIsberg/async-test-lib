@@ -254,6 +254,23 @@ class AgentChannelHooksTest {
     }
 
     @Test
+    @DisplayName("a class's coroutine steps before its launch hook runs, where kotlinx's start is not woven (#2205 review)")
+    void aClassInitializersFirstStepBeatsItsMark() throws Throwable {
+        Job singleton = new LaunchedJob(null);
+        ClassInitHooks.entered();
+        try {
+            // Unconfined or UNDISPATCHED: launch runs the first step before it returns to the hook.
+            new Coroutine(singleton, (r, c) -> uncheckedSend(new Rendezvous(), c)).step(null);
+            AgentCoroutineHooks.coroutineLaunched(singleton, "Singleton.<clinit>");
+        } finally {
+            ClassInitHooks.exited();
+        }
+        new Coroutine(singleton, (r, c) -> uncheckedSend(new Rendezvous(), c)).step(null);
+
+        assertFalse(report().contains("Stuck channel waiter"), "it waits for as long as its class lives: " + report());
+    }
+
+    @Test
     @DisplayName("a sender resumed by its receiver has left send")
     void aResumedSenderHasLeft() throws Throwable {
         Rendezvous channel = new Rendezvous();

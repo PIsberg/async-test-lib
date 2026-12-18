@@ -288,6 +288,36 @@ class CoroutineRunLendingTest {
         assertFalse(report.contains("<clinit>"), "the singleton's runs as long as its class: " + report);
     }
 
+    /** Launches from a static initializer the agent did not weave, as with {@code collections=true} alone. */
+    private static final class UnwovenSingleton {
+        static final Job CONSUMER = new RunningJob();
+
+        static {
+            AgentCoroutineHooks.coroutineLaunched(CONSUMER, "UnwovenSingleton.start");
+        }
+    }
+
+    @Test
+    void aLaunchInAnUnwovenInitializerIsNoLeakEither() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        AtomicReference<Job> touched = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                touched.set(UnwovenSingleton.CONSUMER);
+                AgentCoroutineHooks.coroutineLaunched(new RunningJob(), "Body.launch");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertTrue(touched.get() instanceof RunningJob, "the initializer ran on the run's thread");
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch"), "the body's own launch leaked: " + report);
+        assertFalse(report.contains("UnwovenSingleton"), "the singleton's runs as long as its class: " + report);
+    }
+
     @Test
     void anAnalysedOwnerDoesNotHideALiveAncestor() throws Exception {
         AsyncTestContext first = newRun();

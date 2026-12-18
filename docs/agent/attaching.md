@@ -222,7 +222,8 @@ ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 
 
 With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
 active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
-[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
+[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)). One launched inside a static
+initializer, a Kotlin `object`'s for example, is left out: it lives as long as its class.
 
 With `collections=true` every call to a `native` method in `includes=`, and every call through a
 handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
