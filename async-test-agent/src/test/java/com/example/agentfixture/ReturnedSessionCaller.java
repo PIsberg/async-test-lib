@@ -2,6 +2,10 @@ package com.example.agentfixture;
 
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
+
 /**
  * A pooled session used through an ordinary method, neither a getter nor a setter (#2207). The
  * method touches no accessor, so only the hook at its entry can tell the agent's default mode that
@@ -15,6 +19,11 @@ public final class ReturnedSessionCaller {
 
         public int query(String text) {
             queries++;
+            return execute(text);
+        }
+
+        /** What {@link #query} does underneath; no second use of the session. */
+        protected int execute(String text) {
             return text.length();
         }
 
@@ -23,10 +32,20 @@ public final class ReturnedSessionCaller {
             queries = 0;
         }
 
-        /** Does nothing the second time, as a {@code close()} may be called twice. */
+        /** Does nothing the second time, as a {@code close()} may be called twice, though it calls on. */
         @Override
         public void close() {
-            queries = -1;
+            queries = -execute("close");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return this == other;
+        }
+
+        @Override
+        public int hashCode() {
+            return 7;
         }
 
         @Override
@@ -40,6 +59,13 @@ public final class ReturnedSessionCaller {
     }
 
     private final GenericObjectPool<Session> pool = new GenericObjectPool<>();
+
+    /** One thread kept across rounds, so it is the last returner of a session it is handed again. */
+    private final ExecutorService helper = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "session-helper");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     /** Fills the pool with {@code size} sessions and has it reset each one on return. */
     public ReturnedSessionCaller(int size) {
@@ -81,5 +107,34 @@ public final class ReturnedSessionCaller {
         pool.returnObject(session);
         session.close();
         return rows + session.toString().length() + (session.equals(this) ? 1 : 0);
+    }
+
+    /**
+     * Correct code whose second lease no woven call site shows (#2207 review): it is borrowed through
+     * a method reference, so the session still looks returned while this caller rightly uses it.
+     */
+    public int queryUnderALeaseTakenByMethodReference() {
+        queryBeforeReturning();
+        Supplier<Session> borrow = pool::borrowObject;
+        Session session = borrow.get();
+        if (session == null) {
+            return -1;
+        }
+        int rows = session.query("select 2");
+        pool.returnObject(session);
+        return rows;
+    }
+
+    /** Correct code that borrows here and lets another thread use the session and give it back (#2207 review). */
+    public int queryOnAnotherThread() throws Exception {
+        Session session = pool.borrowObject();
+        if (session == null) {
+            return -1;
+        }
+        return helper.submit(() -> {
+            int rows = session.query("select 3");
+            pool.returnObject(session);
+            return rows;
+        }).get();
     }
 }

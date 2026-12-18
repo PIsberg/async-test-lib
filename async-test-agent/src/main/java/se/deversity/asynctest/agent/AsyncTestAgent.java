@@ -455,6 +455,9 @@ public final class AsyncTestAgent {
         AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
         // ... and the emit, send and receive calls whose suspensions that step ends (#2194).
         AsmVisitorWrapper kotlinChannels = weaveFields ? kotlinChannelWeaving() : null;
+        // Without it, a pooled object used through an ordinary method after it went back (#2207);
+        // with fields=true the method's field accesses say so.
+        AsmVisitorWrapper pooledUses = weaveFields ? null : PooledUseWeaver.of(TelemetryRegistry.class);
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
@@ -504,10 +507,8 @@ public final class AsyncTestAgent {
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
                                              .on(ElementMatchers.isSetter()));
-                    if (!weaveFields) {
-                        // A pooled object used through an ordinary method after it went back
-                        // (#2207); with fields=true the method's field accesses say so.
-                        woven = woven.visit(PooledUseWeaver.INSTANCE);
+                    if (pooledUses != null) {
+                        woven = woven.visit(pooledUses);
                     }
                     // Direct field instructions are opt-in: they make a bare count++ observable,
                     // which accessor weaving structurally cannot do, at the cost of instrumenting

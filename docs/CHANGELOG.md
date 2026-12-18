@@ -156,10 +156,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fields=true`** (#2207). Only getters, setters and, with `fields=true`, field accesses counted as
   uses, so `session.query(...)` on a session that had gone back to its pool was silent in the default
   mode and with `collections=true`. The agent now marks the entry of each non-private instance method
-  in `includes=`. `toString`, `equals`, `hashCode`, `finalize()` and `close()` are left out, since a
-  caller may log, compare or close what it gave back, and a call the pool makes itself is still the
-  pool's. A 1.3 ns method costs the same as before until a pool has lent an object, and 2 to 4 ns
-  more after that (5 forks each, Windows, 16 cores).
+  in `includes=`. `toString`, `equals`, `hashCode`, `compareTo`, `finalize()` and `close()` are left out,
+  since a caller may log, compare or close what it gave back, and a call the pool makes itself is
+  still the pool's. A 1.3 ns method costs the same as before until a pool has lent an object in the
+  JVM, and 2 to 4 ns more after that (5 forks each, Windows, 16 cores).
+- **The agent's pool findings no longer depend on seeing every borrow and return** (#2207). A borrow
+  through `pool::borrowObject`, in a class outside `includes=` or on a thread of no run was missed,
+  and the next holder's use read as a use after return, or the next borrow as a dual lease. The
+  library now asks the pool whether the object is back before it reports, and a commons-pool2 borrow
+  of an object it thought lent starts a new lease. A lease handed to the thread that returned the
+  previous one is no longer reported either: such a use counts only if the borrower gives the object
+  back itself. Checked against commons-pool2 2.5.0 and 2.13.1.
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
   commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and

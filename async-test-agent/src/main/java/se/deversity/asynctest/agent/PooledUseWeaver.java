@@ -16,6 +16,7 @@ import static net.bytebuddy.matcher.ElementMatchers.isToString;
 import static net.bytebuddy.matcher.ElementMatchers.isVirtual;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.not;
+import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 import static net.bytebuddy.matcher.ElementMatchers.takesNoArguments;
 
 /**
@@ -35,12 +36,13 @@ import static net.bytebuddy.matcher.ElementMatchers.takesNoArguments;
 final class PooledUseWeaver {
 
     private static final String REGISTRY = "se/deversity/asynctest/telemetry/TelemetryRegistry";
+    private static final String HOOK = "methodEntered";
 
     /**
      * The methods whose call is a use of the object. Getters and setters are told to the library
      * already. A private or synthetic method runs on behalf of another. {@code toString},
-     * {@code equals} and {@code hashCode} name or compare an object, as a log line does with one that
-     * was given back, {@code finalize} is the collector's, and {@code close()} may be called twice, the
+     * {@code equals}, {@code hashCode} and {@code compareTo} name or compare an object, as a log line
+     * or a sorted registry does with one that was given back, {@code finalize} is the collector's, and {@code close()} may be called twice, the
      * first of which is often what returned the object.
      */
     static final ElementMatcher.Junction<MethodDescription> MAY_BE_A_USE =
@@ -48,17 +50,32 @@ final class PooledUseWeaver {
                     .and(not(isSynthetic()))
                     .and(not(isGetter()))
                     .and(not(isSetter()))
-                    .and(not(isToString().or(isEquals()).or(isHashCode())))
+                    .and(not(isToString().or(isEquals()).or(isHashCode())
+                            .or(named("compareTo").and(takesArguments(1)))))
                     .and(not(named("close").or(named("finalize")).and(takesNoArguments())));
 
-    /** The weaving, for every declared method of a matched type; {@code maxStack} recomputed. */
-    static final AsmVisitorWrapper INSTANCE = new AsmVisitorWrapper.ForDeclaredMethods()
-            .writerFlags(ClassWriter.COMPUTE_MAXS)
-            .method(MAY_BE_A_USE,
-                    (type, method, delegate, context, pool, writerFlags, readerFlags) ->
-                            entry(delegate, type.getName() + '.' + method.getName()));
-
     private PooledUseWeaver() {
+    }
+
+    /**
+     * {@return the weaving, for every declared method of a matched type; {@code maxStack} recomputed}
+     *
+     * @param registry the library's telemetry sink; one without the hook is a version skew between
+     *                 agent and library, refused here rather than woven into every method, where it
+     *                 would fail in user code
+     */
+    static AsmVisitorWrapper of(Class<?> registry) {
+        try {
+            registry.getMethod(HOOK, Object.class, String.class);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("no " + HOOK + "(Object, String) on " + registry.getName()
+                    + "; agent and library versions disagree", e);
+        }
+        return new AsmVisitorWrapper.ForDeclaredMethods()
+                .writerFlags(ClassWriter.COMPUTE_MAXS)
+                .method(MAY_BE_A_USE,
+                        (type, method, delegate, context, pool, writerFlags, readerFlags) ->
+                                entry(delegate, type.getName() + '.' + method.getName()));
     }
 
     private static MethodVisitor entry(MethodVisitor delegate, String method) {
@@ -68,7 +85,7 @@ final class PooledUseWeaver {
                 super.visitCode();
                 super.visitVarInsn(Opcodes.ALOAD, 0);
                 super.visitLdcInsn(method);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "methodEntered",
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, HOOK,
                         "(Ljava/lang/Object;Ljava/lang/String;)V", false);
             }
         };

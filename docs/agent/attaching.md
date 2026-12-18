@@ -252,11 +252,15 @@ inside those calls are left out. Without `fields=true`, the default mode include
 object whose class is in `includes=` are its uses instead: its getters and setters
 ([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)) and its other non-private instance
 methods ([#2207](https://github.com/PIsberg/async-test-lib/issues/2207)), so a `query()` on a
-returned session is reported. `toString`, `equals`, `hashCode`, `finalize` and a `close()` with no
-argument are no use: a caller may log, compare or close what it gave back. A field read directly needs
-`fields=true`, and a class outside `includes=`, a driver's connection say, has to be named there.
-The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object;
-after that, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method of 1.3 ns).
+returned session is reported. `toString`, `equals`, `hashCode`, `compareTo`, `finalize` and a `close()`
+with no argument are no use: a caller may log, compare or close what it gave back. A field read
+directly needs `fields=true`, and a class outside `includes=`, a driver's connection say, has to be
+named there. In every mode the pool itself is asked before a use is reported, since a borrow through
+`pool::borrowObject` or outside `includes=` is not seen; where commons-pool2 is a module that is not
+open to the library it cannot be asked, and nothing is reported.
+The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object in
+the JVM; from then until the JVM ends, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method
+of 1.3 ns).
 
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a

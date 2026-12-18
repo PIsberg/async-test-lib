@@ -6,6 +6,7 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,8 +45,10 @@ import java.util.Map;
  * <p>It errs toward silence. A holder may hand the object to a helper thread inside its lease, so
  * a use by a thread that is neither the holder nor the last returner is not reported. A first
  * return with no borrow before it is a pool filling itself, and an object whose first record is a
- * use is not tracked. The one false positive left by design: a holder that hands the object to the
- * very thread that returned the previous lease draws {@code useAfterReturn} for that thread's use.
+ * use is not tracked. One false positive is left by design for what a test records: a holder that
+ * hands the object to the very thread that returned the previous lease draws {@code useAfterReturn}
+ * for that thread's use. For what the agent observes, the lease's return tells the two apart
+ * ({@link #recordFieldUse}).
  *
  * <p>With the agent attached and {@code fields=true}, a commons-pool2 {@code GenericObjectPool},
  * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool} needs no recording (#2183): a
@@ -53,9 +56,9 @@ import java.util.Map;
  * object is lent ({@link #recordPoolReturned}), and every woven access to a field of a lent or
  * returned object is a use ({@link #recordFieldUse}), so a caller reading a connection after
  * returning it is reported. The agent's default mode does the same without {@code fields=true}
- * (#2201): {@code PoolHandOffWeaver} weaves the same borrow and return, and a woven getter or setter
- * of the object, when its class is in {@code includes=}, is the use; any other method call on it is
- * not. Those pools refuse a second return and never lend one object twice, so through them only
+ * (#2201): {@code PoolHandOffWeaver} weaves the same borrow and return, and a call of one of the
+ * object's methods, when its class is in {@code includes=}, is the use (#2207,
+ * {@link #recordMethodUse}). Those pools refuse a second return and never lend one object twice, so through them only
  * {@code useAfterReturn} can occur.
  *
  * <p>Usage inside {@code @AsyncTest(includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)}:
@@ -108,6 +111,15 @@ public final class PooledObjectUseAfterReturnDetector
         final int[] counts = new int[ISSUES.length];
         final String[] last = new String[ISSUES.length];
         final String[] operation = new String[ISSUES.length];
+        /** The pool of the last borrow the agent saw, which a use is checked with; held weakly. */
+        @Nullable WeakReference<Object> pool;
+        /**
+         * Woven uses by the last returner while another thread holds the lease (#2207 review): a use
+         * after return if the holder gives the object back itself, and a hand-off if it does not.
+         */
+        int pending;
+        @Nullable String pendingLast;
+        @Nullable String pendingOperation;
         /** Per finding kind: whether a woven field access, not a record call, drew it (#2183). */
         final boolean[] observed = new boolean[ISSUES.length];
 
@@ -121,6 +133,12 @@ public final class PooledObjectUseAfterReturnDetector
             if (op != null) {
                 operation[issue] = op;
             }
+        }
+
+        void forgetPending() {
+            pending = 0;
+            pendingLast = null;
+            pendingOperation = null;
         }
 
         boolean hasFindings() {
@@ -174,23 +192,29 @@ public final class PooledObjectUseAfterReturnDetector
      * one object twice, as commons-pool2's do (#2183). A take by the thread that already holds the
      * lease is that same lease seen again: the pool's {@code borrowObject()} delegates to its own
      * {@code borrowObject(Duration)}, and where the pool's classes are woven both calls are takes.
+     * A take while another thread holds the lease means the agent missed that lease's return, made on
+     * a thread of no run or at a call site it did not weave, so it starts a new lease and is no
+     * finding (#2207 review).
      *
      * @param pool   the pool the call was made on
      * @param pooled the object lent, by identity; {@code null} records nothing
      */
+    @SuppressWarnings("ReferenceEquality") // the pool, by identity
     public void recordPoolBorrowed(@Nullable Object pool, @Nullable Object pooled) {
         if (pooled == null) {
             return;
         }
-        LeaseState s = trackedState(pooled);
-        if (s != null) {
-            synchronized (s) {
-                if (s.lease == Lease.LENT && s.holder == Thread.currentThread().threadId()) {
-                    return;
-                }
+        Thread self = Thread.currentThread();
+        LeaseState s = stateFor(pooled, null);
+        synchronized (s) {
+            s.forgetPending();
+            if (pool != null && (s.pool == null || s.pool.get() != pool)) { // NOPMD CompareObjectsWithEquals - identity
+                s.pool = new WeakReference<>(pool);
             }
+            s.lease = Lease.LENT;
+            s.holder = self.threadId();
+            s.holderName = self.getName();
         }
-        recordBorrowed(pool, pooled);
     }
 
     /**
@@ -243,25 +267,57 @@ public final class PooledObjectUseAfterReturnDetector
         }
         if (s.lease == Lease.LENT) {
             s.returnedAfterLease = true;
+            if (s.pending > 0 && s.holder == self.threadId() && s.pendingLast != null) {
+                s.counts[USE_AFTER_RETURN] += s.pending - 1;
+                s.add(USE_AFTER_RETURN, s.pendingLast, s.pendingOperation);
+                s.observed[USE_AFTER_RETURN] = true;
+            }
         }
+        s.forgetPending();
         s.lease = Lease.IDLE;
         s.lastReturner = self.threadId();
         s.lastReturnerName = self.getName();
     }
 
     /**
-     * Records a woven access to a field of {@code pooled} by the calling thread (#2183), or in the
-     * agent's other modes a woven call of one of its methods (#2201, #2207): a use, as
-     * {@link #recordUse} judges one, except that an access made inside the pool's own call, a
-     * factory's {@code passivateObject} or {@code activateObject} that commons-pool2 runs on the
-     * returning or borrowing thread (#2141), is the pool's and not the caller's. That is asked of
-     * the stack only for an access that would otherwise be reported.
+     * Records a woven access to a field of {@code pooled} by the calling thread (#2183): a use, as
+     * {@link #recordUse} judges one, with three differences, each asked only of an access that would
+     * otherwise be reported.
+     * <ul>
+     *   <li>An access made inside the pool's own call, a factory's {@code passivateObject} or
+     *       {@code activateObject} that commons-pool2 runs on the returning or borrowing thread
+     *       (#2141), is the pool's and not the caller's.</li>
+     *   <li>While the object looks idle, the pool is asked ({@link PoolLeases#isBack}): a borrow the
+     *       agent did not see makes the use its new holder's (#2207 review).</li>
+     *   <li>A use by the last returner while another thread holds the lease waits for that lease's
+     *       return. The holder giving the object back itself confirms it; any other thread doing so
+     *       shows the object was handed over, which is no finding, and neither is one never given
+     *       back. Inside a Kotlin coroutine step nothing is kept, since a coroutine changes threads
+     *       within its lease.</li>
+     * </ul>
      *
      * @param pooled the object whose field was accessed, by identity; one never lent records nothing
-     * @param field  the field, or without {@code fields=true} the method, {@code declaringClass.name},
-     *               for the report
+     * @param field  the field, {@code declaringClass.name}, for the report
      */
     public void recordFieldUse(@Nullable Object pooled, String field) {
+        recordWovenUse(pooled, field, false);
+    }
+
+    /**
+     * Records a woven call of one of {@code pooled}'s methods, where field accesses are not woven
+     * (#2201, #2207): a use, judged as {@link #recordFieldUse} does. A call another method of the
+     * same object made is that method's, whose own entry was heard, so it adds nothing: one stale
+     * {@code query()} is one use, named after what the caller called, and what {@code close()} or
+     * {@code toString()} calls is no use either.
+     *
+     * @param pooled the object the method runs on, by identity; one never lent records nothing
+     * @param method the method, {@code declaringClass.name}, for the report
+     */
+    public void recordMethodUse(@Nullable Object pooled, String method) {
+        recordWovenUse(pooled, method, true);
+    }
+
+    private void recordWovenUse(@Nullable Object pooled, String operation, boolean call) {
         if (pooled == null) {
             return;
         }
@@ -271,22 +327,56 @@ public final class PooledObjectUseAfterReturnDetector
         }
         Thread self = Thread.currentThread();
         String description;
+        boolean lentOn;
+        Object pool;
         synchronized (s) {
-            description = useAfterReturn(s, self, field);
+            description = useAfterReturn(s, self, operation);
+            lentOn = s.lease == Lease.LENT;
+            pool = s.pool == null ? null : s.pool.get();
         }
-        if (description == null || insideAPoolCall()) {
+        if (description == null || !madeByTheCaller(pooled, call, lentOn)
+                || (!lentOn && !PoolLeases.isBack(pool, pooled))) {
             return;
         }
         synchronized (s) {
-            s.add(USE_AFTER_RETURN, description, field);
-            s.observed[USE_AFTER_RETURN] = true;
+            if (!lentOn) {
+                s.add(USE_AFTER_RETURN, description, operation);
+                s.observed[USE_AFTER_RETURN] = true;
+            } else if (s.lease == Lease.LENT && s.holder != self.threadId()) {
+                s.pending++;
+                s.pendingLast = description;
+                s.pendingOperation = operation;
+            }
         }
     }
 
-    /** {@return whether a frame of a pool {@link HappensBefore} trusts is on the calling thread's stack} */
-    private static boolean insideAPoolCall() {
-        return StackWalker.getInstance().walk(frames ->
-                frames.anyMatch(f -> HappensBefore.isPoolClassName(f.getClassName())));
+    private static final StackWalker FRAMES = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+    private static final String COROUTINE_STEP = "kotlin.coroutines.jvm.internal.BaseContinuationImpl";
+
+    /**
+     * {@return whether the calling thread's stack shows a use by the object's caller}: no frame of a
+     * pool {@link HappensBefore} trusts; for a {@code call}, no other method of the object below the
+     * one entered; and for a lease another thread holds, no coroutine step.
+     */
+    private static boolean madeByTheCaller(Object pooled, boolean call, boolean lentOn) {
+        return FRAMES.walk(frames -> {
+            StackWalker.StackFrame entered = null;
+            for (StackWalker.StackFrame f : (Iterable<StackWalker.StackFrame>) frames::iterator) {
+                if (HappensBefore.isPoolClassName(f.getClassName())
+                        || (lentOn && COROUTINE_STEP.equals(f.getClassName()))) {
+                    return false;
+                }
+                if (call && f.getDeclaringClass().isInstance(pooled)) {
+                    if (entered == null) {
+                        entered = f;
+                    } else if (!entered.getMethodName().equals(f.getMethodName())
+                            || !entered.getClassName().equals(f.getClassName())) {
+                        return false; // a bridge to the entered method has its name and class
+                    }
+                }
+            }
+            return true;
+        });
     }
 
     /**

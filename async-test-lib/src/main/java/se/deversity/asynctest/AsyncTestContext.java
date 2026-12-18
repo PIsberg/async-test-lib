@@ -2487,8 +2487,8 @@ public final class AsyncTestContext {
 
     /**
      * {@return the {@link PooledObjectUseAfterReturnDetector} for the run the calling thread works
-     * for, or {@code null}}: a woven pool borrow, return, field access or, in the default mode, accessor
-     * call reaches it here (#2183, #2201).
+     * for, or {@code null}}: a woven pool borrow, return, field access or, without {@code fields=true},
+     * method call reaches it here (#2183, #2201, #2207).
      */
     static @Nullable PooledObjectUseAfterReturnDetector currentPooledObjectUseAfterReturnDetector() {
         AsyncTestContext context = agentContext();

@@ -11,6 +11,7 @@ import java.util.Iterator;
 import java.util.Optional;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
  * The agent feed of {@code POOLED_OBJECT_USE_AFTER_RETURN} (#2183): the telemetry registry hands
@@ -527,8 +528,7 @@ public final class AgentPoolHooks {
 
     /**
      * A woven access to {@code qualifiedName} on {@code receiver}, a field or, without
-     * {@code fields=true}, an accessor (#2201) or another method (#2207): a use of the receiver, when a
-     * pool lent it.
+     * {@code fields=true}, an accessor (#2201): a use of the receiver, when a pool lent it.
      *
      * @param receiver      the object whose field was accessed or method called; {@code null} records nothing
      * @param staticField   whether the field is static, which belongs to no pooled object
@@ -539,8 +539,31 @@ public final class AgentPoolHooks {
             return;
         }
         PooledObjectUseAfterReturnDetector detector = AsyncTestContext.currentPooledObjectUseAfterReturnDetector();
-        if (detector != null) {
+        if (detector == null) {
+            return;
+        }
+        // Without fields=true the only accesses there are come from the accessor advice, at a method's entry.
+        if (TelemetryRegistry.agentOptionsNotSet().contains("fields")) {
+            detector.recordMethodUse(receiver, qualifiedName);
+        } else {
             detector.recordFieldUse(receiver, qualifiedName);
+        }
+    }
+
+    /**
+     * The entry of a method of {@code receiver} that is neither a getter nor a setter, without
+     * {@code fields=true} (#2207): a use of the receiver, when a pool lent it.
+     *
+     * @param receiver      the object the method runs on; {@code null} records nothing
+     * @param qualifiedName the method, {@code declaringClass.name}, for the report
+     */
+    public static void called(@Nullable Object receiver, String qualifiedName) {
+        if (!poolLent || receiver == null) {
+            return;
+        }
+        PooledObjectUseAfterReturnDetector detector = AsyncTestContext.currentPooledObjectUseAfterReturnDetector();
+        if (detector != null) {
+            detector.recordMethodUse(receiver, qualifiedName);
         }
     }
 }

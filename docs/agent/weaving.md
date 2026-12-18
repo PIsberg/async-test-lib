@@ -69,7 +69,7 @@ The library side of both pool sequences also feeds POOLED_OBJECT_USE_AFTER_RETUR
 
 ## PooledUseWeaver (without fields=true)
 
-PooledUseWeaver, in every mode where FieldAccessWeaver weaves no field access, inserts as the first instructions of each non-private, non-synthetic instance method an ALOAD 0, an LDC of `declaringClass.method` and an INVOKESTATIC of `TelemetryRegistry.methodEntered(Object,String)V` (#2207): nothing is left on the stack and no branch is added. Getters and setters, which the accessor advice records, are left out, and so are `toString`, `equals`, `hashCode`, `finalize()` and `close()`, which a caller may run on an object it gave back. The library hands the call to AgentPoolHooks as a use of the object, one volatile read until a confirmed pool has lent one on a run thread.
+PooledUseWeaver, in every mode where FieldAccessWeaver weaves no field access, inserts as the first instructions of each non-private, non-synthetic instance method an ALOAD 0, an LDC of `declaringClass.method` and an INVOKESTATIC of `TelemetryRegistry.methodEntered(Object,String)V` (#2207): nothing is left on the stack and no branch is added. Getters and setters, which the accessor advice records, are left out, and so are `toString`, `equals`, `hashCode`, `compareTo`, `finalize()` and `close()`, which a caller may run on an object it gave back. A library without the hook is refused at install. The library hands the call to AgentPoolHooks as a use of the object, one volatile read until a confirmed pool has lent one on a run thread.
 
 ## MonitorFieldWeaver (default mode)
 

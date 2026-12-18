@@ -7,11 +7,13 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Which methods {@link PooledUseWeaver} marks (#2207): one left out is a use nobody hears of, and one
@@ -21,12 +23,17 @@ class PooledUseWeaverTest {
 
     @Test
     void onlyAMethodThatUsesTheObjectIsMarked() {
-        assertEquals(Set.of("query", "reset"), marked(ReturnedSessionCaller.Session.class));
+        assertEquals(Set.of("query", "execute", "reset"), marked(ReturnedSessionCaller.Session.class));
         assertEquals(Set.of("work", "close", "getAll", "shared", "inherited"), marked(Shapes.class));
     }
 
+    @Test
+    void aLibraryWithoutTheHookIsRefused() {
+        assertThrows(IllegalStateException.class, () -> PooledUseWeaver.of(Object.class));
+    }
+
     /** Every kind of method the matcher has to tell apart. */
-    @SuppressWarnings("unused")
+    @SuppressWarnings({"unused", "removal", "deprecation"})
     abstract static class Shapes implements Comparable<Shapes>, Inherits {
         private int value;
 
@@ -71,6 +78,14 @@ class PooledUseWeaverTest {
             return 1;
         }
 
+        @Override
+        public int compareTo(Shapes other) {
+            return Integer.compare(value, other.value);
+        }
+
+        @Override
+        protected void finalize() { }
+
         protected void work() { }
 
         /** Closes something named, not the object. */
@@ -98,7 +113,7 @@ class PooledUseWeaverTest {
     }
 
     private static Set<String> marked(Class<?> type) {
-        byte[] woven = new ByteBuddy().redefine(type).visit(PooledUseWeaver.INSTANCE).make().getBytes();
+        byte[] woven = new ByteBuddy().redefine(type).visit(PooledUseWeaver.of(TelemetryRegistry.class)).make().getBytes();
         Set<String> found = new TreeSet<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override

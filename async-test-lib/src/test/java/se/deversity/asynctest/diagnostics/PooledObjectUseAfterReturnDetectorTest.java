@@ -1,5 +1,10 @@
 package se.deversity.asynctest.diagnostics;
 
+import com.example.fakepool.pool2.impl.GenericObjectPool;
+import com.example.fakepool.pool2.impl.Pooled;
+import kotlin.coroutines.CoroutineContext;
+import kotlin.coroutines.jvm.internal.BaseContinuationImpl;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
@@ -20,6 +25,14 @@ class PooledObjectUseAfterReturnDetectorTest {
 
     private final Object pool = new Object();
     private final Object conn = new Object();
+    private final java.util.concurrent.ExecutorService helper = java.util.concurrent.Executors.newSingleThreadExecutor();
+    /** A pool the library trusts; it owns nothing until a test says so, which reads as back. */
+    private final GenericObjectPool real = new GenericObjectPool();
+
+    @AfterEach
+    void stopTheHelper() {
+        helper.shutdownNow();
+    }
 
     private static void on(String name, Runnable step) throws InterruptedException {
         AtomicReference<Throwable> died = new AtomicReference<>();
@@ -203,10 +216,10 @@ class PooledObjectUseAfterReturnDetectorTest {
     void aWovenReturnCountsOnlyWhileLent() throws InterruptedException {
         var d = new PooledObjectUseAfterReturnDetector();
         on("t1", () -> {
-            d.recordPoolReturned(pool, conn); // never lent: nothing
-            d.recordBorrowed(pool, conn);
-            d.recordPoolReturned(pool, conn);
-            d.recordPoolReturned(pool, conn); // refused by the pool: nothing
+            d.recordPoolReturned(real, conn); // never lent: nothing
+            d.recordPoolBorrowed(real, conn);
+            d.recordPoolReturned(real, conn);
+            d.recordPoolReturned(real, conn); // refused by the pool: nothing
         });
         assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
         on("t1", () -> d.recordFieldUse(conn, "Conn.rows"));
@@ -223,7 +236,9 @@ class PooledObjectUseAfterReturnDetectorTest {
         });
         assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
         on("t2", () -> d.recordPoolBorrowed(pool, conn));
-        assertEquals(List.of("dualActiveLease"), issues(d.analyze()), "another thread's take is still a second lease");
+        assertFalse(d.analyze().hasIssues(), "the pool lends one object once, so t1's return was not seen (#2207 review)");
+        on("t2", () -> d.recordBorrowed(pool, conn));
+        assertEquals(List.of("dualActiveLease"), issues(d.analyze()), "a borrow the test records is taken at its word");
     }
 
     @Test
@@ -232,9 +247,9 @@ class PooledObjectUseAfterReturnDetectorTest {
         var d = new PooledObjectUseAfterReturnDetector();
         Object recorded = new Object();
         on("t1", () -> {
-            d.recordBorrowed(pool, conn);
+            d.recordPoolBorrowed(real, conn);
             d.recordFieldUse(conn, "Conn.rows"); // the holder's own use
-            d.recordPoolReturned(pool, conn);
+            d.recordPoolReturned(real, conn);
             d.recordFieldUse(conn, "Conn.rows");
             d.recordBorrowed(pool, recorded);
             d.recordReturned(pool, recorded);
@@ -254,12 +269,155 @@ class PooledObjectUseAfterReturnDetectorTest {
     void aFieldUseInsideThePoolsCallIsExcused() throws InterruptedException {
         var d = new PooledObjectUseAfterReturnDetector();
         on("t1", () -> {
-            d.recordBorrowed(pool, conn);
-            d.recordPoolReturned(pool, conn);
+            d.recordPoolBorrowed(real, conn);
+            d.recordPoolReturned(real, conn);
             com.example.fakepool.pool2.impl.GenericObjectPool.returnObject(
                     () -> d.recordFieldUse(conn, "Conn.rows"));
         });
         assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
+    @DisplayName("a use under a borrow the agent did not see is the new holder's (#2207 review)")
+    void aUseUnderAnUnseenBorrowIsSilent() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        on("t1", () -> {
+            d.recordPoolBorrowed(real, conn);
+            d.recordPoolReturned(real, conn);
+            real.put(conn, Pooled.State.ALLOCATED); // borrowed again through pool::borrowObject
+            d.recordMethodUse(conn, "Conn.query");
+            d.recordFieldUse(conn, "Conn.rows");
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        real.put(conn, Pooled.State.IDLE);
+        on("t1", () -> d.recordMethodUse(conn, "Conn.query"));
+        assertEquals(List.of("useAfterReturn"), issues(d.analyze()), "once the pool has it back, it fires");
+    }
+
+    @Test
+    @DisplayName("a use by the last returner under another thread's lease fires once the holder returns it")
+    void aStaleUseUnderTheNextLeaseFires() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        onHelper(() -> {
+            d.recordPoolBorrowed(real, conn);
+            d.recordPoolReturned(real, conn);
+        });
+        on("t2", () -> {
+            d.recordPoolBorrowed(real, conn);
+            onHelper(() -> {
+                d.recordMethodUse(conn, "Conn.query");
+                d.recordMethodUse(conn, "Conn.query");
+            });
+            assertFalse(d.analyze().hasIssues(), "nothing says yet whether t2 handed it to the helper");
+            d.recordPoolReturned(real, conn);
+        });
+        var report = d.analyze();
+        assertEquals(List.of("useAfterReturn"), issues(report));
+        assertEquals(2, report.structuredViolations.get(0).attributes().get("count"));
+        assertEquals("Conn.query", report.structuredViolations.get(0).attributes().get("operation"));
+        assertEquals(DetectorTrust.Evidence.OBSERVED, report.grades().get(0).evidence());
+    }
+
+    @Test
+    @DisplayName("a lease handed to the thread that returned the previous one is silent (#2207 review)")
+    void aLeaseHandedOverIsSilent() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        for (int round = 0; round < 3; round++) {
+            on("worker", () -> d.recordPoolBorrowed(real, conn));
+            onHelper(() -> {
+                d.recordMethodUse(conn, "Conn.query");
+                d.recordPoolReturned(real, conn);
+            });
+        }
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        on("worker", () -> d.recordPoolBorrowed(real, conn));
+        onHelper(() -> d.recordMethodUse(conn, "Conn.query"));
+        on("other", () -> d.recordPoolBorrowed(real, conn)); // the helper's return was not seen
+        on("other", () -> d.recordPoolReturned(real, conn));
+        assertFalse(d.analyze().hasIssues(), "a use kept for one lease is not judged by the next: " + d.analyze());
+    }
+
+    @Test
+    @DisplayName("a coroutine step under another thread's lease is silent: a coroutine changes threads")
+    void aCoroutineStepUnderAnotherThreadsLeaseIsSilent() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        onHelper(() -> {
+            d.recordPoolBorrowed(real, conn);
+            d.recordPoolReturned(real, conn);
+        });
+        var step = new BaseContinuationImpl() {
+            @Override
+            public CoroutineContext getContext() {
+                return key -> null;
+            }
+
+            @Override
+            protected Object invokeSuspend(Object result) {
+                d.recordMethodUse(conn, "Conn.query");
+                return result;
+            }
+        };
+        on("t2", () -> {
+            d.recordPoolBorrowed(real, conn);
+            onHelper(() -> step.resumeWith("resumed"));
+            d.recordPoolReturned(real, conn);
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    /** A pooled object whose methods each tell the detector of their entry, as woven ones do. */
+    private static final class Session {
+        private final PooledObjectUseAfterReturnDetector d;
+
+        Session(PooledObjectUseAfterReturnDetector d) {
+            this.d = d;
+        }
+
+        void query() {
+            d.recordMethodUse(this, "Session.query");
+            execute();
+        }
+
+        void execute() {
+            d.recordMethodUse(this, "Session.execute");
+        }
+
+        void close() {
+            execute();
+        }
+    }
+
+    @Test
+    @DisplayName("a call is one use, named after what the caller called, and close() calling on is none (#2207 review)")
+    void anInnerCallIsNotAnotherUse() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        var closed = new Session(d);
+        var queried = new Session(d);
+        on("t1", () -> {
+            d.recordPoolBorrowed(real, closed);
+            d.recordPoolReturned(real, closed);
+            closed.close();
+        });
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        on("t1", () -> {
+            d.recordPoolBorrowed(real, queried);
+            d.recordPoolReturned(real, queried);
+            queried.query();
+        });
+        var report = d.analyze();
+        assertEquals(List.of("useAfterReturn"), issues(report));
+        assertEquals(1, report.structuredViolations.get(0).attributes().get("count"));
+        assertEquals("Session.query", report.structuredViolations.get(0).attributes().get("operation"));
+    }
+
+
+    /** Runs {@code step} on one thread kept across calls, as an executor's is. */
+    private void onHelper(Runnable step) {
+        try {
+            helper.submit(step).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new AssertionError("step on the helper failed", e);
+        }
     }
 
     @Test

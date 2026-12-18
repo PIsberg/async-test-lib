@@ -6,6 +6,17 @@ package com.example.fakepool.pool2.impl;
  */
 public final class GenericObjectPool {
 
+    /** Named as the real pool's table is, which is where the library reads an object's state (#2207 review). */
+    private final java.util.Map<Integer, Pooled> allObjects = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * @param object an object this pool owns from now on
+     * @param state  where the pool says it is
+     */
+    public void put(Object object, Pooled.State state) {
+        allObjects.put(System.identityHashCode(object), new Pooled(object, state));
+    }
+
     /** @param passivate runs inside this pool's frame, as a factory callback does */
     public static void returnObject(Runnable passivate) {
         passivate.run();

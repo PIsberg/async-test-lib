@@ -50,6 +50,16 @@ class CollectionsModeUseAfterReturnTest {
         FIXED.queryBeforeReturning();
     }
 
+    @AsyncTest(threads = 2, invocations = 6, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+    void queryUnderALeaseTakenByMethodReference() {
+        FIXED.queryUnderALeaseTakenByMethodReference();
+    }
+
+    @AsyncTest(threads = 2, invocations = 6, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+    void queryOnAnotherThread() throws Exception {
+        FIXED.queryOnAnotherThread();
+    }
+
     @AfterAll
     static void verdict() {
         try {
@@ -57,7 +67,7 @@ class CollectionsModeUseAfterReturnTest {
             assertTrue(reported.contains("pooled 'Session@") && reported.contains("$Session.query"),
                     "query() ran after returnObject and no finding names it: " + reported);
             assertFalse(reported.contains("'SparedSession@"),
-                    "the fixed caller queries before returnObject, yet was reported: " + reported);
+                    "each lease is used only between its borrow and its return, yet one was reported: " + reported);
         } finally {
             findings.close();
         }

@@ -17,6 +17,42 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
 
     private final LinkedBlockingDeque<T> idle = new LinkedBlockingDeque<>();
 
+    /** Where each object is, under the real pool's name for it: the library asks it before it reports (#2207 review). */
+    private final java.util.Map<T, Pooled<T>> allObjects =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+
+    /**
+     * One object of the pool and its state.
+     *
+     * @param <T> the pooled type
+     */
+    public static final class Pooled<T> {
+        private final T object;
+        private volatile String state = "IDLE";
+
+        Pooled(T object) {
+            this.object = object;
+        }
+
+        /** @return the object the pool owns */
+        public T getObject() {
+            return object;
+        }
+
+        /** @return {@code IDLE} or {@code ALLOCATED} */
+        public String getState() {
+            return state;
+        }
+    }
+
+    private T lend() {
+        T object = idle.pollFirst();
+        if (object != null) {
+            allObjects.computeIfAbsent(object, Pooled::new).state = "ALLOCATED";
+        }
+        return object;
+    }
+
     /** Run on the returning thread inside {@link #returnObject}, as a factory's passivateObject is (#2183). */
     private volatile java.util.function.Consumer<T> passivate = object -> { };
 
@@ -44,12 +80,13 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
 
     /** @param object an idle object for the pool to lend */
     public void addObject(T object) {
+        allObjects.put(object, new Pooled<>(object));
         idle.offerLast(object);
     }
 
     /** @return an idle object, or {@code null} when every object is out on loan */
     public T borrowObject() {
-        T object = idle.pollFirst();
+        T object = lend();
         if (object != null) {
             factory.activateObject(() -> object);
             if (!factory.validateObject(() -> object)) {
@@ -64,7 +101,7 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
      * @return an idle object, or {@code null} when every object is out on loan
      */
     public T borrowObject(java.time.Duration maxWait) {
-        return idle.pollFirst();
+        return lend();
     }
 
     /**
@@ -72,12 +109,13 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
      * @return an idle object, or {@code null} when every object is out on loan
      */
     public T borrowObject(long maxWaitMillis) {
-        return idle.pollFirst();
+        return lend();
     }
 
     /** @param object an object this pool lent, given back */
     public void returnObject(T object) {
         passivateObject(object);
+        allObjects.computeIfAbsent(object, Pooled::new).state = "IDLE";
         idle.offerFirst(object);
         reuseCapacity(object);
     }
