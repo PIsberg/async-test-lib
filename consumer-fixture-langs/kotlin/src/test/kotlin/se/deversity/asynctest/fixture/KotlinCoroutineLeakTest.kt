@@ -11,7 +11,8 @@ import se.deversity.asynctest.DetectorType
  * A woven `launch` still active when the run ends is a leak (#2193), and the one a Kotlin `object`'s
  * initializer makes is not: it lives as long as its class, and the run only touched the class first
  * (#2205 review). This module's default agent options weave no static initializer (no `fields=true`),
- * so the launch hook has to see for itself that one is running.
+ * so the launch hook has to see for itself that one is running, and to ask a later launch's `Job` whose
+ * child it is (#2214).
  */
 class KotlinCoroutineLeakTest {
 

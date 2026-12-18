@@ -106,14 +106,17 @@ public final class AgentCoroutineHooks {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
-     * What {@link #ROOT_RUNS} holds for a coroutine a woven static initializer started, and for what such
-     * a coroutine starts: it lives as long as its class, and the run only happened to touch the class
+     * What {@link #ROOT_RUNS} holds for a coroutine a static initializer started, and for what such a
+     * coroutine starts: it lives as long as its class, and the run only happened to touch the class
      * first (#2205 review). Never a run, so nothing is lent for it.
      */
     private static final WeakReference<AsyncTestContext> OF_ITS_CLASS = new WeakReference<>(null);
 
     /** Set once a coroutine was marked {@link #OF_ITS_CLASS}, so other calls pay one volatile read until then. */
     private static volatile boolean classCoroutinesSeen;
+
+    /** Set once a step ran through the hook: with {@code fields=true}, a launch names its launcher by the step. */
+    private static volatile boolean stepsWoven;
 
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
@@ -152,7 +155,7 @@ public final class AgentCoroutineHooks {
         }
     };
 
-    /** The most parents a step on a worker walks to find a coroutine a run remembered. */
+    /** The most parents walked to find a coroutine a run, or a class, was remembered for. */
     private static final int MAX_ANCESTORS = 64;
 
     /**
@@ -397,6 +400,9 @@ public final class AgentCoroutineHooks {
     /** Runs one step: ends a suspended call it resumes, marks the continuation, settles a caught cancellation. */
     private static @Nullable Object step(Binding binding, Object continuation, @Nullable Object result)
             throws Throwable {
+        if (!stepsWoven) {
+            stepsWoven = true;
+        }
         if (waitsSeen) {
             Wait wait = WAITS.remove(continuation);
             if (wait != null) {
@@ -734,14 +740,19 @@ public final class AgentCoroutineHooks {
             return;
         }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        if (detector == null) {
+        if (stepsWoven) {
+            if (detector != null && !inUnwovenInitializer()) {
+                detector.recordLaunched(job, site);
+            }
             return;
         }
+        // Marked whichever run this is, or none: what the coroutine launches later, in another test's
+        // run, is recognised by its parents (#2214).
         if (isBelowAClassesOwn(job) || inUnwovenInitializer()) {
-            markOfItsClass(job); // so what it launches later is recognised by its parents (#2214)
-            return;
+            markOfItsClass(job);
+        } else if (detector != null) {
+            detector.recordLaunched(job, site);
         }
-        detector.recordLaunched(job, site);
     }
 
     /**
