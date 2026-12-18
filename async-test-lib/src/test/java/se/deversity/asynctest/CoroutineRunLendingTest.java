@@ -328,6 +328,34 @@ class CoroutineRunLendingTest {
         assertFalse(report.contains("UnwovenSingleton"), "the singleton's runs as long as its class: " + report);
     }
 
+    /** Its own class, so this test is the one that runs the initializer. */
+    private static final class UnwovenSteppedSingleton {
+        static final Job CONSUMER = launched();
+
+        private static Job launched() {
+            Job job = new RunningJob(null);
+            AgentCoroutineHooks.coroutineLaunched(job, "UnwovenSteppedSingleton.start");
+            return job;
+        }
+    }
+
+    @Test
+    void aCoroutineAnUnwovenInitializerLaunchesIsLentNoRunByItsSteps() throws Exception {
+        AsyncTestContext run = newRun();
+        stepOnARunThread(run, new LaunchedJob(null)); // steps are woven, as with fields=true
+        AtomicReference<Job> consumer = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                consumer.set(UnwovenSteppedSingleton.CONSUMER);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertNull(lentOnAWorker(consumer.get()), "it is its class's: the run only touched the class first (#2214 review)");
+    }
+
     @Test
     void anAnalysedOwnerDoesNotHideALiveAncestor() throws Exception {
         AsyncTestContext first = newRun();

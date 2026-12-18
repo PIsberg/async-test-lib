@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again. The lines name the thread count, and say how often a worker left the
   schedule during the run, since the replay may then interleave differently. `runner.config` logs
   `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
-  unchanged.
+  unchanged, except that a failing run which pins `runSeed` adds that `replaySeed` goes in its place.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

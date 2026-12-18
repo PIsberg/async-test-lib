@@ -397,6 +397,11 @@ public final class AgentCoroutineHooks {
         rootsSeen = true;
     }
 
+    /** For a test that needs the launch hook as it is without {@code fields=true}, whatever ran before it. */
+    static void stepsWoven(boolean woven) {
+        stepsWoven = woven;
+    }
+
     /** Runs one step: ends a suspended call it resumes, marks the continuation, settles a caught cancellation. */
     private static @Nullable Object step(Binding binding, Object continuation, @Nullable Object result)
             throws Throwable {
@@ -740,15 +745,10 @@ public final class AgentCoroutineHooks {
             return;
         }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        if (stepsWoven) {
-            if (detector != null && !inUnwovenInitializer()) {
-                detector.recordLaunched(job, site);
-            }
-            return;
-        }
-        // Marked whichever run this is, or none: what the coroutine launches later, in another test's
-        // run, is recognised by its parents (#2214).
-        if (isBelowAClassesOwn(job) || inUnwovenInitializer()) {
+        // Marked whichever run this is, or none, which walks the launching thread's stack: what the
+        // coroutine launches later, in another test's run, is recognised by its parents (#2214), or by the
+        // step it is launched in where steps are woven.
+        if ((!stepsWoven && isBelowAClassesOwn(job)) || inUnwovenInitializer()) {
             markOfItsClass(job);
         } else if (detector != null) {
             detector.recordLaunched(job, site);

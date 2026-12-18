@@ -47,6 +47,16 @@ class PoolHookChoiceTest {
         assertHooks(AsyncTestAgent.fieldWeaving(), "FieldAccessWeaver");
     }
 
+    /** A return made in a static initializer is the hand-off the first borrow after it needs (#2209 review). */
+    @Test
+    void bothWeaversWeaveTheCallsOfATypeInitializer() {
+        for (AsmVisitorWrapper weaving : List.of(PoolHandOffWeaver.INSTANCE, AsyncTestAgent.fieldWeaving())) {
+            byte[] woven = new ByteBuddy().redefine(PoolCallShapes.WarmedInAnInitializer.class).visit(weaving).make()
+                    .getBytes();
+            assertEquals(EXPECTED.get("viaClass"), ownershipHooksIn(woven, "<clinit>"));
+        }
+    }
+
     /** Both modes tell the library when a factory's activateObject starts, bridge and all (#2208). */
     @Test
     void bothWeaversMarkTheEntryOfAFactoryCallback() throws Exception {

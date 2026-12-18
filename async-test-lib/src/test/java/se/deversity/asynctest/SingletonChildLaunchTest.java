@@ -2,6 +2,7 @@ package se.deversity.asynctest;
 
 import kotlinx.coroutines.Job;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.CoroutineRunLendingTest.RunningJob;
 
@@ -11,9 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What a singleton's coroutine launches later, on a run's thread, is no leak of that run (#2214). Its
- * own class, apart from {@link CoroutineRunLendingTest}: a step run through the hook anywhere in the JVM
- * means {@code fields=true}, where the step names the launcher and the parents are not asked.
+ * What a singleton's coroutine launches later, on a run's thread, is no leak of that run (#2214). A step
+ * run through the hook anywhere in the JVM means {@code fields=true}, where the step names the launcher
+ * and the parents are not asked, so what an earlier class of the same JVM stepped is forgotten first:
+ * pitest runs every class in one.
  */
 class SingletonChildLaunchTest {
 
@@ -28,6 +30,11 @@ class SingletonChildLaunchTest {
 
     private static final class TouchedByARunWithoutTheDetector {
         static final Job CONSUMER = launched("TouchedByARunWithoutTheDetector.start");
+    }
+
+    @BeforeEach
+    void noStepWasWoven() {
+        AgentCoroutineHooks.stepsWoven(false);
     }
 
     private static Job launched(String site) {

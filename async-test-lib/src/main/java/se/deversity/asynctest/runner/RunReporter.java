@@ -270,7 +270,7 @@ final class RunReporter {
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
      *
-     * @param runSeedHint the line naming the run's seed, or {@code null} when the round's is enough
+     * @param runSeedHint the line about the run's seed, or {@code null} when the round's is enough
      * @return what listeners threw while the reports were delivered, for the caller to attach to
      *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */

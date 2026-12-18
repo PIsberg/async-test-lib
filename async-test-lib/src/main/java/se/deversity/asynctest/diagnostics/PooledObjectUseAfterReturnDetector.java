@@ -319,7 +319,9 @@ public final class PooledObjectUseAfterReturnDetector
             return;
         }
         if (answer == PoolLeases.Answer.UNREADABLE) {
-            unreadablePool = pool == null ? unreadablePool : pool.getClass().getName();
+            if (pool != null && unreadablePool == null) {
+                unreadablePool = pool.getClass().getName();
+            }
             return;
         }
         String description = whileBack(Thread.currentThread(), operation, returner);

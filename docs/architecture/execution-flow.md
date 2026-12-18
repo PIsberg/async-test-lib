@@ -130,7 +130,8 @@ left (#2108), and a check made after the run, where no round failed (#2106). The
 beside the round's seed when a run fails with completed rounds behind it, before the reports of a run
 that timed out, and before the `failOn` gate when every round of a controlled run completed, each time
 with the thread count and the run's total of escapes. It prints none of them when
-the user pinned `runSeed` or `replaySeed`; `build()` refuses both together.
+the user pinned `runSeed` or `replaySeed`; `build()` refuses both together, so a failing run with a pinned
+`runSeed` says to put `replaySeed` in its place.
 
 **Controlled schedule.** With `controlledSchedule = true` the runner opens a
 `telemetry.ControlledSchedule` per round, seeded with the round's replay seed, immediately before the

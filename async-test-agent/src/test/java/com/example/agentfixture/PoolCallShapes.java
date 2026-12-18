@@ -37,6 +37,18 @@ public final class PoolCallShapes {
         }
     }
 
+    /** A pool warmed while its holder initializes, as a singleton does; what is returned there is borrowed later. */
+    public static final class WarmedInAnInitializer {
+        static final GenericObjectPool<Object> POOL = new GenericObjectPool<>();
+
+        static {
+            POOL.returnObject(POOL.borrowObject());
+        }
+
+        private WarmedInAnInitializer() {
+        }
+    }
+
     /** An {@code INVOKEVIRTUAL} on the concrete pool, trusted by its name. */
     public static void viaClass(GenericObjectPool<Object> pool) {
         pool.returnObject(pool.borrowObject());

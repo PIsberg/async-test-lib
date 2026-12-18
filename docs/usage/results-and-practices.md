@@ -99,7 +99,8 @@ prints its run seed as well, so there is something to paste if such a check fail
 ```
 
 A run that timed out prints the same seed, since no round's seed is printed for a timeout. A run that
-already sets `runSeed` prints none again.
+already sets `runSeed` does not print it again; when it fails, a line says to put `replaySeed` in its place
+to replay the failed round alone.
 
 Keep `threads`, `invocations` and `controlledSchedule` as they were; the line gives the thread count,
 which tells one `threadCounts` entry's run from another's. Either line says so when a worker

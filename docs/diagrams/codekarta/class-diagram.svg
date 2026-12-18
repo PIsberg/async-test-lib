@@ -1254,7 +1254,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3176.0" y="783.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isLive(WeakReference&lt;Async…</text>
   <text x="3176.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(MethodHandle, Object)…</text>
   <text x="3176.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rememberOnThread(Object, A…</text>
-  <text x="3176.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+30 more)</text>
+  <text x="3176.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
 </g>
 <g id="AsyncTestContext">
   <title>AsyncTestContext [CLASS]</title>
@@ -1393,7 +1393,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <line x1="3368.0" y1="365.0" x2="3548.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3376.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowStarting(): void</text>
   <text x="3376.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowOverridden(Object): …</text>
-  <text x="3376.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowRanAnOverride(Object…</text>
+  <text x="3376.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lentByAnOverride(Object, O…</text>
   <text x="3376.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Object, Object): void</text>
   <text x="3376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offered(Object, Object): v…</text>
   <text x="3376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offeredToUnconfirmedPool(O…</text>
@@ -4615,7 +4615,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5000.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
   <text x="5000.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatileReference(O…</text>
   <text x="5000.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
-  <text x="5000.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+50 more)</text>
+  <text x="5000.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+52 more)</text>
 </g>
 <g id="HeldLocks">
   <title>HeldLocks [CLASS]</title>
@@ -4839,7 +4839,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="PoolLeases">
   <title>PoolLeases [CLASS]</title>
-  <rect class="node-rect" x="7392.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="7392.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="7482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">PoolLeases</text>
   <line x1="7392.0" y1="158.0" x2="7572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="7400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ALL_OBJECTS: String</text>
@@ -4847,10 +4847,13 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="7400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLES: Map&lt;String,String&gt;</text>
   <text x="7400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: ClassValue&lt;Optional…</text>
   <text x="7400.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WRAPPERS: ClassValue&lt;Optio…</text>
-  <line x1="7392.0" y1="245.0" x2="7572.0" y2="245.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7400.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ask(Object, Object): Answer</text>
-  <text x="7400.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stateIn(Collection&lt;?&gt;, Obj…</text>
-  <text x="7400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">entries(Object): Collectio…</text>
+  <text x="7400.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LOANS: ClassValue&lt;Optional…</text>
+  <line x1="7392.0" y1="260.0" x2="7572.0" y2="260.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7400.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ask(Object, Object): Answer</text>
+  <text x="7400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">loansMade(Object): long</text>
+  <text x="7400.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mayHaveLent(Object, Object…</text>
+  <text x="7400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stateIn(Collection&lt;?&gt;, Obj…</text>
+  <text x="7400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">entries(Object): Collectio…</text>
 </g>
 <g id="ReportSections">
   <title>ReportSections [CLASS]</title>

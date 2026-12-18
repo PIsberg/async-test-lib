@@ -27,7 +27,8 @@ import org.jspecify.annotations.Nullable;
  * weaves only accessors, so an object a pool lent to one thread after another, Jedis's
  * {@code JedisPool} connection, was reported as written by several threads with no order. This
  * weaves those two calls, the entry of a factory's borrow-side callbacks and the entry of a
- * {@code borrowObject} override, nothing else, and the agent applies it only where
+ * {@code borrowObject} override, and tells the library ahead of every call or method reference named
+ * {@code borrowObject} ({@link #borrowStarts}), nothing else. The agent applies it only where
  * {@code FieldAccessWeaver} does not run, so nothing is woven twice.
  *
  * <p>Before a {@code returnObject} it inserts a copy of the object and the pool
@@ -39,8 +40,7 @@ import org.jspecify.annotations.Nullable;
  * {@code ownershipOfferedToPool} and {@code ownershipTakenFromPool} instead, which record only when
  * the library confirms the pool's class ({@link #confirmsAtRun}). Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
- * {@code maxStack} grows. A class with none of them is passed through unchanged. A type
- * initializer is not visited: a pool is not borrowed from while its class initializes.
+ * {@code maxStack} grows. A class with none of them is passed through unchanged.
  *
  * <p>Both weavers also tell the library when a factory's {@code activateObject} or
  * {@code validateObject} is entered ({@link #factoryCallback}, #2208).
@@ -95,9 +95,6 @@ final class PoolHandOffWeaver {
                                                  String[] exceptions) {
                     boolean staticMethod = (access & Opcodes.ACC_STATIC) != 0;
                     MethodVisitor method = super.visitMethod(access, name, descriptor, signature, exceptions);
-                    if ("<clinit>".equals(name)) {
-                        return method;
-                    }
                     MethodVisitor entered = factoryCallback(
                             borrowOverride(method, staticMethod, superClass, name, descriptor, typePool),
                             staticMethod, name, descriptor);
