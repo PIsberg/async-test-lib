@@ -13,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,7 +57,8 @@ import java.util.concurrent.atomic.LongAdder;
  * orders rounds (#698). A resource whose contract is to be closed to unblock a reader, such as a
  * {@code Socket} closed under a blocked {@code read()}, overlaps by design: do not record that
  * operation. Past {@value #MAX_EVENTS_PER_ROUND} records per resource in one round, the rest are
- * counted in {@link #droppedEvents()} and judged as never made, which only ever misses a finding.
+ * counted in {@link #droppedEvents()} and judged as never made, and a thread whose operation end is
+ * dropped is judged as inside no operation from there on, so the cap only ever misses a finding.
  *
  * <p>With the agent attached and {@code collections=true}, a {@code ZipFile} or {@code JarFile} needs
  * no recording (#2180): every woven call to its operations ({@code getEntry},
@@ -110,7 +113,8 @@ public final class ConcurrentCloseRaceDetector
     private static final int USE_DURING_CLOSE = 2;
     private static final int USE_AFTER_CLOSE = 3;
 
-    enum Kind { OP_START, OP_END, CLOSE_START, CLOSE_END }
+    /** {@code OP_LOST} marks where a thread's operation ends began to be dropped. */
+    enum Kind { OP_START, OP_END, OP_LOST, CLOSE_START, CLOSE_END }
 
     /** One record, numbered from the detector's sequence. */
     record Event(Kind kind, long seq, long threadId, String thread, @Nullable String operation) { }
@@ -155,6 +159,8 @@ public final class ConcurrentCloseRaceDetector
          * twice it, so a long operation loop cannot drop the close and the use after it (#2200 review).
          */
         volatile boolean closedInRound;
+        /** Threads with an operation end dropped in the current round, each marked once in the queue. */
+        final Set<Long> lostEnds = ConcurrentHashMap.newKeySet();
         /** The findings of rounds already closed; written on the runner thread between rounds. */
         final Tally[] closed = newTallies();
 
@@ -261,13 +267,19 @@ public final class ConcurrentCloseRaceDetector
         if (kind == Kind.CLOSE_START || kind == Kind.CLOSE_END) {
             state.closedInRound = true;
         }
+        Thread self = Thread.currentThread();
         int count = state.eventCount.incrementAndGet();
         if (count > MAX_EVENTS_PER_ROUND && (!state.closedInRound || count > 2 * MAX_EVENTS_PER_ROUND)) {
             state.eventCount.decrementAndGet();
             dropped.increment();
+            // The end's start may have been kept: without a mark it would read as in flight for the
+            // rest of the round, and a later, correctly ordered close as racing it (#2206 review).
+            if (kind == Kind.OP_END && SelfGuard.addThreadId(state.lostEnds, self.threadId())) {
+                state.events.add(new Event(Kind.OP_LOST, sequence.incrementAndGet(), self.threadId(),
+                        self.getName(), null));
+            }
             return;
         }
-        Thread self = Thread.currentThread();
         state.events.add(new Event(kind, sequence.incrementAndGet(), self.threadId(), self.getName(), operation));
     }
 
@@ -292,6 +304,7 @@ public final class ConcurrentCloseRaceDetector
             s.events.clear();
             s.eventCount.set(0);
             s.closedInRound = false;
+            s.lostEnds.clear();
         }
     }
 
@@ -335,6 +348,7 @@ public final class ConcurrentCloseRaceDetector
                     opName.put(t, e.operation());
                 }
                 case OP_END -> decrement(opDepth, t);
+                case OP_LOST -> opDepth.remove(t); // which of its operations are open is unknown
                 case CLOSE_START -> {
                     Long closing = other(closeDepth, t);
                     Long operating = other(opDepth, t);

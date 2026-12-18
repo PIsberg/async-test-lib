@@ -546,10 +546,11 @@ public final class AgentCloseHooks {
      * A close about to be made through {@code Closeable} or {@code AutoCloseable}, which no row for a
      * JDK type matches: a {@code closeQuietly(Closeable)} helper, or a try-with-resources over the
      * interface (#2206). Recorded whole before the call, so an operation already open on another
-     * thread overlaps it and one that starts later follows it.
+     * thread overlaps it and one that starts later follows it. One that starts in the gap before the
+     * real close is reported as a use after it: the race is real, the order in the text a guess.
      *
-     * @param resource the receiver; only a type whose close the JDK makes idempotent is recorded,
-     *                 the same ones the woven rows follow
+     * @param resource the receiver; only a class whose close the JDK itself makes idempotent is
+     *                 recorded, and a call typed by such a class goes to its own row instead
      */
     @SuppressWarnings("ReferenceEquality") // exact classes: a subclass's close may do anything
     static void closing(@Nullable Object resource) {
@@ -557,7 +558,7 @@ public final class AgentCloseHooks {
             return; // the close call itself throws, as it would unwoven
         }
         Class<?> type = resource.getClass();
-        if (!(resource instanceof ZipFile) && type != RandomAccessFile.class
+        if (type != ZipFile.class && type != JarFile.class && type != RandomAccessFile.class
                 && type != Deflater.class && type != Inflater.class) {
             return;
         }

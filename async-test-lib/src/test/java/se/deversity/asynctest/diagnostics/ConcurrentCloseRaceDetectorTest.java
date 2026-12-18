@@ -248,6 +248,44 @@ class ConcurrentCloseRaceDetectorTest {
     }
 
     @Test
+    @DisplayName("an operation whose end fell past the cap is not in flight when a later close starts (#2206 review)")
+    void anEndLostAtTheCapLeavesNoOperationOpen() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        var oneOpen = new java.util.concurrent.CountDownLatch(1);
+        var capReached = new java.util.concurrent.CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2 - 1; i++) {
+                d.recordOperationStart(resource, "length");
+                d.recordOperationEnd(resource);
+            }
+            d.recordOperationStart(resource, "length");
+            d.recordOperationStart(resource, "read"); // nested, and the last record the cap admits
+            oneOpen.countDown();
+            try {
+                capReached.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            d.recordOperationEnd(resource);
+            d.recordOperationEnd(resource);
+        }, "reader");
+        reader.start();
+        oneOpen.await();
+        on("peer", () -> {
+            d.recordOperationStart(resource, "length");
+            d.recordOperationEnd(resource);
+        });
+        capReached.countDown();
+        reader.join();
+        on("closer", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        assertFalse(d.analyze().hasIssues(), "every operation had ended before the close");
+        assertEquals(4, d.droppedEvents());
+    }
+
+    @Test
     @DisplayName("past the cap, a close and the use after it are still kept (#2200 review)")
     void aCloseAfterALongLoopStillPairs() throws InterruptedException {
         var d = new ConcurrentCloseRaceDetector();

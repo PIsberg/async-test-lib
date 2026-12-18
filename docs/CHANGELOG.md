@@ -138,8 +138,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type matches, so the hook that already hears such a close for lock owners now records it for a
   `ZipFile`, `RandomAccessFile`, `Deflater` or `Inflater` too (`FileCloseThroughHelperWeavingTest`).
   Run against QuickFIX/J 3.0.2 with nothing recorded, the sends during a reset are reported and the
-  same sends with no reset are not. `DataInput` and `DataOutput` methods other than the `int`, `long` and `UTF` ones are not
-  woven.
+  same sends with no reset are not. Not woven, so never an operation: `readLine`, `skipBytes`, `writeBytes`, `writeChars`,
+  the `boolean`, `byte`, `short`, `char`, `float` and `double` pairs, and anything through
+  `getChannel()`. The 4,096-record cap could also invent a race: when it dropped the end of an
+  operation whose start it had kept, that operation read as in flight for the rest of the round,
+  and a later, correctly ordered close was reported against it. The cut is now marked per thread.
 
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a

@@ -15,6 +15,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * The twin of {@link FileCloseRaceWeavingTest}: both workers finish storing before either closes,
  * then both close. A RandomAccessFile's close is idempotent, so the second is no teardown (#2206).
+ * The second method resets the file under the lock its writers hold, which is the fix QuickFIX/J's
+ * store would need.
  */
 @Tag("e2e")
 class FileCloseRaceWeavingSparesJoinedCloseTest {
@@ -44,12 +46,18 @@ class FileCloseRaceWeavingSparesJoinedCloseTest {
         BEAN.storeThenCloseTogether();
     }
 
+    @AsyncTest(threads = 4, invocations = 50, useVirtualThreads = false,
+            includes = DetectorType.CONCURRENT_CLOSE_RACE)
+    void resetOrStoreUnderTheLock() throws Exception {
+        BEAN.resetOrStoreUnderTheLock();
+    }
+
     @AfterAll
     static void verdict() {
         try {
             assertTrue(findings.violationsFrom("ConcurrentCloseRace").isEmpty(),
-                    "SharedFileCloser.storeThenCloseTogether closes only after both stores, and the file's "
-                            + "close is idempotent, yet it was reported: " + findings.violations());
+                    "SharedFileCloser closes only after both stores, or under the lock its writers hold, "
+                            + "yet it was reported: " + findings.violations());
         } finally {
             findings.close();
         }

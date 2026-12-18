@@ -14,6 +14,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -266,6 +268,46 @@ class AgentCloseHooksTest {
             inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.zipSize(zip)));
         }
         assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aDeflaterAndAnInflaterClosedThroughTheInterfaceAreHeardToo() throws Exception {
+        // JDK 25 made both AutoCloseable; the hook takes the object, so this needs no such JDK.
+        Deflater deflater = new Deflater();
+        Inflater inflater = new Inflater();
+        for (Object coder : List.of(deflater, inflater)) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            inRun(own, () -> AgentLockHooks.lockOwnerClosing(coder));
+            inRun(own, () -> own.concurrentCloseRaceDetector.recordOperationStart(coder, "reset"));
+            assertEquals(List.of("useAfterClose"), issues(own), coder.getClass().getSimpleName());
+        }
+        deflater.end();
+        inflater.end();
+    }
+
+    @Test
+    void aCloseTypedByTheInterfaceOverlapsAnOperationStillOpen() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(file, "readFully"));
+            inRun(() -> AgentLockHooks.lockOwnerClosing(file));
+        }
+        assertEquals(List.of("useDuringClose"), issues());
+    }
+
+    @Test
+    void aZipSubclassIsNotRecordedThroughTheInterface() throws Exception {
+        class CountedZip extends ZipFile {
+            CountedZip() throws IOException {
+                super(zip().toFile());
+            }
+        }
+        try (ZipFile counted = new CountedZip()) {
+            inRun(() -> AgentLockHooks.lockOwnerClosing(counted));
+            inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(counted, "size"));
+        }
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "its close() may only count down, and its typed call sites reach the ZipFile row");
     }
 
     @Test

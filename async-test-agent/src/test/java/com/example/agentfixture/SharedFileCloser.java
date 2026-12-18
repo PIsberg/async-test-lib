@@ -17,15 +17,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class SharedFileCloser {
 
+    private final Path path;
     private final RandomAccessFile file;
+    private RandomAccessFile reopened;
     private final CyclicBarrier step = new CyclicBarrier(2);
     private final AtomicInteger arrivals = new AtomicInteger();
 
     public SharedFileCloser() {
         try {
-            Path path = Files.createTempFile("shared-file-closer", ".dat");
+            path = Files.createTempFile("shared-file-closer", ".dat");
             path.toFile().deleteOnExit();
             file = new RandomAccessFile(path.toFile(), "rw");
+            reopened = new RandomAccessFile(path.toFile(), "rw");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -69,6 +72,16 @@ public final class SharedFileCloser {
         step.await(10, TimeUnit.SECONDS);
         file.close();
         close(file);
+    }
+
+    /** The fix for a reset: store, close through the helper and reopen, all under one lock. */
+    public synchronized void resetOrStoreUnderTheLock() throws IOException {
+        if (arrivals.getAndIncrement() % 4 == 0) {
+            close(reopened);
+            reopened = new RandomAccessFile(path.toFile(), "rw");
+        }
+        reopened.seek(reopened.length());
+        reopened.writeInt(3);
     }
 
     private boolean store(int message) {
