@@ -471,6 +471,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now interrupts only a worker it finds waiting, runs another round when the turn changed hands, and
   still fails when an interrupt sent to a waiting worker does not reach its body.
 
+- **The SmallRye late-interrupt regression no longer waits for the race (#2075).**
+  `TimeoutEdgeInterruptTest` spun each call to the timeout's median firing time and hoped the thread
+  running the timeout stalled between winning its compare-and-set and interrupting the caller. Whole CI
+  runs went by without it, one of 42,800 calls. Each call is now made by a thread whose `interrupt()`
+  holds the timeout there until the action has returned and the caller has parked, and the defect shows
+  in the first round. A new twin has the timeout win every call with its interrupt on time, so the two
+  runs differ only in where the interrupt lands. Against the patched classes of report 143 the defect
+  test fails with "nothing was thrown" and both twins pass.
+
 ## [1.15.3] - 2026-12-14
 
 ### Upgrading
