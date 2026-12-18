@@ -98,7 +98,9 @@ only what changed. `WorkflowMavenCacheTest` pins this. The Gradle jobs' `setup-g
 Gradle User Home by job id, so a pull-request-only job reads main's entries only under the id of a
 job main runs: `gradle-examples-pr` sets `GRADLE_BUILD_ACTION_CACHE_KEY_JOB: gradle-examples-full`.
 Under its own id it found nothing of its kind, restored a test shard's home without the Kotlin
-plugin, and fetched that from Central, which answered 429 (#2159). No job uses setup-java's `cache:` input, which
+plugin, and fetched that from Central, which answered 429 (#2159). The Locked Files Guard, also
+pull-request-only, restores the Guardrail Drift job's `maven-<os>-guardrails-` entry with the same path
+list, which is part of an entry's version. No job uses setup-java's `cache:` input, which
 saves from every branch and has no read-only switch: the lighter jobs that used it share one
 `maven-<os>-shared-` entry, restored everywhere and saved from main only (#2128).
 

@@ -142,6 +142,35 @@ class WorkflowMavenCacheTest {
     }
 
     /**
+     * The guard runs on pull requests only, so it saves no cache and reads whatever another job
+     * saved. On the shared entry, which a light job without the source plugin had filled, it fetched
+     * maven-source-plugin from Central on every run, and a 429 failed it twice in an hour before it
+     * had compared a single locked range. The drift job next to it runs on main too and compiles
+     * the same modules. The path list is part of an entry's version, so it has to match as well.
+     */
+    @Test
+    @DisplayName("the Locked Files Guard restores the entry the Guardrail Drift job saves, paths included")
+    void theLockedFilesGuardReadsTheDriftJobsCache() {
+        String drift = null;
+        String guard = null;
+        for (List<String> job : jobsOf(readLines(repoRoot().resolve(".github/workflows/guardrails.yml")))) {
+            String restore = stepsOf(job).stream()
+                    .filter(step -> step.contains("uses: actions/cache/restore@"))
+                    .map(step -> step.substring(step.indexOf("path:")))
+                    .findFirst().orElse(null);
+            switch (job.get(0).strip()) {
+                case "guardrail-drift:" -> drift = restore;
+                case "locked-files:" -> guard = restore;
+                default -> { }
+            }
+        }
+        assertTrue(drift != null && drift.contains("key: maven-"),
+                "found no cache restore in the guardrail-drift job; the scan stopped matching");
+        assertEquals(drift, guard, "the guard compiles what the drift job does and saves nothing itself, "
+                + "so any other entry leaves it fetching plugins from Central, which answers 429");
+    }
+
+    /**
      * A restored build of the library's own version would satisfy a later step that expects the
      * one built from this commit, if that install were ever skipped or failed part way (#890). The
      * {@code !~/.m2/repository/se/deversity} lines in the cache paths do not prevent it:

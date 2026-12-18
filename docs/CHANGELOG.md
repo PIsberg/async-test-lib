@@ -102,6 +102,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that did not complete still cancels the round. `RendezvousFailureE2eTest` runs that pattern for
   3,000 rounds: it failed 5 of 6 local runs before the fix and passed 6 of 6 after.
 
+- **CI: the Locked Files Guard restores the Guardrail Drift job's Maven cache.** It read the shared
+  entry, which holds no `maven-source-plugin`, so every run fetched that from Central, and on this
+  release's pull request two 429s in an hour failed the guard before it had compared anything. From
+  a repository filled only by the drift job's build, the guard's build passes offline.
+  `WorkflowMavenCacheTest` fails when the two jobs' paths or keys differ.
+
 - **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
   (macos-latest)` leg on PR #2196 waited 24 minutes for a runner, ran no step and was cancelled, a
   required check that could only be re-run, never fixed. Both `tests.yml` jobs that used macOS now

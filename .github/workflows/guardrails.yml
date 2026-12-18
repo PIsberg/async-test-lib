@@ -124,19 +124,21 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
-      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
-      # (#2128). This job runs on pull requests only, so it restores without saving.
-      - name: Restore the shared Maven dependencies
+      # The Guardrail Drift job's entry, whose clean test-compile resolves everything this job's
+      # clean compile does. This job runs on pull requests only, so it restores without saving. The
+      # shared entry held no maven-source-plugin, so each run fetched it from Central and failed on
+      # a 429 before comparing anything. Keep path and key as that job has them: the paths are part
+      # of the entry's version (WorkflowMavenCacheTest).
+      - name: Restore the Guardrail Drift job's Maven dependencies
         id: maven-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
-            !~/.m2/repository/se/deversity
-          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
-            maven-${{ runner.os }}-shared-
+            maven-${{ runner.os }}-guardrails-
       - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
