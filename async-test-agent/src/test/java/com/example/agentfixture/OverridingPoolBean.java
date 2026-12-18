@@ -26,6 +26,24 @@ public final class OverridingPoolBean {
         }
     }
 
+    /** Hands the object of its one real loan to every caller, so the pool has it on loan to all of them (#2217 review). */
+    private static final class SharingOneLoan extends GenericObjectPool<Conn> {
+        private Conn current;
+
+        @Override
+        public Conn borrowObject() {
+            if (current == null) {
+                current = super.borrowObject();
+            }
+            return current;
+        }
+
+        @Override
+        public void returnObject(Conn conn) {
+            // kept for the next caller
+        }
+    }
+
     /** Passes the call on, as a pool that counts or times its borrows does. */
     private static final class PassingOn extends GenericObjectPool<Conn> {
         @Override
@@ -103,6 +121,7 @@ public final class OverridingPoolBean {
     private final GenericObjectPool<Conn> passingOnThroughAHelper = with(new PassingOnThroughAHelper());
     private final GenericObjectPool<Conn> passingOnByReference = with(new PassingOnByReference());
     private final GenericObjectPool<Conn> lendingByItself = new LendingByItself();
+    private final GenericObjectPool<Conn> sharingOneLoan = with(new SharingOneLoan());
     private final GenericObjectPool<Conn> passingOn = with(new PassingOn());
     private final GenericObjectPool<Conn> passingOnToItself = with(new PassingOnToItself());
     private final GenericObjectPool<Conn> aboveAnUnwovenOverride = with(new AboveAnUnwovenOverride());
@@ -120,6 +139,13 @@ public final class OverridingPoolBean {
         Conn conn = lendingByItself.borrowObject();
         PooledAccessorBean.use(conn);
         lendingByItself.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the override that shares the object of one loan. */
+    public void useSharingOneLoan() {
+        Conn conn = sharingOneLoan.borrowObject();
+        PooledAccessorBean.use(conn);
+        sharingOneLoan.returnObject(conn);
     }
 
     /** Borrows, uses and returns through the override that passes the call on. */

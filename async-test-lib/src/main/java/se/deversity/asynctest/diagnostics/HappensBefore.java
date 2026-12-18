@@ -1425,16 +1425,29 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return whether {@code pool}'s own table has {@code pooled} on loan} {@code true} as well when the
-     * table cannot be read. {@code AgentPoolHooks} asks it of an object a woven override returned (#2217).
+     * {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217)
      *
-     * @param pool   a pool this class trusts
-     * @param pooled the object, by identity
+     * @param pool a pool this class trusts
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static boolean mayHaveOnLoan(Object pool, Object pooled) {
-        return PoolLeases.mayHaveOnLoan(pool, pooled);
+    public static long loansMade(Object pool) {
+        return PoolLeases.loansMade(pool);
+    }
+
+    /**
+     * {@return whether {@code pool} may have lent {@code pooled} since it had made {@code loansBefore}
+     * loans} {@code true} as well when it cannot be asked. {@code AgentPoolHooks} asks it of an object a
+     * woven override returned (#2217).
+     *
+     * @param pool        a pool this class trusts
+     * @param pooled      the object, by identity
+     * @param loansBefore what {@link #loansMade} said when the override was entered
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean mayHaveLent(Object pool, Object pooled, long loansBefore) {
+        return PoolLeases.mayHaveLent(pool, pooled, loansBefore);
     }
 
     /**

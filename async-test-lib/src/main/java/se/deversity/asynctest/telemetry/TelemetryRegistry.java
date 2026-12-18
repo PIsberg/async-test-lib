@@ -6172,7 +6172,7 @@ public final class TelemetryRegistry {
      * classes, whose receiver may override it (#2209). When this call ran a woven override
      * ({@link #poolBorrowOverridden}) that borrowed from nothing itself, nothing is recorded: it handed
      * nothing over. One that passed the call on is told by the borrow it made or, when that was made in code
-     * the agent does not weave, by the pool, which has the object on loan (#2217). The take is then recorded
+     * the agent does not weave, by the pool, which counts one loan more and has the object on loan (#2217). The take is then recorded
      * as it always was, and so it is for an override the agent did not weave.
      *
      * @param taken the object lent, or {@code null}

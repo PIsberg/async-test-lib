@@ -26,8 +26,8 @@ import java.util.Set;
  * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
  * also locks would deadlock with it. The state is read from its field instead. On a module path the
  * agent opens the pool's package to the library (#2211). A pool that still cannot be read, one whose
- * release renamed a table for instance, has confirmed nothing, so nothing is reported, and the run
- * says so once.
+ * release renamed a table for instance, has confirmed nothing, so nothing is reported, and for a use
+ * after a return the run says so once.
  */
 final class PoolLeases {
 
@@ -127,16 +127,48 @@ final class PoolLeases {
         }
     }
 
+    /** {@code getBorrowedCount()} of each pool class that has one: the soft reference pool has none. */
+    private static final ClassValue<Optional<Method>> LOANS = new ClassValue<>() {
+        @Override
+        protected Optional<Method> computeValue(Class<?> type) {
+            try {
+                return Optional.of(type.getMethod("getBorrowedCount"));
+            } catch (NoSuchMethodException | LinkageError none) { // NOPMD - a pool that does not count
+                return Optional.empty();
+            }
+        }
+    };
+
+    /** {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217 review) */
+    static long loansMade(Object pool) {
+        Optional<Method> count = LOANS.get(pool.getClass());
+        try {
+            return count.isPresent() && count.get().invoke(pool) instanceof Long loans ? loans : -1;
+        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - no answer
+            return -1;
+        }
+    }
+
     /**
-     * {@return whether {@code pool} has {@code pooled} on loan, as far as it can be asked} {@code false}
-     * only when the pool answered, and owns no such object or has it back (#2217).
+     * {@return whether {@code pool} may have lent {@code pooled} since it had made {@code loansBefore} loans}
+     * {@code false} when it has made none since, or owns no such object or has it back (#2217). {@code true}
+     * when it cannot be asked, and when it lent something meanwhile and has the object on loan from before:
+     * both can only withhold a finding. A soft reference pool does not count its loans, and its list is copied
+     * without the pool's lock, so it is asked once more before its "no" is taken.
      *
-     * @param pool   the pool it was borrowed from
-     * @param pooled the object, by identity
+     * @param pool        the pool it was borrowed from
+     * @param pooled      the object, by identity
+     * @param loansBefore what {@link #loansMade} said before the borrow
      */
-    static boolean mayHaveOnLoan(Object pool, Object pooled) {
+    static boolean mayHaveLent(Object pool, Object pooled, long loansBefore) {
+        if (loansBefore >= 0 && loansMade(pool) == loansBefore) {
+            return false;
+        }
         try {
             Object state = stateIn(entries(pool), pooled);
+            if (state == null && loansBefore < 0) {
+                state = stateIn(entries(pool), pooled);
+            }
             return state != null && !BACK.contains(state.toString());
         } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - no answer
             return true;

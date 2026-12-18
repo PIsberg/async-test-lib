@@ -350,6 +350,13 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a woven override that hands one loan to every caller is no hand-off, though the pool has the object on loan (#2217 review)")
+    void aWovenOverrideThatSharesOneLoanIsNoHandOff() throws Exception {
+        assertTrue(takingTurns(new OverridingPoolBean()::useSharingOneLoan).hasIssues(),
+                "the pool lent the object once, to the first worker; nothing orders the second");
+    }
+
+    @Test
     @DisplayName("a woven override that passes the borrow on is still a hand-off, however it does (#2209)")
     void aWovenOverrideThatPassesTheBorrowOnIsAHandOff() throws Exception {
         OverridingPoolBean bean = new OverridingPoolBean();
