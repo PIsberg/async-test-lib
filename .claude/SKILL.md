@@ -64,6 +64,7 @@ class CounterTest {
 | `excludes` | DetectorType[] | `{}` | Detectors to skip — layers on top of any preset |
 | `excludeIds` | String[] | `{}` | Detectors to skip by id: a third-party detector's own id, or a built-in's `DetectorType` name (1.13.0+) |
 | `replaySeed` | long | 0 | **Per-round RNG seed.** `0` = fresh seed per round, printed on failure for paste-and-reproduce. Set explicitly to reproduce a failing schedule (1.6.0+) |
+| `runSeed` | long | 0 | **Seed the rounds' seeds are drawn from.** Set it to the printed one to repeat a whole run: for a failure that needs earlier rounds' state, or a check made after the run. Not with `replaySeed` (1.17.0+) |
 | `enableBenchmarking` | boolean | false | Record timing data for regression detection |
 | `benchmarkRegressionThreshold` | double | 0.2 | Regression threshold as a decimal (0.2 = 20%) |
 | `failOnBenchmarkRegression` | boolean | false | Fail the test if a regression is detected |

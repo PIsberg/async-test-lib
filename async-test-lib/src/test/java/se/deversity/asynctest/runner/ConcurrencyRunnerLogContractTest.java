@@ -101,6 +101,8 @@ class ConcurrencyRunnerLogContractTest {
             "the multiplier that explains a CI-only difference: " + config);
         assertTrue(config.contains("detectors=" + se.deversity.asynctest.DetectorType.values().length
                 + " selection=all"), "how many detectors ran, and which selection: " + config);
+        assertTrue(config.contains("replaySeed=0 ") && config.matches(".* runSeed=-?[1-9]\\d* .*"),
+            "the seed the rounds' seeds were drawn from, for a check that fails after the run: " + config);
         assertTrue(config.contains("schedule=os"), "who decides the interleaving: " + config);
         assertTrue(config.contains("interrupts=off"), "no interrupt is injected unless asked: " + config);
         assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.interrupt ")),

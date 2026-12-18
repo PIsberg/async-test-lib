@@ -56,6 +56,13 @@ public final class AsyncTestConfig {
     public final long replaySeed;
 
     /**
+     * Resolved value of {@link AsyncTest#runSeed()}: the seed the rounds' replay seeds are drawn from
+     * (0 = draw one).
+     * @since 1.17.0
+     */
+    public final long runSeed;
+
+    /**
      * Resolved value of {@link AsyncTest#controlledSchedule()}: whether the replay seed decides the
      * interleaving of each round's workers.
      * @since 1.13.2
@@ -502,6 +509,7 @@ public final class AsyncTestConfig {
         virtualThreadStressMode        = b.virtualThreadStressMode;
         detectAll                      = b.detectAll;
         replaySeed                     = b.replaySeed;
+        runSeed                        = b.runSeed;
         controlledSchedule             = b.controlledSchedule;
         perturb                        = b.perturb;
         injectInterrupts               = b.injectInterrupts;
@@ -813,6 +821,7 @@ public final class AsyncTestConfig {
             .virtualThreadStressMode(ann.virtualThreadStressMode())
             .detectAll(effectiveDetectAll)
             .replaySeed(ann.replaySeed())
+            .runSeed(ann.runSeed())
             .controlledSchedule(ann.controlledSchedule())
             .perturb(ann.perturb())
             .injectInterrupts(ann.injectInterrupts())
@@ -847,6 +856,7 @@ public final class AsyncTestConfig {
         private String virtualThreadStressMode     = "OFF";
         private boolean detectAll                  = false;
         private long    replaySeed                 = 0L;
+        private long    runSeed                    = 0L;
         private boolean controlledSchedule         = false;
         private boolean perturb                    = false;
         private boolean injectInterrupts           = false;
@@ -929,6 +939,15 @@ public final class AsyncTestConfig {
          * @return this builder
          */
         public Builder replaySeed(long v)                    { replaySeed = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#runSeed}.
+         *
+         * @param v the value to set
+         * @return this builder, for chaining
+         * @since 1.17.0
+         */
+        public Builder runSeed(long v)                       { runSeed = v; return this; }
         /**
          * Sets {@link AsyncTestConfig#controlledSchedule}.
          * @param v the value to use
@@ -2087,6 +2106,11 @@ public final class AsyncTestConfig {
             }
             if (threads < 1) {
                 throw new IllegalArgumentException("threads must be >= 1, was " + threads);
+            }
+            if (runSeed != 0L && replaySeed != 0L) {
+                // One draws each round its own seed, the other puts every round on one.
+                throw new IllegalArgumentException("runSeed and replaySeed cannot both be set: runSeed repeats a"
+                        + " whole run, replaySeed puts every round on one round's seed");
             }
             if (injectInterrupts && (controlledSchedule || perturb)) {
                 // Both park workers in the runner's own code; an injected interrupt would land there.

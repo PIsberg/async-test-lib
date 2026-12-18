@@ -389,19 +389,22 @@ public class ConcurrencyRunner {
 
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(effectiveTimeoutMs);
 
-        narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
-                timeoutMultiplier, effectiveTimeoutMs);
-
         // Replay-seed source: explicit @AsyncTest(replaySeed=N) makes every
         // round use N; default 0 generates a fresh seed per round so failures
-        // are reproducible after the runner logs the value.
+        // are reproducible after the runner logs the value. The rounds' seeds are drawn from one
+        // run seed, printed too, so the rounds before a failing one can be repeated (#2108).
+        long runSeed = runSeedFor(config);
         java.util.random.RandomGenerator seedSource = (config.replaySeed != 0L)
                 ? null
-                : new java.util.Random();
+                : new java.util.Random(runSeed);
+        narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
+                timeoutMultiplier, effectiveTimeoutMs, runSeed);
         long currentSeed = 0L;
         // The last controlled round's schedule, read by the failure report: whether the printed
         // seed replays the round's interleaving depends on whether any worker escaped it.
         ControlledSchedule.@Nullable Summary lastSchedule = null;
+        // Over every round so far: a replayed run repeats an interleaving only where none escaped.
+        long runEscapes = 0;
         // How many race windows each worker slot met in its last body, so each perturbed round
         // spreads its pauses over the windows a body actually has (#2042).
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
@@ -546,6 +549,7 @@ public class ConcurrencyRunner {
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
                         lastSchedule = closeSchedule(schedule, testMethod.getName(), i, currentSeed);
+                        runEscapes += lastSchedule.escapes();
                         if (lastSchedule.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
                             announceUnpointedSchedule(testMethod.getName());
@@ -612,7 +616,9 @@ public class ConcurrencyRunner {
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
             }
             // A listener's error from the reports rides on the run's own failure (#1579).
-            RunReporter.reportFailure(e, currentSeed, lastSchedule, phase2Analysis).forEach(e::addSuppressed);
+            RunReporter.reportFailure(e, currentSeed, lastSchedule,
+                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), runEscapes), phase2Analysis)
+                .forEach(e::addSuppressed);
             throw e;
         } catch (TestAbortedException aborted) {
             // A failed assumption, in the body or a per-invocation hook, aborts the run as it aborts
@@ -628,7 +634,9 @@ public class ConcurrencyRunner {
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
-            RunReporter.reportFailure(t, currentSeed, lastSchedule, phase2Analysis).forEach(thrown::addSuppressed);
+            RunReporter.reportFailure(t, currentSeed, lastSchedule,
+                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), runEscapes), phase2Analysis)
+                .forEach(thrown::addSuppressed);
             throw thrown;
         } finally {
             // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
@@ -651,6 +659,12 @@ public class ConcurrencyRunner {
             }
         }
 
+        // Nothing the runner can see failed, so a check the test makes next would have no seed to
+        // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
+        if (config.controlledSchedule && drewRunSeed(config)) {
+            System.err.println(RunReporter.completedRunSeedHint(runSeed, runEscapes));
+        }
+
         // Success path only (the catch blocks above rethrow): analyze detectors,
         // surface findings to stderr and listeners, and apply the failOn gate.
         // Runs on the caller thread after all workers finished and the executor
@@ -665,6 +679,33 @@ public class ConcurrencyRunner {
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
         }
+    }
+
+    /** {@return whether the runner picked this run's seed, so the user does not know it yet} */
+    private static boolean drewRunSeed(AsyncTestConfig config) {
+        return config.replaySeed == 0L && config.runSeed == 0L;
+    }
+
+    /**
+     * {@return the seed this run draws its rounds' seeds from: the annotation's, or a fresh one; 0
+     * when {@code replaySeed} pins every round and none is drawn}
+     */
+    private static long runSeedFor(AsyncTestConfig config) {
+        if (!drewRunSeed(config)) {
+            return config.runSeed;
+        }
+        long drawn = new java.util.SplittableRandom().nextLong();
+        return drawn == 0L ? 1L : drawn; // 0 pasted into runSeed means "draw one"
+    }
+
+    /**
+     * {@return the line naming the run seed for a failed run, or {@code null} when it adds nothing to
+     * the failing round's own seed: no round ran before it, or the user pinned a seed}
+     */
+    private static @Nullable String failedRunSeedHint(AsyncTestConfig config, long runSeed, int roundsBefore,
+                                                      long escapes) {
+        return roundsBefore > 0 && drewRunSeed(config)
+                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, config.controlledSchedule, escapes) : null;
     }
 
     /**
@@ -896,14 +937,14 @@ public class ConcurrencyRunner {
      */
     private static void narrateRunConfig(AsyncTestConfig config, String testName, int actualThreads,
                                          boolean virtualWorkers, double timeoutMultiplier,
-                                         long effectiveTimeoutMs) {
+                                         long effectiveTimeoutMs, long runSeed) {
         if (log.isDebugEnabled()) {
             log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
                     + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
-                    + "replaySeed={} schedule={} interrupts={} benchmarking={} detectors={} selection={}",
+                    + "replaySeed={} runSeed={} schedule={} interrupts={} benchmarking={} detectors={} selection={}",
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
-                config.virtualThreadStressMode, config.replaySeed,
+                config.virtualThreadStressMode, config.replaySeed, runSeed,
                 config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
                 config.injectInterrupts ? "injected" : "off",
                 config.enableBenchmarking,

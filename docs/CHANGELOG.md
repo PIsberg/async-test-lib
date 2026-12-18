@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
+  failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
+  that needs what earlier rounds left behind could not be brought back, and a check made after the run
+  (a ready-made check's verdict, an assertion on what the bodies left) had no seed to paste at all.
+  The rounds' seeds are now drawn from one run seed. It is printed beside the round's seed when a round
+  after the first fails, and once every round of a `controlledSchedule` run has completed; pasted into
+  `runSeed`, it draws the same seed for every round again. Both lines say how often a worker left the
+  schedule during the run, since the replay may then interleave differently. `runner.config` logs
+  `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
+  unchanged.
+
 ## [1.16.0] - 2026-12-16
 
 ### Fixed
