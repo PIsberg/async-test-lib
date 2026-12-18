@@ -58,8 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself, left unwoven, reported all three without the fix and none with it. The twin calls the same
   `activateObject` past the pool and must still be reported; it goes red without the caller check.
   Not covered, keeping the finding: a woven class written by a factory outside `includes=`. The cost
-  is one volatile read per callback until an object went back to a confirmed pool in this JVM, and a
-  walk of a few frames after that.
+  is one volatile read per callback until an object went back to a confirmed pool in this JVM, and
+  after that a stack walk to the callback's caller; its allocation was not measured.
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a

@@ -11,6 +11,16 @@ public final class GenericObjectPool {
         passivate.run();
     }
 
+    /** @param activate runs straight from this pool's borrowObject frame, as a factory's activateObject does (#2208) */
+    public static void borrowObject(Runnable activate) {
+        activate.run();
+    }
+
+    /** @param activate runs straight from this pool's evict frame, as the evictor's activateObject does (#2208) */
+    public static void evict(Runnable activate) {
+        activate.run();
+    }
+
     private static final ThreadLocal<Runnable> PASSIVATE = new ThreadLocal<>();
 
     /** @param passivate what the next {@link #returnObject()} on this thread runs as its factory callback */

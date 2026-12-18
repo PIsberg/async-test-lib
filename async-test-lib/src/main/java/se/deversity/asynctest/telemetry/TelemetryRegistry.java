@@ -6169,9 +6169,11 @@ public final class TelemetryRegistry {
 
     /**
      * Called at the entry of a pool factory's woven {@code activateObject} or {@code validateObject}
-     * (#2208). When a confirmed pool's {@code borrowObject} made the call, this thread acquires what
-     * was released with the object, as the pool's idle deque has already handed it over
-     * ({@code AgentPoolHooks.callbackEntered}).
+     * (#2208). When the {@code borrowObject} of one of the pools {@link HappensBefore#isTrustedPool}
+     * names made the call, this thread acquires what was released with the object, as the pool's idle
+     * deque has already handed it over ({@code AgentPoolHooks.callbackEntered}). It is the frame's
+     * class that counts, so a subclass that calls {@code super.borrowObject} gets the order too: that
+     * code did take the object off the deque.
      *
      * @param pooled the {@code PooledObject} the callback was given
      * @since 1.16.0

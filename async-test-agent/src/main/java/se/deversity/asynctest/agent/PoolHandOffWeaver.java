@@ -25,8 +25,8 @@ import org.jspecify.annotations.Nullable;
  * {@code fields=true}, {@code collections=true} or {@code arrays=true} (#1983). The default mode
  * weaves only accessors, so an object a pool lent to one thread after another, Jedis's
  * {@code JedisPool} connection, was reported as written by several threads with no order. This
- * weaves those two calls and nothing else, and the agent applies it only where
- * {@code FieldAccessWeaver} does not run, so no call site is woven twice.
+ * weaves those two calls and the entry of a factory's borrow-side callbacks, nothing else, and the
+ * agent applies it only where {@code FieldAccessWeaver} does not run, so nothing is woven twice.
  *
  * <p>Before a {@code returnObject} it inserts a copy of the object and the pool
  * ({@link #offerReturned}) and a call of {@code ownershipOffered(Object, Object)}; before a {@code borrowObject} a copy of the pool under
@@ -36,7 +36,7 @@ import org.jspecify.annotations.Nullable;
  * {@code ownershipOfferedToPool} and {@code ownershipTakenFromPool} instead, which record only when
  * the library confirms the pool's class ({@link #confirmsAtRun}). Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
- * {@code maxStack} grows. A class with neither call is passed through unchanged. A type
+ * {@code maxStack} grows. A class with neither call and no such callback is passed through unchanged. A type
  * initializer is not visited: a pool is not borrowed from while its class initializes.
  *
  * <p>Both weavers also tell the library when a factory's {@code activateObject} or
@@ -427,9 +427,9 @@ final class PoolHandOffWeaver {
      * the only argument, or follows a keyed factory's key, whatever type the key is declared as.
      */
     static int callbackWrapper(String name, String descriptor) {
-        Type result = Type.getReturnType(descriptor);
-        if (!("activateObject".equals(name) && result.getSort() == Type.VOID)
-                && !("validateObject".equals(name) && result.getSort() == Type.BOOLEAN)) {
+        // The name first: this is asked of every method of every woven class.
+        int result = "activateObject".equals(name) ? Type.VOID : "validateObject".equals(name) ? Type.BOOLEAN : -1;
+        if (result < 0 || Type.getReturnType(descriptor).getSort() != result) {
             return -1;
         }
         Type[] arguments = Type.getArgumentTypes(descriptor);
