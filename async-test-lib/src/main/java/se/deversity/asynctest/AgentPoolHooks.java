@@ -29,6 +29,9 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
  * lookup and, for a receiver the detector does not track, one map lookup. A return to a confirmed
  * pool also walks the top of the stack to name its call site, and while a thread has a return in
  * progress, every access and offer on it walks down to that call site (#2141, {@link #accessStamped}).
+ * An access a detector judges through {@code SelfGuard} (a collection, a {@code StringBuilder}) pays
+ * one volatile read for that until an object went back to a confirmed pool in this JVM, and a thread
+ * local lookup after it (#2208).
  *
  * @since 1.16.0
  */

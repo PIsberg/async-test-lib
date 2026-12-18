@@ -232,7 +232,8 @@ class ControlledScheduleEscapeTest {
             }
             inconclusive.add(why);
         }
-        fail("no round interrupted a worker while it waited and kept the turn: " + inconclusive);
+        fail("no round interrupted a worker while it waited and kept the turn. Every round with "
+                + "switches=1 escapes=1 also fits a wait that ignores its interrupt: " + inconclusive);
     }
 
     /**

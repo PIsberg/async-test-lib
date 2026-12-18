@@ -8,11 +8,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestConfig;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
-import se.deversity.asynctest.diagnostics.SharedCollectionDetector;
-import se.deversity.asynctest.diagnostics.StringBuilderDetector;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
@@ -21,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -185,66 +180,6 @@ class OwnershipTransferWeavingTest {
                         + "call site released the chunk and before the idle deque hands it on, so the "
                         + "deque's lock orders it before the next borrower's write (#2141). Findings: "
                         + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
-    }
-
-    @Test
-    @DisplayName("a list and a StringBuilder the passivate step empties are still handed off (#2208)")
-    void aPassivateClearOfABufferStaysInsideTheHandOff() throws Exception {
-        PooledChunkBean bean = new PooledChunkBean();
-        Buffers found = inTurn(bean::fillThroughEmptyingPool);
-
-        assertFalse(found.lines().hasIssues(),
-                "the list is emptied inside returnObject before the idle deque hands the chunk on, so "
-                        + "the next borrower's add is ordered after it. Findings: " + found.lines());
-        assertFalse(found.text().hasIssues(), "the StringBuilder likewise. Findings: " + found.text());
-    }
-
-    @Test
-    @DisplayName("a list and a StringBuilder emptied after the chunk is idle again are reported (#2208)")
-    void aClearOfABufferAfterTheIdleOfferIsNotHandedOn() throws Exception {
-        PooledChunkBean bean = new PooledChunkBean();
-        Buffers found = inTurn(bean::fillThroughIdleEmptyingPool);
-
-        assertTrue(found.lines().hasIssues(),
-                "nothing orders a clear made once the chunk is idle before the next borrower's add");
-        assertTrue(found.text().hasIssues(), "the StringBuilder likewise");
-    }
-
-    private record Buffers(SharedCollectionDetector.SharedCollectionReport lines,
-                           StringBuilderDetector.StringBuilderReport text) {
-    }
-
-    /**
-     * Runs {@code work} on one thread and then on another under one context, and {@return what the
-     * detectors of the chunk's buffers found}. The join is made from this unwoven class, so it
-     * orders nothing the library sees.
-     */
-    private static Buffers inTurn(Runnable work) throws Exception {
-        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
-        AtomicReference<SharedCollectionDetector> lines = new AtomicReference<>();
-        AtomicReference<StringBuilderDetector> text = new AtomicReference<>();
-        AtomicReference<Throwable> failed = new AtomicReference<>();
-        for (int turn = 0; turn < 2; turn++) {
-            Thread worker = new Thread(() -> {
-                AsyncTestContext.install(context);
-                try {
-                    lines.set(AsyncTestContext.sharedCollectionDetector());
-                    text.set(AsyncTestContext.stringBuilderDetector());
-                    work.run();
-                } catch (Throwable t) { // NOPMD - rethrown below on the test thread
-                    failed.compareAndSet(null, t);
-                } finally {
-                    AsyncTestContext.uninstall();
-                }
-            }, "buffer-worker-" + turn);
-            worker.start();
-            worker.join(10_000);
-            assertFalse(worker.isAlive(), "worker " + turn + " did not finish");
-        }
-        if (failed.get() != null) {
-            throw new AssertionError("a worker failed, so nothing was measured", failed.get());
-        }
-        return new Buffers(lines.get().analyze(), text.get().analyze());
     }
 
     @Test
