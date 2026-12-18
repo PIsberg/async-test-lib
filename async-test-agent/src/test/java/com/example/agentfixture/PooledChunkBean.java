@@ -24,6 +24,11 @@ public final class PooledChunkBean {
     public static final class Chunk {
         int allocated;
         final Part part = new Part();
+
+        /** Buffers a factory empties when the chunk comes back, as a connection's are (#2208). */
+        final List<String> lines = new ArrayList<>();
+        final StringBuilder text = new StringBuilder();
+        final int[] counts = new int[1];
     }
 
     /** State no pool lends, written inside a pool's passivate step and by another thread (#2141). */
@@ -113,12 +118,20 @@ public final class PooledChunkBean {
      */
     private final GenericObjectPool<Chunk> batchPool = new GenericObjectPool<>();
 
+    /** Pools that empty the chunk's buffers as it comes back, and only once it is idle again (#2208). */
+    private final GenericObjectPool<Chunk> emptyingPool = new GenericObjectPool<>();
+    private final GenericObjectPool<Chunk> idleEmptyingPool = new GenericObjectPool<>();
+
     private final GenericKeyedObjectPool<String, Chunk> keyedPool = new GenericKeyedObjectPool<>();
     private final SubclassedPool<Chunk> subclassedPool = new SubclassedPool<>();
     private final SoftReferenceObjectPool<Chunk> softPool = new SoftReferenceObjectPool<>();
 
     public PooledChunkBean() {
         pool.addObject(new Chunk());
+        emptyingPool.onReturn(PooledChunkBean::empty);
+        emptyingPool.addObject(new Chunk());
+        idleEmptyingPool.onIdle(PooledChunkBean::empty);
+        idleEmptyingPool.addObject(new Chunk());
         resettingPool.onReturn(chunk -> chunk.part.written = 0);
         resettingPool.addObject(new Chunk());
         otherPool.onReturn(chunk -> shared.written = 0);
@@ -253,6 +266,32 @@ public final class PooledChunkBean {
             part.written = part.written + 1;
             resettingPool.returnObject(chunk);
         }
+    }
+
+    private static void empty(Chunk chunk) {
+        chunk.lines.clear();
+        chunk.text.setLength(0);
+        chunk.text.append("header"); // setLength is not woven, an append is
+        // Last: a release after it would carry its clock too, and hide that its own is missing.
+        chunk.counts[0] = 0;
+    }
+
+    /** Borrows from the pool whose passivate step empties the buffers, fills them, returns the chunk (#2208). */
+    public void fillThroughEmptyingPool() {
+        Chunk chunk = emptyingPool.borrowObject();
+        chunk.counts[0]++;
+        chunk.lines.add("line");
+        chunk.text.append("text");
+        emptyingPool.returnObject(chunk);
+    }
+
+    /** {@link #fillThroughEmptyingPool} with a pool that empties them once the chunk is idle again (#2208). */
+    public void fillThroughIdleEmptyingPool() {
+        Chunk chunk = idleEmptyingPool.borrowObject();
+        chunk.counts[0]++;
+        chunk.lines.add("line");
+        chunk.text.append("text");
+        idleEmptyingPool.returnObject(chunk);
     }
 
     /** Borrows from the keyed pool whose passivate step clears the part, uses it, returns it. */

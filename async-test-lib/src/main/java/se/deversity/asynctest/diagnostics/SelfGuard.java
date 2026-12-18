@@ -4,6 +4,8 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.AgentPoolHooks;
+
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -1007,6 +1009,7 @@ public final class SelfGuard {
         final void noteAccess(@Nullable Object instance, boolean forWrite, long threadId) {
             noteRunLockset(instance, forWrite);
             noteRound(instance, forWrite, forWrite || readWrites(instance), threadId);
+            AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2208)
         }
 
         /**

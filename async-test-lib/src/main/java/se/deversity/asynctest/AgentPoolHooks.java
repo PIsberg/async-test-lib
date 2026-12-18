@@ -225,7 +225,8 @@ public final class AgentPoolHooks {
     };
 
     /**
-     * Called after a woven access was stamped with the thread's clock (#2141). While the thread is
+     * Called after an access, to a field, an array element or an instance {@code SelfGuard} judges
+     * (a collection, a {@code StringBuilder}, #2208), was stamped with the thread's clock (#2141). While the thread is
      * inside a factory's {@code passivateObject} or {@code validateObject} that a confirmed pool's
      * {@code returnObject} called for an object this thread gave back, the access is released again
      * with that object: the pool's idle deque orders it before the next borrower takes the object.

@@ -1130,13 +1130,13 @@ Three limits worth knowing before switching it on:
   the pool's class at run time is one of the three pools, or a subclass declaring neither
   `borrowObject` nor `returnObject`. What a pool factory does to the object inside `returnObject` on
   the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
-  of the hand-off (#2141): a field access made in that callback, called directly by the
+  of the hand-off (#2141): a field or array element access, or a call on a collection, a
+  `StringBuilder` or another shared instance the agent follows (#2208), made in that callback, called directly by the
   `returnObject` the woven call site just released the object to, is released again with the
   object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
   object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
   did not see, and a write after `returnObject` has returned stay outside it and are still
-  reported. Limits: a collection or array access in the callback is not released again (only
-  field accesses are), and an `activateObject` on the borrower, which runs inside `borrowObject`
+  reported. Limit: an `activateObject` on the borrower, which runs inside `borrowObject`
   before the woven take, is still outside the hand-off. Where the stack cannot say which return a
   callback belongs to, nothing is released and the finding stays: more than four returns nested in
   each other's callbacks, a return made again from the same instruction inside its own callback, an

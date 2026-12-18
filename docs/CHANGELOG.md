@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a mixed read/write compound access and a check/use window race on that state, although the
   pool's idle deque orders the reset before the next `borrowObject`. The woven call site releases
   the object before `returnObject` runs, so the reset, made inside it, fell after the release.
-  Now a field access made in a `passivateObject` or `validateObject` that the very
+  Now a field or array element access, or a call on a collection, a `StringBuilder` or another
+  shared instance the agent follows (#2208), made in a `passivateObject` or `validateObject` that the very
   `returnObject` the woven call site released the object to calls directly is released again
   with the object; the frame is told by its caller's class, method and bytecode index. A write
   after `returnObject` has returned, the work a keyed pool does there after the object is idle
@@ -31,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return drops every mark on its thread), besides keyed and
   interface-typed passivate writes that stay silent; the default mode, which follows
   the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered,
-  each keeping its finding: a collection or array access in the callback, an `activateObject` on
+  each keeping its finding: an `activateObject` on
   the borrower, more than four returns nested inside each other's callbacks, a return made again
   from the same instruction inside its own callback (a recursion), an access more than 64
   frames above the call site, and every return on a thread once a walk there was cut at 64
