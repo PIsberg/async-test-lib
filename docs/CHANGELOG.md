@@ -13,9 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run
   (a ready-made check's verdict, an assertion on what the bodies left) had no seed to paste at all.
-  The rounds' seeds are now drawn from one run seed. It is printed beside the round's seed when a round
-  after the first fails, and once every round of a `controlledSchedule` run has completed; pasted into
-  `runSeed`, it draws the same seed for every round again. Both lines say how often a worker left the
+  The rounds' seeds are now drawn from one run seed. It is printed beside the round's seed when a run
+  fails with completed rounds behind it, when a run times out, and once every round of a
+  `controlledSchedule` run has completed; pasted into `runSeed`, it draws the same seed for every round
+  again. The lines name the thread count, and say how often a worker left the
   schedule during the run, since the replay may then interleave differently. `runner.config` logs
   `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
   unchanged.

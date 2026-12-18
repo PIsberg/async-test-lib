@@ -77,6 +77,38 @@ class RunSeedTest {
         Failed again = thirdMarkedRoundFails(config().invocations(200).runSeed(runSeed).build());
         assertEquals(first.round(), again.round(), "the same run fails in the same round");
         assertFalse(again.stderr().contains("runSeed="), "the test already names it: " + again.stderr());
+        assertTrue(again.stderr().contains("put replaySeed in its place"),
+                "the round's own line says to paste replaySeed, which build() refuses beside runSeed: " + again.stderr());
+    }
+
+    @Test
+    void aTimedOutRunNamesItsRunSeed() {
+        AtomicInteger rounds = new AtomicInteger();
+        String err = stderrOf(() -> assertThrows(AssertionError.class, () -> AsyncTestRunner.run(
+                config().invocations(3).timeoutMs(1_500).build(), () -> {
+                    if (rounds.incrementAndGet() == 2) {
+                        Thread.sleep(60_000);
+                    }
+                })));
+        assertTrue(err.contains("timed out after 1 completed round(s) of 1 thread(s)"), err);
+        runSeedIn(err);
+    }
+
+    @Test
+    void aFailureAfterTheLastRoundCountsEveryRound() {
+        // Interrupting nobody fails the run once its rounds are over: the body has no blocking call.
+        String err = stderrOf(() -> assertThrows(AssertionError.class, () -> AsyncTestRunner.run(
+                config().invocations(2).injectInterrupts(true).build(), () -> { })));
+        assertTrue(err.contains("2 round(s) of 1 thread(s) completed before the failure"), err);
+    }
+
+    @Test
+    void escapesAreCountedOverTheWholeRun() {
+        String err = stderrOf(() -> AsyncTestRunner.run(
+                config().threads(2).invocations(3).controlledSchedule(true).build(), () -> Thread.sleep(300)));
+        Matcher escapes = Pattern.compile("Over the run, (\\d+) time").matcher(err);
+        assertTrue(escapes.find(), "a worker that sleeps leaves the schedule, and the line must say so: " + err);
+        assertTrue(Integer.parseInt(escapes.group(1)) >= 3, "at least one in each of the three rounds: " + err);
     }
 
     @Test

@@ -52,7 +52,7 @@ class NamedModulePoolTest {
 
     @Test
     @DisplayName("a use after the return to a pool in a named module is reported once the agent opened it")
-    void aPoolInANamedModuleIsAsked() throws Exception {
+    void aPoolInANamedModuleIsAsked() throws Throwable {
         Class<?> pool = namedPool();
         UpdaterAccess.openTo(inst, pool.getClassLoader(), pool.getModule(), false, false);
 
@@ -61,7 +61,7 @@ class NamedModulePoolTest {
 
     @Test
     @DisplayName("without the opening nothing is reported: the twin that shows the opening is what does it")
-    void aPoolInAClosedModuleConfirmsNothing() throws Exception {
+    void aPoolInAClosedModuleConfirmsNothing() throws Throwable {
         assertTrue(useAfterReturn(namedPool()).isEmpty(), "the read of the pool's table is refused");
     }
 
@@ -81,7 +81,7 @@ class NamedModulePoolTest {
     }
 
     /** Returns a connection to a pool of class {@code pool}, then uses it, and {@return what was reported}. */
-    private static List<Violation> useAfterReturn(Class<?> type) throws Exception {
+    private static List<Violation> useAfterReturn(Class<?> type) throws Throwable {
         Object pool = type.getConstructor().newInstance();
         Object conn = new Object();
         type.getMethod("addObject", Object.class).invoke(pool, conn);

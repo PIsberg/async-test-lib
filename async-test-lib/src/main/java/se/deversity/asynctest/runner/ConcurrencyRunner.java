@@ -482,6 +482,7 @@ public class ConcurrencyRunner {
                 progress = new RunProgress(i, config.invocations, remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
+                    printTimedOutRunSeed(config, runSeed, i, actualThreads, runEscapes);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
                             config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore));
                 }
@@ -578,6 +579,8 @@ public class ConcurrencyRunner {
                     benchmarkRecorder.recordInvocationEnd(benchmarkStart);
                 }
             }
+            // What fails from here on fails after the last round, not in it.
+            progress = new RunProgress(config.invocations, config.invocations, remainingMillis(deadlineNanos));
             // A thread the body started without joining it can fail after its round was checked.
             // Give the ones the agent saw started a moment to end first, so one that fails just
             // after the last round is not missed (#1379).
@@ -612,12 +615,14 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
+                printTimedOutRunSeed(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
             }
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), runEscapes), phase2Analysis)
+                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    phase2Analysis)
                 .forEach(e::addSuppressed);
             throw e;
         } catch (TestAbortedException aborted) {
@@ -635,7 +640,8 @@ public class ConcurrencyRunner {
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
             RunReporter.reportFailure(t, currentSeed, lastSchedule,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), runEscapes), phase2Analysis)
+                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    phase2Analysis)
                 .forEach(thrown::addSuppressed);
             throw thrown;
         } finally {
@@ -663,7 +669,7 @@ public class ConcurrencyRunner {
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
         // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
         if (config.controlledSchedule && drewRunSeed(config)) {
-            System.err.println(RunReporter.completedRunSeedHint(runSeed, runEscapes));
+            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, runEscapes));
         }
 
         // Success path only (the catch blocks above rethrow): analyze detectors,
@@ -700,13 +706,26 @@ public class ConcurrencyRunner {
     }
 
     /**
-     * {@return the line naming the run seed for a failed run, or {@code null} when it adds nothing to
-     * the failing round's own seed: no round ran before it, or the user pinned a seed}
+     * {@return the line a failed run prints about its run seed, or {@code null} when it adds nothing to
+     * the failing round's own seed: no round completed before it, or {@code replaySeed} pins them all}
      */
     private static @Nullable String failedRunSeedHint(AsyncTestConfig config, long runSeed, int roundsBefore,
-                                                      long escapes) {
+                                                      int threads, long escapes) {
+        if (config.runSeed != 0L) {
+            return RunReporter.pinnedRunSeedHint();
+        }
         return roundsBefore > 0 && drewRunSeed(config)
-                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, config.controlledSchedule, escapes) : null;
+                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, config.controlledSchedule, escapes)
+                : null;
+    }
+
+    /** Prints the seed of a run that timed out, unless the test already names one: no other line does. */
+    private static void printTimedOutRunSeed(AsyncTestConfig config, long runSeed, int roundsBefore, int threads,
+                                             long escapes) {
+        if (drewRunSeed(config)) {
+            System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
+                    config.controlledSchedule, escapes));
+        }
     }
 
     /**

@@ -87,7 +87,7 @@ every round on one seed. So when a round after the first fails, a second line na
 which every round's seed was drawn from:
 
 ```
-[AsyncTest] 39 round(s) ran before that one, on seeds drawn from runSeed=5528190034417L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run from its first round.
+[AsyncTest] 39 round(s) of 8 thread(s) completed before the failure, on seeds drawn from runSeed=5528190034417L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run from its first round.
 ```
 
 A check the test makes after the run (a ready-made check's verdict, or your own assertion on what the
@@ -95,10 +95,14 @@ bodies left) has no failing round to name. A controlled run whose rounds all com
 prints its run seed as well, so there is something to paste if such a check fails next:
 
 ```
-[AsyncTest] Every round completed under controlledSchedule, on seeds drawn from runSeed=5528190034417L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run.
+[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=5528190034417L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run.
 ```
 
-Keep `threads`, `invocations` and `controlledSchedule` as they were. Either line says so when a worker
+A run that timed out prints the same seed, since no round's seed is printed for a timeout. A run that
+already sets `runSeed` prints none again.
+
+Keep `threads`, `invocations` and `controlledSchedule` as they were; the line gives the thread count,
+which tells one `threadCounts` entry's run from another's. Either line says so when a worker
 left the schedule at any time in the run, since the replay may then interleave differently. Without
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for
 every run. `runSeed` and `replaySeed` cannot both be set.

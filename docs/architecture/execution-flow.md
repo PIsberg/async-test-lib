@@ -127,8 +127,9 @@ seed fixes every round to that value. On its own the seed does not fix the threa
 **Run seed.** The rounds' seeds are drawn in order from one run seed, `@AsyncTest(runSeed = N)` or, by
 default, a fresh one. It repeats what a round seed cannot: a failure that needs state earlier rounds
 left (#2108), and a check made after the run, where no round failed (#2106). The runner prints it
-beside the round's seed when a round after the first fails, and before the `failOn` gate when every
-round of a controlled run completed, each time with the run's total of escapes. It prints neither when
+beside the round's seed when a run fails with completed rounds behind it, before the reports of a run
+that timed out, and before the `failOn` gate when every round of a controlled run completed, each time
+with the thread count and the run's total of escapes. It prints none of them when
 the user pinned `runSeed` or `replaySeed`; `build()` refuses both together.
 
 **Controlled schedule.** With `controlledSchedule = true` the runner opens a

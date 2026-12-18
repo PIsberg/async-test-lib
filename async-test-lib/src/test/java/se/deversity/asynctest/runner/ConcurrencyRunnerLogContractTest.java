@@ -172,6 +172,28 @@ class ConcurrencyRunnerLogContractTest {
     }
 
     @Test
+    @DisplayName("the run seed lines promise a replay only where nothing left the schedule (#2108, #2106)")
+    void theRunSeedLinesSayWhatTheSeedRepeats() {
+        String plain = RunReporter.failedRunSeedHint(5L, 3, 8, false, 0);
+        assertTrue(plain.startsWith("[AsyncTest] 3 round(s) of 8 thread(s) completed before the failure")
+            && plain.contains("runSeed=5L.") && plain.contains("@AsyncTest(runSeed=...) to repeat the random choices")
+            && !plain.contains("controlledSchedule") && !plain.contains("Over the run"), plain);
+        String exact = RunReporter.failedRunSeedHint(5L, 3, 8, true, 0);
+        assertTrue(exact.contains("controlledSchedule = true) to replay the run from its first round.")
+            && !exact.contains("Over the run"), exact);
+        String escaped = RunReporter.failedRunSeedHint(5L, 3, 8, true, 4);
+        assertTrue(escaped.contains("Over the run, 4 time(s) a worker")
+            && escaped.contains("may interleave differently"), escaped);
+        String completed = RunReporter.completedRunSeedHint(5L, 8, 0);
+        assertTrue(completed.startsWith("[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule")
+            && completed.contains("runSeed=5L.") && !completed.contains("Over the run"), completed);
+        assertTrue(RunReporter.completedRunSeedHint(5L, 8, 2).contains("Over the run, 2 time(s)"));
+        String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 0);
+        assertTrue(timedOut.startsWith("[AsyncTest] The run timed out after 0 completed round(s) of 8 thread(s)")
+            && timedOut.contains("runSeed=5L.") && timedOut.contains("from its first round."), timedOut);
+    }
+
+    @Test
     @DisplayName("a bare annotation's run says it ran the ESSENTIALS preset (#956)")
     void theRunSaysWhichDetectorsRan() {
         EngineTestKit.engine("junit-jupiter")
