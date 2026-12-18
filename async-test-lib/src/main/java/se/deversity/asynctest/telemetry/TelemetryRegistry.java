@@ -6168,11 +6168,11 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * {@link #ownershipTaken(Object, Object)} for a virtual {@code borrowObject} typed by one of the
-     * trusted pool classes, whose receiver may override it (#2209). When this call ran a woven override
-     * ({@link #poolBorrowOverridden}), nothing is recorded here: one that lends by itself hands nothing
-     * over, and one that passes the call on recorded the take at its own {@code super} call. An override
-     * the agent did not weave says nothing, and the take is recorded as it always was.
+     * {@link #ownershipTaken(Object, Object)} for a {@code borrowObject} typed by one of the trusted pool
+     * classes, whose receiver may override it (#2209). When this call ran a woven override
+     * ({@link #poolBorrowOverridden}) that borrowed from nothing itself, nothing is recorded: it handed
+     * nothing over. One that passed the call on, and one the agent did not weave, leave no mark, and the
+     * take is recorded as it always was.
      *
      * @param taken the object lent, or {@code null}
      * @param pool  the object {@code borrowObject} was called on
@@ -6185,9 +6185,9 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Called before a woven virtual {@code borrowObject} typed by a trusted pool class (#2209): an
-     * override entered from here on was entered by this call. One volatile read until a woven override
-     * has run.
+     * Called before every woven call and method reference named {@code borrowObject} (#2209): an override
+     * entered earlier is not this call's, and one that is running borrows rather than lending by itself.
+     * One volatile read until a woven override has run.
      *
      * @since 1.17.0
      */

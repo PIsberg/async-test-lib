@@ -8,6 +8,7 @@ import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
@@ -25,18 +26,20 @@ import org.jspecify.annotations.Nullable;
  * {@code fields=true}, {@code collections=true} or {@code arrays=true} (#1983). The default mode
  * weaves only accessors, so an object a pool lent to one thread after another, Jedis's
  * {@code JedisPool} connection, was reported as written by several threads with no order. This
- * weaves those two calls and the entry of a factory's borrow-side callbacks, nothing else, and the
- * agent applies it only where {@code FieldAccessWeaver} does not run, so nothing is woven twice.
+ * weaves those two calls, the entry of a factory's borrow-side callbacks and the entry of a
+ * {@code borrowObject} override, nothing else, and the agent applies it only where
+ * {@code FieldAccessWeaver} does not run, so nothing is woven twice.
  *
  * <p>Before a {@code returnObject} it inserts a copy of the object and the pool
  * ({@link #offerReturned}) and a call of {@code ownershipOffered(Object, Object)}; before a {@code borrowObject} a copy of the pool under
  * the call's argument ({@link #copyPoolUnderBorrowArguments}), and after it {@code DUP_X1},
- * {@code SWAP} and a call of {@code ownershipTaken(Object, Object)}: the sequences
+ * {@code SWAP} and a call of {@code ownershipTakenFromPoolClass(Object, Object)}, which records nothing
+ * when the call ran a marked override ({@link #borrowOverride}, #2209): the sequences
  * {@code FieldAccessWeaver} inserts. A call typed by an interface or the base class calls
  * {@code ownershipOfferedToPool} and {@code ownershipTakenFromPool} instead, which record only when
  * the library confirms the pool's class ({@link #confirmsAtRun}). Each
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
- * {@code maxStack} grows. A class with neither call and no such callback is passed through unchanged. A type
+ * {@code maxStack} grows. A class with none of them is passed through unchanged. A type
  * initializer is not visited: a pool is not borrowed from while its class initializes.
  *
  * <p>Both weavers also tell the library when a factory's {@code activateObject} or
@@ -49,21 +52,17 @@ final class PoolHandOffWeaver {
 
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/Object;Ljava/lang/Object;)V";
 
-    /** The weaving, for every declared method of a matched type; {@code maxStack} recomputed. */
-    static final AsmVisitorWrapper INSTANCE = new AsmVisitorWrapper.Compound(
-            new AsmVisitorWrapper.ForDeclaredMethods()
-                    .writerFlags(ClassWriter.COMPUTE_MAXS)
-                    .invokable(ElementMatchers.any(),
-                            (type, method, delegate, context, pool, writerFlags, readerFlags) ->
-                                    handOffs(delegate, pool)),
-            new FactoryCallbacks());
+    /** The weaving, for every method of a matched type; {@code maxStack} recomputed. */
+    static final AsmVisitorWrapper INSTANCE = new EveryMethod();
 
     /**
-     * {@link #factoryCallback} for every method of the class file. {@code ForDeclaredMethods} leaves
-     * out synthetic methods, and a pool calls a keyed factory through the bridge javac adds for a
-     * key narrower than {@code Object} (#2208).
+     * Weaves every method of the class file. {@code ForDeclaredMethods} leaves out synthetic methods,
+     * and those matter three times: a pool calls a keyed factory through the bridge javac adds for a
+     * key narrower than {@code Object} (#2208), a call typed by the pool class reaches an override
+     * through one, and the {@code super} call of an override that times its borrows may sit in the body
+     * of a lambda (#2209 review).
      */
-    private static final class FactoryCallbacks implements AsmVisitorWrapper { // and borrow overrides, for the same reason (#2209)
+    private static final class EveryMethod implements AsmVisitorWrapper {
 
         @Override
         public int mergeWriter(int flags) {
@@ -96,9 +95,13 @@ final class PoolHandOffWeaver {
                                                  String[] exceptions) {
                     boolean staticMethod = (access & Opcodes.ACC_STATIC) != 0;
                     MethodVisitor method = super.visitMethod(access, name, descriptor, signature, exceptions);
-                    return factoryCallback(
+                    if ("<clinit>".equals(name)) {
+                        return method;
+                    }
+                    MethodVisitor entered = factoryCallback(
                             borrowOverride(method, staticMethod, superClass, name, descriptor, typePool),
                             staticMethod, name, descriptor);
+                    return handOffs(entered, typePool);
                 }
             };
         }
@@ -324,20 +327,31 @@ final class PoolHandOffWeaver {
     }
 
     /**
-     * Inserts what goes before a {@code borrowObject} that {@link #isPoolCall} recognised: the copy of
-     * the pool ({@link #copyPoolUnderBorrowArguments}), and ahead of it, for a virtual call typed by
-     * the pool class, a call of {@code poolBorrowStarting()}, which takes and leaves nothing (#2209).
+     * Inserts a call of {@code poolBorrowStarting()} before any call or method reference named
+     * {@code borrowObject} (#2209). It takes and leaves nothing. An override entered before it is then no
+     * longer taken for one that lends by itself: the borrow it makes may be the pool's, and only some of
+     * those are woven. One typed by a class between that declares the method is not, nor is a method
+     * reference; after either, the call that reached the override records the take, as it always did.
      *
-     * @param next       the visitor the instructions go to, the one the call goes to after them
-     * @param opcode     the call's opcode
-     * @param descriptor the borrow's descriptor
-     * @param confirm    whether the pool's class must be confirmed at run time
+     * @param next the visitor the instruction goes to
      */
-    static void beforeBorrow(MethodVisitor next, int opcode, String descriptor, boolean confirm) {
-        if (mayReachAnOverride(opcode, confirm)) {
-            next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "poolBorrowStarting", "()V", false);
+    static void borrowStarting(MethodVisitor next) {
+        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "poolBorrowStarting", "()V", false);
+    }
+
+    /** {@return whether a call or method reference named {@code name} may borrow from a pool} */
+    static boolean mayBorrow(String name) {
+        return "borrowObject".equals(name);
+    }
+
+    /** {@return whether an {@code invokedynamic} with these bootstrap arguments makes a reference to a borrow} */
+    static boolean refersToABorrow(Object... bootstrapArguments) {
+        for (Object argument : bootstrapArguments) {
+            if (argument instanceof Handle handle && mayBorrow(handle.getName())) {
+                return true;
+            }
         }
-        copyPoolUnderBorrowArguments(next, descriptor);
+        return false;
     }
 
     /**
@@ -345,25 +359,19 @@ final class PoolHandOffWeaver {
      * the take: {@code [pool, taken] -> DUP_X1, SWAP -> [taken, taken, pool]} and a call of the take
      * hook, which leaves {@code [taken]}.
      *
-     * <p>The hook is {@code ownershipTakenFromPool} when {@code confirm},
-     * {@code ownershipTakenFromPoolClass} for a virtual call typed by the pool class, whose receiver may
-     * override the method, and {@code ownershipTaken} for a {@code super} call, which runs the pool's own
-     * method whatever the receiver overrides (#2209).
+     * <p>The hook is {@code ownershipTakenFromPool} when {@code confirm}, else
+     * {@code ownershipTakenFromPoolClass}. That goes for a {@code super} call as well: commons-pool2's own
+     * {@code borrowObject()} calls {@code borrowObject(Duration)}, which the receiver may override (#2209
+     * review).
      *
      * @param next    the visitor the instructions go to
-     * @param opcode  the call's opcode
      * @param confirm whether the pool's class must be confirmed at run time
      */
-    static void takeBorrowed(MethodVisitor next, int opcode, boolean confirm) {
+    static void takeBorrowed(MethodVisitor next, boolean confirm) {
         next.visitInsn(Opcodes.DUP_X1);
         next.visitInsn(Opcodes.SWAP);
-        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, confirm ? "ownershipTakenFromPool"
-                : mayReachAnOverride(opcode, false) ? "ownershipTakenFromPoolClass" : "ownershipTaken",
-                HOOK_DESCRIPTOR, false);
-    }
-
-    private static boolean mayReachAnOverride(int opcode, boolean confirm) {
-        return !confirm && opcode == Opcodes.INVOKEVIRTUAL;
+        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
+                confirm ? "ownershipTakenFromPool" : "ownershipTakenFromPoolClass", HOOK_DESCRIPTOR, false);
     }
 
     /**
@@ -372,10 +380,10 @@ final class PoolHandOffWeaver {
      * {@code delegate} itself} (#2209)
      *
      * <p>A call typed by the pool class names the pool's method and may run this one. If this one lends
-     * by itself nothing orders the hand-off; if it passes the call on, the {@code super} call in it is
-     * woven and carries the order. Either way the outer call has nothing to add, which the library is
-     * told here. That holds only while the {@code super} call is one {@link #isPoolCall} recognises, so
-     * an override above a class that declares the same method is left unmarked.
+     * by itself nothing orders the hand-off and the outer call must not either, which the library is told
+     * here. If it passes the call on, the mark is dropped ahead of the borrow it makes
+     * ({@link #borrowStarting}) and the outer call records the take. An override above a class that
+     * declares the same method is left unmarked.
      *
      * @param delegate     the visitor the method's instructions go to
      * @param staticMethod whether the method is static, which no override is
@@ -532,15 +540,26 @@ final class PoolHandOffWeaver {
                     // [pool, (key,) object] -> call of ownershipOffered(object, pool) -> as it was
                     offerReturned(getDelegate(), desc, confirm);
                 }
+                if (mayBorrow(name)) {
+                    borrowStarting(getDelegate());
+                }
                 if (borrowing) {
                     // A copy of the pool waits under the call for the take to name it.
-                    beforeBorrow(getDelegate(), opcode, desc, confirm);
+                    copyPoolUnderBorrowArguments(getDelegate(), desc);
                 }
                 super.visitMethodInsn(opcode, owner, name, desc, isInterface);
                 if (borrowing) {
                     // [pool, taken] -> [taken, taken, pool] -> call -> [taken]
-                    takeBorrowed(getDelegate(), opcode, confirm);
+                    takeBorrowed(getDelegate(), confirm);
                 }
+            }
+
+            @Override
+            public void visitInvokeDynamicInsn(String name, String desc, Handle bootstrap, Object... arguments) {
+                if (refersToABorrow(arguments)) {
+                    borrowStarting(getDelegate());
+                }
+                super.visitInvokeDynamicInsn(name, desc, bootstrap, arguments);
             }
         };
     }

@@ -2,8 +2,11 @@ package com.example.agentfixture;
 
 import com.example.agentfixture.PooledAccessorBean.Conn;
 import com.example.unwoven.DelegatingPool;
+import com.example.unwoven.TimedDelegatingPool;
 import com.example.unwoven.commons.pool2.ObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
+
+import java.util.function.Supplier;
 
 /**
  * Pool subclasses that override {@code borrowObject()}, reached through calls typed by the trusted
@@ -46,6 +49,49 @@ public final class OverridingPoolBean {
         }
     }
 
+    /** Passes the call on from a lambda, so its {@code super} call is in a synthetic method. */
+    private static final class PassingOnInALambda extends GenericObjectPool<Conn> {
+        @Override
+        public Conn borrowObject() {
+            return timed(() -> super.borrowObject());
+        }
+    }
+
+    /** Passes the call on through a borrow form that only a class the agent does not weave overrides. */
+    private static final class PassingOnThroughAnotherForm extends TimedDelegatingPool<Conn> {
+        @Override
+        public Conn borrowObject() {
+            return borrowObject(java.time.Duration.ofMillis(5));
+        }
+    }
+
+    /** Passes the call on to another pool by method reference, which is no call site to weave. */
+    private static final class PassingOnByReference extends GenericObjectPool<Conn> {
+        private final GenericObjectPool<Conn> other = new GenericObjectPool<>();
+
+        @Override
+        public void addObject(Conn conn) {
+            other.addObject(conn);
+        }
+
+        @Override
+        public Conn borrowObject() {
+            return timed(other::borrowObject);
+        }
+
+        @Override
+        public void returnObject(Conn conn) {
+            other.returnObject(conn);
+        }
+    }
+
+    private static Conn timed(Supplier<Conn> borrow) {
+        return borrow.get();
+    }
+
+    private final GenericObjectPool<Conn> passingOnInALambda = with(new PassingOnInALambda());
+    private final GenericObjectPool<Conn> passingOnThroughAnotherForm = with(new PassingOnThroughAnotherForm());
+    private final GenericObjectPool<Conn> passingOnByReference = with(new PassingOnByReference());
     private final GenericObjectPool<Conn> lendingByItself = new LendingByItself();
     private final GenericObjectPool<Conn> passingOn = with(new PassingOn());
     private final GenericObjectPool<Conn> passingOnToItself = with(new PassingOnToItself());
@@ -78,6 +124,27 @@ public final class OverridingPoolBean {
         Conn conn = passingOnToItself.borrowObject();
         PooledAccessorBean.use(conn);
         passingOnToItself.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the override whose {@code super} call is in a lambda. */
+    public void usePassingOnInALambda() {
+        Conn conn = passingOnInALambda.borrowObject();
+        PooledAccessorBean.use(conn);
+        passingOnInALambda.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the override that passes on to a form an unwoven class overrides. */
+    public void usePassingOnThroughAnotherForm() {
+        Conn conn = passingOnThroughAnotherForm.borrowObject();
+        PooledAccessorBean.use(conn);
+        passingOnThroughAnotherForm.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the override that borrows from another pool by method reference. */
+    public void usePassingOnByReference() {
+        Conn conn = passingOnByReference.borrowObject();
+        PooledAccessorBean.use(conn);
+        passingOnByReference.returnObject(conn);
     }
 
     /** Borrows, uses and returns through a woven override above an unwoven one. */

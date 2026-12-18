@@ -1311,10 +1311,13 @@ final class FieldAccessWeaver {
                 // is published before the pool can hand the object to anyone else (#1983, #2121).
                 PoolHandOffWeaver.offerReturned(getDelegate(), descriptor, poolConfirm);
             }
+            if (PoolHandOffWeaver.mayBorrow(name)) {
+                PoolHandOffWeaver.borrowStarting(getDelegate()); // (#2209)
+            }
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
                 // poll (#2058).
-                PoolHandOffWeaver.beforeBorrow(getDelegate(), opcode, descriptor, poolConfirm);
+                PoolHandOffWeaver.copyPoolUnderBorrowArguments(getDelegate(), descriptor);
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
@@ -1340,7 +1343,7 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
             } else if (poolBorrow) {
                 // The same take, to the confirming hook for an interface-typed call (#2121).
-                PoolHandOffWeaver.takeBorrowed(getDelegate(), opcode, poolConfirm);
+                PoolHandOffWeaver.takeBorrowed(getDelegate(), poolConfirm);
             }
             if (boundField != null && "findVarHandle".equals(name)
                     && descriptor.endsWith(")Ljava/lang/invoke/VarHandle;")) {
@@ -1861,6 +1864,9 @@ final class FieldAccessWeaver {
                                            Object... bootstrapMethodArguments) {
             monitorFieldStep = 0;
             noteConstant(null);
+            if (PoolHandOffWeaver.refersToABorrow(bootstrapMethodArguments)) {
+                PoolHandOffWeaver.borrowStarting(getDelegate()); // (#2209 review)
+            }
             super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
                     bootstrapMethodArguments);
         }

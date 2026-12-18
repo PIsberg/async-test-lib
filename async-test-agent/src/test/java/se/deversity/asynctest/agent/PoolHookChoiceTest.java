@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Both weavers send a pool call to the same hooks (#2121 review): the class-typed call to
- * {@code ownershipTaken} and {@code ownershipOffered}, and a call that may reach any implementation,
+ * {@code ownershipTakenFromPoolClass} (#2209) and {@code ownershipOffered}, and a call that may reach any implementation,
  * typed by {@code ObjectPool}, {@code KeyedObjectPool} or a {@code BaseObjectPool} subclass, to the
  * hooks that confirm the pool's class first. {@code FieldAccessWeaver} once chose the hook without
  * its type pool, so a {@code BaseObjectPool} subclass got the unconfirmed hooks under
@@ -34,8 +34,8 @@ class PoolHookChoiceTest {
             "viaKeyedInterface", CONFIRMED,
             "viaBaseSubclass", CONFIRMED,
             "viaClass", List.of("ownershipTakenFromPoolClass", "ownershipOffered"),
-            // A super call runs the pool's own method, whatever the receiver overrides (#2209).
-            "viaSuper", List.of("ownershipTaken", "ownershipOffered"));
+            // The pool's own borrowObject() calls borrowObject(Duration), which the receiver may override.
+            "viaSuper", List.of("ownershipTakenFromPoolClass", "ownershipOffered"));
 
     @Test
     void theDefaultModeWeaverPicksTheConfirmingHooksForEveryOpenType() {

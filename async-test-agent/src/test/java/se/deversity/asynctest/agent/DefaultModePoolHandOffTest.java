@@ -360,6 +360,16 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("an override that passes the borrow on where no call site is woven is still a hand-off (#2209 review)")
+    void aWovenOverrideThatPassesTheBorrowOnUnseenIsAHandOff() throws Exception {
+        OverridingPoolBean bean = new OverridingPoolBean();
+        assertSilent(takingTurns(bean::usePassingOnInALambda), "the super call is in a lambda's synthetic method");
+        assertSilent(takingTurns(bean::usePassingOnThroughAnotherForm),
+                "borrowObject(Duration) is an unwoven class's override, so that call is not taken for the pool's");
+        assertSilent(takingTurns(bean::usePassingOnByReference), "a method reference is no call site");
+    }
+
+    @Test
     @DisplayName("an override the agent did not weave keeps the hand-off of the call that reached it (#2209)")
     void anUnwovenOverrideKeepsTheHandOff() throws Exception {
         OverridingPoolBean bean = new OverridingPoolBean();

@@ -31,13 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
   the object behind the field did, so an override that hands out one object with no lock was never
   reported. The agent now marks the entry of a woven override, and the call site adds nothing when its
-  call ran one: the `super` call inside an override that passes the borrow on already carries the
-  order, so a pool that only counts or times its borrows stays silent. An override outside
+  call ran one that made no borrow of its own, so a pool that only counts or times its borrows stays
+  silent. An override outside
   `includes=`, and one above a class outside it that declares the same method, keep the old behaviour.
 - **A child launched later by a singleton's coroutine is no leak of the run that woke it** (#2214). With
   `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of
   `UNSTRUCTURED_COROUTINE_LEAK`, but a child it launched afterwards on one of the run's threads was
-  reported. The launch hook now asks the child's `Job` for its parents.
+  reported. The launch hook now asks the child's `Job` for its parents, also when the class was first
+  touched by another test or before any run.
 - **A use after return is reported with commons-pool2 on the module path** (#2211). Since 2.12.0 it is a module that
   opens nothing, so the library could not read the pool's table and reported nothing. The agent now opens
   the pool's `pool2.impl` package to the library's module alone.

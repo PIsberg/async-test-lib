@@ -138,7 +138,7 @@ public final class AgentPoolHooks {
      */
     private static final ThreadLocal<int[]> OVERRIDDEN_BORROW = ThreadLocal.withInitial(() -> new int[1]);
 
-    /** A woven borrow typed by a pool class starts: an override entered before it is not this call's. */
+    /** A woven borrow starts: an override entered before it is not this call's, or passes its own call on. */
     public static void borrowStarting() {
         if (overrideSeen) {
             OVERRIDDEN_BORROW.get()[0] = 0;
@@ -157,9 +157,9 @@ public final class AgentPoolHooks {
 
     /**
      * {@return whether the woven borrow that just returned on this thread ran a woven override of
-     * {@code pool}'s {@code borrowObject}} An override that made a woven borrow of its own, typed by a
-     * pool class, answers no: that borrow started after the override was entered. Then the take is
-     * recorded, which can only withhold a finding.
+     * {@code pool}'s {@code borrowObject} that lent by itself} An override that made a borrow of its own
+     * answers no: that borrow started after the override was entered. Then the take is recorded, which can
+     * only withhold a finding.
      *
      * @param pool the pool the borrow was called on
      */
