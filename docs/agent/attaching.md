@@ -1135,9 +1135,14 @@ Three limits worth knowing before switching it on:
   object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
   object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
   did not see, and a write after `returnObject` has returned stay outside it and are still
-  reported. Two limits: a collection or array access in the callback is not released again (only
+  reported. Limits: a collection or array access in the callback is not released again (only
   field accesses are), and an `activateObject` on the borrower, which runs inside `borrowObject`
-  before the woven take, is still outside the hand-off. Its `returnObject` publishes what the returning
+  before the woven take, is still outside the hand-off. Where the stack cannot say which return a
+  callback belongs to, nothing is released and the finding stays: more than four returns nested in
+  each other's callbacks, a return made again from the same instruction inside its own callback, an
+  access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
+  marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

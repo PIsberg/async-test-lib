@@ -16,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The coroutine step a cancellation was caught in settles it (#2192): a step that returns went on
  * and is reported, one that throws rethrew it, and a second catch in the same step means the first
  * was swallowed. The woven handler's call, {@code coroutineCaught}, reads the {@code Job} from the
- * continuation's context, which the library's Kotlin stand-ins do not have, so these hand the
+ * continuation's context, which the library's Kotlin stand-ins leave empty (CoroutineRunLendingTest
+ * gives one a {@code Job}), so these hand the
  * {@code Job} to the step directly, as that call does once it has read it.
  */
 class CoroutineCatchSettlingTest {

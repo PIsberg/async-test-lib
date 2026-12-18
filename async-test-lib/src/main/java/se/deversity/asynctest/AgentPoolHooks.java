@@ -24,7 +24,8 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
  * ({@link PooledObjectUseAfterReturnDetector#recordFieldUse}).
  *
  * <p>Until a confirmed pool has lent something in this JVM, a field access costs one volatile read
- * here, and a take or offer one class lookup; after that, a field access also costs a context
+ * here, a take one class lookup, and an offer one, or two for a pool that extends one of the three
+ * but is not confirmed, which also drops the thread's return marks; after that, a field access also costs a context
  * lookup and, for a receiver the detector does not track, one map lookup. A return to a confirmed
  * pool also walks the top of the stack to name its call site, and while a thread has a return in
  * progress, every access and offer on it walks down to that call site (#2141, {@link #accessStamped}).
@@ -153,7 +154,7 @@ public final class AgentPoolHooks {
             return;
         }
         if (!HappensBefore.lendsAsAPool(container)) {
-            offeredToUnconfirmedPool(container);
+            dropMarksFor(container); // ended returns were forgotten above
             return;
         }
         // The pool may still write it, in its passivateObject, before the next borrower can take it.
@@ -188,19 +189,27 @@ public final class AgentPoolHooks {
      * @param pool the object {@code returnObject} was called on
      */
     public static void offeredToUnconfirmedPool(@Nullable Object pool) {
-        if (pool != null && EXTENDS_TRUSTED_POOL.get(pool.getClass())) {
-            Returns returns = RETURNING.get();
-            if (returns == null) {
-                returns = new Returns();
-                RETURNING.set(returns);
-            }
-            returns.clear();
+        if (dropMarksFor(pool)) {
             return;
         }
         Returns returns = returnsSeen ? RETURNING.get() : null;
         if (returns != null) {
             forgetEnded(returns);
         }
+    }
+
+    /** {@return whether {@code pool} extends a trusted pool, after dropping every mark and making the thread blind} */
+    private static boolean dropMarksFor(@Nullable Object pool) {
+        if (pool == null || !EXTENDS_TRUSTED_POOL.get(pool.getClass())) {
+            return false;
+        }
+        Returns returns = RETURNING.get();
+        if (returns == null) {
+            returns = new Returns();
+            RETURNING.set(returns);
+        }
+        returns.clear();
+        return true;
     }
 
     private static final ClassValue<Boolean> EXTENDS_TRUSTED_POOL = new ClassValue<>() {

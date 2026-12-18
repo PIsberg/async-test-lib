@@ -5,10 +5,14 @@ import kotlin.coroutines.jvm.internal.BaseContinuationImpl;
 import kotlinx.coroutines.BlockingCoroutine;
 import kotlinx.coroutines.Job;
 import kotlinx.coroutines.internal.ScopeCoroutine;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -99,6 +103,7 @@ class CoroutineRunLendingTest {
         }, "coroutine-lending-test");
         thread.start();
         thread.join(10_000);
+        assertFalse(thread.isAlive(), "the step did not finish");
         Throwable thrown = failed.get();
         if (thrown != null) {
             throw new AssertionError(thrown);
@@ -115,23 +120,75 @@ class CoroutineRunLendingTest {
     }
 
     @Test
-    void theSameThreadStepsTheCoroutineOnceItsRunIsGone() throws Throwable {
-        AsyncTestContext run = newRun();
+    void aThreadsRememberedRunIsDroppedOnceItIsAnalysed() throws Exception {
+        AsyncTestContext first = newRun();
+        AsyncTestContext second = newRun();
         Job job = new LaunchedJob(null);
-        Step onRun = new Step(job);
-        Step after = new Step(job);
-        onAFreshThread(() -> {
-            AsyncTestContext.install(run);
-            try {
-                AgentCoroutineHooks.coroutineStep(onRun, "resumed");
-            } finally {
-                AsyncTestContext.uninstall();
-            }
-            AgentCoroutineHooks.coroutineStep(after, "resumed");
-        });
+        Step afterFirst = new Step(job);
+        Step afterSecond = new Step(job);
+        ExecutorService thread = Executors.newSingleThreadExecutor();
+        try {
+            // The thread remembers the coroutine for the first run, and is lent it from its cache.
+            onThread(thread, () -> {
+                stepUnder(first, job);
+                AgentCoroutineHooks.coroutineStep(afterFirst, "resumed");
+            });
+            assertSame(first, afterFirst.during, "lent from the thread's own cache");
 
-        assertSame(run, onRun.during, "on the run's own thread, its own run");
-        assertSame(run, after.during, "the thread's remembered coroutine, lent without the shared map");
+            // Once the first run is analysed, the same thread stepping it for the second run takes it
+            // over, and a step there with no run is lent the second.
+            first.analyzeAllNamed();
+            onThread(thread, () -> {
+                stepUnder(second, job);
+                AgentCoroutineHooks.coroutineStep(afterSecond, "resumed");
+            });
+            assertSame(second, afterSecond.during, "the analysed run in the cache was replaced");
+        } finally {
+            thread.shutdownNow();
+        }
+    }
+
+    @Test
+    void aWorkersCachedRunIsReplacedOnceItIsAnalysed() throws Exception {
+        AsyncTestContext first = newRun();
+        AsyncTestContext second = newRun();
+        Job job = new LaunchedJob(null);
+        Step beforeAnalysis = new Step(job);
+        Step afterAnalysis = new Step(job);
+        stepOnARunThread(first, job);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            onThread(worker, () -> AgentCoroutineHooks.coroutineStep(beforeAnalysis, "resumed"));
+            first.analyzeAllNamed();
+            stepOnARunThread(second, job);
+            onThread(worker, () -> AgentCoroutineHooks.coroutineStep(afterAnalysis, "resumed"));
+        } finally {
+            worker.shutdownNow();
+        }
+
+        assertSame(first, beforeAnalysis.during, "the worker remembered the first run");
+        assertSame(second, afterAnalysis.during, "and looked again once it was analysed");
+    }
+
+    /** Runs {@code body} on {@code thread}, a thread kept across steps so its cache is kept too. */
+    private static void onThread(ExecutorService thread, Body body) throws Exception {
+        thread.submit(() -> {
+            try {
+                body.run();
+            } catch (Throwable t) { // NOPMD AvoidCatchingThrowable - handed to the test thread
+                throw new AssertionError(t);
+            }
+            return null;
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static void stepUnder(AsyncTestContext run, Job job) throws Throwable {
+        AsyncTestContext.install(run);
+        try {
+            AgentCoroutineHooks.coroutineStep(new Step(job), "resumed");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
     }
 
     @Test

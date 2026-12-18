@@ -6119,7 +6119,8 @@ public final class TelemetryRegistry {
      * {@link #ownershipRefused} (#742).
      *
      * <p>Non-throwing like every other hook on this path, and allocation-free until a confirmed
-     * pool took something back on this thread: from then on, while a return is marked, every offer
+     * pool took something back on this thread, or a pool that extends a trusted one but is not
+     * confirmed did (one per-thread record): from then on, while a return is marked, every offer
      * walks the stack to forget returns that ended, and a return to a confirmed pool walks it to
      * find the call site ({@code AgentPoolHooks}, #2141).
      *
