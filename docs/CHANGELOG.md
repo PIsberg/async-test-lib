@@ -152,6 +152,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no operation when the round's first close starts. The close of a `ZipFile` subclass that overrides
   `close()`, to count references for example, is no longer recorded.
 
+- **A pooled object used through an ordinary method after its return is reported without
+  `fields=true`** (#2207). Only getters, setters and, with `fields=true`, field accesses counted as
+  uses, so `session.query(...)` on a session that had gone back to its pool was silent in the default
+  mode and with `collections=true`. The agent now marks the entry of each non-private instance method
+  in `includes=`. `toString`, `equals`, `hashCode`, `finalize()` and `close()` are left out, since a
+  caller may log, compare or close what it gave back, and a call the pool makes itself is still the
+  pool's. A 1.3 ns method costs the same as before until a pool has lent an object, and 2 to 4 ns
+  more after that (5 forks each, Windows, 16 cores).
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
   commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and

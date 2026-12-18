@@ -251,14 +251,14 @@ public final class PooledObjectUseAfterReturnDetector
 
     /**
      * Records a woven access to a field of {@code pooled} by the calling thread (#2183), or in the
-     * agent's default mode a woven call of one of its getters or setters (#2201): a use, as
+     * agent's other modes a woven call of one of its methods (#2201, #2207): a use, as
      * {@link #recordUse} judges one, except that an access made inside the pool's own call, a
      * factory's {@code passivateObject} or {@code activateObject} that commons-pool2 runs on the
      * returning or borrowing thread (#2141), is the pool's and not the caller's. That is asked of
      * the stack only for an access that would otherwise be reported.
      *
      * @param pooled the object whose field was accessed, by identity; one never lent records nothing
-     * @param field  the field, or in the default mode the accessor, {@code declaringClass.name},
+     * @param field  the field, or without {@code fields=true} the method, {@code declaringClass.name},
      *               for the report
      */
     public void recordFieldUse(@Nullable Object pooled, String field) {

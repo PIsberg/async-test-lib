@@ -504,6 +504,11 @@ public final class AsyncTestAgent {
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
                                              .on(ElementMatchers.isSetter()));
+                    if (!weaveFields) {
+                        // A pooled object used through an ordinary method after it went back
+                        // (#2207); with fields=true the method's field accesses say so.
+                        woven = woven.visit(PooledUseWeaver.INSTANCE);
+                    }
                     // Direct field instructions are opt-in: they make a bare count++ observable,
                     // which accessor weaving structurally cannot do, at the cost of instrumenting
                     // every field access in every matched class.

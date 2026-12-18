@@ -6183,6 +6183,19 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Called at the entry of an object's ordinary method, neither a getter nor a setter, where field
+     * accesses are not woven (#2207): a use of the object, when a pool lent it
+     * ({@code AgentPoolHooks.accessed}). One volatile read until a confirmed pool has lent something.
+     *
+     * @param receiver      the object the method runs on
+     * @param qualifiedName the method, {@code declaringClass.name}, for the report
+     * @since 1.16.0
+     */
+    public static void methodEntered(@Nullable Object receiver, String qualifiedName) {
+        AgentPoolHooks.accessed(receiver, false, qualifiedName);
+    }
+
+    /**
      * {@link #ownershipOffered(Object, Object)} with the enclosing method's own monitor in hand,
      * which joins the locks the offer carries when held; see
      * {@link #ownershipTaken(Object, Object, Object)} (#796).

@@ -248,11 +248,15 @@ With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject
 access to a field of the object it lent are a lease and its uses, so a connection read after it was
 returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
 [#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
-inside those calls are left out. The default mode, with no option set, reports the same through the
-getters and setters of an object whose class is in `includes=`, the only accesses it weaves: a
-connection read through its getter after it went back is reported too. Any other method call on
-it is not a use there, and a field read directly needs `fields=true`
-([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)).
+inside those calls are left out. Without `fields=true`, the default mode included, the calls on an
+object whose class is in `includes=` are its uses instead: its getters and setters
+([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)) and its other non-private instance
+methods ([#2207](https://github.com/PIsberg/async-test-lib/issues/2207)), so a `query()` on a
+returned session is reported. `toString`, `equals`, `hashCode`, `finalize` and a `close()` with no
+argument are no use: a caller may log, compare or close what it gave back. A field read directly needs
+`fields=true`, and a class outside `includes=`, a driver's connection say, has to be named there.
+The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object;
+after that, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method of 1.3 ns).
 
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a

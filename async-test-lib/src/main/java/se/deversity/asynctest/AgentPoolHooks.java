@@ -14,8 +14,9 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 
 /**
  * The agent feed of {@code POOLED_OBJECT_USE_AFTER_RETURN} (#2183): the telemetry registry hands
- * over every woven take and offer and every woven field access (in the default mode, every woven
- * getter and setter call, #2201), and the ones that concern a pool
+ * over every woven take and offer and every woven field access (without {@code fields=true}, every
+ * woven getter and setter call, #2201, and the entry of the other methods, #2207), and the ones that
+ * concern a pool
  * {@link HappensBefore#lendsAsAPool} confirms reach the detector.
  *
  * <p>The take is published after a woven {@code borrowObject} returns, so it is a borrow
@@ -525,12 +526,13 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * A woven access to {@code qualifiedName} on {@code receiver}, a field or, in the default mode,
-     * an accessor (#2201): a use of the receiver, when a pool lent it.
+     * A woven access to {@code qualifiedName} on {@code receiver}, a field or, without
+     * {@code fields=true}, an accessor (#2201) or another method (#2207): a use of the receiver, when a
+     * pool lent it.
      *
-     * @param receiver      the object whose field was accessed; {@code null} records nothing
+     * @param receiver      the object whose field was accessed or method called; {@code null} records nothing
      * @param staticField   whether the field is static, which belongs to no pooled object
-     * @param qualifiedName the field, {@code declaringClass.name}, for the report
+     * @param qualifiedName the field or method, {@code declaringClass.name}, for the report
      */
     public static void accessed(@Nullable Object receiver, boolean staticField, String qualifiedName) {
         if (!poolLent || receiver == null || staticField) {

@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.ReturnedAccessorReader;
+import com.example.agentfixture.ReturnedSessionCaller;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,6 +22,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * <p>The fix runs in the same JVM on {@code SparedConn}s, so its silence is judged in a run whose
  * weaving the bug's finding proves live: the pool's reset of each returned connection, a setter call
  * inside {@code returnObject}, must not read as a use.
+ *
+ * <p>A session used through an ordinary method is found the same way (#2207), and its fixed twin,
+ * which names, compares and closes the session after returning it, stays silent.
  */
 @Tag("e2e")
 class DefaultModeUseAfterReturnTest {
@@ -28,6 +32,8 @@ class DefaultModeUseAfterReturnTest {
     private static AsyncFindings findings;
     private static final ReturnedAccessorReader BUGGY = new ReturnedAccessorReader(2);
     private static final ReturnedAccessorReader FIXED = ReturnedAccessorReader.withSparedConnections(2);
+    private static final ReturnedSessionCaller BUGGY_CALLER = new ReturnedSessionCaller(2);
+    private static final ReturnedSessionCaller FIXED_CALLER = ReturnedSessionCaller.withSparedSessions(2);
 
     @BeforeAll
     static void attachInTheDefaultMode() {
@@ -55,6 +61,16 @@ class DefaultModeUseAfterReturnTest {
         FIXED.readBeforeReturning();
     }
 
+    @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+    void queryAfterReturning() {
+        BUGGY_CALLER.queryAfterReturning();
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+    void queryBeforeReturning() {
+        FIXED_CALLER.queryBeforeReturning();
+    }
+
     @AfterAll
     static void verdict() {
         try {
@@ -67,6 +83,14 @@ class DefaultModeUseAfterReturnTest {
             assertFalse(reported.contains("'SparedConn@"),
                     "ReturnedAccessorReader.readBeforeReturning reads before returnObject, and the "
                             + "pool's reset inside returnObject is the pool's own write, yet a SparedConn "
+                            + "was reported: " + reported);
+            assertTrue(reported.contains("pooled 'Session@") && reported.contains("$Session.query"),
+                    "ReturnedSessionCaller.queryAfterReturning calls query() after returnObject. No "
+                            + "finding names it, so the hook at the method's entry did not reach "
+                            + "AgentPoolHooks. Findings were: " + reported);
+            assertFalse(reported.contains("'SparedSession@"),
+                    "ReturnedSessionCaller.queryBeforeReturning queries before returnObject; the pool's "
+                            + "reset, a close, a toString and an equals are no use, yet a SparedSession "
                             + "was reported: " + reported);
         } finally {
             findings.close();
