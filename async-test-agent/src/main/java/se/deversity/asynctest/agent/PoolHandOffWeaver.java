@@ -1,10 +1,16 @@
 package se.deversity.asynctest.agent;
 
 import net.bytebuddy.asm.AsmVisitorWrapper;
+import net.bytebuddy.description.field.FieldDescription;
+import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodList;
 import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.pool.TypePool;
 import org.jspecify.annotations.Nullable;
@@ -32,6 +38,9 @@ import org.jspecify.annotations.Nullable;
  * leaves the stack as it found it and adds no branch, so frames stay valid and only
  * {@code maxStack} grows. A class with neither call is passed through unchanged. A type
  * initializer is not visited: a pool is not borrowed from while its class initializes.
+ *
+ * <p>Both weavers also tell the library when a factory's {@code activateObject} or
+ * {@code validateObject} is entered ({@link #factoryCallback}, #2208).
  */
 final class PoolHandOffWeaver {
 
@@ -41,10 +50,46 @@ final class PoolHandOffWeaver {
     private static final String HOOK_DESCRIPTOR = "(Ljava/lang/Object;Ljava/lang/Object;)V";
 
     /** The weaving, for every declared method of a matched type; {@code maxStack} recomputed. */
-    static final AsmVisitorWrapper INSTANCE = new AsmVisitorWrapper.ForDeclaredMethods()
-            .writerFlags(ClassWriter.COMPUTE_MAXS)
-            .invokable(ElementMatchers.any(),
-                    (type, method, delegate, context, pool, writerFlags, readerFlags) -> handOffs(delegate, pool));
+    static final AsmVisitorWrapper INSTANCE = new AsmVisitorWrapper.Compound(
+            new AsmVisitorWrapper.ForDeclaredMethods()
+                    .writerFlags(ClassWriter.COMPUTE_MAXS)
+                    .invokable(ElementMatchers.any(),
+                            (type, method, delegate, context, pool, writerFlags, readerFlags) ->
+                                    handOffs(delegate, pool)),
+            new FactoryCallbacks());
+
+    /**
+     * {@link #factoryCallback} for every method of the class file. {@code ForDeclaredMethods} leaves
+     * out synthetic methods, and a pool calls a keyed factory through the bridge javac adds for a
+     * key narrower than {@code Object} (#2208).
+     */
+    private static final class FactoryCallbacks implements AsmVisitorWrapper {
+
+        @Override
+        public int mergeWriter(int flags) {
+            return flags | ClassWriter.COMPUTE_MAXS;
+        }
+
+        @Override
+        public int mergeReader(int flags) {
+            return flags;
+        }
+
+        @Override
+        public ClassVisitor wrap(TypeDescription instrumentedType, ClassVisitor classVisitor,
+                                 Implementation.Context implementationContext, TypePool typePool,
+                                 FieldList<FieldDescription.InDefinedShape> fields, MethodList<?> methods,
+                                 int writerFlags, int readerFlags) {
+            return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                                                 String[] exceptions) {
+                    return factoryCallback(super.visitMethod(access, name, descriptor, signature, exceptions),
+                            (access & Opcodes.ACC_STATIC) != 0, name, descriptor);
+                }
+            };
+        }
+    }
 
     private PoolHandOffWeaver() {
     }
@@ -339,6 +384,63 @@ final class PoolHandOffWeaver {
             // rejects, and a retransformed class that fails verification stays unwoven quietly.
             throw new IllegalArgumentException("not a borrowObject form this weaver copies under: " + descriptor);
         }
+    }
+
+    /** The tail of the wrapper a pool hands its factory's callbacks, shaded and repackaged copies included. */
+    private static final String POOLED_OBJECT = "/pool2/PooledObject";
+
+    /**
+     * {@return {@code delegate}, with a call of {@code poolCallbackEntered(Object)} on the wrapper as
+     * the first thing the method does when it is a factory's {@code activateObject} or
+     * {@code validateObject}, else {@code delegate} itself} (#2208)
+     *
+     * <p>A pool calls both on the borrowing thread inside {@code borrowObject}, after its idle deque
+     * handed the object over and before the woven call site's take, so what they access would be
+     * stamped ahead of the acquire. The inserted {@code ALOAD} and {@code INVOKESTATIC} leave the
+     * stack empty as it was and add no branch; the library asks the stack whether a pool's
+     * {@code borrowObject} made the call.
+     *
+     * @param delegate     the visitor the method's instructions go to
+     * @param staticMethod whether the method is static, which no callback is
+     * @param name         the method's name
+     * @param descriptor   the method's descriptor
+     */
+    static MethodVisitor factoryCallback(MethodVisitor delegate, boolean staticMethod, String name, String descriptor) {
+        int wrapper = staticMethod ? -1 : callbackWrapper(name, descriptor);
+        if (wrapper < 0) {
+            return delegate;
+        }
+        return new MethodVisitor(Opcodes.ASM9, delegate) {
+            @Override
+            public void visitCode() {
+                super.visitCode();
+                super.visitVarInsn(Opcodes.ALOAD, wrapper);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "poolCallbackEntered",
+                        "(Ljava/lang/Object;)V", false);
+            }
+        };
+    }
+
+    /**
+     * {@return the local variable holding the {@code PooledObject} of a factory's
+     * {@code activateObject} or {@code validateObject}, or -1 when this is neither} The wrapper is
+     * the only argument, or follows a keyed factory's key, whatever type the key is declared as.
+     */
+    static int callbackWrapper(String name, String descriptor) {
+        Type result = Type.getReturnType(descriptor);
+        if (!("activateObject".equals(name) && result.getSort() == Type.VOID)
+                && !("validateObject".equals(name) && result.getSort() == Type.BOOLEAN)) {
+            return -1;
+        }
+        Type[] arguments = Type.getArgumentTypes(descriptor);
+        boolean keyed = arguments.length == 2
+                && (arguments[0].getSort() == Type.OBJECT || arguments[0].getSort() == Type.ARRAY);
+        if (arguments.length != 1 && !keyed) {
+            return -1;
+        }
+        Type last = arguments[arguments.length - 1];
+        return last.getSort() == Type.OBJECT && last.getInternalName().endsWith(POOLED_OBJECT)
+                ? arguments.length : -1;
     }
 
     /** {@return {@code delegate} with the two pool calls woven} */

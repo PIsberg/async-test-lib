@@ -4,8 +4,11 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 import java.util.Iterator;
+import java.util.Optional;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
 
@@ -31,7 +34,9 @@ import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
  * progress, every access and offer on it walks down to that call site (#2141, {@link #accessStamped}).
  * An access a detector judges through {@code SelfGuard} (a collection, a {@code StringBuilder}) pays
  * one volatile read for that until an object went back to a confirmed pool in this JVM, and a thread
- * local lookup after it (#2208).
+ * local lookup after it (#2208). The entry of a factory's woven {@code activateObject} or
+ * {@code validateObject} pays the same volatile read, and a walk of a few frames after it
+ * ({@link #callbackEntered}).
  *
  * @since 1.16.0
  */
@@ -271,6 +276,81 @@ public final class AgentPoolHooks {
             }
             returns.pop();
         }
+    }
+
+    /**
+     * The entry of a factory's woven {@code activateObject} or {@code validateObject}, the borrow
+     * side's mirror of {@link #accessStamped} (#2208). Inside a trusted pool's {@code borrowObject}
+     * the idle deque has handed the object over, but the woven take comes only after the call, so
+     * the callback's accesses would be stamped with no order after the previous owner's. The thread
+     * therefore acquires what was released with the object here as well. The take still follows and
+     * still starts the new owner's generation; nothing else is recorded.
+     *
+     * <p>Only a callback {@code borrowObject} itself called counts: the evictor and
+     * {@code addObject} call the same methods on an object nobody borrowed, and a factory that
+     * hands the call on to another factory has already acquired in its own, woven, callback.
+     *
+     * <p>Costs one volatile read until a pool took something back; then a walk of the few frames
+     * down to the caller, and, for a borrow, one reflective {@code getObject}.
+     *
+     * @param pooled the {@code PooledObject} the callback was given; anything else adds nothing
+     */
+    public static void callbackEntered(@Nullable Object pooled) {
+        if (!returnsSeen || pooled == null || !FRAMES.walk(frames -> calledByABorrow(frames.iterator()))) {
+            return;
+        }
+        MethodHandle getObject = GET_OBJECT.get(pooled.getClass()).orElse(null);
+        if (getObject == null) {
+            return;
+        }
+        try {
+            HappensBefore.acquire((Object) getObject.invoke(pooled));
+        } catch (Throwable e) { // NOPMD AvoidCatchingThrowable, EmptyCatchBlock - a wrapper that fails to answer must not fail the borrow
+            // Nothing acquired: the callback's accesses keep their finding.
+        }
+    }
+
+    /** {@return whether the frame below the callback, the first below the hooks, is a trusted pool's {@code borrowObject}} */
+    private static boolean calledByABorrow(Iterator<StackWalker.StackFrame> frames) {
+        while (frames.hasNext()) {
+            if (!isHookFrame(frames.next().getClassName())) {
+                break; // the callback itself
+            }
+        }
+        if (!frames.hasNext()) {
+            return false;
+        }
+        StackWalker.StackFrame caller = frames.next();
+        return "borrowObject".equals(caller.getMethodName()) && HappensBefore.isTrustedPool(caller.getClassName());
+    }
+
+    /** Per wrapper class, {@code getObject} of the {@code PooledObject} interface it implements; empty for any other. */
+    private static final ClassValue<Optional<MethodHandle>> GET_OBJECT = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            try {
+                Class<?> wrapper = pooledObject(type);
+                return wrapper == null ? Optional.empty()
+                        : Optional.of(MethodHandles.publicLookup().unreflect(wrapper.getMethod("getObject")));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) { // NOPMD AvoidCatchingGenericException - a wrapper that cannot be read names no object
+                return Optional.empty();
+            }
+        }
+    };
+
+    /** {@return the commons-pool2 {@code PooledObject} interface {@code type} is or implements, or {@code null}} */
+    private static @Nullable Class<?> pooledObject(Class<?> type) {
+        if (type.isInterface() && type.getName().endsWith(".pool2.PooledObject")) {
+            return type;
+        }
+        for (Class<?> implemented : type.getInterfaces()) {
+            Class<?> found = pooledObject(implemented);
+            if (found != null) {
+                return found;
+            }
+        }
+        Class<?> superclass = type.getSuperclass();
+        return superclass == null ? null : pooledObject(superclass);
     }
 
     /** Pops every innermost return whose call has ended. */

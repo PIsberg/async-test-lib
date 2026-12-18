@@ -33,6 +33,15 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
         this.passivate = passivate;
     }
 
+    /** Run on the borrowing thread, called straight from {@link #borrowObject()}, as the real pool does (#2208). */
+    private volatile com.example.unwoven.commons.pool2.PooledObjectFactory<T> factory =
+            new com.example.unwoven.commons.pool2.PooledObjectFactory<>() { };
+
+    /** @param factory whose activateObject and validateObject the pool calls for an object it is about to lend */
+    public void activateWith(com.example.unwoven.commons.pool2.PooledObjectFactory<T> factory) {
+        this.factory = factory;
+    }
+
     /** @param object an idle object for the pool to lend */
     public void addObject(T object) {
         idle.offerLast(object);
@@ -40,7 +49,14 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
 
     /** @return an idle object, or {@code null} when every object is out on loan */
     public T borrowObject() {
-        return idle.pollFirst();
+        T object = idle.pollFirst();
+        if (object != null) {
+            factory.activateObject(() -> object);
+            if (!factory.validateObject(() -> object)) {
+                return null;
+            }
+        }
+        return object;
     }
 
     /**

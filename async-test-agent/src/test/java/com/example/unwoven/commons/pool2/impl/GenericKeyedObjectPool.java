@@ -24,6 +24,14 @@ public class GenericKeyedObjectPool<K, T> implements com.example.unwoven.commons
         this.passivate = passivate;
     }
 
+    /** Run on the borrowing thread, called straight from {@link #borrowObject(Object)} (#2208). */
+    private volatile com.example.unwoven.commons.pool2.KeyedPooledObjectFactory<K, T> factory = (key, pooled) -> { };
+
+    /** @param factory whose activateObject the pool calls for an object it is about to lend */
+    public void activateWith(com.example.unwoven.commons.pool2.KeyedPooledObjectFactory<K, T> factory) {
+        this.factory = factory;
+    }
+
     private LinkedBlockingDeque<T> idle(K key) {
         return idle.computeIfAbsent(key, k -> new LinkedBlockingDeque<>());
     }
@@ -41,7 +49,11 @@ public class GenericKeyedObjectPool<K, T> implements com.example.unwoven.commons
      * @return an idle object, or {@code null} when every object under the key is out on loan
      */
     public T borrowObject(K key) {
-        return idle(key).pollFirst();
+        T object = idle(key).pollFirst();
+        if (object != null) {
+            factory.activateObject(key, () -> object);
+        }
+        return object;
     }
 
     /**

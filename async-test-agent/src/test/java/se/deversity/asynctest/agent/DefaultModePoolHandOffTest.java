@@ -129,6 +129,22 @@ class DefaultModePoolHandOffTest {
     }
 
     @Test
+    @DisplayName("a keyed pool that resets a connection in its activate step is still a hand-off (#2208)")
+    void anActivateResetStaysInsideTheHandOff() throws Exception {
+        PooledAccessorBean bean = new PooledAccessorBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            await(step);
+            bean.useThroughActivatingPool();
+        });
+
+        assertFalse(report.hasIssues(),
+                "borrowObject calls activateObject after the idle deque handed the connection over; the "
+                        + "pool calls javac's bridge, so the bridge must be woven too (#2208). Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
     @DisplayName("a connection borrowed with a Duration wait is taken in the default mode")
     void aDurationBorrowTakesOwnershipInTheDefaultMode() throws Exception {
         PooledAccessorBean bean = new PooledAccessorBean();

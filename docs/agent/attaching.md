@@ -1136,8 +1136,12 @@ Three limits worth knowing before switching it on:
   object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
   object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
   did not see, and a write after `returnObject` has returned stay outside it and are still
-  reported. Limit: an `activateObject` on the borrower, which runs inside `borrowObject`
-  before the woven take, is still outside the hand-off. Where the stack cannot say which return a
+  reported. An `activateObject` or `validateObject` that one of those pools calls inside `borrowObject`,
+  on the borrowing thread, is part of the hand-off too, in every mode (#2208): the idle deque has
+  already handed the object over, so the woven callback takes what its last owner published before
+  its first access. The factory's class must be in `includes=`; a woven class written from an
+  unwoven factory's callback, and a callback the evictor or other code calls, are not covered. Where
+  the stack cannot say which return a
   callback belongs to, nothing is released and the finding stays: more than four returns nested in
   each other's callbacks, a return made again from the same instruction inside its own callback, an
   access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it

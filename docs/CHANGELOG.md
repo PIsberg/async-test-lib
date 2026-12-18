@@ -34,8 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StringBuilder` with `collections=true` alone, where the same finding appeared without
   `fields=true`. The agent's default mode, which follows the pooled object only, was already silent
   (`DefaultModePoolHandOffTest` pins it). Not covered,
-  each keeping its finding: an `activateObject` on
-  the borrower, more than four returns nested inside each other's callbacks, a return made again
+  each keeping its finding: more than four returns nested inside each other's callbacks, a return made again
   from the same instruction inside its own callback (a recursion), an access more than 64
   frames above the call site, and every return on a thread once a walk there was cut at 64
   frames with a recursion not ruled out (#2208).
@@ -46,6 +45,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and 27; walking the whole stack read 134,467 and up on JDK 21 and 25). A collection call inside
   the callback adds about 2,400 bytes per return on JDK 27 and 2,800 on JDK 21, one reading each,
   which no test holds.
+
+- **A pool factory's `activateObject` no longer reads as a race with the previous borrower** (#2208).
+  The borrow side of #2141: a commons-pool2 pool calls `activateObject`, and with `testOnBorrow` also
+  `validateObject`, on the borrowing thread inside `borrowObject`, after its idle deque handed the
+  object over and before the woven call site records the take, so a reset made there was reported by
+  `ATOMICITY_VIOLATIONS` against the last owner's writes, in every agent mode. The agent now weaves the
+  entry of those two callbacks, and when the caller is a trusted pool's `borrowObject` the thread
+  first acquires what was released with the object. Reproduced first (red, then green) with plain, keyed
+  and validating factories in `OwnershipTransferWeavingTest`, and for a keyed factory, which the pool
+  calls through javac's bridge, in `DefaultModePoolHandOffTest`; a throwaway run against commons-pool2
+  itself, left unwoven, reported all three without the fix and none with it. The twin calls the same
+  `activateObject` past the pool and must still be reported; it goes red without the caller check.
+  Not covered, keeping the finding: a woven class written by a factory outside `includes=`. The cost
+  is one volatile read per callback until an object went back to a confirmed pool in this JVM, and a
+  walk of a few frames after that.
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a

@@ -45,6 +45,27 @@ class PoolHookChoiceTest {
         assertHooks(AsyncTestAgent.fieldWeaving(), "FieldAccessWeaver");
     }
 
+    /** Both modes tell the library when a factory's activateObject starts, bridge and all (#2208). */
+    @Test
+    void bothWeaversMarkTheEntryOfAFactoryCallback() throws Exception {
+        for (AsmVisitorWrapper weaving : List.of(PoolHandOffWeaver.INSTANCE, AsyncTestAgent.fieldWeaving())) {
+            assertEquals(List.of("poolCallbackEntered"),
+                    callbackEntries("ResettingFactory", "activateObject", weaving));
+            assertEquals(List.of("poolCallbackEntered"),
+                    callbackEntries("ValidatingFactory", "validateObject", weaving));
+            assertEquals(List.of("poolCallbackEntered", "poolCallbackEntered"),
+                    callbackEntries("ResettingKeyedFactory", "activateObject", weaving),
+                    "the method and the bridge the pool calls");
+        }
+    }
+
+    private static List<String> callbackEntries(String factory, String method, AsmVisitorWrapper weaving)
+            throws ClassNotFoundException {
+        Class<?> type = Class.forName("com.example.agentfixture.ActivatingPoolBean$" + factory);
+        byte[] woven = new ByteBuddy().redefine(type).visit(weaving).make().getBytes();
+        return hooksIn(woven, method, "poolCallbackEntered");
+    }
+
     private static void assertHooks(AsmVisitorWrapper weaving, String weaver) {
         byte[] woven = new ByteBuddy().redefine(PoolCallShapes.class).visit(weaving).make().getBytes();
         EXPECTED.forEach((method, hooks) -> assertEquals(hooks, ownershipHooksIn(woven, method),
@@ -53,6 +74,10 @@ class PoolHookChoiceTest {
 
     /** {@return the ownership hooks {@code method} calls, in order} */
     private static List<String> ownershipHooksIn(byte[] woven, String method) {
+        return hooksIn(woven, method, "ownership");
+    }
+
+    private static List<String> hooksIn(byte[] woven, String method, String prefix) {
         List<String> hooks = new ArrayList<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
@@ -65,7 +90,7 @@ class PoolHookChoiceTest {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc,
                                                 boolean isInterface) {
-                        if (TELEMETRY.equals(owner) && hook.startsWith("ownership")) {
+                        if (TELEMETRY.equals(owner) && hook.startsWith(prefix)) {
                             hooks.add(hook);
                         }
                     }

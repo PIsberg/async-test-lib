@@ -6168,6 +6168,19 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Called at the entry of a pool factory's woven {@code activateObject} or {@code validateObject}
+     * (#2208). When a confirmed pool's {@code borrowObject} made the call, this thread acquires what
+     * was released with the object, as the pool's idle deque has already handed it over
+     * ({@code AgentPoolHooks.callbackEntered}).
+     *
+     * @param pooled the {@code PooledObject} the callback was given
+     * @since 1.16.0
+     */
+    public static void poolCallbackEntered(@Nullable Object pooled) {
+        AgentPoolHooks.callbackEntered(pooled);
+    }
+
+    /**
      * {@link #ownershipOffered(Object, Object)} with the enclosing method's own monitor in hand,
      * which joins the locks the offer carries when held; see
      * {@link #ownershipTaken(Object, Object, Object)} (#796).

@@ -1,5 +1,6 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.ActivatingPoolBean;
 import com.example.agentfixture.HandOffChunkBean;
 import com.example.agentfixture.PooledChunkBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
@@ -180,6 +181,68 @@ class OwnershipTransferWeavingTest {
                         + "call site released the chunk and before the idle deque hands it on, so the "
                         + "deque's lock orders it before the next borrower's write (#2141). Findings: "
                         + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    @Test
+    @DisplayName("what a factory's activateObject writes inside borrowObject follows the hand-off (#2208)")
+    void anActivateWriteIsInsideTheHandOff() throws Exception {
+        ActivatingPoolBean bean = new ActivatingPoolBean();
+        assertActivationIsOrdered(inTurns(bean::useThroughPool, bean::useThroughPool));
+    }
+
+    @Test
+    @DisplayName("a keyed factory's activateObject, reached through javac's bridge, likewise (#2208)")
+    void aKeyedActivateWriteIsInsideTheHandOff() throws Exception {
+        ActivatingPoolBean bean = new ActivatingPoolBean();
+        assertActivationIsOrdered(inTurns(bean::useThroughKeyedPool, bean::useThroughKeyedPool));
+    }
+
+    @Test
+    @DisplayName("a factory's validateObject inside borrowObject (testOnBorrow) likewise (#2208)")
+    void aValidateWriteOnBorrowIsInsideTheHandOff() throws Exception {
+        ActivatingPoolBean bean = new ActivatingPoolBean();
+        assertActivationIsOrdered(inTurns(bean::useThroughValidatingPool, bean::useThroughValidatingPool));
+    }
+
+    @Test
+    @DisplayName("an activateObject called past the pool acquires nothing from its last return (#2208)")
+    void anActivateCalledPastThePoolIsStillReported() throws Exception {
+        // A fresh bean per round, touched once by each side: the only pair to order is the borrower's
+        // writes and the activation after them, which an acquire made for any caller would hide.
+        java.util.concurrent.atomic.AtomicReference<ActivatingPoolBean> bean =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicityValidator.AtomicityReport report = inTurns(() -> {
+            ActivatingPoolBean fresh = new ActivatingPoolBean();
+            fresh.useThroughPool();
+            bean.set(fresh);
+        }, () -> bean.get().activateByHand());
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("ActivatingPoolBean$Part.written"),
+                "borrowObject did not call it, so no idle deque handed the buffer over. Findings: " + findings);
+    }
+
+    private static void assertActivationIsOrdered(AtomicityValidator.AtomicityReport report) {
+        assertFalse(report.hasIssues(),
+                "the idle deque hands the buffer over before borrowObject calls the factory, so its reset "
+                        + "is ordered after the previous owner's writes. Findings: "
+                        + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
+    }
+
+    /** Runs {@code first} on worker 0 and then {@code second} on worker 1, over and over; the barrier orders nothing seen. */
+    private static AtomicityValidator.AtomicityReport inTurns(Runnable first, Runnable second) throws Exception {
+        CyclicBarrier step = new CyclicBarrier(2);
+        return drive(() -> {
+            boolean zero = Thread.currentThread().getName().endsWith("-0");
+            if (zero) {
+                first.run();
+            }
+            await(step);
+            if (!zero) {
+                second.run();
+            }
+            await(step);
+        });
     }
 
     @Test

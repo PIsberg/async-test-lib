@@ -78,6 +78,17 @@ class AgentPoolHooksTest {
         assertFalse(run.pooledObjectUseAfterReturnDetector.analyze().hasIssues());
     }
 
+    /** Woven into user code, so no argument may make it throw (#2208). */
+    @Test
+    void aCallbackEntryNobodyBorrowedThroughIsHarmless() throws Exception {
+        AgentPoolHooks.offered(new Object(), newPool()); // past the early exit
+        inRun(() -> {
+            AgentPoolHooks.callbackEntered(null);
+            AgentPoolHooks.callbackEntered(new Object());
+        });
+        assertFalse(run.pooledObjectUseAfterReturnDetector.analyze().hasIssues());
+    }
+
     private static Object newPool() {
         return new com.example.fakepool.pool2.impl.GenericObjectPool();
     }
