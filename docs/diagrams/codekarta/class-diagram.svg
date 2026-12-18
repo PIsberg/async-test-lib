@@ -82,8 +82,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncFindings" data-target="Violation" data-type="HAS" x="3254.7" y="434.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">violations</text>
 <path class="edge-line" data-source="AsyncTestConfig" data-target="FailOn" data-type="HAS" d="M3548.0 715.7 Q3577.1 664.8 3568.0 607.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestConfig" data-target="FailOn" data-type="HAS" x="3567.5" y="657.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">failOn</text>
-<path class="edge-line" data-source="AsyncTestConfig" data-target="TrustTier" data-type="HAS" d="M3548.0 715.7 Q6473.7 475.0 9392.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestConfig" data-target="TrustTier" data-type="HAS" x="6471.8" y="449.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">minTrust</text>
+<path class="edge-line" data-source="AsyncTestConfig" data-target="TrustTier" data-type="HAS" d="M3548.0 715.7 Q6573.6 475.0 9592.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestConfig" data-target="TrustTier" data-type="HAS" x="6571.8" y="449.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">minTrust</text>
 <path class="edge-line" data-source="AsyncTestConfig" data-target="DetectorType" data-type="HAS" d="M3548.0 715.7 Q3561.4 709.9 3568.0 697.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestConfig" data-target="DetectorType" data-type="HAS" x="3559.7" y="702.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">enabledDetectors</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="AsyncTestContext" data-type="HAS" d="M3858.0 294.0 Q3807.6 434.0 3858.0 574.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -376,7 +376,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="KotlinMutexReentrancyDetector" data-type="HAS" x="4300.3" y="693.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">kotlinMutexReentrancyDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="ConcurrentCloseRaceDetector" data-type="HAS" d="M3858.0 574.0 Q4272.1 3725.5 4762.0 6866.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="ConcurrentCloseRaceDetector" data-type="HAS" x="4291.0" y="3716.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">concurrentCloseRaceDetector</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" d="M3858.0 574.0 Q4273.5 2468.2 4762.0 4345.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<path class="edge-line" data-source="AsyncTestContext" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" d="M3858.0 574.0 Q4273.7 2468.2 4762.0 4345.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" x="4291.8" y="2457.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">pooledObjectUseAfterReturnDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="AlienCallUnderLockDetector" data-type="HAS" d="M3858.0 574.0 Q4272.1 3635.6 4762.0 6686.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="AlienCallUnderLockDetector" data-type="HAS" x="4291.1" y="3626.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">alienCallUnderLockDetector</text>
@@ -716,8 +716,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="DetectorRegistry" data-target="KotlinMutexReentrancyDetector" data-type="HAS" x="2546.8" y="586.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">kotlinMutexReentrancyDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="ConcurrentCloseRaceDetector" data-type="HAS" d="M338.0 304.0 Q2517.6 3606.8 4762.0 6866.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="ConcurrentCloseRaceDetector" data-type="HAS" x="2533.8" y="3589.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">concurrentCloseRaceDetector</text>
-<path class="edge-line" data-source="DetectorRegistry" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" d="M428.0 209.0 Q2522.3 2367.1 4672.0 4470.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorRegistry" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" x="2536.1" y="2347.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">pooledObjectUseAfterReturnDetector</text>
+<path class="edge-line" data-source="DetectorRegistry" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" d="M428.0 209.0 Q2522.2 2374.6 4672.0 4485.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorRegistry" data-target="PooledObjectUseAfterReturnDetector" data-type="HAS" x="2536.1" y="2354.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">pooledObjectUseAfterReturnDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="AlienCallUnderLockDetector" data-type="HAS" d="M338.0 304.0 Q2517.9 3517.2 4762.0 6686.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="AlienCallUnderLockDetector" data-type="HAS" x="2534.0" y="3500.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">alienCallUnderLockDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="BlockingIoUnderLockDetector" data-type="HAS" d="M338.0 304.0 Q2520.2 2934.8 4762.0 5515.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -824,14 +824,14 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="DeadlineOutlivedMutationDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5388.6" y="7131.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="DetectorDefaultSeverity" data-target="IssueSeverity" data-type="HAS" d="M4852.0 381.5 Q5402.4 408.9 5952.0 367.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorDefaultSeverity" data-target="IssueSeverity" data-type="HAS" x="5402.2" y="385.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">DECLARED</text>
-<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" d="M9592.0 194.0 Q6666.7 406.8 3748.0 697.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" x="6668.3" y="420.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">AGENT_FED</text>
-<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" d="M9592.0 194.0 Q6666.7 406.8 3748.0 697.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" x="6668.3" y="420.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ZERO_CONFIG_FED</text>
-<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorFeed" data-type="HAS" d="M9772.0 194.0 Q9788.7 179.1 9792.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorFeed" data-type="HAS" x="9785.3" y="171.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">FEEDS</text>
-<path class="edge-line" data-source="DetectorTrust" data-target="TrustTier" data-type="HAS" d="M9372.0 254.0 Q9399.5 209.1 9392.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorTrust" data-target="TrustTier" data-type="HAS" x="9390.7" y="201.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">HARNESS</text>
+<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" d="M9792.0 194.0 Q6766.8 406.8 3748.0 697.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" x="6768.4" y="420.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">AGENT_FED</text>
+<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" d="M9792.0 194.0 Q6766.8 406.8 3748.0 697.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorType" data-type="HAS" x="6768.4" y="420.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ZERO_CONFIG_FED</text>
+<path class="edge-line" data-source="DetectorFeeds" data-target="DetectorFeed" data-type="HAS" d="M9972.0 194.0 Q9988.7 179.1 9992.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorFeeds" data-target="DetectorFeed" data-type="HAS" x="9985.3" y="171.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">FEEDS</text>
+<path class="edge-line" data-source="DetectorTrust" data-target="TrustTier" data-type="HAS" d="M9572.0 254.0 Q9599.5 209.1 9592.0 157.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorTrust" data-target="TrustTier" data-type="HAS" x="9590.7" y="201.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">HARNESS</text>
 <path class="edge-line" data-source="ExecutorDeadlockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 6217.0 Q5373.1 7036.8 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="ExecutorDeadlockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5387.6" y="7019.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="ExecutorShutdownDetector" data-target="UnnamedLabels" data-type="HAS" d="M6042.0 8632.1 Q6217.0 8500.2 6352.0 8327.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -946,8 +946,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="Phase1DetectorSet" data-target="InterruptMonitor" data-type="HAS" x="4603.4" y="8855.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">interrupt</text>
 <path class="edge-line" data-source="PlatformThreadPerTaskDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 4940.0 Q5367.9 6390.3 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="PlatformThreadPerTaskDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5384.9" y="6376.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="PooledObjectUseAfterReturnDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 4595.0 Q5367.2 6216.4 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
-<text class="edge-label" data-source="PooledObjectUseAfterReturnDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5384.6" y="6203.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
+<path class="edge-line" data-source="PooledObjectUseAfterReturnDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 4625.0 Q5367.4 6231.5 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
+<text class="edge-label" data-source="PooledObjectUseAfterReturnDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5384.7" y="6218.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="PublicLockExposureDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4762.0 4732.0 Q5366.9 6285.7 6042.0 7810.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="PublicLockExposureDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5384.4" y="6272.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="RaceConditionDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4852.0 6721.0 Q5374.5 7353.0 5952.0 7935.1" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
@@ -1145,16 +1145,18 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentCloseHooks">
   <title>AgentCloseHooks [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="24.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3368.0" y="24.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3458.0" y="46.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentCloseHooks</text>
   <line x1="3368.0" y1="68.0" x2="3548.0" y2="68.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="81.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetEntry(ZipFile, Strin…</text>
-  <text x="3376.0" y="96.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetInputStream(ZipFile,…</text>
-  <text x="3376.0" y="111.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipEntries(ZipFile): Enume…</text>
-  <text x="3376.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipStream(ZipFile): Stream…</text>
-  <text x="3376.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipSize(ZipFile): int</text>
-  <text x="3376.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetComment(ZipFile): St…</text>
-  <text x="3376.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <text x="3376.0" y="81.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INHERITS_ZIP_CLOSE: ClassV…</text>
+  <line x1="3368.0" y1="95.0" x2="3548.0" y2="95.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="108.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetEntry(ZipFile, Strin…</text>
+  <text x="3376.0" y="123.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetInputStream(ZipFile,…</text>
+  <text x="3376.0" y="138.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipEntries(ZipFile): Enume…</text>
+  <text x="3376.0" y="153.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipStream(ZipFile): Stream…</text>
+  <text x="3376.0" y="168.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipSize(ZipFile): int</text>
+  <text x="3376.0" y="183.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">zipGetComment(ZipFile): St…</text>
+  <text x="3376.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+27 more)</text>
 </g>
 <g id="AgentCollectionHooks">
   <title>AgentCollectionHooks [CLASS]</title>
@@ -1242,15 +1244,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3176.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNNING: ThreadLocal&lt;Objec…</text>
   <text x="3176.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stepsSeen: boolean</text>
   <text x="3176.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CAUGHT: ThreadLocal&lt;Caught&gt;</text>
-  <text x="3176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
+  <text x="3176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+12 more)</text>
   <line x1="3168.0" y1="275.0" x2="3348.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3176.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">coroutineStep(Object, Obje…</text>
-  <text x="3176.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runStep(Binding, Object, O…</text>
-  <text x="3176.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">flowEmit(Object, Object, O…</text>
-  <text x="3176.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">channelSend(Object, Object…</text>
-  <text x="3176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">channelReceive(Object, Obj…</text>
-  <text x="3176.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">channelClose(Object, Objec…</text>
-  <text x="3176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+16 more)</text>
+  <text x="3176.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lentRun(Binding, Object): …</text>
+  <text x="3176.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runOf(KotlinMutexes.JobRea…</text>
+  <text x="3176.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">blockedThread(MethodHandle…</text>
+  <text x="3176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rememberOnThread(Object, A…</text>
+  <text x="3176.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">blockingIn(AsyncTestContex…</text>
+  <text x="3176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+23 more)</text>
 </g>
 <g id="AgentDeadlineHooks">
   <title>AgentDeadlineHooks [CLASS]</title>
@@ -1355,27 +1357,39 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentPoolHooks">
   <title>AgentPoolHooks [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="204.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3568.0" y="204.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3658.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentPoolHooks</text>
   <line x1="3568.0" y1="248.0" x2="3748.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">poolLent: boolean</text>
-  <line x1="3568.0" y1="275.0" x2="3748.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Object, Object): void</text>
-  <text x="3576.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offered(Object, Object): v…</text>
-  <text x="3576.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">accessed(Object, boolean, …</text>
+  <text x="3576.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RETURNING: ThreadLocal&lt;Ret…</text>
+  <text x="3576.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">returnsSeen: boolean</text>
+  <text x="3576.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REGISTRY: String</text>
+  <text x="3576.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXTENDS_TRUSTED_POOL: Clas…</text>
+  <text x="3576.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">GET_OBJECT: ClassValue&lt;Opt…</text>
+  <text x="3576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
+  <line x1="3568.0" y1="365.0" x2="3748.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Object, Object): void</text>
+  <text x="3576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offered(Object, Object): v…</text>
+  <text x="3576.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offeredToUnconfirmedPool(O…</text>
+  <text x="3576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">dropMarksFor(Object): bool…</text>
+  <text x="3576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">accessStamped(): void</text>
+  <text x="3576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">callbackEntered(Object): v…</text>
+  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+11 more)</text>
 </g>
 <g id="AgentSharedInstanceHooks">
   <title>AgentSharedInstanceHooks [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="204.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3768.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3858.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="11.3" font-weight="bold" fill="#1f2937">AgentSharedInstanceHooks</text>
   <line x1="3768.0" y1="248.0" x2="3948.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(SimpleDateFormat, D…</text>
-  <text x="3776.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
-  <text x="3776.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
-  <text x="3776.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(DateFormat, Date): …</text>
-  <text x="3776.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String):…</text>
-  <text x="3776.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String, …</text>
-  <text x="3776.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+204 more)</text>
+  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ZLIB_CLOSE: MethodHandle</text>
+  <line x1="3768.0" y1="275.0" x2="3948.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(SimpleDateFormat, D…</text>
+  <text x="3776.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
+  <text x="3776.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
+  <text x="3776.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(DateFormat, Date): …</text>
+  <text x="3776.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String):…</text>
+  <text x="3776.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String, …</text>
+  <text x="3776.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+213 more)</text>
 </g>
 <g id="AgentSleepHooks">
   <title>AgentSleepHooks [CLASS]</title>
@@ -1517,8 +1531,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="TrustTier">
   <title>TrustTier [CLASS]</title>
-  <rect class="node-rect" x="9392.0" y="114.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="9482.0" y="157.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">TrustTier</text>
+  <rect class="node-rect" x="9592.0" y="114.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="9682.0" y="157.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">TrustTier</text>
 </g>
 <g id="DetectorType">
   <title>DetectorType [CLASS]</title>
@@ -1544,7 +1558,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3776.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3776.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3776.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3776.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+288 more)</text>
+  <text x="3776.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+289 more)</text>
 </g>
 <g id="DetectorRegistry">
   <title>DetectorRegistry [CLASS]</title>
@@ -3823,7 +3837,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="PooledObjectUseAfterReturnDetector">
   <title>PooledObjectUseAfterReturnDetector [CLASS]</title>
-  <rect class="node-rect" x="4672.0" y="4345.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="4672.0" y="4345.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4762.0" y="4367.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="8.0" font-weight="bold" fill="#1f2937">PooledObjectUseAfterReturnDetect…</text>
   <line x1="4672.0" y1="4389.0" x2="4852.0" y2="4389.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="4680.0" y="4402.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REMEDY: String</text>
@@ -3831,14 +3845,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="4680.0" y="4432.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DUAL_ACTIVE_LEASE: int</text>
   <text x="4680.0" y="4447.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DOUBLE_RETURN: int</text>
   <text x="4680.0" y="4462.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">USE_AFTER_RETURN: int</text>
-  <line x1="4672.0" y1="4476.0" x2="4852.0" y2="4476.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4680.0" y="4489.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
-  <text x="4680.0" y="4504.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keepsAfterCollection(Lease…</text>
-  <text x="4680.0" y="4519.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordBorrowed(Object, Obj…</text>
-  <text x="4680.0" y="4534.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordReturned(Object, Obj…</text>
-  <text x="4680.0" y="4549.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordPoolReturned(Object,…</text>
-  <text x="4680.0" y="4564.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">returned(LeaseState, Objec…</text>
-  <text x="4680.0" y="4579.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+9 more)</text>
+  <text x="4680.0" y="4477.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMES: StackWalker</text>
+  <text x="4680.0" y="4492.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="4672.0" y1="4506.0" x2="4852.0" y2="4506.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4680.0" y="4519.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
+  <text x="4680.0" y="4534.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keepsAfterCollection(Lease…</text>
+  <text x="4680.0" y="4549.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordBorrowed(Object, Obj…</text>
+  <text x="4680.0" y="4564.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordPoolBorrowed(Object,…</text>
+  <text x="4680.0" y="4579.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordReturned(Object, Obj…</text>
+  <text x="4680.0" y="4594.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordPoolReturned(Object,…</text>
+  <text x="4680.0" y="4609.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+12 more)</text>
 </g>
 <g id="AlienCallUnderLockDetector">
   <title>AlienCallUnderLockDetector [CLASS]</title>
@@ -4533,42 +4549,42 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="DetectorFeed">
   <title>DetectorFeed [CLASS]</title>
-  <rect class="node-rect" x="9792.0" y="114.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="9882.0" y="157.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorFeed</text>
+  <rect class="node-rect" x="9992.0" y="114.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="10082.0" y="157.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorFeed</text>
 </g>
 <g id="DetectorFeeds">
   <title>DetectorFeeds [CLASS]</title>
-  <rect class="node-rect" x="9592.0" y="114.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="9682.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorFeeds</text>
-  <line x1="9592.0" y1="158.0" x2="9772.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_FED: Set&lt;DetectorTyp…</text>
-  <text x="9600.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ZERO_CONFIG_FED: Set&lt;Detec…</text>
-  <text x="9600.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FEEDS: Map&lt;DetectorType,De…</text>
-  <line x1="9592.0" y1="215.0" x2="9772.0" y2="215.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9600.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">buildTable(): Map&lt;Detector…</text>
-  <text x="9600.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">feedOf(DetectorType): Dete…</text>
-  <text x="9600.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fedBy(DetectorFeed): Set&lt;D…</text>
+  <rect class="node-rect" x="9792.0" y="114.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="9882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorFeeds</text>
+  <line x1="9792.0" y1="158.0" x2="9972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_FED: Set&lt;DetectorTyp…</text>
+  <text x="9800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ZERO_CONFIG_FED: Set&lt;Detec…</text>
+  <text x="9800.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FEEDS: Map&lt;DetectorType,De…</text>
+  <line x1="9792.0" y1="215.0" x2="9972.0" y2="215.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9800.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">buildTable(): Map&lt;Detector…</text>
+  <text x="9800.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">feedOf(DetectorType): Dete…</text>
+  <text x="9800.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fedBy(DetectorFeed): Set&lt;D…</text>
 </g>
 <g id="DetectorTrust">
   <title>DetectorTrust [CLASS]</title>
-  <rect class="node-rect" x="9192.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="9282.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorTrust</text>
-  <line x1="9192.0" y1="158.0" x2="9372.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9200.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DETECTOR_COUNT: int</text>
-  <text x="9200.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: List&lt;Classified&gt;</text>
-  <text x="9200.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ROWS: List&lt;Row&gt;</text>
-  <text x="9200.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BY_TYPE: Map&lt;DetectorType,…</text>
-  <text x="9200.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BY_NAME: Map&lt;String,Row&gt;</text>
-  <text x="9200.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EVIDENCE: Map&lt;DetectorType…</text>
-  <text x="9200.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
-  <line x1="9192.0" y1="275.0" x2="9372.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9200.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">row(DetectorType, String, …</text>
-  <text x="9200.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexEvidence(): Map&lt;Detec…</text>
-  <text x="9200.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexByType(): Map&lt;Detecto…</text>
-  <text x="9200.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexByName(): Map&lt;String,…</text>
-  <text x="9200.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rows(): List&lt;Row&gt;</text>
-  <text x="9200.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tierOf(DetectorType): Trus…</text>
-  <text x="9200.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
+  <rect class="node-rect" x="9392.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="9482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">DetectorTrust</text>
+  <line x1="9392.0" y1="158.0" x2="9572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DETECTOR_COUNT: int</text>
+  <text x="9400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: List&lt;Classified&gt;</text>
+  <text x="9400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ROWS: List&lt;Row&gt;</text>
+  <text x="9400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BY_TYPE: Map&lt;DetectorType,…</text>
+  <text x="9400.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BY_NAME: Map&lt;String,Row&gt;</text>
+  <text x="9400.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EVIDENCE: Map&lt;DetectorType…</text>
+  <text x="9400.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="9392.0" y1="275.0" x2="9572.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">row(DetectorType, String, …</text>
+  <text x="9400.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexEvidence(): Map&lt;Detec…</text>
+  <text x="9400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexByType(): Map&lt;Detecto…</text>
+  <text x="9400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">indexByName(): Map&lt;String,…</text>
+  <text x="9400.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rows(): List&lt;Row&gt;</text>
+  <text x="9400.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tierOf(DetectorType): Trus…</text>
+  <text x="9400.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
 </g>
 <g id="GradedFindings">
   <title>GradedFindings [INTERFACE]</title>
@@ -4597,7 +4613,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5000.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
   <text x="5000.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatileReference(O…</text>
   <text x="5000.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
-  <text x="5000.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+49 more)</text>
+  <text x="5000.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+50 more)</text>
 </g>
 <g id="HeldLocks">
   <title>HeldLocks [CLASS]</title>
@@ -4819,144 +4835,158 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="7200.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sinkOf(PipedOutputStream):…</text>
   <text x="7200.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">field(): Field</text>
 </g>
+<g id="PoolLeases">
+  <title>PoolLeases [CLASS]</title>
+  <rect class="node-rect" x="7392.0" y="114.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="7482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">PoolLeases</text>
+  <line x1="7392.0" y1="158.0" x2="7572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ALL_OBJECTS: String</text>
+  <text x="7400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLES: Map&lt;String,String&gt;</text>
+  <text x="7400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: ClassValue&lt;Optional…</text>
+  <text x="7400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WRAPPERS: ClassValue&lt;Optio…</text>
+  <line x1="7392.0" y1="230.0" x2="7572.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7400.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isBack(Object, Object): bo…</text>
+  <text x="7400.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stateIn(Collection&lt;?&gt;, Obj…</text>
+  <text x="7400.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">entries(Object): Collectio…</text>
+</g>
 <g id="ReportSections">
   <title>ReportSections [CLASS]</title>
-  <rect class="node-rect" x="7392.0" y="114.0" width="180.0" height="117.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="7482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ReportSections</text>
-  <line x1="7392.0" y1="158.0" x2="7572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadLabel(Thread): String</text>
-  <text x="7400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">findingsText(String, List&lt;…</text>
-  <text x="7400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addFinding(List&lt;String&gt;, L…</text>
-  <text x="7400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">appendSection(StringBuilde…</text>
+  <rect class="node-rect" x="7592.0" y="114.0" width="180.0" height="117.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="7682.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ReportSections</text>
+  <line x1="7592.0" y1="158.0" x2="7772.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadLabel(Thread): String</text>
+  <text x="7600.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">findingsText(String, List&lt;…</text>
+  <text x="7600.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addFinding(List&lt;String&gt;, L…</text>
+  <text x="7600.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">appendSection(StringBuilde…</text>
 </g>
 <g id="RoundSharing">
   <title>RoundSharing [CLASS]</title>
-  <rect class="node-rect" x="7592.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="7682.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RoundSharing</text>
-  <line x1="7592.0" y1="158.0" x2="7772.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mark: AtomicReference&lt;Mark&gt;</text>
-  <text x="7600.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shared: boolean</text>
-  <line x1="7592.0" y1="200.0" x2="7772.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7600.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">record(long, long): void</text>
-  <text x="7600.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedWithinARound(): bool…</text>
+  <rect class="node-rect" x="7792.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="7882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RoundSharing</text>
+  <line x1="7792.0" y1="158.0" x2="7972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mark: AtomicReference&lt;Mark&gt;</text>
+  <text x="7800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shared: boolean</text>
+  <line x1="7792.0" y1="200.0" x2="7972.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="7800.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">record(long, long): void</text>
+  <text x="7800.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedWithinARound(): bool…</text>
 </g>
 <g id="SelfGuard">
   <title>SelfGuard [CLASS]</title>
-  <rect class="node-rect" x="7792.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="7882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SelfGuard</text>
-  <line x1="7792.0" y1="158.0" x2="7972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPORT_NOTE: String</text>
-  <text x="7800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BOXED_THREAD_ID: ThreadLoc…</text>
-  <line x1="7792.0" y1="200.0" x2="7972.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="7800.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">relinksOnGet(Object): bool…</text>
-  <text x="7800.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">linkedHashMapBuilt(Object,…</text>
-  <text x="7800.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldOn(Object): boolean</text>
-  <text x="7800.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addThreadId(Set&lt;Long&gt;, lon…</text>
-  <text x="7800.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">retain(int[], int[]): int[]</text>
-  <text x="7800.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">contains(int[], int): bool…</text>
+  <rect class="node-rect" x="7992.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="8082.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SelfGuard</text>
+  <line x1="7992.0" y1="158.0" x2="8172.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8000.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPORT_NOTE: String</text>
+  <text x="8000.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BOXED_THREAD_ID: ThreadLoc…</text>
+  <line x1="7992.0" y1="200.0" x2="8172.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8000.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">relinksOnGet(Object): bool…</text>
+  <text x="8000.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">linkedHashMapBuilt(Object,…</text>
+  <text x="8000.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">heldOn(Object): boolean</text>
+  <text x="8000.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addThreadId(Set&lt;Long&gt;, lon…</text>
+  <text x="8000.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">retain(int[], int[]): int[]</text>
+  <text x="8000.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">contains(int[], int): bool…</text>
 </g>
 <g id="SiteCapture">
   <title>SiteCapture [CLASS]</title>
-  <rect class="node-rect" x="7992.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="8082.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SiteCapture</text>
-  <line x1="7992.0" y1="158.0" x2="8172.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8000.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPORT_LINE: String</text>
-  <text x="8000.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WALKER: StackWalker</text>
-  <text x="8000.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMEWORK_PREFIXES: String</text>
-  <text x="8000.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMEWORK_SUFFIXES: String</text>
-  <text x="8000.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_PREFIX: String</text>
-  <text x="8000.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_SUFFIX: String</text>
-  <text x="8000.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
-  <line x1="7992.0" y1="275.0" x2="8172.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8000.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(): Optional&lt;Site&gt;</text>
-  <text x="8000.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isUserFrame(StackFrame): b…</text>
-  <text x="8000.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userFrames(StackTraceEleme…</text>
-  <text x="8000.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">firstUserFrame(StackTraceE…</text>
-  <text x="8000.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isFrameworkClass(String): …</text>
-  <text x="8000.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">endsWithSuffix(String, int…</text>
-  <text x="8000.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <rect class="node-rect" x="8192.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="8282.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SiteCapture</text>
+  <line x1="8192.0" y1="158.0" x2="8372.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8200.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REPORT_LINE: String</text>
+  <text x="8200.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WALKER: StackWalker</text>
+  <text x="8200.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMEWORK_PREFIXES: String</text>
+  <text x="8200.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMEWORK_SUFFIXES: String</text>
+  <text x="8200.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_PREFIX: String</text>
+  <text x="8200.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_SUFFIX: String</text>
+  <text x="8200.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <line x1="8192.0" y1="275.0" x2="8372.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8200.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(): Optional&lt;Site&gt;</text>
+  <text x="8200.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isUserFrame(StackFrame): b…</text>
+  <text x="8200.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userFrames(StackTraceEleme…</text>
+  <text x="8200.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">firstUserFrame(StackTraceE…</text>
+  <text x="8200.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isFrameworkClass(String): …</text>
+  <text x="8200.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">endsWithSuffix(String, int…</text>
+  <text x="8200.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="SynchronizedMutexes">
   <title>SynchronizedMutexes [CLASS]</title>
-  <rect class="node-rect" x="8192.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="8282.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SynchronizedMutexes</text>
-  <line x1="8192.0" y1="158.0" x2="8372.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8200.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WRAPPER_CLASS: String</text>
-  <text x="8200.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MUTEX_FIELD: String</text>
-  <text x="8200.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAP_WRAPPER_CLASS: String</text>
-  <text x="8200.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BACKING_MAP_FIELD: String</text>
-  <text x="8200.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAP_WRAPPER: Class&lt;?&gt;</text>
-  <text x="8200.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mutex: Field</text>
-  <text x="8200.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
-  <line x1="8192.0" y1="275.0" x2="8372.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8200.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mutexOf(Object): Object</text>
-  <text x="8200.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isMapWrapper(Map&lt;?,?&gt;): bo…</text>
-  <text x="8200.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">loadOrNull(String): Class&lt;…</text>
-  <text x="8200.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mapMutexOf(Map&lt;?,?&gt;): Obje…</text>
-  <text x="8200.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">backingMapOf(Map&lt;?,?&gt;): Ma…</text>
-  <text x="8200.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(Field, Object): Object</text>
-  <text x="8200.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
+  <rect class="node-rect" x="8392.0" y="114.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="8482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SynchronizedMutexes</text>
+  <line x1="8392.0" y1="158.0" x2="8572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WRAPPER_CLASS: String</text>
+  <text x="8400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MUTEX_FIELD: String</text>
+  <text x="8400.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAP_WRAPPER_CLASS: String</text>
+  <text x="8400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BACKING_MAP_FIELD: String</text>
+  <text x="8400.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAP_WRAPPER: Class&lt;?&gt;</text>
+  <text x="8400.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mutex: Field</text>
+  <text x="8400.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
+  <line x1="8392.0" y1="275.0" x2="8572.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mutexOf(Object): Object</text>
+  <text x="8400.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isMapWrapper(Map&lt;?,?&gt;): bo…</text>
+  <text x="8400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">loadOrNull(String): Class&lt;…</text>
+  <text x="8400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mapMutexOf(Map&lt;?,?&gt;): Obje…</text>
+  <text x="8400.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">backingMapOf(Map&lt;?,?&gt;): Ma…</text>
+  <text x="8400.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(Field, Object): Object</text>
+  <text x="8400.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
 </g>
 <g id="ThreadDumpSweep">
   <title>ThreadDumpSweep [CLASS]</title>
-  <rect class="node-rect" x="8392.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="8482.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ThreadDumpSweep</text>
-  <line x1="8392.0" y1="158.0" x2="8572.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8400.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opened: boolean</text>
-  <text x="8400.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opener: Thread</text>
-  <line x1="8392.0" y1="200.0" x2="8572.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8400.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(): ThreadDumpSweep</text>
-  <text x="8400.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">close(): void</text>
+  <rect class="node-rect" x="8592.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="8682.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ThreadDumpSweep</text>
+  <line x1="8592.0" y1="158.0" x2="8772.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opened: boolean</text>
+  <text x="8600.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opener: Thread</text>
+  <line x1="8592.0" y1="200.0" x2="8772.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8600.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(): ThreadDumpSweep</text>
+  <text x="8600.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">close(): void</text>
 </g>
 <g id="VirtualThreadLockGraph">
   <title>VirtualThreadLockGraph [CLASS]</title>
-  <rect class="node-rect" x="8592.0" y="114.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="8682.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">VirtualThreadLockGraph</text>
-  <line x1="8592.0" y1="158.0" x2="8772.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8600.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MONITOR_ARRAY_KEYS: Set&lt;St…</text>
-  <text x="8600.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">QUOTE: String</text>
-  <text x="8600.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BACKSLASH: char</text>
-  <text x="8600.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capability: Boolean</text>
-  <text x="8600.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DUMPS: AtomicLong</text>
-  <text x="8600.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SWEEP: ThreadLocal&lt;SweepDu…</text>
-  <line x1="8592.0" y1="260.0" x2="8772.0" y2="260.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8600.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadsWithState(): Option…</text>
-  <text x="8600.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scanDumpForThreads(String)…</text>
-  <text x="8600.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">canSeeMonitors(): boolean</text>
-  <text x="8600.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scan(): Optional&lt;List&lt;Cycl…</text>
-  <text x="8600.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scanDump(String): Optional…</text>
-  <text x="8600.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">carriesLockInformation(Str…</text>
-  <text x="8600.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+22 more)</text>
+  <rect class="node-rect" x="8792.0" y="114.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="8882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">VirtualThreadLockGraph</text>
+  <line x1="8792.0" y1="158.0" x2="8972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MONITOR_ARRAY_KEYS: Set&lt;St…</text>
+  <text x="8800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">QUOTE: String</text>
+  <text x="8800.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BACKSLASH: char</text>
+  <text x="8800.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capability: Boolean</text>
+  <text x="8800.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DUMPS: AtomicLong</text>
+  <text x="8800.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SWEEP: ThreadLocal&lt;SweepDu…</text>
+  <line x1="8792.0" y1="260.0" x2="8972.0" y2="260.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="8800.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadsWithState(): Option…</text>
+  <text x="8800.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scanDumpForThreads(String)…</text>
+  <text x="8800.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">canSeeMonitors(): boolean</text>
+  <text x="8800.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scan(): Optional&lt;List&lt;Cycl…</text>
+  <text x="8800.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scanDump(String): Optional…</text>
+  <text x="8800.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">carriesLockInformation(Str…</text>
+  <text x="8800.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+22 more)</text>
 </g>
 <g id="VirtualThreadStressConfig">
   <title>VirtualThreadStressConfig [CLASS]</title>
-  <rect class="node-rect" x="8792.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="8882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10.8" font-weight="bold" fill="#1f2937">VirtualThreadStressConfig</text>
-  <line x1="8792.0" y1="158.0" x2="8972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stressLevel: StressLevel</text>
-  <text x="8800.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detectThreadPinning: boole…</text>
-  <text x="8800.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enableVirtualThreadEvents:…</text>
-  <text x="8800.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutMs: long</text>
-  <line x1="8792.0" y1="230.0" x2="8972.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="8800.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">builder(): Builder</text>
-  <text x="8800.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getStressLevel(): StressLe…</text>
-  <text x="8800.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getThreadCount(): int</text>
-  <text x="8800.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isDetectThreadPinning(): b…</text>
-  <text x="8800.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isEnableVirtualThreadEvent…</text>
-  <text x="8800.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getTimeoutMs(): long</text>
-  <text x="8800.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <rect class="node-rect" x="8992.0" y="114.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="9082.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10.8" font-weight="bold" fill="#1f2937">VirtualThreadStressConfig</text>
+  <line x1="8992.0" y1="158.0" x2="9172.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9000.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stressLevel: StressLevel</text>
+  <text x="9000.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detectThreadPinning: boole…</text>
+  <text x="9000.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enableVirtualThreadEvents:…</text>
+  <text x="9000.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutMs: long</text>
+  <line x1="8992.0" y1="230.0" x2="9172.0" y2="230.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9000.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">builder(): Builder</text>
+  <text x="9000.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getStressLevel(): StressLe…</text>
+  <text x="9000.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getThreadCount(): int</text>
+  <text x="9000.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isDetectThreadPinning(): b…</text>
+  <text x="9000.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isEnableVirtualThreadEvent…</text>
+  <text x="9000.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">getTimeoutMs(): long</text>
+  <text x="9000.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
 </g>
 <g id="WorkerSlot">
   <title>WorkerSlot [CLASS]</title>
-  <rect class="node-rect" x="8992.0" y="114.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="9082.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">WorkerSlot</text>
-  <line x1="8992.0" y1="158.0" x2="9172.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9000.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NONE: int</text>
-  <text x="9000.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SLOT: ThreadLocal&lt;Integer&gt;</text>
-  <line x1="8992.0" y1="200.0" x2="9172.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="9000.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">set(int): void</text>
-  <text x="9000.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): int</text>
-  <text x="9000.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
+  <rect class="node-rect" x="9192.0" y="114.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="9282.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">WorkerSlot</text>
+  <line x1="9192.0" y1="158.0" x2="9372.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9200.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NONE: int</text>
+  <text x="9200.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SLOT: ThreadLocal&lt;Integer&gt;</text>
+  <line x1="9192.0" y1="200.0" x2="9372.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="9200.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">set(int): void</text>
+  <text x="9200.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): int</text>
+  <text x="9200.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
 </g>
 <g id="AsyncTestExtension">
   <title>AsyncTestExtension [CLASS]</title>
@@ -5715,7 +5745,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1304.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(int, long, St…</text>
   <text x="1304.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(int, long, St…</text>
   <text x="1304.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(Object, Objec…</text>
-  <text x="1304.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+438 more)</text>
+  <text x="1304.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+440 more)</text>
 </g>
 <g id="UnwrappingTaskQueue">
   <title>UnwrappingTaskQueue [CLASS]</title>
