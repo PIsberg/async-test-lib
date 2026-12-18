@@ -235,7 +235,13 @@ With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'
 (`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
 close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
 bracketed the same way, `end()` (or JDK 25's `close()`) being its idempotent close, so one used after or while another
-thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)).
+thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)). So is a
+`RandomAccessFile` one thread closes under another's reads, writes, `seek` or `length`, whose
+`IOException` a store that logs it turns into a lost write
+([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). Any of the four closed through a
+`Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
+closed; other streams, channels, `Scanner` and
+`Formatter` need their own records.
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
 access to a field of the object it lent are a lease and its uses, so a connection read after it was

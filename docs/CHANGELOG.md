@@ -124,7 +124,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a compress loop cannot drop the `end()` and the use after it. `InflaterEndRaceWeavingTest` fires
   on an `inflate` after another worker's `end()`; its twin, where both workers use the inflater and
   then both end it, stays silent; `AgentZlibCloseRaceHooksTest` runs every one of the 21 hooks.
-  `Scanner` and other closeables are still recording-only.
+  `Scanner` and most other closeables are still recording-only.
+
+- **`CONCURRENT_CLOSE_RACE` hears a `RandomAccessFile` closed under its users** (#2206). With
+  `collections=true` the agent brackets a `RandomAccessFile`'s reads, writes, `seek`,
+  `getFilePointer`, `length` and `setLength`, and records `close()` as the idempotent close it is, so
+  a file one thread closes while or before another uses it is reported; a subclass is not followed.
+  Picked from the case the hunt met: QuickFIX/J's `FileStore.reset` closes its files while other
+  threads send, and each write that meets one fails with an `IOException` the store logs, so the
+  message is never stored (async-findings 90). `FileCloseRaceWeavingTest` was red first; its twin,
+  where both workers store and then both close, stays silent; `AgentCloseHooksTest` runs all 19
+  hooks. QuickFIX/J closes its files through a `close(Closeable)` helper, which no row for a JDK
+  type matches, so the hook that already hears such a close for lock owners now records it for a
+  `ZipFile`, `RandomAccessFile`, `Deflater` or `Inflater` too (`FileCloseThroughHelperWeavingTest`).
+  Run against QuickFIX/J 3.0.2 with nothing recorded, the sends during a reset are reported and the
+  same sends with no reset are not. `DataInput` and `DataOutput` methods other than the `int`, `long` and `UTF` ones are not
+  woven.
 
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a

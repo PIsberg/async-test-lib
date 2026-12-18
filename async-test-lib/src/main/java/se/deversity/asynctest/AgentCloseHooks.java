@@ -2,11 +2,14 @@ package se.deversity.asynctest;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.util.Enumeration;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.apiguardian.api.API;
@@ -15,9 +18,9 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 
 /**
- * The agent feed of {@code CONCURRENT_CLOSE_RACE} (#2180): a woven call to a {@code ZipFile}'s or
- * {@code JarFile}'s operations or {@code close()} lands here, and is made inside a bracket the
- * detector judges.
+ * The agent feed of {@code CONCURRENT_CLOSE_RACE} (#2180): a woven call to a {@code ZipFile}'s,
+ * {@code JarFile}'s or {@code RandomAccessFile}'s (#2206) operations or {@code close()} lands here,
+ * and is made inside a bracket the detector judges.
  *
  * <p>A woven call site cannot tell a close that won its resource's gate from one that returned at
  * it, so it cannot feed a resource of the user's own: the gated twin would fire as the plain
@@ -27,6 +30,9 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
  * operations only: an operation that another thread's close overlaps or precedes. The operation is
  * made, and the bracket ended, in a {@code finally}, so one that throws, as one on a closed zip
  * does, still ends.
+ *
+ * <p>A close the call site types as {@code Closeable} matches no row for a JDK type, so it arrives
+ * through {@link AgentLockHooks#lockOwnerClosing} and {@link #closing} instead.
  *
  * <p>Outside a run each hook costs one context lookup and makes the call.
  *
@@ -213,5 +219,378 @@ public final class AgentCloseHooks {
         } finally {
             detector.recordCloseEnd(zip);
         }
+    }
+
+    // A RandomAccessFile closed under a thread still using it (#2206): the call fails with an
+    // IOException that a store often logs or swallows, so the write is lost without a failure
+    // (QuickFIX/J's FileStore.reset, async-findings 90). A read of a file does not wait for a peer,
+    // so unlike a Socket's, its close is no way to unblock a reader.
+
+    /**
+     * {@code file.read()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static int rafRead(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "read");
+        try {
+            return file.read();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.read(b)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the buffer to fill
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static int rafRead(RandomAccessFile file, byte[] b) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "read");
+        try {
+            return file.read(b);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.read(b, off, len)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the buffer to fill
+     * @param off where in the buffer to start
+     * @param len how many bytes to ask for
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static int rafRead(RandomAccessFile file, byte[] b, int off, int len) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "read");
+        try {
+            return file.read(b, off, len);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readFully(b)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the buffer to fill
+     * @throws IOException as the call does
+     */
+    public static void rafReadFully(RandomAccessFile file, byte[] b) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readFully");
+        try {
+            file.readFully(b);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readFully(b, off, len)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the buffer to fill
+     * @param off where in the buffer to start
+     * @param len how many bytes to read
+     * @throws IOException as the call does
+     */
+    public static void rafReadFully(RandomAccessFile file, byte[] b, int off, int len) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readFully");
+        try {
+            file.readFully(b, off, len);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readInt()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static int rafReadInt(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readInt");
+        try {
+            return file.readInt();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readLong()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static long rafReadLong(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readLong");
+        try {
+            return file.readLong();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readUTF()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static String rafReadUTF(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readUTF");
+        try {
+            return file.readUTF();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.write(b)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the byte to write
+     * @throws IOException as the call does
+     */
+    public static void rafWrite(RandomAccessFile file, int b) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "write");
+        try {
+            file.write(b);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.write(b)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the bytes to write
+     * @throws IOException as the call does
+     */
+    public static void rafWrite(RandomAccessFile file, byte[] b) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "write");
+        try {
+            file.write(b);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.write(b, off, len)}, bracketed.
+     *
+     * @param file the receiver
+     * @param b the bytes to write
+     * @param off where in the array to start
+     * @param len how many bytes to write
+     * @throws IOException as the call does
+     */
+    public static void rafWrite(RandomAccessFile file, byte[] b, int off, int len) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "write");
+        try {
+            file.write(b, off, len);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeInt(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     */
+    public static void rafWriteInt(RandomAccessFile file, int v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeInt");
+        try {
+            file.writeInt(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeLong(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     */
+    public static void rafWriteLong(RandomAccessFile file, long v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeLong");
+        try {
+            file.writeLong(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeUTF(text)}, bracketed.
+     *
+     * @param file the receiver
+     * @param text the text to write
+     * @throws IOException as the call does
+     */
+    public static void rafWriteUTF(RandomAccessFile file, String text) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeUTF");
+        try {
+            file.writeUTF(text);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.seek(pos)}, bracketed.
+     *
+     * @param file the receiver
+     * @param pos the new position
+     * @throws IOException as the call does
+     */
+    public static void rafSeek(RandomAccessFile file, long pos) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "seek");
+        try {
+            file.seek(pos);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.getFilePointer()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static long rafGetFilePointer(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "getFilePointer");
+        try {
+            return file.getFilePointer();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.length()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     */
+    public static long rafLength(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "length");
+        try {
+            return file.length();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.setLength(newLength)}, bracketed.
+     *
+     * @param file the receiver
+     * @param newLength the size in bytes to cut or extend the file to
+     * @throws IOException as the call does
+     */
+    public static void rafSetLength(RandomAccessFile file, long newLength) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "setLength");
+        try {
+            file.setLength(newLength);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.close()}, recorded as an idempotent close and bracketed.
+     *
+     * @param file the receiver
+     * @throws IOException as the call does
+     */
+    public static void rafClose(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = detectorFor(file);
+        if (detector != null) {
+            detector.recordIdempotentCloseStart(file);
+        }
+        try {
+            file.close();
+        } finally {
+            if (detector != null) {
+                detector.recordCloseEnd(file);
+            }
+        }
+    }
+
+    /**
+     * A close about to be made through {@code Closeable} or {@code AutoCloseable}, which no row for a
+     * JDK type matches: a {@code closeQuietly(Closeable)} helper, or a try-with-resources over the
+     * interface (#2206). Recorded whole before the call, so an operation already open on another
+     * thread overlaps it and one that starts later follows it.
+     *
+     * @param resource the receiver; only a type whose close the JDK makes idempotent is recorded,
+     *                 the same ones the woven rows follow
+     */
+    @SuppressWarnings("ReferenceEquality") // exact classes: a subclass's close may do anything
+    static void closing(@Nullable Object resource) {
+        if (resource == null) {
+            return; // the close call itself throws, as it would unwoven
+        }
+        Class<?> type = resource.getClass();
+        if (!(resource instanceof ZipFile) && type != RandomAccessFile.class
+                && type != Deflater.class && type != Inflater.class) {
+            return;
+        }
+        ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        if (detector != null) {
+            detector.recordIdempotentCloseStart(resource);
+            detector.recordCloseEnd(resource);
+        }
+    }
+
+    /** Starts an operation on {@code file}. {@return the detector to end it with, or {@code null} for none} */
+    private static @Nullable ConcurrentCloseRaceDetector operationStarted(RandomAccessFile file, String operation) {
+        ConcurrentCloseRaceDetector detector = detectorFor(file);
+        if (detector != null) {
+            detector.recordOperationStart(file, operation);
+        }
+        return detector;
+    }
+
+    private static void operationEnded(@Nullable ConcurrentCloseRaceDetector detector, RandomAccessFile file) {
+        if (detector != null) {
+            detector.recordOperationEnd(file);
+        }
+    }
+
+    /**
+     * {@return the run's detector for a {@code RandomAccessFile} itself, or {@code null}} A subclass
+     * may override {@code close()} to hand the file back to a pool, so it is not taken at the JDK's
+     * idempotent word.
+     */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // an exact class
+    private static @Nullable ConcurrentCloseRaceDetector detectorFor(RandomAccessFile file) {
+        return file.getClass() == RandomAccessFile.class
+                ? AsyncTestContext.currentConcurrentCloseRaceDetector() : null;
     }
 }

@@ -64,7 +64,9 @@ import java.util.concurrent.atomic.LongAdder;
  * Its close is the JDK's, idempotent by the {@code Closeable} contract, so only an operation that
  * overlaps or follows another thread's close is reported for it. A {@code Deflater} or
  * {@code Inflater} is bracketed the same way (#2200): its {@code setInput}, {@code deflate} or
- * {@code inflate}, {@code finish} and {@code reset}, with {@code end()} as its idempotent close. A resource of your own keeps its
+ * {@code inflate}, {@code finish} and {@code reset}, with {@code end()} as its idempotent close; so is a
+ * {@code RandomAccessFile} (#2206), whose reads, writes, position and length calls fail once another
+ * thread has closed it. A resource of your own keeps its
  * record calls: a woven call site cannot tell a close that won its gate from one that returned at
  * it, so the gated twin would fire too.
  *
@@ -157,8 +159,9 @@ public final class ConcurrentCloseRaceDetector
         final Tally[] closed = newTallies();
 
         /**
-         * Whether the resource is a JDK {@code ZipFile}, {@code Deflater} or {@code Inflater}, whose
-         * operations and close the agent brackets at the call itself (#2180, #2200): its findings are
+         * Whether the resource is a JDK {@code ZipFile}, {@code Deflater}, {@code Inflater} or
+         * {@code RandomAccessFile}, whose operations and close the agent brackets at the call itself
+         * (#2180, #2200, #2206): its findings are
          * graded {@code OBSERVED}, every other resource's {@code ASSERTED}, since a test placed its
          * spans.
          */
@@ -186,7 +189,8 @@ public final class ConcurrentCloseRaceDetector
     ResourceState newState(Object instance, String label) {
         Class<?> type = instance.getClass();
         return new ResourceState(label, instance instanceof java.util.zip.ZipFile
-                || type == java.util.zip.Deflater.class || type == java.util.zip.Inflater.class);
+                || type == java.util.zip.Deflater.class || type == java.util.zip.Inflater.class
+                || type == java.io.RandomAccessFile.class);
     }
 
     @Override
@@ -494,8 +498,8 @@ public final class ConcurrentCloseRaceDetector
         }
 
         /**
-         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile, Deflater or
-         * Inflater the agent bracketed and on ASSERTED evidence for a resource a test recorded}
+         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile, Deflater,
+         * Inflater or RandomAccessFile the agent bracketed and on ASSERTED evidence for a resource a test recorded}
          */
         @Override
         public List<Grade> grades() {
