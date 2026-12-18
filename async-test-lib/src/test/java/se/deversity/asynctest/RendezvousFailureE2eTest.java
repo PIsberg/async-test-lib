@@ -3,7 +3,10 @@ package se.deversity.asynctest;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.platform.testkit.engine.EngineTestKit;
@@ -26,6 +29,9 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
  */
 @E2E
 class RendezvousFailureE2eTest {
+
+    /** Rounds of the interrupt-after-meeting run: the race needs a near-simultaneous arrival. */
+    private static final int ROUNDS = 3_000;
 
     @Test
     void aPeerThatThrowsReleasesTheOthersAtOnce() {
@@ -89,6 +95,80 @@ class RendezvousFailureE2eTest {
             assertFalse(text.toString().contains("rendezvous was broken"),
                     "run " + run + ": a peer the rendezvous had released was failed by the break: " + text);
         }
+    }
+
+    /**
+     * A worker that a peer interrupts right after a rendezvous they both completed must not fail as
+     * cancelled: the meeting happened, and the interrupt is for the body. {@code Phaser} checks the
+     * phase before the interrupt flag, so a waiter interrupted in between threw
+     * {@code InterruptedException} for a meeting that had completed, and the round failed
+     * "Interrupted while waiting at the rendezvous; the round was cancelled" (#2204, seen on PR #2203's
+     * Ignite regression leg, where the canceller interrupts the task it just met).
+     */
+    @Test
+    void aPeerInterruptedJustAfterACompletedRendezvousIsNotCancelled() throws Throwable {
+        AtomicInteger bodies = new AtomicInteger();
+        Map<Integer, Thread> tasks = new ConcurrentHashMap<>();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(ROUNDS).useVirtualThreads(false)
+                .timeoutMs(120_000).licenseMockMode(true).failOn(FailOn.NONE).build(), () -> {
+            int body = bodies.getAndIncrement();
+            int round = body / 2;
+            if (body % 2 == 0) {
+                tasks.put(round, Thread.currentThread());
+                AsyncTestContext.rendezvous();
+                long deadline = System.nanoTime() + 30_000_000_000L;
+                while (!Thread.currentThread().isInterrupted()) {
+                    if (System.nanoTime() > deadline) {
+                        throw new AssertionError("the task was never interrupted in round " + round);
+                    }
+                    Thread.onSpinWait();
+                }
+                Thread.interrupted();
+                tasks.remove(round);
+            } else {
+                AsyncTestContext.rendezvous();
+                tasks.get(round).interrupt();
+            }
+        });
+    }
+
+    /**
+     * The other direction of #2204: a worker interrupted while its peer has not arrived still fails
+     * the round as cancelled. The peer interrupts it once it is parked at the rendezvous and never
+     * arrives, so the phase cannot have moved and the interrupt is no meeting's.
+     */
+    @Test
+    void aWorkerInterruptedBeforeItsPeerArrivesFailsTheRoundAsCancelled() {
+        AtomicInteger role = new AtomicInteger();
+        AtomicReference<Thread> waiter = new AtomicReference<>();
+        Throwable failure = null;
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1).useVirtualThreads(false)
+                    .timeoutMs(60_000).licenseMockMode(true).failOn(FailOn.NONE).build(), () -> {
+                if (role.getAndIncrement() == 0) {
+                    waiter.set(Thread.currentThread());
+                    AsyncTestContext.rendezvous();
+                    return;
+                }
+                long deadline = System.nanoTime() + 30_000_000_000L;
+                Thread first = waiter.get();
+                while (first == null || first.getState() != Thread.State.TIMED_WAITING) {
+                    if (System.nanoTime() > deadline) {
+                        throw new AssertionError("the first worker never parked at the rendezvous");
+                    }
+                    Thread.onSpinWait();
+                    first = waiter.get();
+                }
+                first.interrupt();
+            });
+        } catch (Throwable t) { // NOPMD - the run is expected to fail; what it reports is the test
+            failure = t;
+        }
+        assertTrue(failure != null, "a worker interrupted before its peer arrived must fail the round");
+        StringWriter text = new StringWriter();
+        failure.printStackTrace(new PrintWriter(text));
+        assertTrue(text.toString().contains("Interrupted while waiting at the rendezvous; the round was cancelled"),
+                text.toString());
     }
 
     private static Events run(Class<?> dummy) {

@@ -61,6 +61,20 @@ val coroutineFields = tasks.register<Test>("coroutineFields") {
     }
 }
 
+// The same flows and channels with kotlinx outside includes= and no collections=true (#2205). The
+// maven twin is the coroutine-starts surefire execution in kotlin/pom.xml.
+val coroutineStarts = tasks.register<Test>("coroutineStarts") {
+    description = "Runs KotlinFlowAndChannelConcurrencyTest with only its own package woven (#2205)."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter {
+        includeTestsMatching("se.deversity.asynctest.fixture.KotlinFlowAndChannelConcurrencyTest")
+    }
+    doFirst {
+        jvmArgs("-javaagent:${asyncTestAgent.singleFile}=includes=com.example.kotlincoroutines,fields=true")
+    }
+}
+
 tasks.named<Test>("test") {
     filter {
         excludeTestsMatching("com.example.kotlinrunner.RunnerDefaultAttachTest")
@@ -75,6 +89,7 @@ tasks.named<Test>("test") {
     }
     dependsOn(runnerDefaultAttach)
     dependsOn(coroutineFields)
+    dependsOn(coroutineStarts)
     // doFirst so the configuration is resolved when the task runs rather than while the build is
     // being configured. includes= is scoped to the bean package so the two race-condition
     // fixtures next door keep running unwoven; kotlinx.coroutines is woven too, so the start of a

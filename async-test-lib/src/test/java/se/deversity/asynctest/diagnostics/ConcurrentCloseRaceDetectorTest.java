@@ -234,17 +234,138 @@ class ConcurrentCloseRaceDetectorTest {
     }
 
     @Test
-    @DisplayName("past the per-round cap, events are counted as dropped rather than kept")
-    void eventsPastTheCapAreDropped() throws InterruptedException {
+    @DisplayName("past the per-round cap, operations are counted as dropped rather than kept")
+    void operationsPastTheCapAreDropped() throws InterruptedException {
         var d = new ConcurrentCloseRaceDetector();
         on("busy", () -> {
-            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2; i++) {
                 d.recordOperationStart(resource, "read");
+                d.recordOperationEnd(resource);
             }
         });
-        on("closer", () -> d.recordCloseStart(resource));
-        assertFalse(d.analyze().hasIssues(), "the close past the cap was dropped, so nothing pairs");
+        on("late", () -> d.recordOperationStart(resource, "read"));
         assertEquals(1, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("an operation whose end fell past the cap is not in flight when a later close starts (#2206 review)")
+    void anEndLostAtTheCapLeavesNoOperationOpen() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        loseAnEndAtTheCapThenClose(d);
+        assertFalse(d.analyze().hasIssues(), "every operation had ended before the close");
+        assertEquals(4, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("an operation left open in a later round is still judged after a round that lost ends (#2206 review)")
+    void aLostEndIsForgottenWithItsRound() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+            d.recordOperationStart(resource, "length");
+            d.recordOperationEnd(resource);
+        }
+        d.markInvocationStart();
+        d.recordOperationStart(resource, "read"); // this thread, whose ends were lost last round
+        on("closer", () -> d.recordIdempotentCloseStart(resource));
+        assertEquals(List.of("useDuringClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("an end lost after a close hides no operation that close overlapped (#2206 review)")
+    void anEndLostAfterACloseHidesNothing() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        var open = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            d.recordOperationStart(resource, "read");
+            open.countDown();
+            try {
+                closed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+                d.recordOperationStart(resource, "length");
+                d.recordOperationEnd(resource);
+            }
+            d.recordOperationEnd(resource);
+        }, "reader");
+        reader.start();
+        open.await();
+        on("closer", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        closed.countDown();
+        reader.join();
+        assertTrue(d.droppedEvents() > 0, "the reader's own end fell past twice the cap");
+        assertEquals(List.of("useDuringClose", "useAfterClose"), issues(d.analyze()));
+    }
+
+    private void loseAnEndAtTheCapThenClose(ConcurrentCloseRaceDetector d) throws InterruptedException {
+        var oneOpen = new java.util.concurrent.CountDownLatch(1);
+        var capReached = new java.util.concurrent.CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2 - 1; i++) {
+                d.recordOperationStart(resource, "length");
+                d.recordOperationEnd(resource);
+            }
+            d.recordOperationStart(resource, "length");
+            d.recordOperationStart(resource, "read"); // nested, and the last record the cap admits
+            oneOpen.countDown();
+            try {
+                capReached.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            d.recordOperationEnd(resource);
+            d.recordOperationEnd(resource);
+        }, "reader");
+        reader.start();
+        oneOpen.await();
+        on("peer", () -> {
+            d.recordOperationStart(resource, "length");
+            d.recordOperationEnd(resource);
+        });
+        capReached.countDown();
+        reader.join();
+        on("closer", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+    }
+
+    @Test
+    @DisplayName("past the cap, a close and the use after it are still kept (#2200 review)")
+    void aCloseAfterALongLoopStillPairs() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("busy", () -> {
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND / 2; i++) {
+                d.recordOperationStart(resource, "deflate");
+                d.recordOperationEnd(resource);
+            }
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        on("reader", () -> d.recordOperationStart(resource, "inflate"));
+        assertEquals(List.of("useAfterClose"), issues(d.analyze()),
+                "a compress loop of 2,048 calls fills the cap; dropping the end() would hide the race");
+        assertEquals(0, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("after a close, records past twice the cap are dropped")
+    void aClosedRoundIsStillBounded() throws InterruptedException {
+        var d = new ConcurrentCloseRaceDetector();
+        on("busy", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+                d.recordOperationStart(resource, "read");
+                d.recordOperationEnd(resource);
+            }
+        });
+        assertEquals(2, d.droppedEvents());
     }
 
     @Test
@@ -311,6 +432,33 @@ class ConcurrentCloseRaceDetectorTest {
             }
         } finally {
             java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    @DisplayName("an Inflater's and a Deflater's findings are graded OBSERVED, as the agent brackets them (#2200)")
+    void zlibStreamsAreGradedAsWoven() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        var inflater = new java.util.zip.Inflater();
+        var deflater = new java.util.zip.Deflater();
+        try {
+            on("closer", () -> {
+                d.recordIdempotentCloseStart(inflater);
+                d.recordCloseEnd(inflater);
+                d.recordIdempotentCloseStart(deflater);
+                d.recordCloseEnd(deflater);
+            });
+            on("user", () -> {
+                d.recordOperationStart(inflater, "setInput");
+                d.recordOperationStart(deflater, "deflate");
+            });
+            var grades = d.analyze().grades();
+            assertEquals(2, grades.size());
+            assertTrue(grades.stream().allMatch(g -> g.evidence() == DetectorTrust.Evidence.OBSERVED),
+                    "both are bracketed by the agent's own hooks: " + grades);
+        } finally {
+            inflater.end();
+            deflater.end();
         }
     }
 

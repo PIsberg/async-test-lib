@@ -293,8 +293,8 @@ State on 2026-12-07 after round 15 (rows 1 to 75). Before posting any of these, 
 - Delta Kernel 4.4.1 (report 76, #1909): concurrent commits on a local filesystem table. It needs Linux (WSL2), and Delta documents that storage as possibly unsupported for concurrent writers.
 - JanusGraph 1.2.0 (report 85, #1926): known upstream as janusgraph#2120. Comment there once a candidate turns the test green.
 - ShardingSphere 5.5.3 (#2005), concurrent DDL: 42 of 200 cycles succeed on the release, and the `ConcurrentSkipListMap` candidate gives 12 of 200, so there is no candidate to offer yet.
+- SmallRye Fault Tolerance timeout interrupt (#2018): has a reliable test since 2026-12-18 (#2075). `TimeoutEdgeInterruptTest` in `regressions/smallrye-fault-tolerance` catches it in the first round on 7.1.1 and finds nothing with the candidate in `probes/smallryeft/patch/timeout`. The test holds the timeout's interrupt until the caller has parked, which a post should say.
 - Not postable without a reliable test or a known cause:
-  - SmallRye Fault Tolerance timeout interrupt (#2018): 0 of 12,000 through `@AsyncTest`.
   - lmdbjava double close (#1991): 2 of 90,000; comment on lmdbjava#279 instead.
   - Tupl snapshots during compaction (#1935): no cause found.
   - Moquette SUBSCRIBE after CONNACK (#1912): no cause found.

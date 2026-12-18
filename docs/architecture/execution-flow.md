@@ -171,7 +171,7 @@ runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE st
 makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
 cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
 closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
-A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
+A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. An interrupt that lands as a meeting completes is read the same way: `Phaser` checks the phase before the interrupt flag, so the wait can throw for a meeting that happened, and the worker then returns with the flag set instead of failing the round as cancelled (#2204). After the last round a
 run that delivered no interrupt fails (#2041). After closing each round's injection the runner logs
 `runner.interrupt` at DEBUG with the target slot, whether the interrupt landed and the wait it
 reached, and `runner.config` says `interrupts=injected` (#2079).

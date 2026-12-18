@@ -2581,7 +2581,10 @@ class CorpusAgentPairLaneTest {
         int rows;
     }
 
-    /** Resets each connection as it comes back, on the returning thread, as a real factory does (#2141). */
+    /**
+     * Resets each connection as it comes back, on the returning thread, as a real factory does (#2141),
+     * and again as it goes out, on the borrowing thread inside borrowObject (#2208).
+     */
     static final class PooledConnFactory
             extends org.apache.commons.pool2.BasePooledObjectFactory<PooledConn> {
         @Override
@@ -2596,6 +2599,11 @@ class CorpusAgentPairLaneTest {
 
         @Override
         public void passivateObject(org.apache.commons.pool2.PooledObject<PooledConn> pooled) {
+            pooled.getObject().rows = 0;
+        }
+
+        @Override
+        public void activateObject(org.apache.commons.pool2.PooledObject<PooledConn> pooled) {
             pooled.getObject().rows = 0;
         }
     }
@@ -2625,7 +2633,8 @@ class CorpusAgentPairLaneTest {
 
     /**
      * The same borrow, write and return, with the read before the return. The factory still
-     * writes the connection inside returnObject on the returning thread; that write is the pool's.
+     * writes the connection inside returnObject on the returning thread and inside borrowObject on
+     * the borrowing one; those writes are the pool's.
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_genericObjectPool_readBeforeReturn() throws Exception {

@@ -4423,12 +4423,18 @@ public final class AgentConcurrencyUtilHooks {
      *
      * <p>Only {@code BlockingOnNonBlockingThreadDetector} hears it, which reports it on a coroutine
      * dispatcher worker or a thread that must not block; the thread is the caller's, so a
-     * {@code runBlocking} on an ordinary thread, its intended use, reports nothing.
+     * {@code runBlocking} on an ordinary thread, its intended use, reports nothing. On a run's thread
+     * it also remembers that thread as blocked for the run, so a {@code runBlocking} whose body is
+     * dispatched to a shared kotlinx worker lends that worker the run (#2202).
      *
      * @since 1.14.0
      */
     public static void runBlockingEntered() {
         ControlledSchedule.point();
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        if (context != null) {
+            AgentCoroutineHooks.blockingIn(context); // its body may step only on shared workers (#2202 review)
+        }
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();
         if (nonBlocking != null) {

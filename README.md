@@ -246,13 +246,13 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-lib</artifactId>
-       <version>1.15.3</version>
+       <version>1.16.0</version>
        <scope>test</scope>
    </dependency>
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-agent</artifactId>
-       <version>1.15.3</version>
+       <version>1.16.0</version>
        <scope>test</scope>
    </dependency>
    ```
@@ -351,8 +351,8 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    }
 
    dependencies {
-       testImplementation("se.deversity.async-test-lib:async-test-lib:1.15.3")
-       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.15.3")
+       testImplementation("se.deversity.async-test-lib:async-test-lib:1.16.0")
+       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.16.0")
    }
 
    tasks.test {

@@ -13,6 +13,8 @@ import se.deversity.asynctest.DetectorType
 import se.deversity.asynctest.FailOn
 import se.deversity.asynctest.diagnostics.IssueSeverity
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Test for PriceRefresher.
@@ -71,9 +73,10 @@ class PriceRefresherTest {
     @Test
     fun ownScopeLoop_endsWithClose() {
         val detector = UnstructuredCoroutineLeakDetector()
-        val refresher = PriceRefresher({ 42 }, recording(detector))
+        val loads = CountDownLatch(2) // the second load starts after the first price was stored
+        val refresher = PriceRefresher({ loads.countDown(); 42 }, recording(detector))
         val job = refresher.start()
-        Thread.sleep(30)
+        assertTrue(loads.await(10, TimeUnit.SECONDS), "the loop did not load twice")
         refresher.close()
 
         assertFalse(job.isActive)

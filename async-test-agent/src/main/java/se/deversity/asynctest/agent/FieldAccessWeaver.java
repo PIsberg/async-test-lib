@@ -626,6 +626,7 @@ final class FieldAccessWeaver {
                     if (typeInitializer && weaveFieldInstructions) {
                         delegate = new ClassInitBracket(delegate);
                     }
+                    delegate = PoolHandOffWeaver.factoryCallback(delegate, staticMethod, name, descriptor); // (#2208)
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,

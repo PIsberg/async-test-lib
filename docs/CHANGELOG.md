@@ -7,7 +7,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-16
+
 ### Fixed
+
+- **A pool factory's `passivateObject` no longer reads as a race with the next borrower** (#2141).
+  With `fields=true`, a commons-pool2 pool whose factory reset state reached through the pooled
+  object (a connection's buffer, say) in `passivateObject` was reported by `ATOMICITY_VIOLATIONS`
+  as a mixed read/write compound access and a check/use window race on that state, although the
+  pool's idle deque orders the reset before the next `borrowObject`. The woven call site releases
+  the object before `returnObject` runs, so the reset, made inside it, fell after the release.
+  Now a field or array element access, or a call on a collection, a `StringBuilder` or another
+  shared instance the agent follows (#2208), made in a `passivateObject` or `validateObject` that the very
+  `returnObject` the woven call site released the object to calls directly is released again
+  with the object; the frame is told by its caller's class, method and bytecode index. A write
+  after `returnObject` has returned, the work a keyed pool does there after the object is idle
+  again (`reuseCapacity`), and another pool's `returnObject` the agent did not see are still
+  reported. Reproduced first in `OwnershipTransferWeavingTest` (red, then green); twins pin each
+  guard by going red without it: a second pool's return the agent did not see, a write after the
+  chunk is idle again, four returns in a loop from one instruction, five whose last chunk alone
+  changes hands, a return made again inside its own callback (directly, after a field write, and
+  70 frames up), a sixth nested return after the marks overflowed, and returns to a pool that
+  lends to all after, inside, or around one to a confirmed pool from the same instruction (such a
+  return drops every mark on its thread), besides keyed and
+  interface-typed passivate writes that stay silent. `PassivateBufferHandOffTest` pins a list and a
+  `StringBuilder` with `collections=true` alone, where the same finding appeared without
+  `fields=true`. The agent's default mode, which follows the pooled object only, was already silent
+  (`DefaultModePoolHandOffTest` pins it). Not covered,
+  each keeping its finding: more than four returns nested inside each other's callbacks, a return made again
+  from the same instruction inside its own callback (a recursion), an access more than 64
+  frames above the call site, and every return on a thread once a walk there was cut at 64
+  frames with a recursion not ruled out (#2208).
+  The cost is a stack walk per access on a thread with a return in progress, from the access
+  down to the woven call site, or to the bottom of the stack once that method has moved on, at
+  most 64 frames; `RunnerAllocationBudgetTest` gains a
+  pool-return body held to 120,000 bytes per execution (77,628 to 105,981 measured on JDK 21, 25
+  and 27; walking the whole stack read 134,467 and up on JDK 21 and 25). A collection call inside
+  the callback adds about 2,400 bytes per return on JDK 27 and 2,800 on JDK 21, one reading each,
+  which no test holds.
+
+- **A pool factory's `activateObject` no longer reads as a race with the previous borrower** (#2208).
+  The borrow side of #2141: a commons-pool2 pool calls `activateObject`, and with `testOnBorrow` also
+  `validateObject`, on the borrowing thread inside `borrowObject`, after its idle deque handed the
+  object over and before the woven call site records the take, so a reset made there was reported by
+  `ATOMICITY_VIOLATIONS` against the last owner's writes, in every agent mode. The agent now weaves the
+  entry of those two callbacks, and when the caller is a trusted pool's `borrowObject` the thread
+  first acquires what was released with the object. Reproduced first (red, then green) with plain, keyed
+  and validating factories in `OwnershipTransferWeavingTest`, and for a keyed factory, which the pool
+  calls through javac's bridge, in `DefaultModePoolHandOffTest`; a throwaway run against commons-pool2
+  itself, left unwoven, reported all three without the fix and none with it. The twin calls the same
+  `activateObject` past the pool and must still be reported; it goes red without the caller check.
+  Not covered, keeping the finding: a woven class written by a factory outside `includes=`. The cost
+  is one volatile read per callback until an object went back to a confirmed pool in this JVM, and
+  after that a stack walk to the callback's caller; its allocation was not measured.
+
+- **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
+  (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a
+  thread the run owned, so a producer launched on `Dispatchers.Default`, or two emits inside
+  `withContext(Dispatchers.Default)`, reached no detector once the dispatcher's workers had been
+  started outside the run. With `fields=true` the woven coroutine step now remembers, by the
+  coroutine's own `Job`, the run it was first stepped in on a run's thread, and with
+  `collections=true` also the run it was launched from (the launch and `runBlocking` hooks are
+  woven only there). A step resumed on a worker no run owns is lent that run for its length, as a
+  pool thread is lent the run that handed it a task: found through the coroutine, its nearest
+  remembered ancestor (a child whose first step beats the launch hook), or, for a
+  `runBlocking(Dispatchers.Default)` body, the run thread the block holds. A coroutine another run
+  launched keeps its owner when a thread of a second run steps it, and nothing is lent once the
+  owning run's analysis has started. Every feed that reads the run from the thread (cancellation
+  swallowing, `Mutex` reentrancy, unstructured launches, coroutine field accesses) hears lent steps
+  too, but only the flow-and-channel cases are tested on Default workers:
+  `KotlinFlowAndChannelConcurrencyTest` gains both bug shapes on Default workers started, and
+  asserted started, before any run, and three silent twins, one closing the channel inside
+  `runBlocking(Dispatchers.Default)`. `IO` shares Default's workers.
+- **The coroutine agent feeds hear coroutines kotlinx starts itself** (#2205). A `produce`, a
+  `launchIn` or the producer of a `flowOn` that only ever ran on shared `Dispatchers.Default` or `IO`
+  workers belonged to no run, since no `launch` or `async` of the caller's started it, and an
+  unstructured `launch` whose first step beat the launch hook missed that step. With `fields=true` the
+  agent now marks the entry of kotlinx's `AbstractCoroutine.start`, which every builder goes through
+  before it dispatches, whatever `includes=` says. `KotlinFlowAndChannelConcurrencyTest` gains a
+  `produce` nobody receives from and two overlapping emits upstream of a `flowOn`, each with its
+  silent twin, and runs a second time with only its own package in `includes=`. A `LAZY` coroutine
+  belongs to the run that built it. One started by a woven static initializer belongs to no run, and
+  neither does what it starts, so a singleton's consumer, waiting in `receive` for the life of the
+  process, is not reported as stuck or leaked by the first run that touches the class. With
+  `collections=true` alone the leak feed skips a `launch` made inside an initializer too, but not
+  what that coroutine launches later.
+- **Flows merged into a slow collector are no longer a concurrent emit.** `merge` hands all its flows
+  one collector of its own, whose `emit` is a channel's send, so flows written against `Flow`
+  directly overlapped in it and drew `concurrentEmit` from `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`.
+  That collector is exempt, as `MutableSharedFlow` is.
+
+- **Gradle examples 01, 02 and 04 tested the released library instead of the working tree.** Their
+  `repositories {}` listed `mavenCentral()` before `mavenLocal()`, unlike the other 162, so while the
+  reactor version was already released Gradle took it from Central and never saw the build CI
+  publishes locally. It showed on the 1.16.0 release PR, where Central answered 429 to the lookup of
+  the unreleased version and the shards holding 01 and 04 failed. All three now look locally first,
+  and `SatelliteVersionsTest.everySatelliteGradleBuildLooksLocallyBeforeCentral` fails on a build that
+  does not (red on the three before the change, green after).
+
+- **`rendezvous()` no longer fails a worker that a peer interrupts just as the meeting completes** (#2204).
+  `Phaser` checks the phase before the interrupt flag, so when the last worker arrived and at once
+  interrupted a peer, the peer's wait could throw `InterruptedException` for a meeting that had
+  happened, and the round failed "Interrupted while waiting at the rendezvous; the round was
+  cancelled". The runner releases a round's workers together, so they reach a rendezvous almost at
+  once and the window is wide: the Ignite regression's twin (`InterruptedPutOfNewClassTest`), whose
+  canceller interrupts the task it just met, failed 2 of 3 CI runs on PR #2203. The worker now asks
+  whether the phase moved past its own and, if so, returns with its interrupt flag set; only a wait
+  that did not complete still cancels the round. `RendezvousFailureE2eTest` runs that pattern for
+  3,000 rounds: it failed 5 of 6 local runs before the fix and passed 6 of 6 after.
+
+- **CI: the Locked Files Guard restores the Guardrail Drift job's Maven cache.** It read the shared
+  entry, which holds no `maven-source-plugin`, so every run fetched that from Central, and on this
+  release's pull request two 429s in an hour failed the guard before it had compared anything. From
+  a repository filled only by the drift job's build, the guard's build passes offline.
+  `WorkflowMavenCacheTest` fails when the two jobs' paths or keys differ.
 
 - **CI: macOS is switched off** (owner's decision, 2026-12-15). The `OS-Sensitive Tests
   (macos-latest)` leg on PR #2196 waited 24 minutes for a runner, ran no step and was cancelled, a
@@ -17,6 +130,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `main`'s branch protection with it, or every pull request waits for a check that never runs.
 
 ### Added
+
+- **`CONCURRENT_CLOSE_RACE` follows a `Deflater` and an `Inflater` with the agent** (#2200). The #2180
+  feed covered `ZipFile` and `JarFile` only, so an inflater one thread ended while another still
+  called `inflate` (which then throws, a `NullPointerException` on JDK 21 and an
+  `IllegalStateException` from JDK 25) reached the detector only through hand-written records. A
+  woven call is substituted by one hook, and these types' calls already go to the `SHARED_DEFLATER`
+  hooks, so those hooks now also bracket `setInput`, `deflate`, `inflate`, `finish` and `reset` as
+  operations and `end()` as an idempotent close; JDK 25's `close()`, specified as `end()`, gets
+  rows and hooks of its own. Only the two JDK classes are followed, never a subclass, whose `end()`
+  may do anything. Findings on them are graded `OBSERVED`, as a zip's are. Since one woven call is
+  now two records, a round that recorded a close keeps records past the 4,096 cap, up to 8,192, so
+  a compress loop cannot drop the `end()` and the use after it. `InflaterEndRaceWeavingTest` fires
+  on an `inflate` after another worker's `end()`; its twin, where both workers use the inflater and
+  then both end it, stays silent; `AgentZlibCloseRaceHooksTest` runs every one of the 21 hooks.
+  `Scanner` and most other closeables are still recording-only.
+
+- **`CONCURRENT_CLOSE_RACE` hears a `RandomAccessFile` closed under its users** (#2206). With
+  `collections=true` the agent brackets a `RandomAccessFile`'s reads, writes, `seek`,
+  `getFilePointer`, `length` and `setLength`, and records `close()` as the idempotent close it is, so
+  a file one thread closes while or before another uses it is reported; a subclass is not followed.
+  Picked from the case the hunt met: QuickFIX/J's `FileStore.reset` closes its files while other
+  threads send, and each write that meets one fails with an `IOException` the store logs, so the
+  message is never stored (async-findings 90). `FileCloseRaceWeavingTest` was red first; its twin,
+  where both workers store and then both close, stays silent; `AgentCloseHooksTest` runs all 19
+  hooks. QuickFIX/J closes its files through a `close(Closeable)` helper, which no row for a JDK
+  type matches, so the hook that already hears such a close for lock owners now records it for a
+  `ZipFile`, `RandomAccessFile`, `Deflater` or `Inflater` too (`FileCloseThroughHelperWeavingTest`).
+  Run against QuickFIX/J 3.0.2 with nothing recorded, the sends during a reset are reported and the
+  same sends with no reset are not. Not woven, so never an operation: `readLine`, `skipBytes`, `writeBytes`, `writeChars`,
+  the `boolean`, `byte`, `short`, `char`, `float` and `double` pairs, and anything through
+  `getChannel()`. The 4,096-record cap could also invent a race: when it dropped the end of an
+  operation whose start it had kept, that operation read as in flight for the rest of the round,
+  and a later, correctly ordered close was reported against it. Such a thread now counts as inside
+  no operation when the round's first close starts. The close of a `ZipFile` subclass that overrides
+  `close()`, to count references for example, is no longer recorded.
+
+- **A pooled object used through an ordinary method after its return is reported without
+  `fields=true`** (#2207). Only getters, setters and, with `fields=true`, field accesses counted as
+  uses, so `session.query(...)` on a session that had gone back to its pool was silent in the default
+  mode and with `collections=true`. The agent now marks the entry of each non-private instance method
+  in `includes=`. `toString`, `equals`, `hashCode`, `compareTo`, `finalize()` and `close()` are left out,
+  since a caller may log, compare or close what it gave back, and a call the pool makes itself is
+  still the pool's. A 1.3 ns method costs the same as before until a pool has lent an object in the
+  JVM, and 2 to 4 ns more after that (5 forks each, Windows, 16 cores).
+- **The agent's pool findings no longer depend on seeing every borrow and return** (#2207). A borrow
+  through `pool::borrowObject`, in a class outside `includes=` or on a thread of no run was missed,
+  and the next holder's use read as a use after return, or the next borrow as a dual lease. The
+  library now asks the pool whether the object is back before it reports, and a commons-pool2 borrow
+  of an object it thought lent starts a new lease. A use while another thread holds the next lease is
+  not reported, by the previous returner either: that thread may have been handed the object. The
+  pool's state is read without taking its locks, since 2.13 holds an object's lock for the whole of a
+  return and waiting for it could deadlock. Checked by hand against commons-pool2 2.5.0 and 2.13.1;
+  the tests use stand-ins with the same private tables. An object the pool destroyed on its return,
+  past `maxIdle` for example, is not reported: no next borrower can get it.
+- **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
+  was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
+  commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and
+  setter, and both reach the same pool feed, so a connection read through its getter after it went
+  back is reported there too, when the object's class is in `includes=`. `DefaultModeUseAfterReturnTest`
+  pins the fire with no option set and, in the same JVM, the fix: a reader that reads before
+  returning, while the pool resets the connection through its setter inside `returnObject`, stays
+  silent. Another method call on the object is not a use in that mode, and a field read directly
+  still needs `fields=true`. Catalog entry, attaching guide, weaving page and the detector's
+  javadoc updated.
 
 - **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`: virtual threads holding their carrier in native calls** (#2168).
   A virtual thread blocked inside a JNI method or FFM downcall never parks, so it keeps its carrier
@@ -307,6 +484,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZipCloseRaceWeavingTest` and its twin run the zip pair through the attached agent, and example 153 runs the guarded
   connection clean under `@AsyncTest`. Catalog entry 150, in the new
   `docs/detector-catalog/13-lifecycle-and-io.md`.
+
+### Maintenance
+
+- **`HeldAcks` also waits for the window's acknowledgements.** Holding a stalled publisher's
+  acknowledgements until its first round was queued (1.15.3) was not enough: the abandoned-drain
+  weaving tests reported 5 of 6 again on the 1.16.0 release PR's JDK 21 agent shard. The pass that
+  fills the window can re-arm one more pass while the last publish returns, so the window's
+  acknowledgements, which every publisher hands over after that re-arm, are now waited for too.
+
+- **`ControlledScheduleEscapeTest` judges only rounds in which the turn never changed hands (#1860).**
+  One worker interrupts another that waits for its turn. When the schedule took the turn from the
+  first before its interrupt was out, seen blocked or past the 500 ms stall bound, the other ran
+  under the schedule with no interrupt to see, and the test failed as if the schedule had lost it. A
+  600 ms stall put there gives that failure, and so does blocking for 50 ms. The one CI failure took
+  5.1 s, too short for the stall, so it was either the blocked case or a lost interrupt; its log does
+  not say which. The test
+  now interrupts only a worker it finds waiting, runs another round when the turn changed hands, and
+  still fails when an interrupt sent to a waiting worker does not reach its body.
+
+- **The SmallRye late-interrupt regression no longer waits for the race (#2075).**
+  `TimeoutEdgeInterruptTest` spun each call to the timeout's median firing time and hoped the thread
+  running the timeout stalled between winning its compare-and-set and interrupting the caller. Whole CI
+  runs went by without it, one of 42,800 calls. Each call is now made by a thread whose `interrupt()`
+  holds the timeout there until the action has returned and the caller has parked, and the defect shows
+  in the first round. A new twin has the timeout win every call with its interrupt on time, so the two
+  runs differ only in where the interrupt lands. Against the patched classes of report 143 the defect
+  test fails with "nothing was thrown" and both twins pass.
+
+- **Example 164 waits for its loop instead of 30 ms.** `PriceRefresherTest.ownScopeLoop_endsWithClose`
+  slept 30 ms and expected the coroutine to have stored its first price by then. A busy CI runner had
+  not started it yet (`expected: <42> but was: <0>`). The test now closes the refresher after the loop
+  has loaded twice.
 
 ## [1.15.3] - 2026-12-14
 

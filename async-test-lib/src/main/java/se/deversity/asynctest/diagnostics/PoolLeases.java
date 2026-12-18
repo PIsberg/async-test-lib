@@ -1,0 +1,144 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.jspecify.annotations.Nullable;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Asks a commons-pool2 pool whether an object it lent is back (#2207 review).
+ *
+ * <p>The agent sees the borrows and returns made at woven call sites on a run's threads. One made
+ * through {@code pool::borrowObject}, by a class outside {@code includes=} or on a thread of no run is
+ * missed, and the object then looks idle while its next borrower rightly uses it. The pool itself
+ * knows: each of the three keeps a table of every object it owns, with its state. Those tables are
+ * private, under names that have not changed from commons-pool2 2.5 to 2.13
+ * ({@code allObjects}, a keyed pool's {@code poolMap} of them, {@code allReferences}).
+ *
+ * <p>Read by reflection, and only for an access that would otherwise be reported. No lock is taken:
+ * 2.13 holds a wrapper's monitor for the whole of a return, factory callbacks included, and
+ * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
+ * also locks would deadlock with it. The state is read from its field instead. A pool that cannot be
+ * read, in a module that is not open for one, has confirmed nothing, so nothing is reported.
+ */
+final class PoolLeases {
+
+    private static final String ALL_OBJECTS = "allObjects";
+
+    /** The states of an object the pool has back and can lend next, as {@code PooledObjectState} names them. */
+    private static final Set<String> BACK = Set.of("IDLE", "RETURNING", "EVICTION", "EVICTION_RETURN_TO_HEAD",
+            "VALIDATION", "VALIDATION_RETURN_TO_HEAD");
+
+    /** The table each trusted pool class declares, by the tail of the class's name. */
+    private static final Map<String, String> TABLES = Map.of(
+            "GenericObjectPool", ALL_OBJECTS,
+            "GenericKeyedObjectPool", "poolMap",
+            "SoftReferenceObjectPool", "allReferences");
+
+    /** Per pool class, and per class of a keyed pool's queues, the field holding the wrappers. */
+    private static final ClassValue<Optional<Field>> TABLE = new ClassValue<>() {
+        @Override
+        protected Optional<Field> computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                String table = HappensBefore.isPoolClassName(c.getName())
+                        ? TABLES.get(c.getSimpleName()) : ALL_OBJECTS;
+                try {
+                    Field field = c.getDeclaredField(table);
+                    field.setAccessible(true);
+                    return Optional.of(field);
+                } catch (NoSuchFieldException inASuperclass) { // NOPMD EmptyCatchBlock - looked for one class up
+                } catch (RuntimeException | LinkageError closed) { // NOPMD - a module not open to us
+                    return Optional.empty();
+                }
+            }
+            return Optional.empty();
+        }
+    };
+
+    /** {@code getObject()} and the {@code state} field of one wrapper class. */
+    private record Wrapper(Method object, Field state) {
+    }
+
+    private static final ClassValue<Optional<Wrapper>> WRAPPERS = new ClassValue<>() {
+        @Override
+        protected Optional<Wrapper> computeValue(Class<?> type) {
+            Field state = null;
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                try {
+                    state = c.getDeclaredField("state"); // the topmost: a user's subclass may have its own
+                } catch (NoSuchFieldException inASuperclass) { // NOPMD EmptyCatchBlock - looked for one class up
+                } catch (LinkageError unreadable) { // NOPMD - a field type that is missing
+                    return Optional.empty();
+                }
+            }
+            if (state == null) {
+                return Optional.empty(); // a keyed pool's queue
+            }
+            try {
+                state.setAccessible(true);
+                Method object = type.getMethod("getObject");
+                object.setAccessible(true);
+                return Optional.of(new Wrapper(object, state));
+            } catch (NoSuchMethodException | RuntimeException | LinkageError unreadable) { // NOPMD - not a wrapper, or a closed module
+                return Optional.empty();
+            }
+        }
+    };
+
+    private PoolLeases() {
+    }
+
+    /**
+     * {@return whether {@code pool} says it has {@code pooled} back}: idle, or on its way there. {@code
+     * false} as well for an object it destroyed or never owned, which no next borrower can get, and
+     * when the pool cannot be asked.
+     *
+     * @param pool   the pool that lent it; {@code null} when that is no longer known
+     * @param pooled the object, by identity
+     */
+    static boolean isBack(@Nullable Object pool, Object pooled) {
+        if (pool == null || !HappensBefore.lendsAsAPool(pool)) {
+            return false;
+        }
+        try {
+            Object state = stateIn(entries(pool), pooled);
+            return state != null && BACK.contains(state.toString());
+        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - a pool that cannot answer confirms nothing
+            return false;
+        }
+    }
+
+    /** {@return the pool's state for {@code pooled}, or {@code null} when none of {@code entries} wraps it} */
+    @SuppressWarnings("ReferenceEquality") // the pooled object, by identity
+    private static @Nullable Object stateIn(Collection<?> entries, Object pooled) throws ReflectiveOperationException {
+        for (Object entry : entries) {
+            Optional<Wrapper> wrapper = WRAPPERS.get(entry.getClass());
+            if (wrapper.isEmpty()) {
+                Object nested = stateIn(entries(entry), pooled); // one key's queue, in a keyed pool
+                if (nested != null) {
+                    return nested;
+                }
+            } else if (wrapper.get().object().invoke(entry) == pooled) { // NOPMD CompareObjectsWithEquals - identity
+                return wrapper.get().state().get(entry);
+            }
+        }
+        return null;
+    }
+
+    private static Collection<?> entries(Object holder) throws ReflectiveOperationException {
+        Field table = TABLE.get(holder.getClass()).orElseThrow(NoSuchFieldException::new);
+        Object value = table.get(holder);
+        if (value instanceof Map<?, ?> map) {
+            return map.values();
+        }
+        if (value instanceof List<?> list) {
+            return List.copyOf(list); // the soft reference pool's, guarded by a lock we do not take
+        }
+        throw new NoSuchFieldException(table.getName());
+    }
+}

@@ -222,7 +222,8 @@ ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 
 
 With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
 active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
-[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)).
+[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)). One launched inside a static
+initializer, a Kotlin `object`'s for example, is left out: it lives as long as its class.
 
 With `collections=true` every call to a `native` method in `includes=`, and every call through a
 handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
@@ -233,13 +234,35 @@ The JDK's own native methods are left alone.
 With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
 `close()` is bracketed, so a zip read after, or during, another thread's close is reported
 (`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
-close is idempotent, so two closes are never a finding on their own.
+close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
+bracketed the same way, `end()` (or JDK 25's `close()`) being its idempotent close, so one used after or while another
+thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)). So is a
+`RandomAccessFile` one thread closes under another's `read`, `readFully`, `write`, `seek`, `length` or
+`int`, `long` and `UTF` calls (the full list is in [weaving.md](weaving.md)), whose
+`IOException` a store that logs it turns into a lost write
+([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). Any of the four closed through a
+`Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
+closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams, channels, `Scanner` and
+`Formatter` need their own records.
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
 access to a field of the object it lent are a lease and its uses, so a connection read after it was
 returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
 [#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
-inside those calls are left out.
+inside those calls are left out. Without `fields=true`, the default mode included, the calls on an
+object whose class is in `includes=` are its uses instead: its getters and setters
+([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)) and its other non-private instance
+methods ([#2207](https://github.com/PIsberg/async-test-lib/issues/2207)), so a `query()` on a
+returned session is reported. `toString`, `equals`, `hashCode`, `compareTo`, `finalize` and a `close()`
+with no argument are no use: a caller may log, compare or close what it gave back. A field read
+directly needs `fields=true`, and a class outside `includes=`, a driver's connection say, has to be
+named there. In every mode the pool itself is asked before a use is reported, since a borrow through
+`pool::borrowObject` or outside `includes=` is not seen; where commons-pool2 is a module that is not
+open to the library it cannot be asked, and nothing is reported. Nor is a use while another thread
+holds the next lease, which that thread may have handed on.
+The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object in
+the JVM; from then until the JVM ends, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method
+of 1.3 ns).
 
 With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
 `includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
@@ -257,7 +280,16 @@ one thread, a read, a suspension and a write after another coroutine's write
 accesses held the monitor of the field's owner, which is how kotlinx guards its own event-loop
 state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coroutines' own code must be in
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
-its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. Where
+its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
+shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
+its nearest remembered ancestor, was built or first stepped in on one of the run's threads, or the
+run whose thread a `runBlocking(Dispatchers.Default)` holds, so the coroutine feeds above hear it too;
+a coroutine keeps the run that built it, one a woven static initializer starts belongs to no run, and
+nothing is lent once that run's analysis has started
+([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). The start is seen in kotlinx itself,
+in `AbstractCoroutine.start`, again whatever `includes=` says, so a `produce`, a `launchIn` or a
+`flowOn` counts as much as a `launch`
+([#2205](https://github.com/PIsberg/async-test-lib/issues/2205)). Where
 kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
 read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,
 since the hook opens the protected `invokeSuspend` to make the call; if it cannot, the class is
@@ -1116,8 +1148,25 @@ Three limits worth knowing before switching it on:
   `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
   (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
   the pool's class at run time is one of the three pools, or a subclass declaring neither
-  `borrowObject` nor `returnObject`. Writes a pool factory makes in `activateObject` or
-  `passivateObject` fall outside the hand-off and are still reported (#2141). Its `returnObject` publishes what the returning
+  `borrowObject` nor `returnObject`. What a pool factory does to the object inside `returnObject` on
+  the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
+  of the hand-off (#2141): a field or array element access, or a call on a collection, a
+  `StringBuilder` or another shared instance the agent follows (#2208), made in that callback, called directly by the
+  `returnObject` the woven call site just released the object to, is released again with the
+  object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
+  object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
+  did not see, and a write after `returnObject` has returned stay outside it and are still
+  reported. An `activateObject` or `validateObject` that one of those pools calls inside `borrowObject`,
+  on the borrowing thread, is part of the hand-off too, in every mode (#2208): the idle deque has
+  already handed the object over, so the woven callback takes what its last owner published before
+  its first access. The factory's class must be in `includes=`; a woven class written from an
+  unwoven factory's callback, and a callback the evictor or other code calls, are not covered. Where
+  the stack cannot say which return a
+  callback belongs to, nothing is released and the finding stays: more than four returns nested in
+  each other's callbacks, a return made again from the same instruction inside its own callback, an
+  access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
+  marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

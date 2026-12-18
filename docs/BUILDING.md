@@ -32,7 +32,9 @@ and every satellite Gradle build applies `versions/versions.settings.gradle.kts`
 outside the reactor is one line in `versions/pom.xml`; before, a JUnit bump rewrote 300 example
 files and the language fixtures' Gradle twins had drifted a release or more behind their poms.
 `SatelliteVersionsTest` fails if a satellite build names a version again, if a settings file does
-not apply the script, if `<async-test.version>` differs from the reactor version, or if one of
+not apply the script, if `<async-test.version>` differs from the reactor version, if a Gradle
+build lists `mavenCentral()` before `mavenLocal()` (it would test the released library, not the
+working tree CI publishes locally), or if one of
 the five properties both poms declare (JUnit Jupiter and Platform, Surefire, the compiler plugin,
 slf4j) differs between them. Dependabot bumps both poms in one PR (`group-by: dependency-name` in
 `.github/dependabot.yml`). The one satellite version left where it is, load-tests' JMH Gradle
@@ -96,7 +98,9 @@ only what changed. `WorkflowMavenCacheTest` pins this. The Gradle jobs' `setup-g
 Gradle User Home by job id, so a pull-request-only job reads main's entries only under the id of a
 job main runs: `gradle-examples-pr` sets `GRADLE_BUILD_ACTION_CACHE_KEY_JOB: gradle-examples-full`.
 Under its own id it found nothing of its kind, restored a test shard's home without the Kotlin
-plugin, and fetched that from Central, which answered 429 (#2159). No job uses setup-java's `cache:` input, which
+plugin, and fetched that from Central, which answered 429 (#2159). The Locked Files Guard, also
+pull-request-only, restores the Guardrail Drift job's `maven-<os>-guardrails-` entry with the same path
+list, which is part of an entry's version. No job uses setup-java's `cache:` input, which
 saves from every branch and has no read-only switch: the lighter jobs that used it share one
 `maven-<os>-shared-` entry, restored everywhere and saved from main only (#2128).
 

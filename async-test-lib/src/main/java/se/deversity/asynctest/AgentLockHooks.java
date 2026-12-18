@@ -316,7 +316,9 @@ public final class AgentLockHooks {
      * Map's query context does, so the calling thread's holds of the locks it owns end here: in
      * {@code LockLeakDetector}, in {@link HeldLocks}, whose kept hold made every later access look
      * guarded, and in {@code LockOrderValidator}, where it nested every later lock (#2097). Called
-     * before the close, which keeps the release-before ordering.
+     * before the close, which keeps the release-before ordering. A JDK resource the close-race feed
+     * follows arrives here when the call site types it {@code Closeable} or {@code AutoCloseable},
+     * and its close is recorded too ({@link AgentCloseHooks#closing}, #2206).
      *
      * @param owner the object being closed
      * @since 1.15.2
@@ -331,6 +333,7 @@ public final class AgentLockHooks {
         if (leak != null) {
             leak.recordOwnerClosed(owner);
         }
+        AgentCloseHooks.closing(owner); // a close the call site types as Closeable (#2206)
     }
 
     /**

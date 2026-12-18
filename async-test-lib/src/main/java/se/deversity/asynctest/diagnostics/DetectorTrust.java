@@ -197,9 +197,9 @@ public final class DetectorTrust {
      * thread are {@link Evidence#ASSERTED} facts. Memory-segment race and static-init deadlock stay
      * {@link Evidence#ASSERTED}, since neither has a finding above FACT: the one close either sees is
      * a recorded one, and a cycle of recorded init requests is the recording's claim. Pooled object use after return is
-     * {@link Evidence#OBSERVED} since #2183: a use a woven field access drew is observed, a recorded
+     * {@link Evidence#OBSERVED} since #2183: a use a woven field access, or without fields=true a woven method call (#2201, #2207), drew is observed, a recorded
      * one an {@link Evidence#ASSERTED} fact. Concurrent close race is
-     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s own call
+     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s, {@code Deflater}'s, {@code Inflater}'s (#2200) or {@code RandomAccessFile}'s (#2206) own call
      * is observed, while a span a test recorded stays an {@link Evidence#ASSERTED} fact. Lock leak is
      * {@link Evidence#OBSERVED} since #837: a counted leak the {@code ReentrantLock} still holds for
      * a holder that has stopped working is a verdict, and the counts alone stay facts. Blocking queue

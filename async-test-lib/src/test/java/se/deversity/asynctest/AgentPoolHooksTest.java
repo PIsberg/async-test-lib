@@ -45,12 +45,13 @@ class AgentPoolHooksTest {
 
     @Test
     void aFieldReadAfterReturningToAConfirmedPoolIsAUseAfterReturn() throws Exception {
-        Object pool = newPool();
+        var pool = new com.example.fakepool.pool2.impl.GenericObjectPool();
         Object conn = new Object();
         inRun(() -> {
             AgentPoolHooks.taken(conn, pool);
             AgentPoolHooks.accessed(conn, false, "Conn.rows");
             AgentPoolHooks.offered(conn, pool);
+            pool.put(conn, com.example.fakepool.pool2.impl.Pooled.State.IDLE);
             AgentPoolHooks.accessed(conn, false, "Conn.rows");
         });
         assertEquals(List.of("useAfterReturn"), issues());

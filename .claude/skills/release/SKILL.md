@@ -68,7 +68,7 @@ builds read it. It must move with the release. Those builds resolve `mavenLocal(
 `mavenCentral()`, and CI publishes the working tree there before building them, so a pin left on
 an older version silently resolves that **old release from Central** and passes while proving
 nothing about the current build. `SatelliteVersionsTest` fails if it disagrees with the reactor
-version.
+version, and if a Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Two things the script leaves alone, and you must not work around:
 

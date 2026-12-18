@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import kotlinx.coroutines.flow.internal.SendingCollector;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
@@ -56,6 +57,18 @@ class KotlinFlowAndChannelConcurrencyDetectorTest {
             d.recordEmitStart(collector, b);
             d.recordEmitEnd(collector, b);
         }
+
+        assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
+    }
+
+    @Test
+    @DisplayName("overlapping emits on the collector merge hands its flows are silent: its emit is a channel's send")
+    void mergesOwnCollectorIsExempt() {
+        var d = new KotlinFlowAndChannelConcurrencyDetector();
+        Object collector = new SendingCollector();
+
+        d.recordEmitStart(collector, new Object());
+        d.recordEmitStart(collector, new Object());
 
         assertFalse(d.analyze().hasIssues(), d.analyze()::toString);
     }

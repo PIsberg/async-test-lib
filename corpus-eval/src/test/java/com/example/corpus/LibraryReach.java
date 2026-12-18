@@ -132,7 +132,8 @@ final class LibraryReach {
                         + "whose own code touches a pooled object after returning it, and none ships "
                         + "that defect");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
-                "agent-fed since #2180 through the woven ZipFile operations and close(); a firing "
+                "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
+                        + "a Deflater's or Inflater's; a firing "
                         + "library row needs a corpus library that shares a ZipFile across threads "
                         + "and closes it under a reader, and none ships that defect. The JDK pair "
                         + "is in the agent lane");

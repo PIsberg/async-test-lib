@@ -13,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,14 +57,20 @@ import java.util.concurrent.atomic.LongAdder;
  * orders rounds (#698). A resource whose contract is to be closed to unblock a reader, such as a
  * {@code Socket} closed under a blocked {@code read()}, overlaps by design: do not record that
  * operation. Past {@value #MAX_EVENTS_PER_ROUND} records per resource in one round, the rest are
- * counted in {@link #droppedEvents()} and judged as never made, which only ever misses a finding.
+ * counted in {@link #droppedEvents()} and judged as never made, and a thread whose operation end
+ * was dropped is judged as inside no operation when the round's first close starts, so the cap only
+ * ever misses a finding.
  *
  * <p>With the agent attached and {@code collections=true}, a {@code ZipFile} or {@code JarFile} needs
  * no recording (#2180): every woven call to its operations ({@code getEntry},
  * {@code getInputStream}, {@code entries}, {@code stream}, {@code size}, {@code getComment},
  * {@code getJarEntry}, {@code getManifest}) and to its {@code close()} is bracketed by the library.
  * Its close is the JDK's, idempotent by the {@code Closeable} contract, so only an operation that
- * overlaps or follows another thread's close is reported for it. A resource of your own keeps its
+ * overlaps or follows another thread's close is reported for it. A {@code Deflater} or
+ * {@code Inflater} is bracketed the same way (#2200): its {@code setInput}, {@code deflate} or
+ * {@code inflate}, {@code finish} and {@code reset}, with {@code end()} as its idempotent close; so is a
+ * {@code RandomAccessFile} (#2206), whose reads, writes, position and length calls fail once another
+ * thread has closed it. A resource of your own keeps its
  * record calls: a woven call site cannot tell a close that won its gate from one that returned at
  * it, so the gated twin would fire too.
  *
@@ -146,13 +154,22 @@ public final class ConcurrentCloseRaceDetector
         volatile boolean closeIdempotent;
         final Queue<Event> events = new ConcurrentLinkedQueue<>();
         final AtomicInteger eventCount = new AtomicInteger();
+        /**
+         * Set by a close recorded in the current round: past the cap, records are then kept up to
+         * twice it, so a long operation loop cannot drop the close and the use after it (#2200 review).
+         */
+        volatile boolean closedInRound;
+        /** Threads with an operation end dropped in the current round, before any close was recorded. */
+        final Set<Long> lostEnds = ConcurrentHashMap.newKeySet();
         /** The findings of rounds already closed; written on the runner thread between rounds. */
         final Tally[] closed = newTallies();
 
         /**
-         * Whether the resource is a JDK {@code ZipFile}, whose operations and close the agent
-         * brackets at the call itself (#2180): its findings are graded {@code OBSERVED}, every other
-         * resource's {@code ASSERTED}, since a test placed its spans.
+         * Whether the resource is a JDK {@code ZipFile}, {@code Deflater}, {@code Inflater} or
+         * {@code RandomAccessFile}, whose operations and close the agent brackets at the call itself
+         * (#2180, #2200, #2206): its findings are
+         * graded {@code OBSERVED}, every other resource's {@code ASSERTED}, since a test placed its
+         * spans.
          */
         final boolean wovenType;
 
@@ -176,7 +193,10 @@ public final class ConcurrentCloseRaceDetector
 
     @Override
     ResourceState newState(Object instance, String label) {
-        return new ResourceState(label, instance instanceof java.util.zip.ZipFile);
+        Class<?> type = instance.getClass();
+        return new ResourceState(label, instance instanceof java.util.zip.ZipFile
+                || type == java.util.zip.Deflater.class || type == java.util.zip.Inflater.class
+                || type == java.io.RandomAccessFile.class);
     }
 
     @Override
@@ -244,12 +264,22 @@ public final class ConcurrentCloseRaceDetector
             return;
         }
         ResourceState state = stateFor(resource, null);
-        if (state.eventCount.incrementAndGet() > MAX_EVENTS_PER_ROUND) {
-            state.eventCount.decrementAndGet();
-            dropped.increment();
-            return;
+        if (kind == Kind.CLOSE_START || kind == Kind.CLOSE_END) {
+            state.closedInRound = true;
         }
         Thread self = Thread.currentThread();
+        int count = state.eventCount.incrementAndGet();
+        if (count > MAX_EVENTS_PER_ROUND && (!state.closedInRound || count > 2 * MAX_EVENTS_PER_ROUND)) {
+            state.eventCount.decrementAndGet();
+            dropped.increment();
+            // The end's start may have been kept: it would read as in flight for the rest of the
+            // round, and a later, correctly ordered close as racing it (#2206 review). Past twice
+            // the cap no close is kept either, so an end lost there has nothing left to mislead.
+            if (kind == Kind.OP_END && !state.closedInRound) {
+                SelfGuard.addThreadId(state.lostEnds, self.threadId());
+            }
+            return;
+        }
         state.events.add(new Event(kind, sequence.incrementAndGet(), self.threadId(), self.getName(), operation));
     }
 
@@ -265,7 +295,7 @@ public final class ConcurrentCloseRaceDetector
     @Override
     public void markInvocationStart() {
         for (ResourceState s : states()) {
-            Tally[] round = judge(s.events, s.closeIdempotent);
+            Tally[] round = judge(s.events, s.closeIdempotent, s.lostEnds);
             synchronized (s) {
                 for (int i = 0; i < round.length; i++) {
                     s.closed[i].addAll(round[i]);
@@ -273,6 +303,8 @@ public final class ConcurrentCloseRaceDetector
             }
             s.events.clear();
             s.eventCount.set(0);
+            s.closedInRound = false;
+            s.lostEnds.clear();
         }
     }
 
@@ -280,9 +312,10 @@ public final class ConcurrentCloseRaceDetector
      * Replays one round's records in sequence order and tallies what overlapped across threads.
      * Unbalanced ends are ignored, and a thread's records never pair with its own. With
      * {@code idempotentClose} two closes are never a finding: the resource's own close runs its
-     * teardown once.
+     * teardown once. What the threads in {@code lostEnds} had open when the round's first close
+     * started is unknown, so it is taken as nothing.
      */
-    private static Tally[] judge(Queue<Event> queue, boolean idempotentClose) {
+    private static Tally[] judge(Queue<Event> queue, boolean idempotentClose, Set<Long> lostEnds) {
         Tally[] out = newTallies();
         List<Event> events = new ArrayList<>(queue);
         if (events.isEmpty()) {
@@ -294,6 +327,7 @@ public final class ConcurrentCloseRaceDetector
         Map<Long, Integer> closeDepth = new HashMap<>();
         Map<Long, String> names = new HashMap<>();
         Map<Long, String> finishedClosers = new LinkedHashMap<>();
+        boolean closeSeen = false;
         for (Event e : events) {
             long t = e.threadId();
             names.put(t, e.thread());
@@ -317,6 +351,10 @@ public final class ConcurrentCloseRaceDetector
                 }
                 case OP_END -> decrement(opDepth, t);
                 case CLOSE_START -> {
+                    if (!closeSeen) {
+                        closeSeen = true;
+                        opDepth.keySet().removeAll(lostEnds);
+                    }
                     Long closing = other(closeDepth, t);
                     Long operating = other(opDepth, t);
                     // An idempotent close is its own gate: a second one tears nothing down.
@@ -398,7 +436,7 @@ public final class ConcurrentCloseRaceDetector
     public Report analyze() {
         Report r = new Report();
         for (ResourceState s : states()) {
-            Tally[] current = judge(s.events, s.closeIdempotent);
+            Tally[] current = judge(s.events, s.closeIdempotent, s.lostEnds);
             Tally[] total = newTallies();
             synchronized (s) {
                 for (int i = 0; i < total.length; i++) {
@@ -479,8 +517,8 @@ public final class ConcurrentCloseRaceDetector
         }
 
         /**
-         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile the
-         * agent bracketed and on ASSERTED evidence for a resource a test recorded}
+         * {@return one grade per finding: HIGH and FACT, on OBSERVED evidence for a ZipFile, Deflater,
+         * Inflater or RandomAccessFile the agent bracketed and on ASSERTED evidence for a resource a test recorded}
          */
         @Override
         public List<Grade> grades() {

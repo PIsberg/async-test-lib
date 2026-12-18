@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.temporal.ChronoUnit;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 import static com.example.regressions.faulttolerance.Runs.causeChain;
@@ -29,121 +29,152 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * finds no flag, and the late interrupt lands in {@code FutureImpl.awaitBlocking}, which throws a new
  * {@code InterruptedException}. The report saw 12 to 21 of 12,000 calls with {@code Retry(2)}.
  *
- * <p>One shared guard, retry 2 and a 10 ms timeout, as in the report. Eight workers each make 50
- * calls a round; a first attempt spins for the timeout plus an offset plus 0 to 200 microseconds, the
- * spread the report used, and a retry returns at once. The offset tracks where the timer actually
- * fires (see {@link #track}): with a fixed 0 to 200, a 4-core CI runner whose timer thread fired
- * later than that let every action finish first and ran 24,000 calls with no timeout to race. Every call must end with its value or the documented
- * {@code TimeoutException}, and never with the caller interrupted. This allows 150 rounds (60,000
- * calls), and the runner stops at the first failing round: with 60 rounds (24,000 calls) a 4-core CI
- * runner missed the race in 3 of 23 runs, though its first attempts sat on the timer's median (12,000
- * of 24,000 timed out), about two late interrupts per 24,000 calls. The twin is the same workload with a
- * 1,000 ms timeout, a margin no attempt reaches, and every call must return its value.
+ * <p>That window is a few instructions on the thread that runs the timeout, and waiting for a stall to
+ * land in it let whole CI runs pass without the defect, one of them 42,800 calls long (#2075). So each
+ * call is made by a {@link Caller}, whose {@code interrupt()} is where that thread is once it has won:
+ * it lets the action return, waits until the caller has parked, and only then interrupts. The thread
+ * may be descheduled there for as long, so this is an order a loaded machine can produce by itself.
+ *
+ * <p>A call can still escape: the retry runs on the thread that timed the call out, and when it
+ * completes the result before the interrupted caller wakes, the caller returns its value. Pinned to one
+ * core that was up to 3 of a round's 8 calls, which is why there are {@value #ROUNDS} rounds; the runner
+ * stops at the first failing one.
+ *
+ * <p>One shared guard, retry 2 and a 10 ms timeout, as in the report. Every call must end with its
+ * value or the documented {@code TimeoutException}, and never with the caller interrupted. One twin
+ * has the timeout win every call too, but interrupts while the action still waits, so the two runs
+ * differ only in where the interrupt lands. The other gives an action that returns at once a 1,000 ms
+ * timeout, so the timeout never wins and every call must return its value.
  */
 class TimeoutEdgeInterruptTest {
 
     private static final int THREADS = 8;
-    private static final int CALLS = 50;
-    private static final long SPIN_MS = 10;
-    /** The spread of a first attempt's end around the offset, as in the report. */
-    private static final long SPREAD_MICROS = 200;
-    /** How far the offset moves after each first attempt. */
-    private static final long STEP_MICROS = 5;
+    private static final int ROUNDS = 10;
+    private static final long TIMEOUT_MS = 10;
+    /** How long an action waits for the timeout; reaching it fails the call. */
+    private static final long TIMEOUT_PATIENCE_S = 20;
+    /**
+     * How long an interrupt waits for the caller to park. A library that has the caller wait for the
+     * interrupt instead never parks it, and gets its interrupt after this, with nothing to report.
+     */
+    private static final long PARK_PATIENCE_S = 2;
 
-    /** What the first attempts saw: how many timed out, of how many, and where the offset ended. */
-    record Edge(long values, int timedOut, int firstAttempts, long offsetMicros) {
+    /** Where the timeout's interrupt reaches a call. */
+    private enum Interrupt {
+        /** The action returns at once, so no timeout wins. */
+        NONE,
+        /** While the action is still waiting. */
+        ON_TIME,
+        /** After the action returned and the caller parked. */
+        LATE
+    }
+
+    /** What a run's calls saw: how many returned their value, and how many a timeout interrupted. */
+    private record Seen(long values, long interrupted) { }
+
+    /** Makes one guarded call, and decides when an interrupt of itself arrives. */
+    private static final class Caller extends Thread {
+        private final Guard guard;
+        private final Interrupt when;
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final AtomicInteger attempts = new AtomicInteger();
+        private volatile boolean interruptedByTimeout;
+        private volatile boolean actionReturned;
+        private volatile Throwable failure;
+        private boolean gotValue;
+
+        Caller(Guard guard, Interrupt when) {
+            this.guard = guard;
+            this.when = when;
+            setDaemon(true);
+        }
+
         @Override
-        public String toString() {
-            return timedOut + " of " + firstAttempts + " first attempts timed out, offset ended at " + offsetMicros + " us";
+        public void interrupt() {
+            interruptedByTimeout = true;
+            if (when == Interrupt.LATE) {
+                release.countDown();
+                long giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(PARK_PATIENCE_S);
+                while (isAlive() && !(actionReturned && getState() == State.WAITING) && System.nanoTime() < giveUp) {
+                    Thread.onSpinWait();
+                }
+            }
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            String ended;
+            try {
+                guard.call(() -> {
+                    if (attempts.getAndIncrement() == 0 && when != Interrupt.NONE
+                            && !release.await(TIMEOUT_PATIENCE_S, TimeUnit.SECONDS)) {
+                        throw new AssertionError("no timeout interrupted a call that outlived its own");
+                    }
+                    actionReturned = true;
+                    return 1;
+                }, Integer.class);
+                gotValue = true;
+                ended = "returned its value";
+            } catch (TimeoutException documented) {
+                ended = "threw TimeoutException";
+            } catch (InterruptedException late) {
+                failure = new AssertionError("a late timeout interrupt reached a call that had finished: it threw "
+                        + "InterruptedException", late);
+                return;
+            } catch (Throwable other) {
+                failure = other;
+                return;
+            }
+            if (Thread.interrupted()) {
+                failure = new AssertionError("a late timeout interrupt reached a call that had finished: it "
+                        + ended + " with the interrupt flag set");
+            }
         }
     }
 
-    private static Edge run(long timeoutMs, int rounds, boolean trackTimer, java.util.function.Consumer<Edge> seen)
-            throws Throwable {
+    /** {@return what the calls saw} Throws what the first failing call ended with. */
+    private static Seen run(long timeoutMs, Interrupt when) throws Throwable {
         Guard guard = Guard.create()
                 .withRetry().maxRetries(2).delay(0, ChronoUnit.MILLIS).done()
                 .withTimeout().duration(timeoutMs, ChronoUnit.MILLIS).done()
                 .build();
-        AtomicInteger bodies = new AtomicInteger();
         LongAdder values = new LongAdder();
-        AtomicLong offset = new AtomicLong();
-        AtomicInteger timedOut = new AtomicInteger();
-        AtomicInteger firstAttempts = new AtomicInteger();
-        try {
-        Usefulness.run(config(THREADS, rounds).build(), () -> {
-            int round = bodies.getAndIncrement() / THREADS;
-            for (int i = 0; i < CALLS; i++) {
-                long spinNanos = SPIN_MS * 1_000_000L
-                        + 1_000L * (offset.get() + ThreadLocalRandom.current().nextLong(0, SPREAD_MICROS));
-                AtomicInteger attempts = new AtomicInteger();
-                String ended;
-                try {
-                    guard.call(() -> {
-                        if (attempts.getAndIncrement() == 0) {
-                            long end = System.nanoTime() + spinNanos;
-                            while (System.nanoTime() < end) {
-                                Thread.onSpinWait();
-                            }
-                        }
-                        return 1;
-                    }, Integer.class);
-                    values.increment();
-                    ended = "returned its value";
-                    track(trackTimer, attempts.get() > 1, offset, timedOut, firstAttempts);
-                } catch (InterruptedException e) {
-                    Thread.interrupted();
-                    throw new AssertionError("a late timeout interrupt reached a call that finished at its " + timeoutMs
-                            + " ms timeout: it threw InterruptedException after " + attempts.get() + " attempts in round "
-                            + round, e);
-                } catch (TimeoutException documented) {
-                    ended = "threw TimeoutException";
-                    track(trackTimer, true, offset, timedOut, firstAttempts);
-                }
-                if (Thread.interrupted()) {
-                    throw new AssertionError("a late timeout interrupt reached a call that finished at its " + timeoutMs
-                            + " ms timeout: it " + ended + " with the interrupt flag set after " + attempts.get()
-                            + " attempts in round " + round);
-                }
+        LongAdder interrupted = new LongAdder();
+        Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
+            Caller caller = new Caller(guard, when);
+            caller.start();
+            caller.join();
+            if (caller.failure != null) {
+                throw caller.failure;
+            }
+            if (caller.gotValue) {
+                values.increment();
+            }
+            if (caller.interruptedByTimeout) {
+                interrupted.increment();
             }
         });
-        } finally {
-            seen.accept(new Edge(values.sum(), timedOut.get(), firstAttempts.get(), offset.get()));
-        }
-        return new Edge(values.sum(), timedOut.get(), firstAttempts.get(), offset.get());
-    }
-
-    /**
-     * Moves the offset towards the point where the timer actually fires: earlier after a first attempt
-     * the timer beat, later after one that beat the timer. The first attempts then end around the
-     * median firing time, on a 4-core runner whose starved timer fires milliseconds late as much as
-     * on a quiet machine, so the race the report describes has a window to land in.
-     */
-    private static void track(boolean trackTimer, boolean timerWon, AtomicLong offset, AtomicInteger timedOut,
-                              AtomicInteger firstAttempts) {
-        firstAttempts.incrementAndGet();
-        if (timerWon) {
-            timedOut.incrementAndGet();
-        }
-        if (trackTimer) {
-            offset.addAndGet(timerWon ? -STEP_MICROS : STEP_MICROS);
-        }
+        return new Seen(values.sum(), interrupted.sum());
     }
 
     @Test
     @Tag("async-finding-2018")
     void aCallFinishingAtItsTimeoutIsInterruptedAfterItReturned() {
-        Throwable thrown = assertThrows(Throwable.class,
-                () -> run(SPIN_MS, 150, true, edge -> System.out.println("Timeout edge: " + edge)));
+        Throwable thrown = assertThrows(Throwable.class, () -> run(TIMEOUT_MS, Interrupt.LATE));
         System.out.println("Seen: " + causeChain(thrown).lines().findFirst().orElse(""));
-        assertTrue(causeChain(thrown).contains("a late timeout interrupt reached a call that finished at its 10 ms timeout"),
+        assertTrue(causeChain(thrown).contains("a late timeout interrupt reached a call that had finished"),
                 causeChain(thrown));
+    }
+
+    /** The same calls and the same timeout: an interrupt that arrives on time ends every call as documented. */
+    @Test
+    void anInterruptThatArrivesOnTimeEndsNoCallEarly() throws Throwable {
+        assertEquals((long) THREADS * ROUNDS, run(TIMEOUT_MS, Interrupt.ON_TIME).interrupted());
     }
 
     @Test
     void aTimeoutWithAMarginLetsEveryCallReturnItsValue() throws Throwable {
-        int rounds = 10;
-        Edge edge = run(1_000, rounds, false, e -> { });
-        assertEquals((long) THREADS * CALLS * rounds, edge.values());
-        assertEquals(0, edge.timedOut(), "first attempts that timed out with a 1,000 ms margin");
+        assertEquals(new Seen((long) THREADS * ROUNDS, 0), run(1_000, Interrupt.NONE));
     }
 }

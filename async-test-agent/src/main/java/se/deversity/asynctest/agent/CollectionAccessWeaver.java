@@ -891,6 +891,8 @@ final class CollectionAccessWeaver {
             Entry.call(Deflater.class, "finish", "finish"),
             Entry.call(Deflater.class, "reset", "reset"),
             Entry.call(Deflater.class, "end", "end"),
+            // JDK 25 made both AutoCloseable; close() is end() by spec, so it is the same close (#2200).
+            Entry.call(Deflater.class, "close", "close"),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class, int.class, int.class),
             Entry.call(Inflater.class, "setInput", "setInput", ByteBuffer.class),
@@ -899,6 +901,7 @@ final class CollectionAccessWeaver {
             Entry.call(Inflater.class, "inflate", "inflate", ByteBuffer.class),
             Entry.call(Inflater.class, "reset", "reset"),
             Entry.call(Inflater.class, "end", "end"),
+            Entry.call(Inflater.class, "close", "close"),
             // SplittableRandom is final and advances its seed with a plain non-atomic += gamma.
             Entry.call(SplittableRandom.class, "nextInt", "nextInt"),
             Entry.call(SplittableRandom.class, "nextInt", "nextInt", int.class),
@@ -1588,8 +1591,8 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
-     * The close-race table (#2180): a {@code ZipFile}'s operations and its {@code close()}, each
-     * made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
+     * The close-race table (#2180): a {@code ZipFile}'s and a {@code RandomAccessFile}'s (#2206)
+     * operations and {@code close()}, each made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
      *
      * <p>Only a JDK closeable whose close is idempotent by contract belongs here. A woven call
      * site cannot see whether a close won its resource's own gate, so a user type's close cannot
@@ -1607,7 +1610,27 @@ final class CollectionAccessWeaver {
             Entry.call(java.util.zip.ZipFile.class, "getComment", "zipGetComment"),
             Entry.call(java.util.jar.JarFile.class, "getJarEntry", "jarGetJarEntry", String.class),
             Entry.call(java.util.jar.JarFile.class, "getManifest", "jarGetManifest"),
-            Entry.call(java.util.zip.ZipFile.class, "close", "zipClose"));
+            Entry.call(java.util.zip.ZipFile.class, "close", "zipClose"),
+            // A file closed under a thread still using it (#2206).
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead"),
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "readFully", "rafReadFully", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "readFully", "rafReadFully", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "readInt", "rafReadInt"),
+            Entry.call(java.io.RandomAccessFile.class, "readLong", "rafReadLong"),
+            Entry.call(java.io.RandomAccessFile.class, "readUTF", "rafReadUTF"),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeInt", "rafWriteInt", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeLong", "rafWriteLong", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeUTF", "rafWriteUTF", String.class),
+            Entry.call(java.io.RandomAccessFile.class, "seek", "rafSeek", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "getFilePointer", "rafGetFilePointer"),
+            Entry.call(java.io.RandomAccessFile.class, "length", "rafLength"),
+            Entry.call(java.io.RandomAccessFile.class, "setLength", "rafSetLength", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"));
 
     /**
      * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to

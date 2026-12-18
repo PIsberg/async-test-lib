@@ -73,8 +73,8 @@ class AbandonedDrainSubmitWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         acks = Executors.newSingleThreadExecutor();
-        submittedAcks = new HeldAcks(THREADS);
-        scheduledAcks = new HeldAcks(THREADS);
+        submittedAcks = new HeldAcks(THREADS, 2);
+        scheduledAcks = new HeldAcks(THREADS, 2);
         submitLoop = new SubmitLoop();
         scheduleLoop = new ScheduleLoop();
         fixedLoop = Executors.newSingleThreadScheduledExecutor();

@@ -298,6 +298,7 @@ public final class TelemetryRegistry {
         int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, 0);
+        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
         AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
         if (isWrite) {
@@ -629,6 +630,7 @@ public final class TelemetryRegistry {
         // hashes collide; the ring lends it for one callback and then clears the slot.
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
                 afterVolatileRead, ownMonitor, method, storedIdentity);
+        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
         AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
         AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
         if (isWrite) {
@@ -6116,7 +6118,11 @@ public final class TelemetryRegistry {
      * A rejected offer's happens-before release is not harmless, and the hook withdraws it with
      * {@link #ownershipRefused} (#742).
      *
-     * <p>Allocation-free and non-throwing like every other hook on this path.
+     * <p>Non-throwing like every other hook on this path, and allocation-free until a confirmed
+     * pool took something back on this thread, or a pool that extends a trusted one but is not
+     * confirmed did (one per-thread record): from then on, while a return is marked, every offer
+     * walks the stack to forget returns that ended, and a return to a confirmed pool walks it to
+     * find the call site ({@code AgentPoolHooks}, #2141).
      *
      * @param offered   the element being offered, or {@code null}
      * @param container the queue it is offered to
@@ -6130,7 +6136,8 @@ public final class TelemetryRegistry {
      * {@link #ownershipOffered(Object, Object)} for a {@code returnObject} typed by commons-pool2's
      * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}
      * (#2121). Such a call may reach any implementation, so the offer is recorded only when
-     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is.
+     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is, and the
+     * thread's pool-return marks are forgotten ({@code AgentPoolHooks.offeredToUnconfirmedPool}).
      *
      * @param offered the object given back, or {@code null}
      * @param pool    the object {@code returnObject} was called on
@@ -6139,6 +6146,8 @@ public final class TelemetryRegistry {
     public static void ownershipOfferedToPool(@Nullable Object offered, @Nullable Object pool) {
         if (HappensBefore.lendsAsAPool(pool)) {
             ownershipOffered(offered, pool);
+        } else {
+            AgentPoolHooks.offeredToUnconfirmedPool(pool); // so its passivate step cannot match a mark (#2141)
         }
     }
 
@@ -6156,6 +6165,34 @@ public final class TelemetryRegistry {
         if (HappensBefore.lendsAsAPool(pool)) {
             ownershipTaken(taken, pool);
         }
+    }
+
+    /**
+     * Called at the entry of a pool factory's woven {@code activateObject} or {@code validateObject}
+     * (#2208). When the {@code borrowObject} of one of the pools {@link HappensBefore#isTrustedPool}
+     * names made the call, this thread acquires what was released with the object, as the pool's idle
+     * deque has already handed it over ({@code AgentPoolHooks.callbackEntered}). It is the frame's
+     * class that counts, so a subclass that calls {@code super.borrowObject} gets the order too: that
+     * code did take the object off the deque.
+     *
+     * @param pooled the {@code PooledObject} the callback was given
+     * @since 1.16.0
+     */
+    public static void poolCallbackEntered(@Nullable Object pooled) {
+        AgentPoolHooks.callbackEntered(pooled);
+    }
+
+    /**
+     * Called at the entry of an object's ordinary method, neither a getter nor a setter, where field
+     * accesses are not woven (#2207): a use of the object, when a pool lent it
+     * ({@code AgentPoolHooks.called}). One volatile read until a confirmed pool has lent something.
+     *
+     * @param receiver      the object the method runs on
+     * @param qualifiedName the method, {@code declaringClass.name}, for the report
+     * @since 1.16.0
+     */
+    public static void methodEntered(@Nullable Object receiver, String qualifiedName) {
+        AgentPoolHooks.called(receiver, qualifiedName);
     }
 
     /**

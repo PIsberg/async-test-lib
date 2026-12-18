@@ -7,16 +7,22 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+import se.deversity.asynctest.diagnostics.GradedFindings;
+import se.deversity.asynctest.diagnostics.DetectorTrust;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -24,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * What a woven {@code ZipFile} call tells {@code CONCURRENT_CLOSE_RACE} (#2180). Each step runs on
+ * What a woven {@code ZipFile} or {@code RandomAccessFile} call tells {@code CONCURRENT_CLOSE_RACE} (#2180, #2206). Each step runs on
  * its own thread working for one run, joined before the next starts, so the order the detector
  * sees is the order written here.
  */
@@ -42,6 +48,10 @@ class AgentCloseHooksTest {
 
     /** Runs {@code step} on a fresh thread working for {@link #run} and waits for it. */
     private void inRun(Step step) throws InterruptedException {
+        inRun(run, step);
+    }
+
+    private static void inRun(AsyncTestContext run, Step step) throws InterruptedException {
         AtomicReference<Throwable> failed = new AtomicReference<>();
         Thread t = new Thread(() -> {
             AsyncTestContext.install(run);
@@ -72,6 +82,10 @@ class AgentCloseHooksTest {
     }
 
     private List<Object> issues() {
+        return issues(run);
+    }
+
+    private static List<Object> issues(AsyncTestContext run) {
         return run.concurrentCloseRaceDetector.analyze().structuredViolations.stream()
                 .map(v -> v.attributes().get("issue"))
                 .toList();
@@ -123,6 +137,247 @@ class AgentCloseHooksTest {
             inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.jarGetJarEntry(jar, "a.txt")));
         }
         assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    interface FileStep {
+        void on(RandomAccessFile file) throws IOException;
+    }
+
+    /** Every operation hook, in an order an open file holding three longs accepts (#2206). */
+    private static final List<FileStep> FILE_OPERATIONS = List.of(
+                file -> AgentCloseHooks.rafRead(file),
+                file -> AgentCloseHooks.rafRead(file, new byte[1]),
+                file -> AgentCloseHooks.rafRead(file, new byte[1], 0, 1),
+                file -> AgentCloseHooks.rafReadFully(file, new byte[1]),
+                file -> AgentCloseHooks.rafReadFully(file, new byte[1], 0, 1),
+                file -> AgentCloseHooks.rafReadInt(file),
+                file -> AgentCloseHooks.rafReadLong(file),
+                file -> AgentCloseHooks.rafReadUTF(file),
+                file -> AgentCloseHooks.rafWrite(file, 1),
+                file -> AgentCloseHooks.rafWrite(file, new byte[1]),
+                file -> AgentCloseHooks.rafWrite(file, new byte[1], 0, 1),
+                file -> AgentCloseHooks.rafWriteInt(file, 1),
+                file -> AgentCloseHooks.rafWriteLong(file, 1L),
+                file -> AgentCloseHooks.rafWriteUTF(file, "a"),
+                file -> AgentCloseHooks.rafSeek(file, 1L),
+                file -> AgentCloseHooks.rafGetFilePointer(file),
+                file -> AgentCloseHooks.rafLength(file),
+                file -> AgentCloseHooks.rafSetLength(file, 1L));
+
+    private RandomAccessFile file() throws IOException {
+        Path path = Files.createTempFile(dir, "fixture", ".dat");
+        Files.write(path, new byte[24]);
+        return new RandomAccessFile(path.toFile(), "rw");
+    }
+
+    @Test
+    void everyFileOperationAfterAnotherThreadsCloseIsAUseAfterClose() throws Exception {
+        for (FileStep operation : FILE_OPERATIONS) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            RandomAccessFile file = file();
+            inRun(own, () -> AgentCloseHooks.rafClose(file));
+            inRun(own, () -> assertThrows(IOException.class, () -> operation.on(file),
+                    "the JDK refuses an operation on a closed file; the hook hands that on"));
+            assertEquals(List.of("useAfterClose"), issues(own), "operation " + FILE_OPERATIONS.indexOf(operation));
+        }
+    }
+
+    @Test
+    void fileOperationsBeforeTheCloseAreSilentAndSoIsASecondClose() throws Exception {
+        try (RandomAccessFile file = file()) {
+            for (FileStep operation : FILE_OPERATIONS) {
+                inRun(() -> {
+                    file.seek(0);
+                    operation.on(file);
+                });
+            }
+            inRun(() -> AgentCloseHooks.rafClose(file));
+            inRun(() -> AgentCloseHooks.rafClose(file));
+        }
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a RandomAccessFile's close is idempotent by contract, so a second one tears nothing down");
+    }
+
+    @Test
+    void theFileHooksDoWhatTheCallDoes() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> {
+                AgentCloseHooks.rafSetLength(file, 0);
+                AgentCloseHooks.rafWriteInt(file, 7);
+                AgentCloseHooks.rafWriteLong(file, 8L);
+                AgentCloseHooks.rafWriteUTF(file, "nine");
+                AgentCloseHooks.rafWrite(file, 10);
+                AgentCloseHooks.rafWrite(file, new byte[] {11, 12});
+                AgentCloseHooks.rafWrite(file, new byte[] {0, 13, 0}, 1, 1);
+                assertEquals(22L, AgentCloseHooks.rafLength(file));
+                assertEquals(22L, AgentCloseHooks.rafGetFilePointer(file));
+                AgentCloseHooks.rafSeek(file, 0);
+                assertEquals(7, AgentCloseHooks.rafReadInt(file));
+                assertEquals(8L, AgentCloseHooks.rafReadLong(file));
+                assertEquals("nine", AgentCloseHooks.rafReadUTF(file));
+                assertEquals(10, AgentCloseHooks.rafRead(file));
+                byte[] two = new byte[2];
+                AgentCloseHooks.rafReadFully(file, two);
+                assertArrayEquals(new byte[] {11, 12}, two);
+                assertEquals(1, AgentCloseHooks.rafRead(file, two, 1, 1));
+                assertArrayEquals(new byte[] {11, 13}, two);
+                assertEquals(-1, AgentCloseHooks.rafRead(file, two));
+                AgentCloseHooks.rafSeek(file, 21);
+                AgentCloseHooks.rafReadFully(file, two, 0, 1);
+                assertArrayEquals(new byte[] {13, 13}, two);
+            });
+        }
+    }
+
+    @Test
+    void aCloseTypedByTheInterfaceIsHeardThroughTheLockOwnerHook() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> {
+                AgentLockHooks.lockOwnerClosing(file);
+                file.close();
+            });
+            inRun(() -> assertThrows(IOException.class, () -> AgentCloseHooks.rafWrite(file, 1)));
+        }
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aNullReceiverIsLeftToTheCloseCallItself() throws Exception {
+        inRun(() -> AgentLockHooks.lockOwnerClosing(null));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues());
+    }
+
+    @Test
+    void aFileFindingIsGradedObserved() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> AgentCloseHooks.rafClose(file));
+            inRun(() -> assertThrows(IOException.class, () -> AgentCloseHooks.rafSeek(file, 0)));
+        }
+        assertEquals(List.of(DetectorTrust.Evidence.OBSERVED), run.concurrentCloseRaceDetector.analyze()
+                .grades().stream().map(GradedFindings.Grade::evidence).toList());
+    }
+
+    @Test
+    void aZipClosedThroughTheInterfaceIsHeardToo() throws Exception {
+        try (ZipFile zip = new ZipFile(zip().toFile())) {
+            inRun(() -> {
+                AgentLockHooks.lockOwnerClosing(zip);
+                zip.close();
+            });
+            inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.zipSize(zip)));
+        }
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aDeflaterAndAnInflaterClosedThroughTheInterfaceAreHeardToo() throws Exception {
+        // JDK 25 made both AutoCloseable; the hook takes the object, so this needs no such JDK.
+        Deflater deflater = new Deflater();
+        Inflater inflater = new Inflater();
+        for (Object coder : List.of(deflater, inflater)) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            inRun(own, () -> AgentLockHooks.lockOwnerClosing(coder));
+            inRun(own, () -> own.concurrentCloseRaceDetector.recordOperationStart(coder, "reset"));
+            assertEquals(List.of("useAfterClose"), issues(own), coder.getClass().getSimpleName());
+        }
+        deflater.end();
+        inflater.end();
+    }
+
+    @Test
+    void aCloseTypedByTheInterfaceOverlapsAnOperationStillOpen() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(file, "readFully"));
+            inRun(() -> AgentLockHooks.lockOwnerClosing(file));
+        }
+        assertEquals(List.of("useDuringClose"), issues());
+    }
+
+    @Test
+    void aZipSubclassThatInheritsCloseIsHeardBothWays() throws Exception {
+        class PlainZip extends ZipFile {
+            PlainZip() throws IOException {
+                super(zip().toFile());
+            }
+        }
+        for (FileClose close : List.<FileClose>of(AgentCloseHooks::zipClose, AgentLockHooks::lockOwnerClosing)) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            try (ZipFile zip = new PlainZip()) {
+                inRun(own, () -> {
+                    close.on(zip);
+                    zip.close();
+                });
+                inRun(own, () -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.zipSize(zip)));
+            }
+            assertEquals(List.of("useAfterClose"), issues(own));
+        }
+    }
+
+    @Test
+    void aZipSubclassWithItsOwnCloseIsNotTakenAtTheJdksWord() throws Exception {
+        class CountedZip extends JarFile {
+            CountedZip() throws IOException {
+                super(zip().toFile());
+            }
+
+            @Override
+            public void close() {
+                // counts down, still open
+            }
+
+            void reallyClose() throws IOException {
+                super.close();
+            }
+        }
+        CountedZip zip = new CountedZip();
+        inRun(() -> AgentCloseHooks.zipClose(zip));
+        inRun(() -> AgentLockHooks.lockOwnerClosing(zip));
+        inRun(() -> assertEquals(1, AgentCloseHooks.zipSize(zip)));
+        zip.reallyClose();
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "its close() closed nothing");
+    }
+
+    interface FileClose {
+        void on(ZipFile zip) throws IOException;
+    }
+
+    @Test
+    void aResourceOfTheUsersOwnIsNotRecordedFromItsCloseCall() throws Exception {
+        Object own = new Object();
+        inRun(() -> AgentLockHooks.lockOwnerClosing(own));
+        inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(own, "read"));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a call site cannot tell a close that won its gate from one that returned at it");
+    }
+
+    @Test
+    void aFileSubclassIsNotTakenAtTheJdksWord() throws Exception {
+        Path path = Files.createTempFile(dir, "pooled", ".dat");
+        class PooledFile extends RandomAccessFile {
+            PooledFile() throws IOException {
+                super(path.toFile(), "rw");
+            }
+
+            @Override
+            public void close() {
+                // handed back, still open
+            }
+
+            void reallyClose() throws IOException {
+                super.close();
+            }
+        }
+        PooledFile file = new PooledFile();
+        inRun(() -> AgentCloseHooks.rafClose(file));
+        inRun(() -> AgentCloseHooks.rafWrite(file, 1));
+        // The same close typed as Closeable; the use is recorded by hand, as its own hooks skip it.
+        inRun(() -> AgentLockHooks.lockOwnerClosing(file));
+        inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(file, "write"));
+        file.reallyClose();
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "its close() closed nothing");
     }
 
     @Test

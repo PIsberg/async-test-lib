@@ -1541,7 +1541,9 @@ public final class AsyncTestContext {
      *
      * <p>It fails the worker with an {@link AssertionError} when the round cannot meet: when a peer
      * threw first (the runner breaks the rendezvous so nobody waits for it), when the bound passes
-     * (the message says how many workers arrived), or when the round is cancelled.
+     * (the message says how many workers arrived), or when the round is cancelled. A worker a peer
+     * interrupts just as the meeting completes is not failed: the meeting happened, so it returns with
+     * its interrupt flag set, for the body to see (#2204).
      *
      * @throws IllegalStateException outside an {@code @AsyncTest} worker, or in a round of more than
      *                               65,535 workers
@@ -1602,6 +1604,15 @@ public final class AsyncTestContext {
         return afterAwait >= 0 || (afterAwait & Integer.MAX_VALUE) != arrivedPhase;
     }
 
+    /**
+     * Whether a rendezvous now in {@code currentPhase} (from {@link Phaser#getPhase()}, negative once
+     * terminated) has moved past {@code arrivedPhase}: every worker arrived, whatever the wait for it
+     * reported.
+     */
+    private static boolean advancedPast(int arrivedPhase, int currentPhase) {
+        return (currentPhase & Integer.MAX_VALUE) != arrivedPhase;
+    }
+
     private static void awaitRendezvous(@Nullable Duration timeout) {
         AsyncTestContext ctx = CURRENT.get();
         if (ctx == null) {
@@ -1636,6 +1647,12 @@ public final class AsyncTestContext {
                 + " before calling rendezvous(), or calls it fewer times than its peers.", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            // Phaser reads the phase before the interrupt flag, so a peer that arrives last and at once
+            // interrupts this worker can make the wait throw for a meeting that completed (#2204). The
+            // interrupt is then the body's to see, not a cancelled round: keep it set and go on.
+            if (advancedPast(phase, rendezvous.getPhase())) {
+                return;
+            }
             rendezvous.forceTermination();
             throw new AssertionError("Interrupted while waiting at the rendezvous; the round was cancelled.", e);
         } finally {
@@ -2470,7 +2487,8 @@ public final class AsyncTestContext {
 
     /**
      * {@return the {@link PooledObjectUseAfterReturnDetector} for the run the calling thread works
-     * for, or {@code null}}: a woven pool borrow, return or field access reaches it here (#2183).
+     * for, or {@code null}}: a woven pool borrow, return, field access or, without {@code fields=true},
+     * method call reaches it here (#2183, #2201, #2207).
      */
     static @Nullable PooledObjectUseAfterReturnDetector currentPooledObjectUseAfterReturnDetector() {
         AsyncTestContext context = agentContext();
@@ -2479,8 +2497,9 @@ public final class AsyncTestContext {
 
     /**
      * {@return the {@link ConcurrentCloseRaceDetector} for the run the calling thread works for, or
-     * {@code null}}: a woven call to a {@code ZipFile}'s operations or {@code close()} brackets
-     * itself here (#2180).
+     * {@code null}}: a woven call to a {@code ZipFile}'s or {@code RandomAccessFile}'s (#2206)
+     * operations or {@code close()} brackets itself here (#2180), and so does one to a
+     * {@code Deflater}'s or {@code Inflater}'s, through the shared-instance hooks (#2200).
      */
     static @Nullable ConcurrentCloseRaceDetector currentConcurrentCloseRaceDetector() {
         AsyncTestContext context = agentContext();

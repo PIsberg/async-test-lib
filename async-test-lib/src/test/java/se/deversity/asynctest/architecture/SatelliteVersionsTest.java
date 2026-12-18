@@ -218,6 +218,40 @@ class SatelliteVersionsTest {
                         + String.join("\n  ", pinned));
     }
 
+    /**
+     * A satellite build that reads the library from the local repository must look there before
+     * Central. CI publishes the working tree to the local repository under the reactor version;
+     * while that version is already released, a build listing {@code mavenCentral()} first resolves
+     * the release from Central and tests it instead of the working tree. Examples 01, 02 and 04 did,
+     * which showed only on the 1.16.0 release PR, when Central answered 429 to Gradle's lookup of the
+     * unreleased version and their shards failed.
+     */
+    @Test
+    void everySatelliteGradleBuildLooksLocallyBeforeCentral() {
+        List<Path> scripts = satelliteFiles("build.gradle.kts");
+        List<String> centralFirst = new ArrayList<>();
+        int checked = 0;
+        for (Path script : scripts) {
+            String kts = read(script);
+            int local = kts.indexOf("mavenLocal()");
+            int central = kts.indexOf("mavenCentral()");
+            if (local < 0 || central < 0) {
+                continue;
+            }
+            checked++;
+            if (central < local) {
+                centralFirst.add(repoRoot().relativize(script).toString().replace('\\', '/'));
+            }
+        }
+        assertTrue(checked >= MIN_SATELLITE_GRADLE_BUILDS,
+                "Only " + checked + " satellite Gradle builds list both mavenLocal() and mavenCentral(), expected at least "
+                        + MIN_SATELLITE_GRADLE_BUILDS);
+        assertTrue(centralFirst.isEmpty(),
+                "These builds list mavenCentral() before mavenLocal(), so they resolve a released library from Central "
+                        + "instead of the working tree CI publishes locally. Put mavenLocal() first:\n  "
+                        + String.join("\n  ", centralFirst));
+    }
+
     @Test
     void everySatelliteGradleBuildReadsTheVersionsPom() {
         List<Path> settings = satelliteFiles("settings.gradle.kts");
