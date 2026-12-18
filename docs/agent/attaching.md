@@ -290,7 +290,7 @@ its dispatchers, whose threads are handed to the run through kotlinx's woven `ex
 shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
 its nearest remembered ancestor, was built or first stepped in on one of the run's threads, or the
 run whose thread a `runBlocking(Dispatchers.Default)` holds, so the coroutine feeds above hear it too;
-a coroutine keeps the run that built it, one a woven static initializer starts belongs to no run, and
+a coroutine keeps the run that built it, one a static initializer starts belongs to no run, and
 nothing is lent once that run's analysis has started
 ([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). The start is seen in kotlinx itself,
 in `AbstractCoroutine.start`, again whatever `includes=` says, so a `produce`, a `launchIn` or a
@@ -1158,9 +1158,12 @@ Three limits worth knowing before switching it on:
   `borrowObject` hands the object over only when that override makes a borrow of its own, a `super` call
   or a method reference it creates itself for instance, or when the pool itself made a loan meanwhile and has the object on
   loan, so a borrow a helper class outside `includes=` makes from the same pool counts too: an override
-  that lends by itself hands nothing over, and races through it are reported (1.17.0, #2209, #2217). A
-  helper that borrows from another pool is not followed, and a pool whose table cannot be read is taken
-  to have made the loan. An override outside `includes=` is taken to pass the call on, so a race through
+  that lends by itself hands nothing over, and races through it are reported (1.17.0, #2209, #2217). An
+  object the pool lent before the override was entered, one kept ready by an earlier call for instance, is
+  not a loan this call made, so a correct pool of that kind may be reported; so is one whose helper borrows
+  from another pool. The pool is taken to have made the loan when its count of loans moved and its table
+  cannot be read, and a `SoftReferenceObjectPool`, which keeps no count, when the object is on loan at all.
+  An override outside `includes=` is taken to pass the call on, so a race through
   one that does not stays hidden. What a pool factory does to the object inside `returnObject` on
   the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
   of the hand-off (#2141): a field or array element access, or a call on a collection, a

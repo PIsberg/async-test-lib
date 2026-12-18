@@ -2,6 +2,9 @@ package se.deversity.asynctest.diagnostics;
 
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
@@ -128,12 +131,13 @@ final class PoolLeases {
     }
 
     /** {@code getBorrowedCount()} of each pool class that has one: the soft reference pool has none. */
-    private static final ClassValue<Optional<Method>> LOANS = new ClassValue<>() {
+    private static final ClassValue<Optional<MethodHandle>> LOANS = new ClassValue<>() {
         @Override
-        protected Optional<Method> computeValue(Class<?> type) {
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
             try {
-                return Optional.of(type.getMethod("getBorrowedCount"));
-            } catch (NoSuchMethodException | LinkageError none) { // NOPMD - a pool that does not count
+                return Optional.of(MethodHandles.publicLookup().unreflect(type.getMethod("getBorrowedCount"))
+                        .asType(MethodType.methodType(long.class, Object.class)));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError none) { // NOPMD - a pool that does not count
                 return Optional.empty();
             }
         }
@@ -141,10 +145,10 @@ final class PoolLeases {
 
     /** {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217 review) */
     static long loansMade(Object pool) {
-        Optional<Method> count = LOANS.get(pool.getClass());
+        Optional<MethodHandle> count = LOANS.get(pool.getClass());
         try {
-            return count.isPresent() && count.get().invoke(pool) instanceof Long loans ? loans : -1;
-        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - no answer
+            return count.isPresent() ? (long) count.get().invokeExact(pool) : -1;
+        } catch (Throwable unreadable) { // NOPMD AvoidCatchingThrowable - no answer
             return -1;
         }
     }

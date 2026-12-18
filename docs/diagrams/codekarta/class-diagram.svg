@@ -1246,7 +1246,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3176.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNNING: ThreadLocal&lt;Objec…</text>
   <text x="3176.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stepsSeen: boolean</text>
   <text x="3176.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CAUGHT: ThreadLocal&lt;Caught&gt;</text>
-  <text x="3176.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+16 more)</text>
+  <text x="3176.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
   <line x1="3168.0" y1="725.0" x2="3348.0" y2="725.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3176.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">coroutineStep(Object, Obje…</text>
   <text x="3176.0" y="753.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lentRun(Binding, Object): …</text>

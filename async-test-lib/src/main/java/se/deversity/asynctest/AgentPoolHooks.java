@@ -147,8 +147,8 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * A woven override of a trusted pool's {@code borrowObject} was entered. Costs a reflective read of the
-     * pool's count of loans.
+     * A woven override of a trusted pool's {@code borrowObject} was entered. Costs a read of the pool's count
+     * of loans through a method handle.
      *
      * @param pool the pool it runs on
      */
@@ -166,7 +166,7 @@ public final class AgentPoolHooks {
      * pool made a loan meanwhile and has {@code taken} on loan, or cannot be asked: a helper the agent does
      * not weave may have made the borrow (#2217). Then the take is recorded, which can only withhold a
      * finding. Costs one volatile read until an override has run; after one that made no woven borrow, a
-     * reflective read of the pool's count of loans and, when that moved, a walk of the pool's table.
+     * read of the pool's count of loans and, when that moved, a walk of the pool's table.
      *
      * @param taken what the borrow returned
      * @param pool  the pool the borrow was called on

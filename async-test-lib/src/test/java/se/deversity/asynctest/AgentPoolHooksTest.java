@@ -111,6 +111,18 @@ class AgentPoolHooksTest {
         assertFalse(AgentPoolHooks.lentByAnOverride(conn, unreadable), "a pool that cannot say is taken at the call's word");
     }
 
+    /** The count is taken when the override is entered, so a loan from before is not this call's (#2217 review). */
+    @Test
+    void aLoanMadeBeforeTheOverrideWasEnteredIsNotItsOwn() {
+        var pool = new com.example.fakepool.pool2.impl.CountingPool();
+        Object conn = new Object();
+        pool.lend(conn);
+        AgentPoolHooks.borrowOverridden(pool);
+        assertTrue(AgentPoolHooks.lentByAnOverride(conn, pool), "on loan, but lent earlier");
+        pool.lend(conn);
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, pool), "lent since");
+    }
+
     private static Object newPool() {
         return new com.example.fakepool.pool2.impl.GenericObjectPool();
     }

@@ -38,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of
   `UNSTRUCTURED_COROUTINE_LEAK`, but a child it launched afterwards on one of the run's threads was
   reported. The launch hook now asks the child's `Job` for its parents, also when the class was first
-  touched by another test or before any run.
+  touched by another test or before any run. With `fields=true` the same holds for a singleton outside
+  `includes=`: its coroutine belongs to its class from the start, before a dispatcher's worker steps it.
 - **A use after return is reported with commons-pool2 on the module path** (#2211). Since 2.12.0 it is a module that
   opens nothing, so the library could not read the pool's table and reported nothing. The agent now opens
   the pool's `pool2.impl` package to the library's module alone.

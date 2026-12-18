@@ -118,6 +118,9 @@ public final class AgentCoroutineHooks {
     /** Set once a step ran through the hook: with {@code fields=true}, a launch names its launcher by the step. */
     private static volatile boolean stepsWoven;
 
+    /** Set once kotlinx's own start ran through its hook, before the launch hook of the same coroutine. */
+    private static volatile boolean startsWoven;
+
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
 
@@ -666,18 +669,21 @@ public final class AgentCoroutineHooks {
      */
     public static void coroutineStarting(@Nullable Object coroutine) {
         if (coroutine != null) {
+            if (!startsWoven) {
+                startsWoven = true;
+            }
             remember(coroutine);
         }
     }
 
     /**
      * Remembers {@code coroutine} for the calling thread's run, if it has one, or as {@link
-     * #OF_ITS_CLASS}.
+     * #OF_ITS_CLASS}, whichever run this is or none. Walks the calling thread's stack.
      *
      * @return whether it may be a run's, {@code false} for a class's own
      */
     private static boolean remember(Object coroutine) {
-        if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get())) {
+        if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get()) || inUnwovenInitializer()) {
             markOfItsClass(coroutine);
             return false;
         }
@@ -695,12 +701,12 @@ public final class AgentCoroutineHooks {
     }
 
     /**
-     * {@return whether the calling thread is in a static initializer, read off its stack} Without
-     * {@code fields=true} no initializer is woven and {@link ClassInitHooks} knows of none. No step is
-     * woven then either, so inside a step there is nothing to look for.
+     * {@return whether the calling thread is in a static initializer, read off its stack} {@link
+     * ClassInitHooks} knows only of woven ones: none without {@code fields=true}, and none outside
+     * {@code includes=} with it.
      */
     private static boolean inUnwovenInitializer() {
-        return RUNNING.get() == null && StackWalker.getInstance().walk(frames ->
+        return StackWalker.getInstance().walk(frames ->
                 frames.anyMatch(frame -> "<clinit>".equals(frame.getMethodName())));
     }
 
@@ -738,20 +744,24 @@ public final class AgentCoroutineHooks {
         if (job == null) {
             return;
         }
-        // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
-        // on the launching thread, a step there is lent the run that launched it (#2202), where
-        // kotlinx's own start could not be woven (#2205).
-        if (!remember(job)) {
+        // What a class's own coroutine launches later, in another test's run, is recognised by its
+        // parents (#2214), or by the step it is launched in where steps are woven.
+        if (!stepsWoven && isBelowAClassesOwn(job)) {
+            markOfItsClass(job);
             return;
         }
-        UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        // Marked whichever run this is, or none, which walks the launching thread's stack: what the
-        // coroutine launches later, in another test's run, is recognised by its parents (#2214), or by the
-        // step it is launched in where steps are woven.
-        if ((!stepsWoven && isBelowAClassesOwn(job)) || inUnwovenInitializer()) {
-            markOfItsClass(job);
-        } else if (detector != null) {
-            detector.recordLaunched(job, site);
+        // The start of this coroutine already remembered it, before any worker could step it (#2205).
+        // Where kotlinx's own start could not be woven it is remembered here, on the launching thread,
+        // so that a step on a shared dispatcher's worker is lent the run that launched it (#2202).
+        WeakReference<AsyncTestContext> known = startsWoven ? ROOT_RUNS.get(job) : null;
+        boolean aRuns = known == null ? remember(job)
+                : known != OF_ITS_CLASS; // NOPMD CompareObjectsWithEquals - one marker
+        if (aRuns) {
+            UnstructuredCoroutineLeakDetector detector =
+                    AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
+            if (detector != null) {
+                detector.recordLaunched(job, site);
+            }
         }
     }
 

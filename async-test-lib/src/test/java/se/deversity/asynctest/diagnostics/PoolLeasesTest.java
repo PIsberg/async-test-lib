@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import com.example.fakepool.pool2.impl.CountingPool;
 import com.example.fakepool.pool2.impl.GenericKeyedObjectPool;
 import com.example.fakepool.pool2.impl.GenericObjectPool;
 import com.example.fakepool.pool2.impl.Pooled.State;
@@ -112,27 +113,13 @@ class PoolLeasesTest {
     /** On loan is not enough: an override may hand one loan to every caller (#2217 review). */
     @Test
     void aPoolThatMadeNoLoanMeanwhileLentNothing() {
-        var pool = new CountingPool(conn);
-        pool.loans = 1;
+        var pool = new CountingPool();
+        pool.lend(conn);
+        assertEquals(1, PoolLeases.loansMade(pool));
         assertFalse(PoolLeases.mayHaveLent(pool, conn, 1), "on loan since before the call");
-        pool.loans = 2;
+        pool.lend(conn);
         assertTrue(PoolLeases.mayHaveLent(pool, conn, 1), "a loan was made, and the object is on loan");
         assertFalse(PoolLeases.mayHaveLent(pool, new Object(), 1), "made, but not of this object");
-    }
-
-    /** Counts its loans as commons-pool2's generic pools do. */
-    public static final class CountingPool {
-        private final java.util.Map<Integer, com.example.fakepool.pool2.impl.Pooled> allObjects;
-        private long loans;
-
-        CountingPool(Object lent) {
-            allObjects = java.util.Map.of(1, new GenericObjectPool().put(lent, State.ALLOCATED));
-        }
-
-        /** @return how many loans it has made */
-        public long getBorrowedCount() {
-            return loans;
-        }
     }
 
     @Test
