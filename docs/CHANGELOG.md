@@ -1026,6 +1026,13 @@ code (#2117) no longer draw false positives.
   fills the window can re-arm one more pass while the last publish returns, so `HeldAcks` now also
   waits for the window's acknowledgements, which every publisher hands over after that re-arm.
 
+- **`ControlledScheduleEscapeTest` no longer blames the schedule for a stalled worker (#1860).** One
+  worker interrupts another that waits for its turn; when the first was stalled past the schedule's
+  500 ms bound before its interrupt was out, the other was handed the turn, ran uninterrupted, and
+  the test failed as if the schedule had lost the interrupt. A 600 ms stall put there reproduces the
+  CI failure. Such a round now shows nothing and another is run; an interrupt that was out before
+  the body began and is not seen there still fails.
+
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
   request is readable by that pull request alone, and PR #2123 had saved 21 of them (6.5 GB); the

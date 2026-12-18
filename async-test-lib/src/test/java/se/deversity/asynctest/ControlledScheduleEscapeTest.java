@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * What the controlled schedule counts as an escape when the thread it handed the round to does not
@@ -213,10 +214,34 @@ class ControlledScheduleEscapeTest {
     /**
      * A worker interrupted while it waits for its turn runs on uncontrolled, with its interrupt kept
      * for the body, and the round counts it: from there the order is the OS's, not the seed's.
+     *
+     * <p>The schedule takes the round from a worker that reaches no point for 500 ms. When the
+     * interrupting worker loses that long before its interrupt is out, on a loaded CI machine, the
+     * other one is handed the turn and its body runs with no interrupt to see, and none was lost
+     * (#1860). Such a round shows nothing about an interrupted wait, so another is run.
      */
     @Test
     void aWorkerInterruptedWhileWaitingForItsTurnEscapes() throws Throwable {
+        int rounds = 10;
+        for (int round = 0; round < rounds; round++) {
+            appender.list.clear();
+            if (aWaitingWorkerWasInterrupted()) {
+                return;
+            }
+        }
+        fail("in each of " + rounds + " rounds the interrupting worker was stalled past the schedule's "
+                + "500 ms bound before its interrupt was out, so no waiting worker was interrupted");
+    }
+
+    /**
+     * Runs one round in which the first worker interrupts the other, and checks what the other saw.
+     *
+     * @return {@code false} when the other worker's body ran before the interrupt was out
+     */
+    private boolean aWaitingWorkerWasInterrupted() throws Throwable {
         AtomicBoolean first = new AtomicBoolean(true);
+        AtomicBoolean interruptOut = new AtomicBoolean();
+        AtomicBoolean ranBeforeInterrupt = new AtomicBoolean();
         AtomicInteger sawInterrupt = new AtomicInteger();
         AtomicInteger secondRan = new AtomicInteger();
 
@@ -229,27 +254,36 @@ class ControlledScheduleEscapeTest {
                         t.interrupt();
                     }
                 }
+                interruptOut.set(true);
                 // Keep the round, at no point and without parking: handed the turn now, the other
                 // worker would run controlled with its interrupt kept, which is no escape. Spinning
                 // leaves leaving its wait uncontrolled as its only way to reach the body.
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (sawInterrupt.get() == 0 && System.nanoTime() < deadline) {
+                while (secondRan.get() == 0 && System.nanoTime() < deadline) {
                     Thread.onSpinWait();
                 }
                 AsyncTestContext.schedulePoint();
             } else {
-                secondRan.incrementAndGet();
+                // Read before the flag: once it is set the interrupt is out, and must be seen here.
+                boolean out = interruptOut.get();
                 if (Thread.interrupted()) {
                     sawInterrupt.incrementAndGet();
+                } else if (!out) {
+                    ranBeforeInterrupt.set(true);
                 }
+                secondRan.incrementAndGet();
             }
         });
 
+        if (ranBeforeInterrupt.get()) {
+            return false;
+        }
         assertEquals(1, sawInterrupt.get(), "the interrupt must reach the body it was meant for; the other worker's body ran "
-                + secondRan.get() + " times (0: it never got there in 5 s; 1: its interrupt was cleared "
-                + "on the way, #1860)");
+                + secondRan.get() + " times (0: it never got there in 5 s; 1: the interrupt was out "
+                + "before its body began, and was cleared on the way)");
         String round = theRound();
         assertTrue(round.contains("escapes=1"), "the interrupted worker ran uncontrolled: " + round);
+        return true;
     }
 
     /**
