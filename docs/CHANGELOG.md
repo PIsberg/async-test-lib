@@ -480,6 +480,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs differ only in where the interrupt lands. Against the patched classes of report 143 the defect
   test fails with "nothing was thrown" and both twins pass.
 
+- **Example 164 waits for its loop instead of 30 ms.** `PriceRefresherTest.ownScopeLoop_endsWithClose`
+  slept 30 ms and expected the coroutine to have stored its first price by then. A busy CI runner had
+  not started it yet (`expected: <42> but was: <0>`). The test now closes the refresher after the loop
+  has loaded twice.
+
 ## [1.15.3] - 2026-12-14
 
 ### Upgrading
