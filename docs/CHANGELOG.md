@@ -78,10 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too, but only the flow-and-channel cases are tested on Default workers:
   `KotlinFlowAndChannelConcurrencyTest` gains both bug shapes on Default workers started, and
   asserted started, before any run, and three silent twins, one closing the channel inside
-  `runBlocking(Dispatchers.Default)`. `IO` shares Default's workers and has no case of its own. A
-  coroutine kotlinx starts itself rather than through a woven `launch` or `async`, such as a
-  `produce` or `flowOn` producer, is still not heard when it only ever runs on such workers, and an
-  unstructured `launch` whose first step on a worker beats the launch hook misses that step.
+  `runBlocking(Dispatchers.Default)`. `IO` shares Default's workers.
+- **The coroutine agent feeds hear coroutines kotlinx starts itself** (#2205). A `produce`, a
+  `launchIn` or the producer of a `flowOn` that only ever ran on shared `Dispatchers.Default` or `IO`
+  workers belonged to no run, since no `launch` or `async` of the caller's started it, and an
+  unstructured `launch` whose first step beat the launch hook missed that step. With `fields=true` the
+  agent now marks the entry of kotlinx's `AbstractCoroutine.start`, which every builder goes through
+  before it dispatches, whatever `includes=` says. `KotlinFlowAndChannelConcurrencyTest` gains a
+  `produce` nobody receives from and two overlapping emits upstream of a `flowOn`, each with its
+  silent twin.
 
 - **Gradle examples 01, 02 and 04 tested the released library instead of the working tree.** Their
   `repositories {}` listed `mavenCentral()` before `mavenLocal()`, unlike the other 162, so while the

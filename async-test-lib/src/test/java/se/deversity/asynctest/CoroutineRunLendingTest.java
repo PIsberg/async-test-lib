@@ -209,6 +209,26 @@ class CoroutineRunLendingTest {
     }
 
     @Test
+    void aStartingCoroutineIsRememberedForTheRunThatStartsIt() throws Exception {
+        AsyncTestContext run = newRun();
+        Job produced = new LaunchedJob(null);
+        Job unowned = new LaunchedJob(null);
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                AgentCoroutineHooks.coroutineStarting(produced);
+                AgentCoroutineHooks.coroutineStarting(null);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+        onAFreshThread(() -> AgentCoroutineHooks.coroutineStarting(unowned));
+
+        assertSame(run, lentOnAWorker(produced), "its first step, on a worker, is lent the run (#2205)");
+        assertNull(lentOnAWorker(unowned), "started on a thread of no run");
+    }
+
+    @Test
     void aWithContextBlockIsRememberedAsItsCaller() throws Exception {
         AsyncTestContext run = newRun();
         Job caller = new LaunchedJob(null);

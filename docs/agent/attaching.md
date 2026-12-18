@@ -280,11 +280,13 @@ state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coro
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
 its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
 shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
-its nearest remembered ancestor, was first stepped in on one of the run's threads, or with
-`collections=true` was launched from, or the run whose thread a `runBlocking(Dispatchers.Default)`
-holds, so the coroutine feeds above hear it too; a coroutine keeps the run that launched it, and
-nothing is lent once that run's analysis has started
-([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). Where
+its nearest remembered ancestor, was started or first stepped in on one of the run's threads, or the
+run whose thread a `runBlocking(Dispatchers.Default)` holds, so the coroutine feeds above hear it too;
+a coroutine keeps the run that started it, and nothing is lent once that run's analysis has started
+([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). The start is seen in kotlinx itself,
+in `AbstractCoroutine.start`, again whatever `includes=` says, so a `produce`, a `launchIn` or a
+`flowOn` counts as much as a `launch`
+([#2205](https://github.com/PIsberg/async-test-lib/issues/2205)). Where
 kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
 read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,
 since the hook opens the protected `invokeSuspend` to make the call; if it cannot, the class is

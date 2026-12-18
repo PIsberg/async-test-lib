@@ -22,7 +22,8 @@ import se.deversity.asynctest.FailOn
  * collector emitted into one at a time, merge, a MutableSharedFlow, a cancelled or closed channel,
  * and produce { } with a consumer that reads everything stay silent. The same two shapes on kotlinx's
  * shared Default workers are reported too, since the coroutines were started from the run's thread
- * (#2202), and their twins stay silent. Runs in the coroutine-fields execution, since the woven
+ * (#2202), and so are a `produce` nobody receives from and a flowOn's upstream, whose coroutines
+ * kotlinx starts itself (#2205); their twins stay silent. Runs in the coroutine-fields execution, since the woven
  * coroutine step is what ends a suspended call.
  */
 class KotlinFlowAndChannelConcurrencyTest {
@@ -56,20 +57,20 @@ class KotlinFlowAndChannelConcurrencyTest {
         @AfterAll
         fun judge() {
             try {
-                for (test in listOf("twoProducersIntoOneCollector", "twoProducersOnDefault")) {
+                for (test in listOf("twoProducersIntoOneCollector", "twoProducersOnDefault", "twoProducersUpstreamOfFlowOn")) {
                     val emits = byTest[test].orEmpty()
                     assertTrue(emits.isNotEmpty() && emits.all { it.contains("Concurrent emit on FlowCollector") },
                         "$test: the two producers sharing one collector overlap inside emit: $byTest")
                 }
-                for (test in listOf("abandonedSender", "abandonedSenderOnDefault")) {
+                for (test in listOf("abandonedSender", "abandonedSenderOnDefault", "abandonedProduceOnDefault")) {
                     val stuck = byTest[test].orEmpty()
                     assertTrue(stuck.isNotEmpty() && stuck.all { it.contains("Stuck channel waiter") && it.contains("still in send") },
                         "$test: the abandoned producer is left suspended in send: $byTest")
                 }
                 val firing = setOf("twoProducersIntoOneCollector", "abandonedSender", "twoProducersOnDefault",
-                    "abandonedSenderOnDefault")
+                    "abandonedSenderOnDefault", "twoProducersUpstreamOfFlowOn", "abandonedProduceOnDefault")
                 val silent = byTest.filterKeys { it !in firing }
-                assertEquals(9, silent.size, "every silent case ran: $byTest")
+                assertEquals(11, silent.size, "every silent case ran: $byTest")
                 assertTrue(silent.values.all { it.isEmpty() }, "one emit at a time, merge, a SharedFlow, a "
                     + "cancelled or closed channel and a consumed produce are not findings: $silent")
             } finally {
@@ -157,6 +158,30 @@ class KotlinFlowAndChannelConcurrencyTest {
         timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
     fun oneEmitAtATimeOnDefault() {
         assertEquals(2, fixture.oneEmitAtATimeOnDefault())
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun abandonedProduceOnDefault() {
+        fixture.abandonedProduceOnDefault()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun cancelledProduceOnDefault() {
+        fixture.cancelledProduceOnDefault()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun twoProducersUpstreamOfFlowOn() {
+        assertEquals(2, fixture.twoProducersUpstreamOfFlowOn())
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun oneEmitAtATimeUpstreamOfFlowOn() {
+        assertEquals(2, fixture.oneEmitAtATimeUpstreamOfFlowOn())
     }
 
     @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,

@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * coroutine of its own. A continuation without a {@code Job}, a {@code sequence} builder's, and
  * any step run outside a run, is not marked. A step on a thread no run owns, one of kotlinx's shared
  * {@code Dispatchers.Default} or {@code IO} workers, is lent the run its coroutine, or the nearest
- * ancestor of it, was launched from or stepped in on a run's thread, or the run whose thread a
+ * ancestor of it, was started from or stepped in on a run's thread, or the run whose thread a
  * {@code runBlocking} coroutine blocks (#2202), and is then marked as on that run's own threads.
  *
  * <p>The same steps settle a caught cancellation (#2192). With {@code fields=true} the agent calls
@@ -296,8 +296,9 @@ public final class AgentCoroutineHooks {
 
     /**
      * {@return the run {@code root} or its nearest remembered ancestor belongs to, or {@code null}}
-     * An ancestor covers a child whose first step on a worker beats the launch hook, which runs only
-     * after {@code launch} has dispatched it (#2202 review); a {@code runBlocking} coroutine is found
+     * Where kotlinx's start is not woven (#2205), an ancestor covers a child whose first step on a
+     * worker beats the launch hook, which runs only after {@code launch} has dispatched it (#2202
+     * review); a {@code runBlocking} coroutine is found
      * through the run thread it blocks.
      */
     private static @Nullable WeakReference<AsyncTestContext> runOf(KotlinMutexes.JobReader jobs, Object root) {
@@ -614,6 +615,23 @@ public final class AgentCoroutineHooks {
     }
 
     /**
+     * Called by the agent at the entry of kotlinx's {@code AbstractCoroutine.start}, on the thread
+     * starting the coroutine and before any dispatcher has it (#2205): the coroutine is remembered for
+     * that thread's run, so even a first step on a shared worker is lent it. Every kotlinx builder
+     * comes through there, also the ones kotlinx calls itself, such as {@code launchIn} or the
+     * producer of a {@code flowOn}. A thread no run owns or lent records nothing.
+     *
+     * @param coroutine the coroutine about to start, which is its own {@code Job}
+     */
+    public static void coroutineStarting(@Nullable Object coroutine) {
+        AsyncTestContext context = coroutine == null ? null : AsyncTestContext.agentContext();
+        if (context != null) {
+            ROOT_RUNS.put(coroutine, new WeakReference<>(context));
+            rootsSeen = true;
+        }
+    }
+
+    /**
      * Called by the agent right after a woven {@code launch} or {@code async} returns (#2193), with
      * the {@code Job} it returned and where it was called. Records nothing without the detector.
      *
@@ -625,7 +643,8 @@ public final class AgentCoroutineHooks {
             return;
         }
         // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
-        // on the launching thread, a step there is lent the run that launched it (#2202).
+        // on the launching thread, a step there is lent the run that launched it (#2202), where
+        // kotlinx's own start could not be woven (#2205).
         AsyncTestContext context = AsyncTestContext.agentContext();
         if (context != null) {
             ROOT_RUNS.put(job, new WeakReference<>(context));

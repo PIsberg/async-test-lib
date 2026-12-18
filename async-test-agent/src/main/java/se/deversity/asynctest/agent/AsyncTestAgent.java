@@ -450,6 +450,9 @@ public final class AsyncTestAgent {
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
+        // ... and kotlinx's start of a coroutine, so a step on a shared worker finds its run even when
+        // kotlinx started the coroutine itself (#2205).
+        CoroutineStartWeaver coroutineStarts = weaveFields ? coroutineStartWeaving() : null;
         // ... and the handlers of suspend functions, which that step settles: a coroutine that
         // catches its own cancellation and goes on (#2192).
         AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
@@ -461,7 +464,9 @@ public final class AsyncTestAgent {
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
-                        .or(ElementMatchers.named(CoroutineStepWeaver.BASE_CONTINUATION));
+                        .or(ElementMatchers.named(CoroutineStepWeaver.BASE_CONTINUATION))
+                        .or(ElementMatchers.named(CoroutineStartWeaver.ABSTRACT_COROUTINE));
+        ElementMatcher<TypeDescription> includedTypes = typeMatcher(options.includes());
         // One live counter per includes= entry, handed to the library after install so a run can
         // name an entry that wove nothing, a typo or a stale package (#2044).
         List<String> includes = options.includes();
@@ -486,6 +491,17 @@ public final class AsyncTestAgent {
                     if (!libraryVisibleFrom(classLoader, options.collections(), options.debug())) {
                         return b;
                     }
+                    DynamicType.Builder<?> started = b;
+                    if (coroutineStarts != null
+                            && CoroutineStartWeaver.ABSTRACT_COROUTINE.equals(typeDescription.getName())) {
+                        UpdaterAccess.letRead(inst, classLoader, wovenModule);
+                        if (coroutineStarts.reachableFrom(wovenModule)) {
+                            started = b.visit(coroutineStarts);
+                        }
+                        if (!includedTypes.matches(typeDescription)) {
+                            return started; // the start alone, unless includes= names kotlinx too
+                        }
+                    }
                     countInclude(includes, includeCounts, typeDescription.getName());
                     // Before any woven call site of this class can run: it resolves updaters (with
                     // field weaving) and lock owners in the library copy its own loader reaches,
@@ -500,7 +516,7 @@ public final class AsyncTestAgent {
                     // monitor. That weaker duplicate re-merged every instance of a field under
                     // one identity-0 key and is exactly why Guava's cache entries kept a finding
                     // that the per-instance stream had already cleared.
-                    DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
+                    DynamicType.Builder<?> first = lockOwnerClose == null ? started : started.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
                             ? first.visit(fieldWeaving()).visit(coroutineCatches).visit(kotlinChannels)
                             : first.visit(Advice.to(ReadAccessAdvice.class)
@@ -885,6 +901,20 @@ public final class AsyncTestAgent {
                     false, AsyncTestAgent.class.getClassLoader()));
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("fields=true needs se.deversity.asynctest.AgentCoroutineHooks"
+                    + " on the agent's class path", e);
+        }
+    }
+
+    /**
+     * {@return the weaving of kotlinx's {@code AbstractCoroutine.start} with {@code fields=true}
+     * (#2205)}, resolved once like the coroutine steps that use what it records.
+     */
+    private static CoroutineStartWeaver coroutineStartWeaving() {
+        try {
+            return CoroutineStartWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS
                     + " on the agent's class path", e);
         }
     }

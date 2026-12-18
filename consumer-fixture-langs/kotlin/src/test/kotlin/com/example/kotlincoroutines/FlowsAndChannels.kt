@@ -13,11 +13,14 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 
 /**
  * Flows and channels used right and wrong (#2194), compiled by kotlinc so the agent sees the call
@@ -169,6 +172,56 @@ class FlowsAndChannels {
             sink.emit(2)
         }
         (sink as Tally).items.size
+    }
+
+    /**
+     * A `produce` nobody receives from, on Default workers (#2205): kotlinx starts the producer, so no
+     * `launch` of this class remembers its run, and its send suspends for good.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun abandonedProduceOnDefault() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        abandoned.add(scope)
+        scope.produce { send(1) }
+        Thread.sleep(PAUSE_MS)
+    }
+
+    /** The same `produce`, cancelled by its consumer when it stops. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun cancelledProduceOnDefault() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        abandoned.add(scope)
+        val numbers = scope.produce { send(1) }
+        Thread.sleep(PAUSE_MS)
+        numbers.cancel()
+    }
+
+    /**
+     * Two coroutines of a flow's upstream emit into one collector at once, upstream of a flowOn and
+     * collected by launchIn, all on Default workers (#2205): kotlinx starts both the collector and the
+     * upstream's producer.
+     */
+    fun twoProducersUpstreamOfFlowOn(): Int = upstreamOfFlowOn { sink ->
+        coroutineScope {
+            launch { sink.emit(1) }
+            launch { sink.emit(2) }
+        }
+    }
+
+    /** The same upstream, one emit after the other. */
+    fun oneEmitAtATimeUpstreamOfFlowOn(): Int = upstreamOfFlowOn { sink ->
+        sink.emit(1)
+        sink.emit(2)
+    }
+
+    private fun upstreamOfFlowOn(upstream: suspend (FlowCollector<Int>) -> Unit): Int {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val sink = Tally()
+        val collected = flow<Int> { upstream(sink) }.flowOn(Dispatchers.IO).launchIn(scope)
+        val done = CountDownLatch(1)
+        collected.invokeOnCompletion { done.countDown() }
+        done.await()
+        return sink.items.size
     }
 
     /** The same producer, closed instead: close leaves the sent element to a later receive. */
